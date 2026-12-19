@@ -31,6 +31,7 @@ public sealed class ArrayOverflowSites
     public const string ObjectAddHelper = "MKW100_ObjectArrayAdd";
     public const string RacerByteHelper = "MKW100_RacerByte";
     public const string TraceSignedByteHelper = "MKW100_TraceSignedByte";
+    public const string TraceByteHelper = "MKW100_TraceByte";
     public const string LoadHookHelper = "MKW100_LoadHook";
     public const string IndexedAddHelper = "MKW100_IndexedAdd";
 
@@ -50,8 +51,9 @@ public sealed class ArrayOverflowSites
     private readonly Lazy<FrozenDictionary<uint, Site>> _byAddress;
     private FrozenDictionary<uint, Site> _sites => _byAddress.Value;
 
-    public ArrayOverflowSites(IEnumerable<Site> sites, bool traceSignedBytes = false)
+    public ArrayOverflowSites(IEnumerable<Site> sites, bool traceSignedBytes = false, bool traceBytes = false)
     {
+        TraceBytes = traceBytes;
         _all = sites.ToArray();
         _byAddress = new Lazy<FrozenDictionary<uint, Site>>(() => _all.ToFrozenDictionary(s => s.Address));
         TraceSignedBytes = traceSignedBytes;
@@ -67,14 +69,21 @@ public sealed class ArrayOverflowSites
     /// </summary>
     public bool TraceSignedBytes { get; }
 
+    /// <summary>
+    /// Research build (a `!trace-ubyte` line, docs/mkw100/past-255.md): every byte load and store
+    /// reports its value to <see cref="TraceByteHelper"/>, which keeps the largest value per site.
+    /// Sites whose largest value follows the racer count are racer ids kept in a byte.
+    /// </summary>
+    public bool TraceBytes { get; }
+
     /// <summary>The sites <paramref name="keep"/> accepts.</summary>
-    public ArrayOverflowSites Where(Func<Site, bool> keep) => new(_all.Where(keep), TraceSignedBytes);
+    public ArrayOverflowSites Where(Func<Site, bool> keep) => new(_all.Where(keep), TraceSignedBytes, TraceBytes);
 
     /// <summary>Every site (mkw100: merged profiles, ProfileMerges).</summary>
     public IEnumerable<Site> All => _all;
 
     /// <summary>A list holding <paramref name="sites"/>, keeping this list's trace setting.</summary>
-    public ArrayOverflowSites With(IEnumerable<Site> sites) => new(sites, TraceSignedBytes);
+    public ArrayOverflowSites With(IEnumerable<Site> sites) => new(sites, TraceSignedBytes, TraceBytes);
 
     public bool TryGet(uint address, out Site site) => _sites.TryGetValue(address, out site!);
 
@@ -319,16 +328,48 @@ public sealed class ArrayOverflowSites
     /// <summary>The file the current sites were loaded from (mkw100: mod-builds.txt sits beside it).</summary>
     public static string? SourcePath { get; private set; }
 
+    /// <summary>`!trace-ubyte`: <paramref name="ir"/> with the byte trace call added; run after every other rewrite.</summary>
+    public IReadOnlyList<IrInstruction> TraceByteAccess(PpcInstruction ins, IReadOnlyList<IrInstruction> ir)
+    {
+        if (!TraceBytes || ByteAccess(ins.Word) is not { } access)
+            return ir;
+        var r = $"r{access.Reg}";
+        var call = new IrCall(r, TraceByteHelper, new[]
+        {
+            IrValue.Register(r), IrValue.Imm(unchecked((int)(ins.Address | (access.Store ? 1u : 0u))))
+        });
+        return access.Store ? new IrInstruction[] { call }.Concat(ir).ToArray() : ir.Append(call).ToArray();
+    }
+
+    private static (int Reg, bool Store)? ByteAccess(uint word)
+    {
+        var op = word >> 26;
+        var reg = (int)((word >> 21) & 31);
+        if (op is 34 or 35) return (reg, false);
+        if (op is 38 or 39) return (reg, true);
+        if (op != 31) return null;
+        var xo = (word >> 1) & 0x3FF;
+        if (xo is 87 or 119) return (reg, false);
+        if (xo is 215 or 247) return (reg, true);
+        return null;
+    }
+
     public static ArrayOverflowSites Load(string path)
     {
         SourcePath = path;
         var sites = new List<Site>();
         var traceSignedBytes = false;
+        var traceBytes = false;
         foreach (var (raw, index) in File.ReadLines(path).Select((line, i) => (line, i)))
         {
             var text = raw.Split('#', 2)[0].Trim();
             if (text.Length == 0)
                 continue;
+            if (text == "!trace-ubyte")
+            {
+                traceBytes = true;
+                continue;
+            }
             if (text == "!trace-sbyte")
             {
                 traceSignedBytes = true;
@@ -371,7 +412,7 @@ public sealed class ArrayOverflowSites
                 shadowed ? Hex(fields[5]) ?? throw Bad("bad shadow") : 0,
                 profile));
         }
-        return new ArrayOverflowSites(sites, traceSignedBytes);
+        return new ArrayOverflowSites(sites, traceSignedBytes, traceBytes);
     }
 
     private static uint? Hex(string text) =>

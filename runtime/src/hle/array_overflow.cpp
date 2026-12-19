@@ -197,6 +197,50 @@ extern "C" uint32_t MKW100_TraceSignedByte(uint32_t value, uint32_t address) {
     return value;
 }
 
+namespace {
+struct ByteSite { uint8_t max = 0; uint8_t flags = 0; uint16_t pad = 0; uint32_t buckets = 0, ff = 0, count = 0; };
+constexpr uint32_t kByteTraceBase = 0x80000000u, kByteTraceSize = 0x00900000u;
+ByteSite* g_byteSites = nullptr;
+const char* g_byteTracePath = nullptr;
+
+void WriteByteTrace() {
+    if (g_byteSites == nullptr || g_byteTracePath == nullptr) return;
+    std::FILE* file = std::fopen(g_byteTracePath, "w");
+    if (file == nullptr) return;
+    for (uint32_t i = 0; i < kByteTraceSize / 4; ++i) {
+        const ByteSite& s = g_byteSites[i];
+        if (s.count == 0) continue;
+        std::fprintf(file, "0x%08X %c %u %08X %u %u\n", kByteTraceBase + i * 4, (s.flags & 1) ? 'S' : 'L', s.max,
+                     s.buckets, s.ff, s.count);
+    }
+    std::fclose(file);
+}
+}  // namespace
+
+extern "C" uint32_t MKW100_TraceByte(uint32_t value, uint32_t address) {
+    static const bool enabled = [] {
+        g_byteTracePath = std::getenv("MKW100_TRACE_UBYTE");
+        if (g_byteTracePath == nullptr) return false;
+        g_byteSites = static_cast<ByteSite*>(std::calloc(kByteTraceSize / 4, sizeof(ByteSite)));
+        std::atexit(WriteByteTrace);
+        return g_byteSites != nullptr;
+    }();
+    if (!enabled) return value;
+    const uint32_t site = address & ~3u;
+    if (site - kByteTraceBase >= kByteTraceSize) return value;
+    ByteSite& s = g_byteSites[(site - kByteTraceBase) / 4];
+    const uint32_t byte = value & 0xFF;
+    s.flags |= (address & 1) ? 1 : 0;
+    ++s.count;
+    if (byte == 0xFF) ++s.ff;
+    else if (byte > s.max) s.max = static_cast<uint8_t>(byte);
+    s.buckets |= 1u << (byte >> 3);
+    // Racy by design (diagnostics); written every 2^24 calls so a crash or kill keeps the data.
+    static uint32_t calls = 0;
+    if ((++calls & 0xFFFFFF) == 0) WriteByteTrace();
+    return value;
+}
+
 extern "C" uint32_t MKW100_IndexedAdd(uint32_t a, uint32_t b, uint32_t table, uint32_t size, uint32_t shadow) {
     if (a == table && b >= kInlineSlots * size && b < kMaxPlayers * size) {
         return shadow + (b - kInlineSlots * size);

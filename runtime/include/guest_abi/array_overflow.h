@@ -165,3 +165,7 @@ extern "C" uint32_t MKW100_RacerByte(uint32_t value);
 // Diagnostic builds only (`!trace-sbyte` in array-sites.txt): called after every other extsb with
 // its result and address; lists the sites that produced -128..-2 in the file MKW100_TRACE_SBYTE names.
 extern "C" uint32_t MKW100_TraceSignedByte(uint32_t value, uint32_t address);
+// Research builds only (`!trace-ubyte`): called at every byte load (after) and store (before) with
+// the byte register and the instruction address (bit 0 set for a store); keeps the largest value
+// below 0xFF, the 0xFF count and value buckets per site in MKW100_TRACE_UBYTE (docs/mkw100/past-255.md).
+extern "C" uint32_t MKW100_TraceByte(uint32_t value, uint32_t address);

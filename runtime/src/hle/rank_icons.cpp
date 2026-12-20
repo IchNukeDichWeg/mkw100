@@ -153,7 +153,7 @@ IconCounter& CounterFor(uint32_t control) {
     return g_counters[0];
 }
 
-bool RankInRam(uint32_t a) { return a >= 0x80000000u && a < 0x98000000u; }
+bool RankInRam(uint32_t a) { return a >= 0x80000000u && a < Memory::kMem2CachedEnd; }
 
 uint32_t TableEntry(uint32_t control) {
     const uint32_t groups = Memory::Read32(control + kAnimator);

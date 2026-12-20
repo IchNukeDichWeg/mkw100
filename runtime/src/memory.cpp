@@ -563,8 +563,15 @@ Memory::Config Memory::Config::WiiDefaults() {
         .sizeBytes = 0x200000,
     });
 
+    // mkw100 objadd tables of the base game (guest_abi/array_overflow.h), above the Kamek overlay.
+    config.regions.push_back(RegionConfig{
+        .name = "MKW100_OBJECT_SHADOW",
+        .baseAddress = ArrayOverflow::kObjectShadowBase,
+        .sizeBytes = ArrayOverflow::kObjectShadowSize,
+    });
+
     // mkw100 overflow player slots (guest_abi/player_slots.h): players 12+ of every Racedata
-    // scenario, one window per player, above the Kamek overlay.
+    // scenario, one window per player, above the array shadow windows.
     config.regions.push_back(RegionConfig{
         .name = "MKW100_PLAYER_OVERFLOW",
         .baseAddress = PlayerSlots::kOverflowBase,

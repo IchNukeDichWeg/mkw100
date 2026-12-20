@@ -37,6 +37,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 
 #include <array>
@@ -103,7 +104,7 @@ constexpr uint32_t kOnlineCheck = 0x80536230;       // (Raceinfo, 4): 0 lets rac
 
 uint32_t DriverRaceCount() {
     const uint32_t racedata = Memory::Read32(kDriverRacedataGlobal);
-    return racedata == 0 ? 0 : Memory::Read8(racedata + kDriverRaceCount);
+    return racedata == 0 ? 0 : WideBytes::Read(racedata + kDriverRaceCount);
 }
 
 uint32_t g_constructing = 0;  // the DriverMgr whose ctor is running
@@ -272,12 +273,12 @@ uint32_t DriverFinishTypeByPosition(CpuContext* ctx, uint32_t self, uint32_t pla
 } // namespace
 
 extern "C" void DriverMgr_CalcFinishType_8078cfa4(CpuContext* ctx) {
-    const uint32_t player = ctx->gpr[3] & 0xFF;
+    const uint32_t player = WideBytes::Racer(ctx->gpr[3]);  // u8 player
     const ArrayOverflow::ArrayClass& c = ArrayOverflow::Class(kDriverClass);
     const uint32_t self = ArrayOverflow::Instance(c);
     const uint32_t kartManager = Memory::Read32(kFinishKartManager);
     const uint32_t racedata = Memory::Read32(kDriverRacedataGlobal);
-    const uint32_t count = kartManager == 0 ? 0 : Memory::Read8(kartManager + kFinishKartCount);
+    const uint32_t count = kartManager == 0 ? 0 : WideBytes::Read(kartManager + kFinishKartCount);
     if (count <= ArrayOverflow::kInlineSlots || self == 0 || racedata == 0 || player >= count ||
         player >= ArrayOverflow::kMaxPlayers) {
         MKW_GUEST_NEXT(8078CFA4)(ctx);

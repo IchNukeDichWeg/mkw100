@@ -12,7 +12,9 @@ public:
     using DeferredReadCallback = bool (*)(void* user);
 
     static constexpr size_t kMem1Size = 24u * 1024u * 1024u;
-    static constexpr size_t kMem2Size = 128u * 1024u * 1024u;
+    // mkw100 past 255 racers: 256 MiB (a development console has 128; docs/mkw100/past-255.md).
+    // The most there is room for: the uncached mirror must end below the locked cache (0xE0000000).
+    static constexpr size_t kMem2Size = 256u * 1024u * 1024u;
     static constexpr uint32_t kMem1PhysicalBase = 0x00000000u;
     static constexpr uint32_t kMem1CachedBase = 0x80000000u;
     static constexpr uint32_t kMem1UncachedBase = 0xC0000000u;

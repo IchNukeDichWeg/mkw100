@@ -18,6 +18,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "recomp_mod_loader.h"
 #include "runtime_log.h"
@@ -58,7 +59,7 @@ bool KeepsStockLimit(uint32_t id) { return IsFieldItem(id) || (id == 14 && ItemF
 
 uint32_t ItemPlayerCount() {
     const uint32_t racedata = Memory::Read32(kItemRacedata);
-    return racedata == 0 ? 0 : Memory::Read8(racedata + 0x24);
+    return racedata == 0 ? 0 : WideBytes::Read(racedata + 0x24);
 }
 
 } // namespace

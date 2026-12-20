@@ -12,6 +12,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/wide_bytes.h"
 
 #include <cstdint>
 
@@ -22,8 +23,9 @@ constexpr uint32_t kRespawnPlayers = 12;  // pairs in the spread table
 } // namespace
 
 extern "C" void JGPT_GetPosition_8051896c(CpuContext* ctx) {
-    const uint32_t player = ctx->gpr[5] & 0xFF;
-    if (player != 0xFF && player >= kRespawnPlayers) {
+    // u8 player id, 0xFF none. Past 255 racers 0xFF is racer 255 (a none id then takes pair 3).
+    const uint32_t player = WideBytes::Racer(ctx->gpr[5]);
+    if ((player != 0xFF || WideBytes::Enabled()) && player >= kRespawnPlayers) {
         ctx->gpr[5] = player % kRespawnPlayers;
     }
     MKW_GUEST_NEXT(8051896C)(ctx);

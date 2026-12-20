@@ -52,6 +52,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "runtime_log.h"
 #include "runtime_product.h"
@@ -89,6 +90,8 @@ constexpr uint32_t kSceneParent = 0x20;
 constexpr uint32_t kSceneHeapDebug = 0x1C;
 constexpr uint32_t kRootHeapsSda = 0x5CA0;
 constexpr uint32_t kRootHeapDebug = 0x20;
+// The system's debug heap is the top 64 MB of MEM2 whatever its size (about 59 MB free; with
+// 256 MiB, racers-1024, at 0x9C270038), so the arena stays 40 MiB of it.
 constexpr uint32_t kArenaSize = 40u << 20;
 constexpr uint32_t kArenaFromEnd = 0xFFFFFFE0;     // alignment -32: MEMAllocFromExpHeapEx allocates from the end
 constexpr uint32_t kCreateExpHeapEx = 0x80198CA8;  // MEMCreateExpHeapEx(start, size, flags)
@@ -122,7 +125,7 @@ bool OverflowActive() {
     if (racedata == 0) {
         return false;
     }
-    return Memory::Read8(racedata + kRaceHeapPlayerCount) > kRaceHeapInlinePlayers ||
+    return WideBytes::Read(racedata + kRaceHeapPlayerCount) > kRaceHeapInlinePlayers ||
            ModBuild::Current() == ModBuild::Kind::RetroRewindItemFever;
 }
 
@@ -365,6 +368,8 @@ extern "C" void MEM_AllocFromExpHeapEx_80198d88(CpuContext* ctx) {
     const uint32_t alignment = ctx->gpr[5];
     MKW_GUEST_NEXT(80198D88)(ctx);
     if (ctx->gpr[3] != 0) {
+        // A block given out again keeps no racer value past 255 from its last owner.
+        if (WideBytes::Enabled()) WideBytes::Forget(ctx->gpr[3], size);
         return;
     }
     if (!OverflowActive()) {
@@ -411,6 +416,7 @@ extern "C" void MEM_AllocFromExpHeapEx_80198d88(CpuContext* ctx) {
         return;
     }
     const uint32_t block = ctx->gpr[3];
+    if (WideBytes::Enabled()) WideBytes::Forget(block, size);
     std::lock_guard<std::mutex> guard(g_lock);
     const Overflow made{heap, held, size};
     g_blocks[block] = made;

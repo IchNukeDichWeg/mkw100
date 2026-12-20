@@ -16,6 +16,7 @@
 #include "local_vs.h"
 #include "guest_abi/player_slots.h"
 #include "runtime_config.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -236,7 +237,7 @@ void OnInitRace(uint32_t racedata) {
     // at the team flag and refuses a pass between two racers of one team: between two racers 12+
     // the cloud never moved, and in a boot race (headless, netplay) nobody could pass it.
     if ((mode == kTeamsModeGp || mode == kTeamsModeVs) && (flags & kTeamsFlag) == 0) {
-        const uint32_t count = std::min<uint32_t>(Memory::Read8(racedata + kTeamsRaceCount), PlayerSlots::kMaxPlayers);
+        const uint32_t count = std::min<uint32_t>(WideBytes::Read(racedata + kTeamsRaceCount), PlayerSlots::kMaxPlayers);
         for (uint32_t i = 0; i < count; ++i) {
             Memory::Write32(racedata + MKW100_PlayerSlotOffset(i) + kTeamsRaceTeam, kTeamsNone);
         }

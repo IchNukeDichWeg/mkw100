@@ -1,0 +1,187 @@
+# Past 255 racers: the racers-1024 build
+
+Work in progress, 19 to 20.12.2026, branch `racers-1024` (worktree `MKW100-1K`, from main `24e56f7`
+plus the research commit). Nothing here is on main and nothing is pushed. The plan and the
+measurements behind it are in [past-255.md](past-255.md).
+
+The build raises the base game's cap to 1024 racers (`PlayerSlots::kMaxPlayers`). Up to 255 racers
+it behaves exactly like main: the 12- and 255-racer reference races give main's hashes.
+
+## Results (headless VS, course 0x08, CPU racers)
+
+The two-race rows run `run-1k.ps1 -Series 2` (`MKW100_TEST_SERIES`, `--race-auto`): racer 0 is a
+human driven by `auto_driver.cpp`, the results pages are tapped through and race 2 follows.
+
+| Racers | Build | Result | Notes |
+|---|---|---|---|
+| 12 | w3 to w11 | `fa906b50b69477e8`, trajectory `f1a83d9a9ca37311` | = main |
+| 255 (items) | w3, w5 to w11 | `99dbedf912f09a68`, trajectory `118b389bd3d3f9f2` | = main |
+| 300 (items) | w3 | hang at boot | a u8 loop counter in `RacedataScenario::Init` never reached 300 |
+| 300 (items) | w4 | races, 213 of 300 finish | racers 256 to 299 shared data with 0 to 43 wherever an id was cut to a byte |
+| 512 (items) | w5 | crash at setup | the Mii scene's draw list outgrew its heap (see below) |
+| 512 (items) | w6 | crash 50 s in | the race audio manager's actor table ran into the next heap object (see below) |
+| 512 (items) | w7 | races to the end, classification incomplete | 7286 frames, no lag frame, 27 min. The race ends when racer 0 finishes (177th); the 335 racers still out got no time, and the oracle printed places as bytes (see below) |
+| 512 (items) | w8 | races to the end, all 512 places | `a0770d66d68bcbbc`, trajectory `089f9fef62f9d3e7`; 8407 frames, no lag frame, 31 min. Racer 0 finished 130th; the 382 racers still out kept no time (`GMData::UpdateLocalPlayer`, below) |
+| 512 (items) | w9 | races to the end, all 512 places and times | `5ad6444244ecf05b`, trajectory `efe3b478463211d4`; 8951 frames, no lag frame, 34 min. Racer 0 finished 241st; every racer still out at the end got its estimated time |
+| 512 (items) | w11 | races to the end, all 512 places and times | `c4bdf65a00e40a4e`, trajectory `0d5037bdce9a85da`; 8674 frames, no lag frame, 9 min without traces. Racer 0 finished 135th; the forced finish gave the other 376 their times without nesting (w9 nested 271 levels, about 47 of the 64 KiB guest stack). Every object has a clip info (6656) |
+| 1024 (items, 1 lap) | w8 | out of memory at setup, 46 s in | the race heaps and the arena (40 MiB) were full when the Lakitus were built: 1003 kart archives took 148 MB, of only 12 different files (see below) |
+| 1024 (items, 1 lap) | w9 | races to the end, all 1024 places; one unmapped read | `163ac174fc2b6ada`, trajectory `a76c7993e512435c`; 5660 frames (2.2 fps with traces), 44 min. Racer 0 finished 423rd; every racer has a time. The runner failed the case on one read of unmapped memory in a Bob-omb's camera shake, which the runtime let through: a null clip info (`clip_info_limit.cpp`, below). The forced finish at racer 0's finish nested about 600 levels and ran past the end of the 64 KiB guest stack by about 40 KiB, unnoticed (`forced_finish.cpp`, below) |
+| 1024 (items, 1 lap) | w10 | host stack overflow when racer 0 finished | every object got a clip info (12800) and no unmapped read came. Racer 0 finished near the front (55 racers were in at frame 3600), and the forced finish of the racers still out nested one level per racer until the host stack overflowed (exception 0xC00000FD; `forced_finish.cpp`, below) |
+| 1024 (items, 1 lap) | w11 | races to the end, all 1024 places and times | `f3ffbddb362fb142`, trajectory `b933a687245fcc9c`; 4293 frames, no lag frame, 9.5 min without traces. Racer 0 finished 119th (1:07.615), and the forced finish gave the other 905 their times without nesting. The 222 racers then still behind the start line (the back of the grid) got what the game gives a racer that has not crossed it yet: 100 minutes times (laps + 2 - progress), here 200 to 226 minutes (5 minutes online). In w9 racer 0 finished at 1:34 and everyone had crossed. A few places have a time a few ms below the place before (racers finishing in the same frame), as in w9 |
+| 300 (items, 1 lap, 2 races, racer 0 human) | w9 | race 1 to the end, crash setting up race 2 | race 1: `0196fa6645aa932f`, all 300 places and times, no lag frame; the results pages ran. Race 2 started from places cut to bytes (below): two racers on start rank 26, and place 256 wrote its racer id in front of `Raceinfo`'s position table, into a heap block header (found by `GameScene::FinalizeEnter`'s heap walk, an unmapped read) |
+| 300 (items, 1 lap, 2 races, racer 0 human) | w10 | both races to the end, all 300 places and times each | race 1 `2b425099645ec65a`, trajectory `0aeb050add159e02`; race 2 `e9b585d049687847`, trajectory `0f6f71e9f9da3e63`; no lag frame, 19 min with traces. Racer 0 (human, `auto_driver.cpp`) 300th, then 298th |
+| 300 (items, 1 lap, 2 races, racer 0 human) | w11 | = w10 | same hashes as w10 for both races, 5.7 min without traces. Racer 0 finished 298th in race 2, so the forced finish gave 2 racers their times: in w10 nested, in w11 flattened (`[forced-finish]` 1), with the same result |
+
+## How racer values past 255 are kept
+
+The game keeps the racer count (`Racedata` +0x24), racer ids and places in `u8` fields and cuts
+them to 8 bits in registers. Changing every struct is not possible in a recompiled binary, so the
+values are kept beside the game's bytes:
+
+- **Side table** (`runtime/src/hle/wide_bytes.cpp`, `guest_abi/wide_bytes.h`). A value of 0x100 to
+  0x7FF written at a `wbyte` site is kept by guest address, and the byte gets its low 8 bits. A read
+  returns the kept value while the byte still holds those low bits; once anything else writes the
+  byte, the byte wins. memcpy, memmove, memset and a new heap block move or forget kept values.
+- **Translator site kinds** in `projects/mkwii/mkw100/array-sites.txt` (`ArrayOverflowSites.cs`):
+  - `wbyte` (409 sites): `lbz`/`lbzx`/`stb`/`stbx` of a racer value go through the side table;
+  - `wtrunc` (1129 sites): an `rlwinm` byte extract or `andi. 0xFF` keeps the whole value. 942 of
+    them are the index cuts of u8 loop counters whose bound is a racer count, the rest are racer
+    ids the 300-, 512- and 1024-racer traces saw cut;
+  - `wclear`: a halfword or word store over kept bytes forgets them;
+  - byte-extract `scale` and `sbyte` sites are wide-aware.
+- **Runtime natives** read and write those fields through `WideBytes::Read`/`Write`.
+- All of it is off unless a race of more than 255 racers is asked for (`WideBytes::Enable`: the
+  `--race-players` option, the local VS count, or a player-slot count past 255). Up to 255 every
+  site behaves like the plain byte access it replaces.
+
+## Other changes for 1024
+
+- Capacities: `kMaxPlayers` 1024 (player slots at 0x83000000, 16 MiB); base-game object tables at
+  0x81A00000; MEM2 256 MiB, the extra 128 MiB going to the scenes' MEM2 heaps; EntityManager 8192
+  units; effect group slots 1536; place messages at 0x7000 + place; start grid up to 96 block rows.
+- `kart_archive_share.cpp`: past 255 racers, racers with the same vehicle and character share one
+  kart archive. Every racer loads its own (about 140 KB, in the race scene's MEM2 archive heap),
+  and at 1024 racers 1003 of them took 148 MB for 12 different files: the struct heaps (6.5 MB
+  MEM1, 27.8 MB MEM2, 19.7 MB debug) and the 40 MiB arena were full before the Lakitus were built
+  (heap walk of the crash dump, `heapwalk.py`). `ArchiveFile::Load` (0x80518E10, through its one
+  wrapper in `hud_speedometer.cpp`) mounts a kart archive whose path and heap match a loaded one
+  from that copy (one `EGG::Archive` mount more), and the four functions that free an archive
+  (destructor, `ClearAll`, `Unmount`, `ClearArchive`) leave it to the last file still using it.
+  With every racer on a different file there are at most about 360 vehicle and character pairs.
+- `clip_info_limit.cpp`: past 255 racers, `ClipInfoMgr` holds 512 + 12 per racer clip infos
+  instead of 512. Every kart (`Kart::Player` +0x6C), every pooled item object (`Item::Obj` +0xA4,
+  from each item's `InitSelf`; the pools grow by about 5.5 objects per racer) and every course
+  object takes one at setup, and `ClipInfoMgr::Insert` (0x80787AB8) returns null once the 512 are
+  gone, which none of its callers checks. The 512- and 1024-racer crash dumps show the manager
+  full (512 of 512); a null clip info is read and written at guest address 0, the physical MEM1
+  mirror of the OS globals at 0x80000000 (at 1024 racers the disc id there was overwritten), and
+  at 1024 racers a Bob-omb's camera shake (`RaceCameraMgr::ApplyShaking`) read a position pointer
+  from there and touched unmapped memory (r1k-1024b). `ClipInfoMgr::CreateInstance` (0x8078746C,
+  the constructor inlined) builds the bigger array the way it builds its own. `Insert` logs the
+  requests it refuses (`[clip-info]`) at any racer count. Main has the same overflow: in the
+  255-racer run (which this build leaves as main has it) 1000 to 2000 objects got no clip info at
+  setup; with the scaled item pools (about 5.5 objects per racer) the 512 run out from roughly 60
+  to 70 racers. Not changed on main.
+- `effects_order.cpp`: past 255 racers, `Effects::Sub9d8::Update` (0x8067DE14, the per-screen kart
+  order that decides whose effects play) runs natively in 32 bits. The game's version reads rank 256
+  as "no rank", and its rank repair sums ranks in 16 bits (wraps from 362 racers) and then indexes
+  the order array out of bounds.
+- `scene_groups.cpp`: the race and menu scenes' draw lists and groups are scaled by players / 12 as
+  before, but the Mii scene (`ScnMgrMii`, vtable 0x808B6920) keeps the stock sizes. It holds one
+  Mii model whatever the racer count, and it lives in MiiRenderMgr's own heap, which the race heap
+  fallback does not cover. Scaled for 512 racers it asked that heap for 404,964 bytes, got nothing,
+  and the race crashed at its first Mii.
+- Array class 12, `character_actors` (`guest_abi/array_overflow.h`): the race audio manager at
+  0x809C4740 (0x4758 bytes) that every `Audio::CharacterActor` links into keeps
+  `CharacterActor* actors[12]` at +0x3FEC and `u32 table[12][3]` at +0x3F58, indexed by the
+  actor's racer index without a bound. Past 12 racers the actor table runs past its end: main
+  overwrites the manager's sound objects at +0x4020 to +0x43E8 from racer 13 on (no crash seen),
+  and at 512 racers racer 481's entry replaced the vtable of the next heap object, which the audio
+  code then called (r1k-512z). Racers 12+ of both tables now use the class windows; the manager's
+  init (0x8086817C) and its two resets set them up, the table to -1 like the game's own slots.
+  The game only reads slots 0..11 back.
+- `Raceinfo::GetInitialPhysicsValues` (0x80536544): the racer's `RaceinfoPlayer` is looked up with
+  the index cut to a byte, so racers 256+ took the start data of racers 0+. Seen in the 512-racer
+  trace only.
+- End of a race: when racer 0 finishes, `Raceinfo::EndPlayerRace` (0x80533C6C) passes the number of
+  finished racers and the racer count, both cut to bytes, to `GMData::vf_0x24` (0x80533C34), which
+  times the racers still out only while finished < count; both now keep the whole value, and so
+  does the u8 finished counter at Raceinfo +0x1C. The step it runs, `GMData::UpdateLocalPlayer`
+  (vtable +0xC, 0x80535DE8), ends the race of every racer still out (estimated time) in a loop up
+  to the racer count read as a byte (0x80535E58): at 512 racers it ran 0 times (w8), now it reads
+  the whole count.
+- `forced_finish.cpp` (w11): each racer that loop finishes goes through `EndPlayerRace` and
+  `vf_0x24` again, which starts the loop again one level deeper, so the game nests one level per
+  racer still out (0xB0 bytes of guest stack each; 12 racers: at most 11 levels). The guest main
+  stack is 64 KiB (0x80389180 to 0x80399180), enough for about 330 levels; past it the frames run
+  over the DOL's `.sdata2`, `.sbss`, `.sdata` and `.bss`. 1024 racers with racer 0 423rd (w9) ran
+  about 40 KiB past it unnoticed; with racer 0 near the front (w10) the host stack overflowed too.
+  Past 255 racers a nested `vf_0x24` that would start the loop again now returns 0 at once: the
+  loop one level up gives the next racer still out its time, in the order the nested loops would
+  (by racer index, skipping finished racers). The 0 keeps `EndPlayerRace` from setting the race
+  stage at that level; the game sets it when the last racer's finish finds everyone in. Logged as
+  `[forced-finish]`. At 255 racers (main) it is at most 254 levels, about 44 of the 64 KiB.
+- The race oracle (`race_oracle.cpp`) reads places through the side table; it printed and hashed
+  them as bytes, which showed places past 255 as 0 to 255. Up to 255 racers nothing is kept, so the
+  hashes stay those of main.
+- The 512-racer traces' other new sites: racer ids cut to a byte in kart movement and collisions,
+  item hits, shells, item boxes, Blooper, Bullet Bill, mushroom, trick and mega boosts, the name and
+  item balloons (40 in w8, 26 in w9, `gen_trunc_sites.py`); the place and racer count reads of the
+  shell target choices; the blue shell's target (ObjKouraTogezo +0x2EC, every load and store); the
+  lightning user's id (`Item::Player::UseThunder`); and three resets of a racer field to 12 (none),
+  which as plain stores kept an old racer past 255 whose low byte is 12 (268, 524, 780).
+- A second race (series test, w10): the last race's place (`RacedataPlayer` +0xE2) becomes the next
+  start rank (+0xE1), which `Raceinfo`'s ctor indexes its position table with. Both were copied as
+  bytes, for racers 0 to 11 by the game's unrolled copies (`Racedata::UpdatePrevFromCur` 0x80531CE4,
+  `RacedataScenario::AdvanceRace` 0x8052E770, the +0xE2 copy in `Racedata::InitRace`) and for the
+  rest by main's `player_slots.cpp` and `local_vs.cpp`, which also wrote the place itself as a byte.
+  Now all of them keep the whole place. Also from the series trace: `Raceinfo::__dt` and
+  `Kart::Manager::__dt` destroy as many racers as the count read as a byte (300: 44; 512 and 1024:
+  none); the leaderboard pages read the count and the local racer's place as bytes (a place of 257
+  counted as a win); a CPU routine next to the human racer (0x807308DC) compared its own place
+  with the human's through bytes and racer indexes cut to a byte (also 0x80742348); the lightning
+  native in `local_vs.cpp` read the racer id as a byte.
+
+## Finding sites
+
+Two diagnostic site lines make a tracing build when added at the top of `array-sites.txt` (after
+the two comment lines); the committed list has neither. Builds w1 to w10 had both, w11 is the
+first normal build.
+
+- `!trace-trunc` (env `MKW100_TRACE_TRUNC=<file>`): every byte extract, `extsb` and unlisted byte
+  store that cuts a value of 0x100 to 0x7FF.
+- `!trace-wide` (env `MKW100_TRACE_WIDE=<file>`): every unlisted load or store that touches a byte
+  holding a kept value.
+
+The scripts used here (`gen_trunc_sites.py`, `analyze1k.py`, `u8loops.py`, `gen_loop_sites.py`,
+`queue1k.ps1`) are in the session notes, not in the repo. `gen_trunc_sites.py` turns a trace's new
+byte extracts into `wtrunc` lines, leaving out what the 255-racer trace also shows (cuts of values
+that are no racer ids).
+
+## Known limits and open points
+
+- Racer 255 is the game's "none" (0xFF) and stays a plain byte, so it can read as "no racer"
+  wherever the game checks for 0xFF.
+- Traced: the VS race (12 to 1024 racers, CPUs only) and a two-race VS series of 300 with racer 0
+  human (results pages, the second race). Menus, Grand Prix (standings, awards), battle, Team VS,
+  split screen, online and the packs each need their own trace pass.
+- Not acted on: `Effects::Player::Reset` (0x8068ECC0 to 0x8068ED2C) keeps count / 3, 2 * count / 3
+  and the count in bytes (+0x114 to +0x116), which `Effects::Player::UpdateInkEffect` compares with
+  the racer's place to pick the Blooper ink splash drawn on the kart: past 255 racers some racers
+  get a heavier splash (cosmetic); `DriverMgr` race positions (online only); `Kart::Manager::__ct`
+  count loads used only in battle (0x8058FBB0, 0x8058FBBC, 0x8058FC20); the racer index cut to a
+  byte before `Raceinfo::GetKTPTHolder` (0x8073B83C) and `Raceinfo::GetStartENPT` (0x8073C610), which
+  only use it in battle and mission modes (a race always gets start point 0; the 1024 trace shows
+  both for racers 256 to 1023); the finish order kept at `RaceinfoPlayer` +0x52 (0x8053488C, read
+  only by the time trial ranking graph); `Racedata::InitCredits` copies of the place fields (the
+  credits after a Grand Prix); the VR sum over all racers at 0x8052E870 (online); controller ids
+  (`SectionPad`, 0x124: channel and type) and sound ids cut to bytes on purpose.
+- Never a `wtrunc` site: `RaceinfoPlayer::EndLap` 0x80534BC8 computes laps - 1 as laps + 0xFF cut to
+  a byte; trunc traces of 1-lap races show it (0x100).
+- At 512 racers the effect pools (doubled, 300 effects) fill up and some effects are not created
+  (cosmetic, logged once). Places without a rank icon (`rank_icons/rank512.tpl` and up) use the
+  overlay counter.
+- The race audio manager's `u32 [12]` at +0x4728 (random values its reset fills) is indexed by
+  racer at 0x80863EB8 and only read: past 12 racers it reads beyond the object, in main as well.
+  Left as it is, since nothing writes past slot 11 (an `objadd` site could give racers 12+ their
+  own values).

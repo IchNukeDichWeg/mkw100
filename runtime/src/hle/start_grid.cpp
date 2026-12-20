@@ -23,6 +23,7 @@
 // runs unchanged.
 
 #include "abi_bridge.h"
+#include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "memory.h"
 #include "boot_race.h"
@@ -31,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace {
 
@@ -42,8 +44,8 @@ constexpr uint32_t kGridColumns = 6;       // columns -10 -6 -2 2 6 10
 constexpr uint32_t kGridFrame = 0x20;      // guest stack bytes for one Vec3 output
 // Blocks tried per block row: the middle one and up to 4 each side. Course 0x08 fits 4.
 constexpr int kGridMaxSide = 4;
-// Block rows tried before falling back to straight rows: 100 karts need 9 blocks.
-constexpr uint32_t kGridMaxRows = 24;
+// Block rows tried before falling back to straight rows: 100 karts need 9 blocks, 1024 karts 86.
+constexpr uint32_t kGridMaxRows = 96;
 // Room kept between a slot and a checkpoint quad's side, about a kart's width.
 constexpr float kGridMargin = 300.0f;
 
@@ -180,22 +182,38 @@ bool BlockFits(uint32_t section, const Grid& grid, uint32_t row, int side) {
 }
 
 // Block `block` (1 or more): its row and side among the placements that fit, or straight rows.
+// The placements found are kept for the race's next karts (every kart asks for its own block, and
+// past 255 karts the search from the front took seconds).
 void PlaceBlock(const Grid& grid, uint32_t block, uint32_t& row, int& side) {
     const uint32_t manager = Memory::Read32(kKmpManager);
     const uint32_t section = manager == 0 ? 0 : Memory::Read32(manager + kKmpCkptSection);
-    uint32_t found = 0;
-    for (uint32_t r = 0; r < kGridMaxRows; ++r) {
-        for (int k = 0; k <= 2 * kGridMaxSide; ++k) {
-            const int s = (k + 1) / 2 * (k % 2 == 1 ? 1 : -1);  // 0, 1, -1, 2, -2, ...
-            if ((r == 0 && s == 0) || !BlockFits(section, grid, r, s)) {
+    struct Placement { uint32_t row; int side; };
+    static std::vector<Placement> found;
+    static uint32_t foundSection = 0;
+    static GridVec foundFront{};
+    static uint32_t nextRow = 0;
+    static int nextK = 0;
+    if (foundSection != section || foundFront != grid.slots[0]) {
+        found.clear();
+        foundSection = section;
+        foundFront = grid.slots[0];
+        nextRow = 0;
+        nextK = 0;
+    }
+    for (; found.size() < block && nextRow < kGridMaxRows; ++nextRow, nextK = 0) {
+        for (; nextK <= 2 * kGridMaxSide && found.size() < block; ++nextK) {
+            const int s = (nextK + 1) / 2 * (nextK % 2 == 1 ? 1 : -1);  // 0, 1, -1, 2, -2, ...
+            if ((nextRow == 0 && s == 0) || !BlockFits(section, grid, nextRow, s)) {
                 continue;
             }
-            if (++found == block) {
-                row = r;
-                side = s;
-                return;
-            }
+            found.push_back({nextRow, s});
         }
+        if (found.size() >= block) break;
+    }
+    if (block <= found.size()) {
+        row = found[block - 1].row;
+        side = found[block - 1].side;
+        return;
     }
     row = block;
     side = 0;
@@ -204,8 +222,12 @@ void PlaceBlock(const Grid& grid, uint32_t block, uint32_t& row, int& side) {
 } // namespace
 
 extern "C" void KTPT_CalcCoordinates_80514b24(CpuContext* ctx) {
-    const uint32_t count = ctx->gpr[7] & 0xFF;
-    const uint32_t rank = ctx->gpr[6] & 0xFF;
+    // u8 rank and count; past 255 karts the whole values the wbyte loads give (guest_abi/wide_bytes.h).
+    const auto racerValue = [](uint32_t value) {
+        return WideBytes::Enabled() && value < WideBytes::kLimit ? value : value & 0xFF;
+    };
+    const uint32_t count = racerValue(ctx->gpr[7]);
+    const uint32_t rank = racerValue(ctx->gpr[6]);
     if (count <= kGridKarts || rank == 0) {
         MKW_GUEST_NEXT(80514B24)(ctx);
         return;

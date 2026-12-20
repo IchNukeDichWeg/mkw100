@@ -15,6 +15,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 
 #include <cstdint>
@@ -37,7 +38,7 @@ uint32_t g_nextShared = 0;
 
 bool ManyPlayers() {
     const uint32_t racedata = Memory::Read32(kLightRacedataGlobal);
-    return racedata != 0 && Memory::Read8(racedata + kLightPlayerCount) > kLightInlinePlayers;
+    return racedata != 0 && WideBytes::Read(racedata + kLightPlayerCount) > kLightInlinePlayers;
 }
 
 } // namespace

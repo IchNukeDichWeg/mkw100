@@ -23,6 +23,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 
 #include <cstdint>
@@ -52,7 +53,7 @@ constexpr uint32_t kActivityListOffset = 0x14;          // both lists link throu
 
 // Fixed tables in the native span.
 constexpr uint32_t kSlotTable = ArrayOverflow::kNativeTables;
-constexpr uint32_t kActivityTable = kSlotTable + 0x800;  // room for 512 group slots
+constexpr uint32_t kActivityTable = kSlotTable + 0x1800;  // room for 1536 group slots
 static_assert(kMaxGroups * 4 <= kActivityTable - kSlotTable);
 static_assert(kActivityTable + kMaxGroups * kNw4rPerGroup * kActivitySize <= ArrayOverflow::kMenuText);
 
@@ -98,7 +99,7 @@ void GrowActivityLists(uint32_t count) {
 extern "C" void EffectManager_Init_8067b580(CpuContext* ctx) {
     const uint32_t racedata = Memory::Read32(kEffectRacedataGlobal);
     const uint32_t manager = Memory::Read32(kEggEffectManager);
-    const uint32_t groups = racedata == 0 ? 0 : Memory::Read8(racedata + kEffectRaceCount) + kKartGroupBase;
+    const uint32_t groups = racedata == 0 ? 0 : WideBytes::Read(racedata + kEffectRaceCount) + kKartGroupBase;
     if (manager == 0 || groups <= kGameGroups) {
         MKW_GUEST_NEXT(8067B580)(ctx);
         return;

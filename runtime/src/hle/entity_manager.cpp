@@ -42,12 +42,13 @@
 
 namespace {
 
-constexpr uint32_t kMaxUnits = 2048;
+constexpr uint32_t kMaxUnits = 8192;  // 1024 racers, their items and the course objects
 constexpr uint32_t kGameMaxUnits = 256;
 constexpr uint32_t kUnitSize = 0x20;
 // Array shadow class span 12 (array_overflow.h), unused by any array class.
 constexpr uint32_t kPool = 0x82C00000;                       // kMaxUnits units
 constexpr uint32_t kResults = kPool + kMaxUnits * kUnitSize;  // kMaxUnits unit pointers
+static_assert(kResults + kMaxUnits * 4 <= kPool + 0x100000);  // inside span 12
 
 constexpr uint32_t kHighPoints = 0x10, kLowPoints = 0x14, kUnitPool = 0x18, kUnitList = 0x1C;
 constexpr uint32_t kCount = 0x420, kNextUnit = 0x424, kIterators = 0x428, kMaxId = 0x438;

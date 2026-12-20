@@ -13,6 +13,8 @@
 //   racing: key = the float at GM player +0xC (race progress).
 
 #include "abi_bridge.h"
+#include "guest_abi/player_slots.h"
+#include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "memory.h"
 
@@ -30,7 +32,7 @@ constexpr uint32_t kPositionsRacedataGlobal = 0x809BD728;  // RaceConfig::spInst
 constexpr uint32_t kPositionsRaceinfoGlobal = 0x809BD730;
 constexpr uint32_t kRacePlayerCount = 0x24;       // u8, race scenario settings
 constexpr uint32_t kPositionsStackSlots = 12;          // the stack arrays' size
-constexpr uint32_t kPositionsMaxRacers = 255;  // PlayerSlots::kMaxPlayers
+constexpr uint32_t kPositionsMaxRacers = PlayerSlots::kMaxPlayers;
 // The function's double constants (lfd 0x160/0x168/0x170 off 0x80890000).
 constexpr uint32_t kTieBreak = 0x80890160;   // k1
 constexpr uint32_t kTimeBase = 0x80890168;   // k2
@@ -46,7 +48,8 @@ double FromUnsigned(uint32_t value, double bias) {
 } // namespace
 
 extern "C" void GMData_HandlePositionTracking_805336d8(CpuContext* ctx) {
-    const uint32_t count = Memory::Read8(Memory::Read32(kPositionsRacedataGlobal) + kRacePlayerCount);
+    // Racer counts, ranks and ids past 255 (guest_abi/wide_bytes.h): WideBytes, else the plain byte.
+    const uint32_t count = WideBytes::Read(Memory::Read32(kPositionsRacedataGlobal) + kRacePlayerCount);
     if (count <= kPositionsStackSlots) {
         MKW_GUEST_NEXT(805336D8)(ctx);
         return;
@@ -61,12 +64,12 @@ extern "C" void GMData_HandlePositionTracking_805336d8(CpuContext* ctx) {
     const double bias = ReadDouble(kIntBias);
 
     std::array<double, kPositionsMaxRacers> keys{};
-    std::array<uint8_t, kPositionsMaxRacers> racers{};
+    std::array<uint16_t, kPositionsMaxRacers> racers{};
     std::array<bool, kPositionsMaxRacers> placed{};
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t player = Memory::Read32(raceinfoPlayers + i * 4);
         const uint32_t gm = Memory::Read32(Memory::Read32(Memory::Read32(self + 4) + 0xC) + i * 4);
-        const int32_t slot = int32_t(Memory::Read8(gm + 0x20)) - 1;  // u8 rank, 0 = none (128 racers: rank 128 is past int8)
+        const int32_t slot = int32_t(WideBytes::Read(gm + 0x20)) - 1;  // u8 rank, 0 = none (128 racers: rank 128 is past int8)
         if (slot < 0 || static_cast<uint32_t>(slot) >= count || placed[slot]) {
             char message[96];
             std::snprintf(message, sizeof message, "mkw100 race positions: racer %u has rank %d of %u", i, slot + 1, count);
@@ -80,20 +83,20 @@ extern "C" void GMData_HandlePositionTracking_805336d8(CpuContext* ctx) {
             const uint32_t m = over ? 99 : minutes & 0xFF;
             const uint32_t s = over ? 59 : Memory::Read8(timer + 6);
             const uint32_t ms = over ? 999 : Memory::Read16(timer + 8);
-            const double tie = k1 * FromUnsigned(i & 0xFF, bias);
+            const double tie = k1 * FromUnsigned(i, bias);  // the game's u8 index; past 255 the whole one
             const double time = FromUnsigned((s + m * 60) * 1000 + ms, bias);
             const double remaining = k2 - time;
             keys[slot] = tie + remaining;
         } else {
             keys[slot] = static_cast<double>(std::bit_cast<float>(Memory::Read32(gm + 0xC)));
         }
-        racers[slot] = static_cast<uint8_t>(i);
+        racers[slot] = static_cast<uint16_t>(i);
     }
 
     // Insertion sort, higher keys first; equal keys keep their order (the game's `fcmpo; blt`).
     for (uint32_t k = 1; k < count; ++k) {
         const double key = keys[k];
-        const uint8_t racer = racers[k];
+        const uint16_t racer = racers[k];
         uint32_t j = k;
         while (j > 0 && keys[j - 1] < key) {
             keys[j] = keys[j - 1];
@@ -106,10 +109,10 @@ extern "C" void GMData_HandlePositionTracking_805336d8(CpuContext* ctx) {
 
     const uint32_t gmData = Memory::Read32(self + 4);
     for (uint32_t rank = 0; rank < count; ++rank) {
-        const uint8_t racer = racers[rank];
+        const uint16_t racer = racers[rank];
         const uint32_t gm = Memory::Read32(Memory::Read32(gmData + 0xC) + racer * 4u);
-        Memory::Write8(gm + 0x20, static_cast<uint8_t>(rank + 1));
-        Memory::Write8(Memory::Read32(gmData + 0x18) + rank, racer);
+        WideBytes::Write(gm + 0x20, rank + 1);
+        WideBytes::Write(Memory::Read32(gmData + 0x18) + rank, racer);
     }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805336D8, GMData_HandlePositionTracking_805336d8, "GMData_HandlePositionTracking_805336d8");

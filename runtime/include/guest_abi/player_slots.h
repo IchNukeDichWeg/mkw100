@@ -22,15 +22,18 @@ namespace PlayerSlots {
 inline constexpr uint32_t kInlineSlots = 12;
 inline constexpr uint32_t kStride = 0xF0;
 // Capacity, not the race size: the race uses as many slots as have a player type set.
-// 255: racer counts and ids are u8 in the game, and 0xFF means "none". Past 127 the game's signed
-// racer bytes are rewritten sites (array-sites.txt, kind sbyte); docs/mkw100/255-racers.md.
-inline constexpr uint32_t kMaxPlayers = 255;
+// Racer counts and ids are u8 in the game, and 0xFF means "none". Past 127 the game's signed racer
+// bytes are rewritten sites (array-sites.txt, kind sbyte; docs/mkw100/255-racers.md); past 255 the
+// byte loads and stores of racer values are (kind wbyte, guest_abi/wide_bytes.h,
+// docs/mkw100/past-255.md).
+inline constexpr uint32_t kMaxPlayers = 1024;
 // One window per overflow player; must cover Racedata's three scenarios (Racedata + 0x23F0; the
 // last player field ends at 0x18F8). 16 KiB windows leave room for every overflow player.
 inline constexpr uint32_t kWindow = 0x4000;
-// Above the Kamek overlay (0x81800000, 2 MiB), below MEM2; nothing on a Wii maps it.
-inline constexpr uint32_t kOverflowBase = 0x81A00000;
-inline constexpr uint32_t kOverflowSize = 0x600000;
+// Above the array shadow windows (0x82000000..0x83000000), below MEM2; nothing on a Wii maps it.
+// 16 MiB: 1012 windows of 16 KiB.
+inline constexpr uint32_t kOverflowBase = 0x83000000;
+inline constexpr uint32_t kOverflowSize = 0x1000000;
 static_assert((kMaxPlayers - kInlineSlots) * kWindow <= kOverflowSize);
 static_assert(kWindow >= 0x23F0);
 

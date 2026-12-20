@@ -20,6 +20,7 @@
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "guest_function_imports.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -67,7 +68,7 @@ uint32_t TeamUiCall(CpuContext* ctx, const CpuContext& saved, uint32_t fn, uint3
     return ctx->gpr[3];
 }
 
-bool TeamUiInRam(uint32_t address) { return address >= 0x80000000u && address < 0x98000000u; }
+bool TeamUiInRam(uint32_t address) { return address >= 0x80000000u && address < Memory::kMem2CachedEnd; }
 
 void TeamUiTint(CpuContext* ctx, const CpuContext& saved, uint32_t pane, const Teams::Colour& c, uint32_t first,
                   uint32_t last, int alpha) {
@@ -733,7 +734,7 @@ constexpr uint32_t kHiddenTeam = 0x7F;
 extern "C" void TeamUi_ResultTeamInit_807f69e4(CpuContext* ctx) {
     const uint32_t control = ctx->gpr[3];
     const uint32_t rd = Memory::Read32(kRacedata);
-    const uint32_t racers = rd == 0 ? 0 : Memory::Read8(rd + 0x24);
+    const uint32_t racers = rd == 0 ? 0 : WideBytes::Read(rd + 0x24);
     const uint32_t info = Memory::Read32(kRaceinfo);
     if (racers <= 12 || info == 0) {
         MKW_GUEST_NEXT(807F69E4)(ctx);

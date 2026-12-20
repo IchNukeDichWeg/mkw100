@@ -14,6 +14,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -29,13 +30,25 @@ bool gInCreateScnGroup = false;  // game thread only
 
 uint32_t ScnPlayerCount() {
     const uint32_t racedata = Memory::Read32(kScnRacedata);
-    return racedata == 0 ? 0 : Memory::Read8(racedata + 0x24);
+    return racedata == 0 ? 0 : WideBytes::Read(racedata + 0x24);
+}
+
+// ScnMgrMii (vtable 0x808B6920) is the scene MiiRenderMgr draws its Mii models in: in a race one
+// ModelDirector and one MiiHeadsModel whose Mii is switched (MiiRenderMgr::InitRaceModels), so its
+// size does not depend on the racer count. It is built in MiiRenderMgr's own heap, which the race
+// heap fallback (race_heap.cpp) does not cover: scaled for 512 racers its root asked that heap for
+// 404,964 bytes, got none, and the race crashed at its first Mii model (r1k-512y). It keeps the
+// stock sizes; every other scene manager (race, menu) is scaled as before.
+constexpr uint32_t kScnMgrMiiVtable = 0x808B6920;
+
+bool ScaledScnMgr(uint32_t scnMgr) {
+    return scnMgr != 0 && Memory::Read32(scnMgr) != kScnMgrMiiVtable;
 }
 
 } // namespace
 
 extern "C" void ScnMgr_CreateScnGroup_80562444(CpuContext* ctx) {
-    gInCreateScnGroup = true;
+    gInCreateScnGroup = ScaledScnMgr(ctx->gpr[3]);
     MKW_GUEST_NEXT(80562444)(ctx);
     gInCreateScnGroup = false;
 }
@@ -63,7 +76,7 @@ constexpr uint32_t kScnRootStockObjects = 768;  // the constants in 0x80562180
 } // namespace
 
 extern "C" void ScnMgr_InitImpl_80562180(CpuContext* ctx) {
-    gInScnMgrInit = true;
+    gInScnMgrInit = ScaledScnMgr(ctx->gpr[3]);
     MKW_GUEST_NEXT(80562180)(ctx);
     gInScnMgrInit = false;
 }

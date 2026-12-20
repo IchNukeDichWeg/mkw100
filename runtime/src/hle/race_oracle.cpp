@@ -15,6 +15,7 @@
 #include "guest_abi/guest_region.h"
 #include "guest_function_imports.h"
 #include "hle_stubs.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "recomp_mod_loader.h"
 #include "runtime_exit.h"
@@ -49,7 +50,7 @@ constexpr uint32_t kStageFinished = 4;
 
 // RaceinfoPlayer, size 0x54
 constexpr uint32_t kPlayerCompletion = 0x0C;  // f32 race completion
-constexpr uint32_t kPlayerPosition = 0x20;    // u8, 1 is first
+constexpr uint32_t kPlayerPosition = 0x20;    // u8, 1 is first (wbyte past 255 racers)
 constexpr uint32_t kPlayerLap = 0x24;         // u16
 constexpr uint32_t kPlayerStateFlags = 0x38;  // u32
 constexpr uint32_t kPlayerFinishTime = 0x40;  // Timer*
@@ -126,7 +127,7 @@ uint32_t SeriesLimit() {
 
 uint32_t PlayerCount() {
     const uint32_t racedata = Memory::Read32(MKW_GADDR(809BD728));
-    return racedata ? Memory::Read8(racedata + kRacedataRaceScenarioPlayerCount) : 0;
+    return racedata ? WideBytes::Read(racedata + kRacedataRaceScenarioPlayerCount) : 0;
 }
 
 void Finish(uint32_t raceinfo, uint32_t playerCount) {
@@ -137,7 +138,7 @@ void Finish(uint32_t raceinfo, uint32_t playerCount) {
                 Memory::Read32(raceinfo + kRaceinfoFrames), playerCount);
     for (uint32_t id = 0; id < playerCount; ++id) {
         const uint32_t player = Memory::Read32(players + id * 4);
-        const uint32_t position = Memory::Read8(player + kPlayerPosition);
+        const uint32_t position = WideBytes::Read(player + kPlayerPosition);
         const uint32_t timer = Memory::Read32(player + kPlayerFinishTime);
         const bool timed = timer && Memory::Read8(timer + kTimerActive);
         const uint32_t minutes = timed ? Memory::Read16(timer + kTimerMinutes) : 0;
@@ -156,7 +157,7 @@ void Finish(uint32_t raceinfo, uint32_t playerCount) {
     if (Teams::Active()) {
         std::vector<std::pair<uint32_t, uint32_t>> points;
         for (uint32_t id = 0; id < playerCount; ++id) {
-            const uint32_t position = Memory::Read8(Memory::Read32(players + id * 4) + kPlayerPosition);
+            const uint32_t position = WideBytes::Read(Memory::Read32(players + id * 4) + kPlayerPosition);
             points.emplace_back(id, LocalVs::PointsFor(position, playerCount));
         }
         Teams::Log("race", points);
@@ -292,13 +293,13 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     const uint32_t players = Memory::Read32(raceinfo + kRaceinfoPlayers);
     for (uint32_t id = 0; id < playerCount; ++id) {
         const uint32_t player = Memory::Read32(players + id * 4);
-        Fold(g_trajectory, Memory::Read8(player + kPlayerPosition));
+        Fold(g_trajectory, WideBytes::Read(player + kPlayerPosition));
         Fold(g_trajectory, Memory::Read16(player + kPlayerLap));
         Fold(g_trajectory, FloatBits(Memory::ReadFloat32(player + kPlayerCompletion)));
         Fold(g_trajectory, Memory::Read32(player + kPlayerStateFlags));
         if (g_framesSeen < kTraceFrames) {
             std::printf("[race-trace] f%u r%u pos %u lap %u comp %08x flags %08x\n", g_framesSeen, id,
-                        Memory::Read8(player + kPlayerPosition), Memory::Read16(player + kPlayerLap),
+                        WideBytes::Read(player + kPlayerPosition), Memory::Read16(player + kPlayerLap),
                         FloatBits(Memory::ReadFloat32(player + kPlayerCompletion)),
                         Memory::Read32(player + kPlayerStateFlags));
         }
@@ -340,7 +341,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
             if ((Memory::Read32(player + kPlayerStateFlags) & 0x2) != 0) continue;
             ++shown;
             std::printf("[race-oracle] unfinished racer %u pos %u lap %u comp %.3f flags %08x\n", id,
-                        Memory::Read8(player + kPlayerPosition), Memory::Read16(player + kPlayerLap),
+                        WideBytes::Read(player + kPlayerPosition), Memory::Read16(player + kPlayerLap),
                         Memory::ReadFloat32(player + kPlayerCompletion), Memory::Read32(player + kPlayerStateFlags));
         }
         std::fflush(stdout);
@@ -368,7 +369,7 @@ namespace {
 // has its vtable there; leaving the overlay out blanked that screen, issue #17).
 bool GuestCode(uint32_t a) { return a >= 0x80000000 && a < 0x81A00000; }
 bool GuestData(uint32_t a) {
-    return (a >= 0x80000000 && a < 0x81A00000) || (a >= 0x90000000 && a < 0x98000000);
+    return (a >= 0x80000000 && a < 0x81A00000) || (a >= 0x90000000 && a < Memory::kMem2CachedEnd);
 }
 // A page Activate can run: its vtable and its input manager's vtable (called at +0x28) are code.
 bool ActivatablePage(uint32_t page) {
@@ -396,7 +397,7 @@ extern "C" void RaceOracle_PageActivate_80601aec(CpuContext* ctx) {
         std::printf("[race-oracle] page 0x%02X activated (0x%08X, input 0x%08X, lr 0x%08X)\n",
                     Memory::Read32(ctx->gpr[3] + 4), ctx->gpr[3], Memory::Read32(ctx->gpr[3] + 0x38), ctx->lr);
         std::fflush(stdout);
-    } else if (const uint32_t rd = Memory::Read32(0x809BD728); rd != 0 && Memory::Read8(rd + 0x24) > 12) {
+    } else if (const uint32_t rd = Memory::Read32(0x809BD728); rd != 0 && WideBytes::Read(rd + 0x24) > 12) {
         // Past 12 racers every page change is logged, to place a stuck screen (battle results).
         RT_LOGF("pages", "page 0x%02X activated\n", Memory::Read32(ctx->gpr[3] + 4));
     }

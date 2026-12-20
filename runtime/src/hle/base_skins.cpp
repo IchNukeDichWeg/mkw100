@@ -26,6 +26,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "local_vs.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -167,7 +168,7 @@ std::string GuestString(uint32_t address, uint32_t max) {
 
 bool IsCpu(uint32_t racer) {
     const uint32_t racedata = Memory::Read32(kRacedata);
-    return racedata >= 0x80000000u && racer < Memory::Read8(racedata + kRacerCount) &&
+    return racedata >= 0x80000000u && racer < WideBytes::Read(racedata + kRacerCount) &&
            Memory::Read32(racedata + MKW100_PlayerSlotOffset(racer) + kPlayerType) == kCpuType;
 }
 

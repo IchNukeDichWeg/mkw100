@@ -19,6 +19,8 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/player_slots.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -41,7 +43,7 @@ constexpr uint32_t FarCpu_PlayerClip = 0x6C;          // Kart::Player: ClipInfo*
 constexpr uint32_t FarCpu_ClipFar = 0x8;              // ClipInfo: squared far distance
 constexpr uint32_t FarCpu_ClipDistance = 0xC;         // ClipInfo: squared camera distance, screen 0
 constexpr uint32_t FarCpu_ActorLink = 0xDC;           // Audio::KartActor: Kart::Link (accessor at +0)
-constexpr uint32_t FarCpu_Racers = 256;
+constexpr uint32_t FarCpu_Racers = PlayerSlots::kMaxPlayers;
 constexpr uint32_t FarCpu_KeepSound = 12;
 
 bool FarCpu_InRam(uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x94000000u); }
@@ -76,9 +78,9 @@ extern "C" void FarCpu_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
     const FarCpuConfig& c = FarCpu_Settings();
     const uint32_t mgr = ctx->gpr[3];
     const uint32_t rd = Memory::Read32(FarCpu_Racedata);
-    if ((c.distance > 0 || c.log) && FarCpu_InRam(mgr) && FarCpu_InRam(rd) && Memory::Read8(rd + FarCpu_RacerCount) > 12) {
+    if ((c.distance > 0 || c.log) && FarCpu_InRam(mgr) && FarCpu_InRam(rd) && WideBytes::Read(rd + FarCpu_RacerCount) > 12) {
         const uint32_t players = Memory::Read32(mgr + 0x20);
-        const uint32_t count = std::min<uint32_t>(Memory::Read8(mgr + 0x24), FarCpu_Racers);
+        const uint32_t count = std::min<uint32_t>(WideBytes::Read(mgr + 0x24), FarCpu_Racers);
         float d2[FarCpu_Racers];
         uint32_t cpus = 0;
         float sorted[FarCpu_Racers];

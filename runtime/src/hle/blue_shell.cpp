@@ -25,6 +25,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
+#include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -42,12 +43,12 @@ constexpr uint32_t kPlayerState = 0x38;            // RaceinfoPlayer: bit 0x2 fi
 constexpr uint32_t kShellFlags = 0x78;             // bit 0x8000: no owner
 constexpr uint32_t kShellRetargeted = 0x2ED;       // u8
 
-bool InRam(uint32_t a) { return a >= 0x80000000u && a < 0x98000000u; }
+bool InRam(uint32_t a) { return a >= 0x80000000u && a < Memory::kMem2CachedEnd; }
 
 // The target of a blue shell nobody threw, in normal VS past 12 racers; false for every other case
 // (the game's code decides those).
 bool UnownedTarget(uint32_t shell, uint32_t& target) {
-    const uint32_t count = Memory::Read8(kItemPlayerCount);
+    const uint32_t count = WideBytes::Read(kItemPlayerCount);
     if (count <= 12 || (Memory::Read32(shell + kShellFlags) & 0x8000) == 0) return false;  // thrown: the game's
     if (Memory::Read8(kItemBattle) != 0 || Memory::Read8(kItemTeams) != 0) return false;
     const uint32_t raceinfo = Memory::Read32(kRaceinfo);

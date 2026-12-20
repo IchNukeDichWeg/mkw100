@@ -4,6 +4,7 @@
 
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/rr_versions.h"
+#include "guest_abi/wide_bytes.h"
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
@@ -139,7 +140,7 @@ extern "C" uint32_t MKW100_ObjectArrayAdd(uint32_t object, uint32_t scaled, uint
     if (stride == 0 || scaled < kInlineSlots * stride || scaled >= kMaxPlayers * stride) {
         return object + scaled;
     }
-    // One shadow table per object, up to 8 per shadow base (0x1000 apart), given out in turn per
+    // One shadow table per object, up to 8 per shadow base (0x1000 apart, 0x4000 in kObjectShadowBase), given out in turn per
     // base; objects are rebuilt each race, often at the same address, which then keeps its table.
     // A base used by one static table (Item Fever) always gives slot 0, the layout its `index`
     // sites use.
@@ -159,10 +160,13 @@ extern "C" uint32_t MKW100_ObjectArrayAdd(uint32_t object, uint32_t scaled, uint
         slot = base->next++ % 8;
         base->objects[slot] = object;
     }
-    return shadow + slot * 0x1000 + (scaled - kInlineSlots * stride) - offset;
+    const uint32_t spacing = shadow - kObjectShadowBase < kObjectShadowSize ? 0x4000 : 0x1000;
+    return shadow + slot * spacing + (scaled - kInlineSlots * stride) - offset;
 }
 
 extern "C" uint32_t MKW100_RacerByte(uint32_t value) {
+    // Past 255 racers a wbyte load hands over the whole value (guest_abi/wide_bytes.h).
+    if (WideBytes::Enabled() && value - 0x100u < WideBytes::kLimit - 0x100u) return value;
     const uint32_t byte = value & 0xFF;
     return byte == 0xFF ? 0xFFFFFFFF : byte;
 }
@@ -311,3 +315,48 @@ extern "C" void GessoMgr_ApplyBlooper_807a972c(CpuContext* ctx) {
     MKW_GUEST_NEXT(807A972C)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807A972C, GessoMgr_ApplyBlooper_807a972c, "GessoMgr_ApplyBlooper_807a972c");
+
+namespace {
+
+// character_actors (class 12): table[racer][3] at 0x3F58 and actors[racer] at 0x3FEC.
+constexpr uint32_t kActorTable = 0x3F58;
+constexpr uint32_t kActorTableWords = 3;
+constexpr uint32_t kActors = 0x3FEC;
+
+void ClearCharacterActors() {
+    const ArrayClass& c = Class(12);
+    for (uint32_t index = kInlineSlots; index < kMaxPlayers; ++index) {
+        Memory::Write32(Window(c, index) + kActors, 0);
+    }
+}
+
+} // namespace
+
+// The race audio manager's init (0x8086817C) runs inside its createInstance (0x80867CB8), before
+// the game stores the manager in 0x809C4740, and again from 0x80867F0C. It fills table[0..11] with
+// -1 and clears actors[0..11] (through 0x808683E0); do the same for racers 12+.
+extern "C" void CharacterActors_Init_8086817c(CpuContext* ctx) {
+    const ArrayClass& c = Class(12);
+    for (uint32_t index = kInlineSlots; index < kMaxPlayers; ++index) {
+        for (uint32_t word = 0; word < kActorTableWords; ++word) {
+            Memory::Write32(Window(c, index) + kActorTable + word * 4, 0xFFFFFFFF);
+        }
+    }
+    ClearCharacterActors();
+    MKW_GUEST_NEXT(8086817C)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8086817C, CharacterActors_Init_8086817c, "CharacterActors_Init_8086817c");
+
+// 0x808683E0 (the init's reset, also called from 0x80710A00) and 0x80868554 (from 0x80710BAC)
+// clear actors[0..11] with 12 unrolled stores; clear racers 12+ as well.
+extern "C" void CharacterActors_Reset_808683e0(CpuContext* ctx) {
+    ClearCharacterActors();
+    MKW_GUEST_NEXT(808683E0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x808683E0, CharacterActors_Reset_808683e0, "CharacterActors_Reset_808683e0");
+
+extern "C" void CharacterActors_Clear_80868554(CpuContext* ctx) {
+    ClearCharacterActors();
+    MKW_GUEST_NEXT(80868554)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80868554, CharacterActors_Clear_80868554, "CharacterActors_Clear_80868554");

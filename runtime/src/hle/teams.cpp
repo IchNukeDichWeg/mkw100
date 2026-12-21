@@ -602,7 +602,10 @@ extern "C" void Teams_FibCollision_8057325c(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8057325C, Teams_FibCollision_8057325c, "Teams_FibCollision_8057325c");
 
+bool FarPairs_Skip(uint32_t collision, uint32_t other);  // far_pairs.cpp (MKW100_TEST_FAR_PAIRS)
+
 extern "C" void Teams_KartCollision_8056f7f0(CpuContext* ctx) {
+    if (FarPairs_Skip(ctx->gpr[3], ctx->gpr[4])) return;
     TeamsHitScope scope;
     MKW_GUEST_NEXT(8056F7F0)(ctx);
 }

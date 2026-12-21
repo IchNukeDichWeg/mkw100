@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <vector>
 
 namespace {
@@ -106,17 +107,9 @@ struct Grid {
     float sideZ;
 };
 
-// Interactive grids follow the course's linked CPU driving line backwards.
-// Checkpoint regions are not road boundaries: the benchmark's wide block grid
-// can legitimately fit its checkpoint test while placing a kart on grass.
-// Lanes per row: the 12-kart grid's own width at the line (known to be road) at about the old
-// 300-unit spacing, 3 to 6 lanes. The old 3-lane rows used under half of it, so 100 karts stood
-// 34 rows (12,250 units) deep; 6 lanes take 17 rows. Odd rows sit a quarter lane over so a kart
-// does not start straight behind another.
+// Interactive grids follow the course's linked CPU driving line backwards (BuildRoadGrid below).
 constexpr float kGridLaneSpacing = 300.0f;
 constexpr float kGridRowDepth = 350.0f;
-constexpr uint32_t kGridMinLanes = 3;
-constexpr uint32_t kGridMaxLanes = 6;
 
 // KMP::Manager::FindAREA(manager, Vec3* position, s16 last, type) (0x80516808): the index of an
 // AREA of `type` holding the position, or -1. Type 10 is a fall boundary: a kart inside one is out
@@ -145,13 +138,96 @@ bool InFallBoundary(CpuContext* ctx, float x, float y, float z) {
     return inside;
 }
 
-bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t position, uint32_t rotation, float span) {
-    const uint32_t lanes = std::clamp(uint32_t(span / kGridLaneSpacing + 0.5f) + 1, kGridMinLanes, kGridMaxLanes);
-    const float spacing = std::max(span, kGridLaneSpacing * (kGridMinLanes - 1)) / float(lanes - 1);
-    const uint32_t row = (rank - 1) / lanes;
+// The road grid, built once per race (every kart asks for its own slot): rows every
+// kGridRowDepth back along the CPU route from 700 units behind the line. Each row measures the
+// road across the route there, in kGridProbe steps out to kGridReach each side, as far as the
+// checkpoint quads (CKPT) reach and no fall-boundary AREA starts, keeps kGridEdge from either
+// edge, and takes as many lanes as fit at kGridLaneSpacing (1 to kGridMaxRoadLanes). A row on a
+// stretch too steep for a kart to stand (a jump, a drop: the route's height changes more than
+// kGridMaxSlope per unit) or with no road found moves on along the route instead.
+// The old rows had the start line's width everywhere, so their outer lanes ran off the road where
+// it narrowed: at 1024 racers on Luigi Circuit the two outer lanes of every row from rank 268 on
+// stood on the infield's fall floor and 52 karts went back to the line at the start.
+constexpr float kGridProbe = 100.0f;
+constexpr float kGridReach = 4000.0f;
+constexpr float kGridEdge = 250.0f;
+constexpr uint32_t kGridMaxRoadLanes = 12;
+constexpr float kGridMaxSlope = 0.35f;
+
+struct RoadSlot { float x, y, z, heading; uint32_t point; };  // point: the route point ahead (ENPT)
+
+// CourseMgr::IsColliding (0x8078F500; mkw-sp CollisionDirector::checkSphereFull): r3 the course
+// collision (0x809C2F44), r4 position, r5 previous position (the game passes 0x809C3C04), r6 the
+// KCL types to test (bit per type), r7 collision info, r8 types found (both may be null), r9 time
+// offset, f1 radius; true when a sphere there touches a triangle of those types.
+// Flat checkpoint quads span gaps and jumps: on Rainbow Road 796 of 1024 karts stood over the void
+// behind the line and fell. Here a column above and below the route's height is probed for the
+// first floor: a drivable one gives the slot its height, a fall floor or none drops the slot.
+constexpr uint32_t kGridCourseColl = 0x809C2F44;
+constexpr uint32_t kGridIsColliding = 0x8078F500;
+constexpr uint32_t kGridPrevPos = 0x809C3C04;
+// Road, sand, off-road, boost panel and ramp, jump pad, item road (0x00-0x09), half-pipe ramp
+// (0x13), moving and sticky road, road 2 (0x15-0x17), rotating road (0x1D).
+constexpr uint32_t kGridDrivable = 0x3FFu | (1u << 0x13) | (7u << 0x15) | (1u << 0x1D);
+constexpr uint32_t kGridFallTypes = (1u << 0x0A) | (1u << 0x10);  // solid fall, fall boundary
+constexpr float kGridColumnTop = 800.0f, kGridColumnBottom = 3000.0f, kGridColumnStep = 150.0f;
+constexpr float kGridProbeRadius = 150.0f;
+
+bool Touches(CpuContext* ctx, float x, float y, float z, uint32_t types) {
+    const uint32_t course = Memory::Read32(kGridCourseColl);
+    if (course == 0) return false;
+    const CpuContext entry = *ctx;
+    ctx->gpr[1] -= kGridFrame;
+    const uint32_t vec = ctx->gpr[1] + 0x10;
+    Memory::WriteFloat32(vec, x);
+    Memory::WriteFloat32(vec + 4, y);
+    Memory::WriteFloat32(vec + 8, z);
+    ctx->gpr[3] = course;
+    ctx->gpr[4] = vec;
+    ctx->gpr[5] = kGridPrevPos;
+    ctx->gpr[6] = types;
+    ctx->gpr[7] = 0;
+    ctx->gpr[8] = 0;
+    ctx->gpr[9] = 0;
+    ctx->fpr[1].d = kGridProbeRadius;
+    InvokeIndirectCpu(kGridIsColliding, ctx);
+    const bool hit = (ctx->gpr[3] & 0xFF) != 0;
+    *ctx = entry;
+    return hit;
+}
+
+// The floor under (x, z) from y + top down to y - bottom: false over a gap or a fall floor.
+bool FloorAt(CpuContext* ctx, float x, float y, float z, float& floor, float top = kGridColumnTop,
+             float bottom = kGridColumnBottom) {
+    for (float h = y + top; h >= y - bottom; h -= kGridColumnStep) {
+        if (!Touches(ctx, x, h, z, kGridDrivable | kGridFallTypes)) continue;
+        if (Touches(ctx, x, h, z, kGridFallTypes)) return false;
+        floor = h;
+        return true;
+    }
+    return false;
+}
+
+// The column reaches kGridColumnBottom below the route's height at the route itself, but only
+// kGridAcross up and down from the floor next to it across the road: on Rainbow Road the deep column
+// found the road one level below beyond the edge, rows came out 4,000 wide, and their outer karts
+// stood on that lower road, driving off it towards the upper road's route points.
+constexpr float kGridAcross = 300.0f;
+
+bool RoadOk(CpuContext* ctx, uint32_t ckpt, float x, float y, float z, float* floor = nullptr, bool across = false) {
+    if (!OnCourse(ckpt, x, z) || InFallBoundary(ctx, x, y, z)) return false;
+    if (Memory::Read32(kGridCourseColl) == 0) return true;  // no course collision yet: the old test
+    float h = y;
+    if (!(across ? FloorAt(ctx, x, y, z, h, kGridAcross, kGridAcross) : FloorAt(ctx, x, y, z, h))) return false;
+    if (floor) *floor = h;
+    return true;
+}
+
+bool BuildRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t karts, std::vector<RoadSlot>& slots) {
     const uint32_t manager = Memory::Read32(kKmpManager);
     const uint32_t section = manager ? Memory::Read32(manager + 0x10) : 0;
-    if (!section) return false;
+    const uint32_t ckpt = manager ? Memory::Read32(manager + kKmpCkptSection) : 0;
+    if (!section || !ckpt) return false;
     const uint32_t count = Memory::Read16(section + 4), holders = Memory::Read32(section);
     if (!count || count > 255) return false;
     auto holderAt = [&](uint32_t i) { return Memory::Read32(holders + 4*i); };
@@ -161,8 +237,8 @@ bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t posit
         return Memory::Read8(h+0x10) ? uint32_t(Memory::Read8(Memory::Read32(h+8))) : count;
     };
     const auto start = ReadVec(ktpt);
-    float best = 1.0e30f, fraction = 0;
-    uint32_t end = count;
+    float best = 1.0e30f, startFraction = 0;
+    uint32_t startEnd = count;
     for (uint32_t i=0;i<count;++i) {
         const auto prev=previous(i); if (prev>=count) continue;
         const auto a=pointAt(prev), b=pointAt(i);
@@ -171,42 +247,122 @@ bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t posit
         const float t=std::clamp(((start[0]-a[0])*dx+(start[2]-a[2])*dz)/length2,0.0f,1.0f);
         const float ex=a[0]+t*dx-start[0], ez=a[2]+t*dz-start[2];
         const float error=ex*ex+ez*ez;
-        if (error<best) { best=error; fraction=t; end=i; }
+        if (error<best) { best=error; startFraction=t; startEnd=i; }
     }
-    if (end==count) return false;
-    float remaining = 700.0f + float(row)*kGridRowDepth;
-    for (uint32_t steps=0;steps<count;++steps) {
-        const auto prev=previous(end); if (prev>=count) return false;
+    if (startEnd==count) return false;
+    slots.clear();
+    // Walk back along the route: the segment (prev -> end) and the fraction along it.
+    uint32_t end = startEnd;
+    float fraction = startFraction;
+    float step = 700.0f;
+    uint32_t row = 0, skipped = 0;
+    const float maxWalk = 400000.0f;
+    float walked = 0;
+    while (slots.size() < karts && walked < maxWalk) {
+        // Move `step` units back.
+        bool ok = true;
+        float remaining = step;
+        for (uint32_t guard=0; guard<count*4; ++guard) {
+            const auto prev=previous(end); if (prev>=count) { ok=false; break; }
+            const auto a=pointAt(prev), b=pointAt(end);
+            const float length=std::sqrt((b[0]-a[0])*(b[0]-a[0])+(b[2]-a[2])*(b[2]-a[2]));
+            if (length>1 && remaining<=length*fraction) { fraction-=remaining/length; break; }
+            remaining-=length*fraction; end=prev; fraction=1;
+        }
+        if (!ok) return false;
+        walked += step;
+        const auto prev=previous(end);
         const auto a=pointAt(prev), b=pointAt(end);
         const float dx=b[0]-a[0], dz=b[2]-a[2], length=std::sqrt(dx*dx+dz*dz);
-        if (length>1 && remaining<=length*fraction) {
-            const float t=fraction-remaining/length;
-            const float full=(float((rank-1)%lanes)-float(lanes-1)/2.0f+(row%2 ? 0.25f : -0.25f))*spacing;
-            const float cx=a[0]+t*dx, cy=a[1]+t*(b[1]-a[1])+50.0f, cz=a[2]+t*dz;
-            // An outer lane inside a fall boundary moves in towards the driving line, in quarters.
-            float lateral=full;
-            for (int quarter=4; quarter>=0; --quarter) {
-                lateral=full*float(quarter)/4.0f;
-                if (!InFallBoundary(ctx,cx+lateral*dz/length,cy,cz-lateral*dx/length)) break;
+        if (length < 1) { step = kGridProbe; continue; }
+        const float cx=a[0]+fraction*dx, cy=a[1]+fraction*(b[1]-a[1])+50.0f, cz=a[2]+fraction*dz;
+        const float nx=dz/length, nz=-dx/length;  // across the route
+        const bool steep = std::fabs(b[1]-a[1]) > kGridMaxSlope*length;
+        float lo = 0, hi = 0;
+        float floorY = cy;
+        bool centre = !steep && RoadOk(ctx, ckpt, cx, cy, cz, &floorY);
+        // Floors across the road, kGridProbe apart, each found near the one before it.
+        std::vector<std::pair<float, float>> floors;  // lateral, floor
+        if (centre) {
+            floors.push_back({0.0f, floorY});
+            for (float h = floorY, next; hi + kGridProbe <= kGridReach &&
+                 RoadOk(ctx, ckpt, cx+(hi+kGridProbe)*nx, h, cz+(hi+kGridProbe)*nz, &next, true); h = next) {
+                hi += kGridProbe;
+                floors.push_back({hi, next});
             }
-            Memory::WriteFloat32(position,cx+lateral*dz/length);
-            Memory::WriteFloat32(position+4,cy);
-            Memory::WriteFloat32(position+8,cz-lateral*dx/length);
-            if (rank >= 250 && rank <= 300 && rank % 3 == 0) {
-                std::fprintf(stderr, "[start-grid] rank %u row %u lane %u of %u: (%.0f, %.0f, %.0f) lateral %.0f of %.0f, route point %u\n",
-                             rank, row, (rank - 1) % lanes, lanes, cx + lateral * dz / length, cy, cz - lateral * dx / length,
-                             lateral, full, end);
+            for (float h = floorY, next; -lo + kGridProbe <= kGridReach &&
+                 RoadOk(ctx, ckpt, cx+(lo-kGridProbe)*nx, h, cz+(lo-kGridProbe)*nz, &next, true); h = next) {
+                lo -= kGridProbe;
+                floors.push_back({lo, next});
             }
-            if (rotation) {
-                Memory::WriteFloat32(rotation,0);
-                Memory::WriteFloat32(rotation+4,std::atan2(dx,dz)*180.0f/kGridPi);
-                Memory::WriteFloat32(rotation+8,0);
-            }
-            return true;
         }
-        remaining-=length*fraction; end=prev; fraction=1;
+        auto floorNear = [&](float lateral) {
+            float best = 1.0e30f, y = floorY;
+            for (const auto& [at, h] : floors) {
+                if (std::fabs(at - lateral) < best) { best = std::fabs(at - lateral); y = h; }
+            }
+            return y;
+        };
+        const float width = (hi - kGridEdge) - (lo + kGridEdge);
+        if (!centre || width < 0) {
+            ++skipped;
+            step = kGridProbe;
+            continue;
+        }
+        // MKW100_GRID_SPACING (tests): another lane spacing.
+        static const float laneSpacing = [] {
+            const char* v = std::getenv("MKW100_GRID_SPACING");
+            return v ? std::max(150.0f, float(std::atof(v))) : kGridLaneSpacing;
+        }();
+        uint32_t lanes = std::min(kGridMaxRoadLanes, uint32_t(width / laneSpacing) + 1);
+        const float spacing = lanes > 1 ? width / float(lanes - 1) : 0;
+        const float first = lanes > 1 ? lo + kGridEdge : (lo + hi) / 2;
+        const float shift = lanes > 1 ? (row % 2 ? 0.25f : -0.25f) * spacing : 0;
+        const float heading = std::atan2(dx, dz) * 180.0f / kGridPi;
+        for (uint32_t lane = 0; lane < lanes && slots.size() < karts; ++lane) {
+            float lateral = first + spacing * float(lane) + shift;
+            lateral = std::clamp(lateral, lo + kGridEdge, hi - kGridEdge);
+            const float x = cx+lateral*nx, z = cz+lateral*nz;
+            float y = floorNear(lateral);
+            if (!RoadOk(ctx, ckpt, x, y, z, &y, true)) continue;  // a hole inside the row
+            slots.push_back({x, y + 60.0f, z, heading, end});
+            if (std::getenv("MKW100_START_TRACE") && (slots.size() == 13 || slots.size() == 301 || slots.size() == 501 || slots.size() == 901)) {
+                std::fprintf(stderr, "[start-grid] slot %zu: (%.0f, %.0f, %.0f) route height %.0f, row %u lanes %u width %.0f fall nearby %d\n",
+                             slots.size(), x, y + 60.0f, z, cy, row, lanes, width,
+                             int(Touches(ctx, x, y + 60.0f, z, kGridFallTypes)) + 2 * int(Touches(ctx, x, y - 300.0f, z, kGridFallTypes)));
+            }
+        }
+        ++row;
+        step = kGridRowDepth;
     }
-    return false;
+    std::fprintf(stderr, "[start-grid] road grid: %zu slots in %u rows, %.0f units back, %u positions skipped (no road, steep)%s\n",
+                 slots.size(), row, walked, skipped, Memory::Read32(kGridCourseColl) ? "" : " (no course collision)");
+    return slots.size() >= karts;
+}
+
+std::vector<RoadSlot> g_roadSlots;
+bool g_roadOk = false;
+
+bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t karts, uint32_t position, uint32_t rotation) {
+    std::vector<RoadSlot>& slots = g_roadSlots;
+    bool& builtOk = g_roadOk;
+    static uint32_t builtFor = 0, builtKarts = 0, builtManager = 0;
+    const uint32_t manager = Memory::Read32(kKmpManager);
+    if (builtFor != ktpt || builtKarts != karts || builtManager != manager) {
+        builtFor = ktpt; builtKarts = karts; builtManager = manager;
+        builtOk = BuildRoadGrid(ctx, ktpt, karts, slots);
+    }
+    if (!builtOk || rank == 0 || rank > slots.size()) return false;
+    const RoadSlot& slot = slots[rank - 1];
+    Memory::WriteFloat32(position, slot.x);
+    Memory::WriteFloat32(position + 4, slot.y);
+    Memory::WriteFloat32(position + 8, slot.z);
+    if (rotation) {
+        Memory::WriteFloat32(rotation, 0);
+        Memory::WriteFloat32(rotation + 4, slot.heading);
+        Memory::WriteFloat32(rotation + 8, 0);
+    }
+    return true;
 }
 
 bool BlockFits(uint32_t section, const Grid& grid, uint32_t row, int side) {
@@ -316,7 +472,7 @@ extern "C" void KTPT_CalcCoordinates_80514b24(CpuContext* ctx) {
         least = i == 0 || across < least ? across : least;
         most = i == 0 || across > most ? across : most;
     }
-    if (road && PlaceRoadGrid(ctx, ktpt, rank, position, rotation, most - least)) {
+    if (road && PlaceRoadGrid(ctx, ktpt, rank, count, position, rotation)) {
         return;
     }
     if (block == 0) {
@@ -340,3 +496,19 @@ extern "C" void KTPT_CalcCoordinates_80514b24(CpuContext* ctx) {
     }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80514B24, KTPT_CalcCoordinates_80514b24, "KTPT_CalcCoordinates_80514b24");
+
+namespace StartGrid {
+// The route point ahead of the road grid slot a kart stands on (within 400 units across and 600 up
+// or down), for start_route.cpp: on Rainbow Road the back of the grid lies under the start line, and
+// the nearest route point in 3D was the line's own, one level up, so CPUs drove off the edge at it.
+bool RoutePointAt(float x, float y, float z, uint32_t& point) {
+    if (!g_roadOk) return false;
+    float best = 400.0f * 400.0f;
+    bool found = false;
+    for (const RoadSlot& slot : g_roadSlots) {
+        const float dx = slot.x - x, dz = slot.z - z, d = dx * dx + dz * dz;
+        if (d < best && std::fabs(slot.y - y) < 600.0f) { best = d; point = slot.point; found = true; }
+    }
+    return found;
+}
+} // namespace StartGrid

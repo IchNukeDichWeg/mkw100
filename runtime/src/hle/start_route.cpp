@@ -10,7 +10,11 @@
 // Here, past 255 racers, the trackers are recorded as the game sets them up, and while the race
 // has not started (Raceinfo stage below 2: karts stand on the grid) each CPU's +8 is set to the
 // route point ahead of its kart: the nearest point, or the next one along the route (ENPH) when the
-// kart already stands past the nearest. Up to 255 racers nothing changes.
+// kart already stands past the nearest. ENPTController::Init (0x8073C644) works out the rest of
+// the tracker from +8 (the points before and after it, the target position and its offset) right
+// after the start point is set, so a new +8 alone left those on point 0 and the CPUs still drove
+// straight at it (play-test 21.12.2026): Init runs again with its own arguments (r4, f1, recorded
+// below) whenever +8 changes. Up to 255 racers nothing changes.
 
 #include "start_route.h"
 
@@ -28,6 +32,10 @@
 #include <unordered_map>
 #include <vector>
 
+namespace StartGrid {
+bool RoutePointAt(float x, float y, float z, uint32_t& point);  // start_grid.cpp
+}
+
 namespace start_route {
 
 constexpr uint32_t kRacedata = 0x809BD728;     // scenario at +0x20: count (wbyte) at +0x24
@@ -37,6 +45,8 @@ constexpr uint32_t kTrackerPoint = 0x8;        // u8: the ENPT point the CPU dri
 constexpr uint32_t kStageRace = 2;
 
 std::unordered_map<uint32_t, uint32_t> g_trackers;  // racer -> route tracker
+struct InitArgs { uint32_t r4; double f1; };
+std::unordered_map<uint32_t, InitArgs> g_initArgs;  // tracker -> ENPTController::Init arguments
 uint32_t g_setFor = 0;                              // Raceinfo the points were last set for
 bool g_logged = false;
 
@@ -128,8 +138,15 @@ extern "C" void StartRoute_SetStart_8073c5f8(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8073C5F8, StartRoute_SetStart_8073c5f8, "StartRoute_SetStart_8073c5f8");
 
+// AI::ENPTController::Init(tracker r3, u8 r4, float f1).
+extern "C" void StartRoute_Init_8073c644(CpuContext* ctx) {
+    if (WideBytes::Enabled() && !start_route::Off()) start_route::g_initArgs[ctx->gpr[3]] = {ctx->gpr[4], ctx->fpr[1].d};
+    MKW_GUEST_NEXT(8073C644)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8073C644, StartRoute_Init_8073c644, "StartRoute_Init_8073c644");
+
 namespace StartRoute {
-void RaceFrame(uint32_t raceinfo) {
+void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     namespace sr = start_route;
     if (!WideBytes::Enabled() || sr::g_trackers.empty()) return;
     const uint32_t stage = Memory::Read32(raceinfo + 0x28);
@@ -137,6 +154,7 @@ void RaceFrame(uint32_t raceinfo) {
         // Racing: the next race records its own trackers (this race's are freed with its scene).
         sr::g_setFor = 0;
         sr::g_trackers.clear();
+        sr::g_initArgs.clear();
         return;
     }
     const uint32_t racedata = Memory::Read32(sr::kRacedata);
@@ -151,7 +169,7 @@ void RaceFrame(uint32_t raceinfo) {
         RT_LOGF("start-route", "past 255 racers: %zu route trackers, %zu route points\n", sr::g_trackers.size(),
                 sr::g_route.x.size());
     }
-    uint32_t moved = 0, unchanged = 0, badTracker = 0, noPosition = 0;
+    uint32_t moved = 0, unchanged = 0, badTracker = 0, noPosition = 0, reinit = 0;
     for (const auto& [racer, tracker] : sr::g_trackers) {
         // The first 12 grid slots are the game's own grid, right behind point 0.
         if (racer < 12 || racer >= racers) continue;
@@ -160,17 +178,31 @@ void RaceFrame(uint32_t raceinfo) {
         // (on the first frames of the scene every CPU's point ahead was point 0).
         float x, y, z;
         if (!sr::KartPosition(racer, x, y, z)) { ++noPosition; continue; }
-        const uint8_t point = uint8_t(sr::PointAhead(sr::g_route, x, y, z));
-        if (point != sr::g_chosen[racer]) ++moved; else ++unchanged;
+        uint32_t gridPoint = 0;
+        const uint8_t point = uint8_t(StartGrid::RoutePointAt(x, y, z, gridPoint) && gridPoint < sr::g_route.x.size()
+                                          ? gridPoint : sr::PointAhead(sr::g_route, x, y, z));
+        if (point == sr::g_chosen[racer]) { ++unchanged; continue; }
+        ++moved;
         sr::g_chosen[racer] = point;
         Memory::Write8(tracker + sr::kTrackerPoint, point);
+        const auto args = sr::g_initArgs.find(tracker);
+        if (args != sr::g_initArgs.end()) {
+            const CpuContext saved = *ctx;
+            ctx->gpr[3] = tracker;
+            ctx->gpr[4] = args->second.r4;
+            ctx->fpr[1].d = args->second.f1;
+            ctx->lr = saved.lr;
+            InvokeIndirectCpu(0x8073C644u, ctx);
+            *ctx = saved;
+            ++reinit;
+        }
     }
     static uint32_t s_reports = 0, s_stage = 0xFFFFFFFF;
     if ((moved || badTracker || noPosition || stage != s_stage) && s_reports < 16) {
         ++s_reports;
         s_stage = stage;
-        RT_LOGF("start-route", "stage %u: %u CPUs given another route point ahead, %u kept theirs, %u trackers not theirs, %u karts without a position\n",
-                stage, moved, unchanged, badTracker, noPosition);
+        RT_LOGF("start-route", "stage %u: %u CPUs given another route point ahead (%u set up again), %u kept theirs, %u trackers not theirs, %u karts without a position\n",
+                stage, moved, reinit, unchanged, badTracker, noPosition);
     }
 }
 } // namespace StartRoute
@@ -185,7 +217,7 @@ constexpr uint32_t kWindow = 1200;   // race frames
 constexpr float kJump = 1500.0f;
 uint32_t g_raceinfo = 0, g_lastFrame = 0, g_count = 0, g_logged = 0;
 bool g_done = false;
-std::vector<std::array<float, 3>> g_last;
+std::vector<std::array<float, 3>> g_last, g_first;
 std::vector<uint8_t> g_jumped;
 } // namespace start_check
 
@@ -206,9 +238,10 @@ void RaceFrame(uint32_t raceinfo) {
         sc::g_logged = 0;
         sc::g_last.assign(racers, {0, 0, 0});
         sc::g_jumped.assign(racers, 0);
+        sc::g_first.assign(racers, {0, 0, 0});
         for (uint32_t r = 0; r < racers; ++r) {
             float x, y, z;
-            if (sr::KartPosition(r, x, y, z)) sc::g_last[r] = {x, y, z};
+            if (sr::KartPosition(r, x, y, z)) sc::g_last[r] = sc::g_first[r] = {x, y, z};
         }
     }
     sc::g_lastFrame = frame;
@@ -217,6 +250,14 @@ void RaceFrame(uint32_t raceinfo) {
         sc::g_done = true;
         RT_LOGF("start-check", "%u racers: %u respawned in the first %u frames\n", racers, sc::g_count, sc::kWindow);
         return;
+    }
+    // MKW100_START_TRACE: a few far-back karts' positions every 10 frames up to frame 460.
+    static const bool trace = std::getenv("MKW100_START_TRACE") != nullptr;
+    if (trace && frame % 10 == 0 && frame <= 460) {
+        for (uint32_t r : {12u, 300u, 500u, 900u}) {
+            float x, y, z;
+            if (r < racers && sr::KartPosition(r, x, y, z)) RT_LOGF("start-trace", "f%u racer %u (%.0f, %.0f, %.0f)\n", frame, r, x, y, z);
+        }
     }
     for (uint32_t r = 0; r < racers; ++r) {
         float x, y, z;
@@ -228,8 +269,10 @@ void RaceFrame(uint32_t raceinfo) {
             ++sc::g_count;
             if (sc::g_logged++ < 40) {
                 const uint32_t player = PlayerSlots::PlayerAddress(racedata, racedata + 0x20, r);
-                RT_LOGF("start-check", "racer %u (grid %u) respawned at frame %u: from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f)\n",
-                        r, sr::Ram(player) ? WideBytes::Read(player + 0xE1) : 0, frame, last[0], last[1], last[2], x, y, z);
+                const auto& first = sc::g_first[r];
+                RT_LOGF("start-check", "racer %u (grid %u) respawned at frame %u: from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f), started at (%.0f, %.0f, %.0f)\n",
+                        r, sr::Ram(player) ? WideBytes::Read(player + 0xE1) : 0, frame, last[0], last[1], last[2], x, y, z,
+                        first[0], first[1], first[2]);
             }
         }
         last = {x, y, z};

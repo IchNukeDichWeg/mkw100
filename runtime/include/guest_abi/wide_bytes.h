@@ -33,6 +33,11 @@ void Forget(uint32_t address, uint32_t size);
 void Copy(uint32_t dst, uint32_t src, uint32_t size);
 // Kept values of [a, a + size) and [b, b + size) change places along with the blocks (no overlap).
 void Swap(uint32_t a, uint32_t b, uint32_t size);
+// Debugging (MKW100_HEAP_GUARD, race_heap.cpp): marks or clears guest words in RAM that a Write must
+// not touch; a Write into a marked word logs the address, the value and the host stack.
+void Trap(uint32_t address, uint32_t words, bool on);
+// Whether any word of [address, address + size) is marked by Trap.
+bool Trapped(uint32_t address, uint32_t size);
 
 // A u8 racer id, count or place a guest function got in a register: past 255 racers the whole
 // value a wbyte load gave, else its low byte as the game's code would use it.

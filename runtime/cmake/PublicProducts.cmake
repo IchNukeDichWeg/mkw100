@@ -277,7 +277,8 @@ function(mkw_configure_product target)
         "${MKW_INITIAL_PIPELINE_CACHE}"
         "$<TARGET_FILE_DIR:${target}>/initial_pipeline_cache.db" VERBATIM)
 
-    # mkw100 position icons 13th..1024th (runtime/src/hle/rank_icons.cpp; credits in the README).
+    # mkw100 position icons 13th..255th and the glyphs for later places (runtime/src/hle/rank_icons.cpp;
+    # credits in the README).
     add_custom_command(TARGET ${target} POST_BUILD COMMAND ${CMAKE_COMMAND} -E copy_directory
         "${MKW_RUNTIME_SOURCE_DIR}/assets/rank_icons"
         "$<TARGET_FILE_DIR:${target}>/rank_icons" VERBATIM)

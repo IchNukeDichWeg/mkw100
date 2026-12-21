@@ -3339,3 +3339,17 @@
 0x807F1E54  0  wtrunc  0  0x0  # racer rlwinm RaceBalloons::OnItemObjTargeting (blue shell target vs the local racer)
 # Menu GP of w15 (r1k-gp1024c): results rows past 255 showed the time of racer & 0xFF.
 0x807F5994  0  wtrunc  0  0x0  # racer rlwinm (scale2) CtrlRaceResult::FillFinishTime: Raceinfo players[racer]
+# Menu GP of w30 (r1k-gp1024z): course objects sized their per-racer arrays with the racer count
+# read as a byte (new[](count), new[](count * 4)): 1024 & 0xFF = 0, so the arrays were empty and every
+# kart that touched the object wrote a flag (array[racer] = 1) or a word into the heap behind them, onto
+# the kart shadow models (race 2 crashed in ScnGroup::G3dProc through a broken vtable). Found with the
+# page traps of MKW100_HEAP_GUARD / MKW100_HEAP_TRAP (race_heap.cpp).
+0x806B904C  0  wbyte  0  0x0  # count lbz 0x24 0x806b8f94 (new[](count) at +0xB4, set by 0x806b9164 per racer)
+0x806B9404  0  wbyte  0  0x0  # count lbz 0x24 0x806b93cc (new[](count))
+0x806B995C  0  wbyte  0  0x0  # count lbz 0x24 0x806b96a0 (new[](count))
+0x806B9A08  0  wbyte  0  0x0  # count lbz 0x24 0x806b96a0 (new[](count))
+0x806C0538  0  wbyte  0  0x0  # count lbz 0x24 Objects::EffectSpawner::__ct (new[](count * 4))
+0x806C08E0  0  wbyte  0  0x0  # count lbz 0x24 Objects::LeafEffect::__ct (new[](count * 4))
+0x806D2D20  0  wbyte  0  0x0  # count lbz 0x24 Objects::HighwayManager::__ct (new[](count * 4))
+0x806D5CA8  0  wbyte  0  0x0  # count lbz 0x24 0x806d5c74 (new[](count * 4); its u8 loops are listed above)
+0x806DEC64  0  wbyte  0  0x0  # count lbz 0x24 Objects::TruckChimSmk::__ct (new[](count * 4))

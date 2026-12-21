@@ -1,0 +1,453 @@
+// mkw100: position icons drawn at run time from digit glyphs, for places without a rankNNN.tpl.
+//
+// runtime/assets/rank_icons/generate.py renders each place's icon (180x128, the game's size) at 4x:
+// the number and its suffix as ink masks, an outline grown round both, a dark 3D edge under it, a
+// light rim, a vertical gradient fill, then one premultiplied Lanczos downsample. Past the files
+// (256th and up) a picture per place would be 47 KB each (190 MB for 4096 places), but the inputs
+// are just ten digits and four suffixes: `generate.py --glyphs` writes their 4x ink masks
+// (rank_glyphs.bin, "MKRG" v1), and this file lays them out and runs the same steps in floats:
+//   - digits on one baseline at their advances, the suffix after a gap, both narrowed to fit
+//     (or widened up to 1.3x), the way render() fits them (Pillow's bicubic resampling);
+//   - outline = 27x27 max filter, rim = 9x9; the edge = the outline shifted three times, blurred;
+//   - straight-alpha "over" composites; premultiplied Lanczos-3 down to 1x; RGB5A3 TPL.
+// Pillow's own rounding between steps and its box-approximated Gaussian blur are not copied, so
+// pixels differ by a few levels from generate.py's; the shapes are the same.
+
+#include "rank_compose.h"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <string>
+
+namespace rank_compose {
+
+constexpr int kW = 180, kH = 128, kS = 4;
+constexpr int kCw = kW * kS, kCh = kH * kS;
+constexpr int kDigitH = 104 * kS, kSuffixH = 40 * kS, kBaseline = 113 * kS;
+constexpr int kGap = 2 * kS, kAvail = 158 * kS;
+constexpr uint32_t kGreenUntil = 24;
+
+struct Rgb { float r, g, b; };
+struct Palette { Rgb top, mid, bottom, edge, rim; };
+constexpr Palette kBlue{{229, 255, 252}, {69, 218, 226}, {44, 115, 204}, {6, 14, 38}, {210, 246, 255}};
+constexpr Palette kGreen{{236, 255, 214}, {112, 232, 92}, {36, 150, 52}, {8, 30, 10}, {220, 255, 200}};
+
+struct Mask {
+    int w = 0, h = 0;
+    std::vector<float> v;  // coverage 0..255
+    Mask() = default;
+    Mask(int width, int height) : w(width), h(height), v(size_t(width) * height, 0.0f) {}
+    float& at(int x, int y) { return v[size_t(y) * w + x]; }
+    float at(int x, int y) const { return v[size_t(y) * w + x]; }
+};
+
+struct Glyph {
+    int left = 0, top = 0;   // ink box from the pen on the baseline
+    double advance = 0;
+    Mask ink;
+};
+
+std::array<Glyph, 10> g_digits;
+std::array<Glyph, 4> g_suffixes;  // st, nd, rd, th
+bool g_loaded = false;
+
+uint32_t Be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
+uint16_t Be16(const uint8_t* p) { return uint16_t(p[0] << 8 | p[1]); }
+
+// Crops a mask to its nonzero pixels (Pillow's getbbox), keeping the offset.
+Mask Crop(const Mask& m, int& dx, int& dy) {
+    int x0 = m.w, y0 = m.h, x1 = -1, y1 = -1;
+    for (int y = 0; y < m.h; ++y)
+        for (int x = 0; x < m.w; ++x)
+            if (m.at(x, y) > 0) { x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); }
+    dx = dy = 0;
+    if (x1 < 0) return Mask(1, 1);
+    Mask out(x1 - x0 + 1, y1 - y0 + 1);
+    for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) out.at(x - x0, y - y0) = m.at(x, y);
+    dx = x0; dy = y0;
+    return out;
+}
+
+// Pillow's resampling filters.
+double Bicubic(double x) {
+    constexpr double a = -0.5;
+    x = std::fabs(x);
+    if (x < 1.0) return ((a + 2.0) * x - (a + 3.0)) * x * x + 1.0;
+    if (x < 2.0) return (((x - 5.0) * x + 8.0) * x - 4.0) * a;
+    return 0.0;
+}
+double Sinc(double x) {
+    if (x == 0.0) return 1.0;
+    x *= 3.14159265358979323846;
+    return std::sin(x) / x;
+}
+double Lanczos(double x) { return (x > -3.0 && x < 3.0) ? Sinc(x) * Sinc(x / 3.0) : 0.0; }
+
+// Pillow's ImagingResample coefficients for one axis: `in` samples to `out`.
+struct Taps { int first; std::vector<double> w; };
+std::vector<Taps> Coefficients(int in, int out, double (*filter)(double), double support) {
+    const double scale = double(in) / out;
+    const double filterscale = std::max(scale, 1.0);
+    const double reach = support * filterscale;
+    std::vector<Taps> taps(out);
+    for (int i = 0; i < out; ++i) {
+        const double center = (i + 0.5) * scale;
+        const int xmin = std::max(int(center - reach + 0.5), 0);
+        const int xmax = std::min(int(center + reach + 0.5), in);
+        double total = 0;
+        taps[i].first = xmin;
+        for (int x = xmin; x < xmax; ++x) {
+            const double w = filter((x - center + 0.5) / filterscale);
+            taps[i].w.push_back(w);
+            total += w;
+        }
+        if (total != 0)
+            for (double& w : taps[i].w) w /= total;
+    }
+    return taps;
+}
+
+Mask ResizeWidth(const Mask& m, int width) {
+    if (width == m.w) return m;
+    const auto taps = Coefficients(m.w, width, Bicubic, 2.0);
+    Mask out(width, m.h);
+    for (int y = 0; y < m.h; ++y)
+        for (int x = 0; x < width; ++x) {
+            double s = 0;
+            for (size_t k = 0; k < taps[x].w.size(); ++k) s += taps[x].w[k] * m.at(taps[x].first + int(k), y);
+            out.at(x, y) = float(std::clamp(s, 0.0, 255.0));
+        }
+    return out;
+}
+
+// Pillow's MaxFilter(2r+1): the square neighbourhood's maximum (separable).
+Mask Grow(const Mask& m, int r) {
+    Mask row(m.w, m.h), out(m.w, m.h);
+    for (int y = 0; y < m.h; ++y)
+        for (int x = 0; x < m.w; ++x) {
+            float best = 0;
+            for (int k = std::max(0, x - r); k <= std::min(m.w - 1, x + r); ++k) best = std::max(best, m.at(k, y));
+            row.at(x, y) = best;
+        }
+    for (int y = 0; y < m.h; ++y)
+        for (int x = 0; x < m.w; ++x) {
+            float best = 0;
+            for (int k = std::max(0, y - r); k <= std::min(m.h - 1, y + r); ++k) best = std::max(best, row.at(x, k));
+            out.at(x, y) = best;
+        }
+    return out;
+}
+
+Mask Shift(const Mask& m, int dx, int dy) {
+    Mask out(m.w, m.h);
+    for (int y = 0; y + dy < m.h; ++y)
+        for (int x = 0; x + dx < m.w; ++x) out.at(x + dx, y + dy) = m.at(x, y);
+    return out;
+}
+
+Mask Lighter(const Mask& a, const Mask& b) {
+    Mask out(a.w, a.h);
+    for (size_t i = 0; i < a.v.size(); ++i) out.v[i] = std::max(a.v[i], b.v[i]);
+    return out;
+}
+
+Mask Blur(const Mask& m, double sigma) {
+    const int r = int(std::ceil(sigma * 3.0));
+    std::vector<float> k(2 * r + 1);
+    double total = 0;
+    for (int i = -r; i <= r; ++i) total += k[i + r] = float(std::exp(-(i * i) / (2.0 * sigma * sigma)));
+    for (float& w : k) w = float(w / total);
+    Mask row(m.w, m.h), out(m.w, m.h);
+    for (int y = 0; y < m.h; ++y)
+        for (int x = 0; x < m.w; ++x) {
+            float s = 0;
+            for (int i = -r; i <= r; ++i) s += k[i + r] * m.at(std::clamp(x + i, 0, m.w - 1), y);
+            row.at(x, y) = s;
+        }
+    for (int y = 0; y < m.h; ++y)
+        for (int x = 0; x < m.w; ++x) {
+            float s = 0;
+            for (int i = -r; i <= r; ++i) s += k[i + r] * row.at(x, std::clamp(y + i, 0, m.h - 1));
+            out.at(x, y) = s;
+        }
+    return out;
+}
+
+// Straight-alpha RGBA canvas, 0..255 floats.
+struct Canvas {
+    int w, h;
+    std::vector<float> r, g, b, a;
+    Canvas(int width, int height)
+        : w(width), h(height), r(size_t(width) * height), g(r.size()), b(r.size()), a(r.size()) {}
+    // Source over, Pillow's alpha_composite in floats.
+    void Over(size_t i, float sr, float sg, float sb, float sa) {
+        if (sa <= 0) return;
+        const float as = sa / 255.0f, ad = a[i] / 255.0f;
+        const float ao = as + ad * (1.0f - as);
+        r[i] = (sr * as + r[i] * ad * (1.0f - as)) / ao;
+        g[i] = (sg * as + g[i] * ad * (1.0f - as)) / ao;
+        b[i] = (sb * as + b[i] * ad * (1.0f - as)) / ao;
+        a[i] = ao * 255.0f;
+    }
+    void Solid(const Rgb& c, const Mask& m, float scale = 1.0f) {
+        for (size_t i = 0; i < m.v.size(); ++i) Over(i, c.r, c.g, c.b, std::round(m.v[i] * scale));
+    }
+    // generate.py gradient(): top to mid over the first half of y0..y1, mid to bottom over the rest.
+    void Gradient(const Palette& p, const Mask& m, int y0, int y1) {
+        for (int y = 0; y < h; ++y) {
+            const double t = std::clamp(double(y - y0) / std::max(1, y1 - y0), 0.0, 1.0);
+            const Rgb& from = t < 0.5 ? p.top : p.mid;
+            const Rgb& to = t < 0.5 ? p.mid : p.bottom;
+            const double u = t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
+            const float cr = float(std::round(from.r * (1 - u) + to.r * u));
+            const float cg = float(std::round(from.g * (1 - u) + to.g * u));
+            const float cb = float(std::round(from.b * (1 - u) + to.b * u));
+            for (int x = 0; x < w; ++x) Over(size_t(y) * w + x, cr, cg, cb, m.at(x, y));
+        }
+    }
+};
+
+const char* Ordinal(uint32_t n) {
+    if (n % 100 >= 11 && n % 100 <= 13) return "th";
+    switch (n % 10) {
+        case 1: return "st";
+        case 2: return "nd";
+        case 3: return "rd";
+        default: return "th";
+    }
+}
+
+// The number's ink mask, cropped (generate.py text_mask(str(n), ...)).
+Mask NumberMask(uint32_t place) {
+    const std::string text = std::to_string(place);
+    double pen = 0;
+    int x0 = 1 << 30, x1 = -(1 << 30), y0 = 1 << 30, y1 = -(1 << 30);
+    std::vector<int> at;
+    for (char c : text) {
+        const Glyph& g = g_digits[c - '0'];
+        const int x = int(std::lround(pen)) + g.left;
+        at.push_back(x);
+        x0 = std::min(x0, x); x1 = std::max(x1, x + g.ink.w);
+        y0 = std::min(y0, g.top); y1 = std::max(y1, g.top + g.ink.h);
+        pen += g.advance;
+    }
+    Mask m(x1 - x0, y1 - y0);
+    for (size_t i = 0; i < text.size(); ++i) {
+        const Glyph& g = g_digits[text[i] - '0'];
+        for (int y = 0; y < g.ink.h; ++y)
+            for (int x = 0; x < g.ink.w; ++x) {
+                float& d = m.at(at[i] - x0 + x, g.top - y0 + y);
+                d = std::max(d, g.ink.at(x, y));
+            }
+    }
+    int dx, dy;
+    return Crop(m, dx, dy);
+}
+
+const Glyph& Suffix(uint32_t place) {
+    const char* s = Ordinal(place);
+    static constexpr const char* kNames[4] = {"st", "nd", "rd", "th"};
+    for (int i = 0; i < 4; ++i)
+        if (std::strcmp(kNames[i], s) == 0) return g_suffixes[i];
+    return g_suffixes[3];
+}
+
+// generate.py render(n, palette) at 1x, straight alpha.
+Canvas Render(uint32_t place) {
+    const Palette& p = place <= kGreenUntil ? kGreen : kBlue;
+    Mask num = NumberMask(place);
+    Mask suf = Suffix(place).ink;
+    int width = num.w + kGap + suf.w;
+    if (width > kAvail || width < kAvail * 0.92) {
+        const double k = std::min(1.3, (kAvail * (width < kAvail ? 0.96 : 1.0) - kGap) / double(num.w + suf.w));
+        num = ResizeWidth(num, std::max(1, int(std::lround(num.w * k))));
+        suf = ResizeWidth(suf, std::max(1, int(std::lround(suf.w * k))));
+        width = num.w + kGap + suf.w;
+    }
+    const int x0 = (kCw - width) / 2 - 3 * kS;
+    Mask mnum(kCw, kCh), msuf(kCw, kCh);
+    auto paste = [](Mask& to, const Mask& from, int ox, int oy) {
+        for (int y = 0; y < from.h; ++y)
+            for (int x = 0; x < from.w; ++x)
+                if (ox + x >= 0 && ox + x < to.w && oy + y >= 0 && oy + y < to.h) to.at(ox + x, oy + y) = from.at(x, y);
+    };
+    paste(mnum, num, x0, kBaseline - num.h);
+    paste(msuf, suf, x0 + num.w + kGap, kBaseline - suf.h);
+    const Mask full = Lighter(mnum, msuf);
+    const Mask outline = Grow(full, 13);  // round(3.2 * 4)
+    Mask extrude = Lighter(Shift(outline, 2 * kS, 3 * kS), Shift(outline, 4 * kS, 6 * kS));
+    extrude = Blur(Lighter(extrude, Shift(outline, 3 * kS, 4 * kS)), 0.4 * kS);
+    const Mask rim = Grow(full, 4);  // round(1.0 * 4)
+
+    Canvas c(kCw, kCh);
+    c.Solid({0, 0, 0}, extrude, 0.85f);
+    c.Solid(p.edge, outline);
+    c.Solid(p.rim, rim);
+    c.Gradient(p, Blur(mnum, 0.25 * kS), kBaseline - kDigitH, kBaseline);
+    c.Gradient(p, Blur(msuf, 0.25 * kS), kBaseline - kSuffixH, kBaseline);
+
+    // Premultiplied Lanczos down to 1x ("RGBa" resize), then straight alpha again.
+    const auto tx = Coefficients(kCw, kW, Lanczos, 3.0);
+    const auto ty = Coefficients(kCh, kH, Lanczos, 3.0);
+    std::array<std::vector<float>*, 4> planes{&c.r, &c.g, &c.b, &c.a};
+    for (size_t i = 0; i < c.a.size(); ++i) {
+        const float k = c.a[i] / 255.0f;
+        c.r[i] *= k; c.g[i] *= k; c.b[i] *= k;
+    }
+    Canvas out(kW, kH);
+    std::array<std::vector<float>*, 4> outPlanes{&out.r, &out.g, &out.b, &out.a};
+    std::vector<float> row(size_t(kW) * kCh);
+    for (int ch = 0; ch < 4; ++ch) {
+        const std::vector<float>& src = *planes[ch];
+        for (int y = 0; y < kCh; ++y)
+            for (int x = 0; x < kW; ++x) {
+                double s = 0;
+                for (size_t k = 0; k < tx[x].w.size(); ++k) s += tx[x].w[k] * src[size_t(y) * kCw + tx[x].first + k];
+                row[size_t(y) * kW + x] = float(s);
+            }
+        std::vector<float>& dst = *outPlanes[ch];
+        for (int y = 0; y < kH; ++y)
+            for (int x = 0; x < kW; ++x) {
+                double s = 0;
+                for (size_t k = 0; k < ty[y].w.size(); ++k) s += ty[y].w[k] * row[size_t(ty[y].first + int(k)) * kW + x];
+                dst[size_t(y) * kW + x] = float(std::clamp(s, 0.0, 255.0));
+            }
+    }
+    for (size_t i = 0; i < out.a.size(); ++i) {
+        const float alpha = std::round(out.a[i]);
+        out.a[i] = alpha;
+        if (alpha <= 0) { out.r[i] = out.g[i] = out.b[i] = 0; continue; }
+        out.r[i] = std::clamp(out.r[i] * 255.0f / alpha, 0.0f, 255.0f);
+        out.g[i] = std::clamp(out.g[i] * 255.0f / alpha, 0.0f, 255.0f);
+        out.b[i] = std::clamp(out.b[i] * 255.0f / alpha, 0.0f, 255.0f);
+    }
+    return out;
+}
+
+uint16_t Rgb5a3(int r, int g, int b, int a) {
+    if (a >= 0xE0) return uint16_t(0x8000 | (r >> 3) << 10 | (g >> 3) << 5 | (b >> 3));
+    return uint16_t((a >> 5) << 12 | (r >> 4) << 8 | (g >> 4) << 4 | (b >> 4));
+}
+
+void Put32(std::vector<uint8_t>& v, size_t at, uint32_t x) {
+    v[at] = uint8_t(x >> 24); v[at + 1] = uint8_t(x >> 16); v[at + 2] = uint8_t(x >> 8); v[at + 3] = uint8_t(x);
+}
+
+} // namespace rank_compose
+
+namespace RankCompose {
+
+bool LoadGlyphs(const std::vector<uint8_t>& file) {
+    namespace rc = rank_compose;
+    rc::g_loaded = false;
+    if (file.size() < 8 || std::memcmp(file.data(), "MKRG", 4) != 0 || rc::Be16(&file[4]) != 1) return false;
+    const uint16_t count = rc::Be16(&file[6]);
+    size_t at = 8;
+    int digits = 0, suffixes = 0;
+    for (uint16_t i = 0; i < count; ++i) {
+        if (at + 16 > file.size()) return false;
+        const char name[3] = {char(file[at]), char(file[at + 1]), 0};
+        rc::Glyph g;
+        g.left = int16_t(rc::Be16(&file[at + 2]));
+        g.top = int16_t(rc::Be16(&file[at + 4]));
+        g.advance = rc::Be32(&file[at + 6]) / 65536.0;
+        const int w = rc::Be16(&file[at + 10]), h = rc::Be16(&file[at + 12]);
+        at += 14;
+        if (w <= 0 || h <= 0 || at + size_t(w) * h > file.size()) return false;
+        rc::Mask raw(w, h);
+        for (size_t k = 0; k < raw.v.size(); ++k) raw.v[k] = file[at + k];
+        at += size_t(w) * h;
+        int dx, dy;
+        g.ink = rc::Crop(raw, dx, dy);
+        g.left += dx;
+        g.top += dy;
+        if (name[0] >= '0' && name[0] <= '9' && name[1] == ' ') {
+            rc::g_digits[name[0] - '0'] = std::move(g);
+            ++digits;
+        } else {
+            static constexpr const char* kNames[4] = {"st", "nd", "rd", "th"};
+            for (int s = 0; s < 4; ++s)
+                if (std::strcmp(kNames[s], name) == 0) { rc::g_suffixes[s] = std::move(g); ++suffixes; }
+        }
+    }
+    rc::g_loaded = digits == 10 && suffixes == 4;
+    return rc::g_loaded;
+}
+
+bool Loaded() { return rank_compose::g_loaded; }
+
+std::vector<uint8_t> Rgba(uint32_t place) {
+    namespace rc = rank_compose;
+    if (!rc::g_loaded || place == 0) return {};
+    const rc::Canvas c = rc::Render(place);
+    std::vector<uint8_t> out(size_t(rc::kW) * rc::kH * 4);
+    for (size_t i = 0; i < c.a.size(); ++i) {
+        out[4 * i] = uint8_t(std::lround(c.r[i]));
+        out[4 * i + 1] = uint8_t(std::lround(c.g[i]));
+        out[4 * i + 2] = uint8_t(std::lround(c.b[i]));
+        out[4 * i + 3] = uint8_t(std::lround(c.a[i]));
+    }
+    return out;
+}
+
+std::vector<uint8_t> Tpl(uint32_t place) {
+    namespace rc = rank_compose;
+    const std::vector<uint8_t> px = Rgba(place);
+    if (px.empty()) return {};
+    // generate.py tpl_rgb5a3: the game's header layout, image data at 0x40 in 4x4 blocks.
+    std::vector<uint8_t> tpl(0x40 + size_t(rc::kW) * rc::kH * 2, 0);
+    rc::Put32(tpl, 0x00, 0x0020AF30);
+    rc::Put32(tpl, 0x04, 1);
+    rc::Put32(tpl, 0x08, 0x0C);
+    rc::Put32(tpl, 0x0C, 0x14);
+    tpl[0x14] = uint8_t(rc::kH >> 8); tpl[0x15] = uint8_t(rc::kH);
+    tpl[0x16] = uint8_t(rc::kW >> 8); tpl[0x17] = uint8_t(rc::kW);
+    rc::Put32(tpl, 0x18, 5);
+    rc::Put32(tpl, 0x1C, 0x40);
+    rc::Put32(tpl, 0x28, 1);
+    rc::Put32(tpl, 0x2C, 1);
+    size_t at = 0x40;
+    for (int by = 0; by < rc::kH; by += 4)
+        for (int bx = 0; bx < rc::kW; bx += 4)
+            for (int y = by; y < by + 4; ++y)
+                for (int x = bx; x < bx + 4; ++x) {
+                    uint16_t v = 0;
+                    if (x < rc::kW && y < rc::kH) {
+                        const uint8_t* p = &px[(size_t(y) * rc::kW + x) * 4];
+                        v = rc::Rgb5a3(p[0], p[1], p[2], p[3]);
+                    }
+                    tpl[at++] = uint8_t(v >> 8);
+                    tpl[at++] = uint8_t(v);
+                }
+    return tpl;
+}
+
+} // namespace RankCompose
+
+#ifdef RANK_COMPOSE_TEST
+// Standalone check: rank_compose_test <rank_glyphs.bin> <out dir> <place>... writes rankNNN.rgba and .tpl.
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+int main(int argc, char** argv) {
+    if (argc < 4) return 2;
+    std::ifstream f(argv[1], std::ios::binary);
+    std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (!RankCompose::LoadGlyphs(bytes)) { std::puts("bad glyph file"); return 1; }
+    for (int i = 3; i < argc; ++i) {
+        const uint32_t place = uint32_t(std::atoi(argv[i]));
+        char name[512];
+        std::snprintf(name, sizeof name, "%s/rank%03u.rgba", argv[2], place);
+        const auto rgba = RankCompose::Rgba(place);
+        std::ofstream(name, std::ios::binary).write(reinterpret_cast<const char*>(rgba.data()), std::streamsize(rgba.size()));
+        std::snprintf(name, sizeof name, "%s/rank%03u.tpl", argv[2], place);
+        const auto tpl = RankCompose::Tpl(place);
+        std::ofstream(name, std::ios::binary).write(reinterpret_cast<const char*>(tpl.data()), std::streamsize(tpl.size()));
+    }
+    std::puts("ok");
+    return 0;
+}
+#endif

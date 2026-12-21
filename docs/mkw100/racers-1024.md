@@ -142,6 +142,31 @@ values are kept beside the game's bytes:
   with the human's through bytes and racer indexes cut to a byte (also 0x80742348); the lightning
   native in `local_vs.cpp` read the racer id as a byte.
 
+## Second race at 1024: course objects with empty per-racer arrays
+
+A two-race menu Grand Prix of 1024 crashed in the second race (`ScnGroup::G3dProc` jumping to 0
+through a kart shadow model whose vtable had a byte set to 1). Nine course object constructors size
+a per-racer array with `new[](count)` or `new[](count * 4)`, reading the race scenario's racer count
+(Racedata +0x24) as a plain byte: past 255 racers that is the count & 0xFF, at 512 and 1024 racers 0.
+The object then writes `array[racer & 0xFF] = 1` whenever a kart touches it (0x806B9164, from
+`KartObjectCollision::Update` through `ObjectsMgr::CheckCollision`), or runs its count-wide loops
+over the array, so the bytes land in whatever the heap put behind it: in the second race, the kart
+shadow models. The count loads before the nine allocations are `wbyte` sites now (the end of
+`array-sites.txt`). r1k-gp1024f1 (w31): both races to the end, places 1 to 1024 in each, every racer
+timed, no heap damage; 12 and 255 racers (items, cfg255) give main's hashes.
+
+The writer was found with debugging switches that stay in the runtime, off unless set:
+`MKW100_HEAP_GUARD=1` seals the heap block header after every kart shadow block and reports a
+change (`[heap-guard]`), and a racer byte store into a sealed header logs its host stack;
+`MKW100_HEAP_TRAP=<low>-<high>` (with `MKW100_HEAP_TRAP_LOAD=<n>` for one load only) makes the
+pages of the odd sealed headers in that range read-only and logs every write into them that is not
+the heap's own code, with the host stack and the model being processed (`[heap-trap]`). The REL
+code is in `Assets/StaticR.rel` (loaded at 0x805102E0), for reading instruction words.
+
+Still open at 1024: 27 to 61 karts, all racers 256 and up, are put back on the course in the first
+seconds by the course collision's fall floor (`Kart::Collision::CheckTriggersAndOOB`, logged by
+`[start-check] out of course`); their grid slots are on the road, so they drive off it first.
+
 ## Finding sites
 
 Two diagnostic site lines make a tracing build when added at the top of `array-sites.txt` (after
@@ -180,9 +205,11 @@ that are no racer ids).
   a byte; trunc traces of 1-lap races show it (0x100).
 - At 512 racers the effect pools (doubled, 300 effects) fill up and some effects are not created
   (cosmetic, logged once).
-- Position counter (21.12): `rank_icons/rank256.tpl` to `rank1024.tpl` were rendered with the
-  same `generate.py` and font (it reproduces 13th to 255th byte for byte), so the game's counter
-  shows every place. The overlay counter (used when an icon is missing) packed place and count
+- Position counter (21.12): places past the `rank_icons/rank013.tpl`..`rank255.tpl` files are
+  composed at run time (`rank_compose.cpp`) from `rank_glyphs.bin` (digits and suffixes as 4x ink
+  masks, 1.5 MB), with `generate.py`'s steps; a worker thread composes the asked place and the 8
+  either side (about 0.1 s each), and the counter keeps its icon meanwhile. A file per place would
+  be 47 KB each (37 MB for 256th-1024th, 190 MB for 4096). The overlay counter (used when an icon is missing) packed place and count
   into 8 + 24 bits: 1021st of 1024 showed as "253/1027"; it now uses 16 bits each and four-digit
   widths (`local_vs.cpp`).
 - Playing it: `--race-auto` drives racer 0 with the scripted test pad (no controller); a plain

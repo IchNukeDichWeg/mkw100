@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""MKW100 position icons 13th-1024th at the game's own size (180x128, RGB5A3 TPL).
+"""MKW100 position icons 13th-255th at the game's own size (180x128, RGB5A3 TPL).
 
 The game's 1st-12th (Race_E.szs, tt_position_no_st_64x64_NN.tpl) are 180x128: digits fill the
 height (ink y 5..124), the suffix sits small at the lower right. Earlier MKW100 icons were 64x64
 and the HUD stretched them into the same pane, so they looked short and soft. This renders each
 place once at 4x and downsamples once (premultiplied), with the digits kept at full height:
-wide numbers are narrowed, never shortened.
+wide numbers are narrowed, never shortened. `--glyphs` writes rank_glyphs.bin instead, from which
+runtime/src/hle/rank_compose.cpp draws the places past the files the same way at run time.
 """
 from __future__ import annotations
 import argparse, struct
@@ -118,14 +119,50 @@ def tpl_rgb5a3(img: Image.Image) -> bytes:
     head += b'\0' * (0x40 - len(head))
     return bytes(head + data)
 
+def font_for_height(text: str, height: int) -> ImageFont.FreeTypeFont:
+    """The font size whose ink of `text` is `height` pixels high, found as text_mask finds it."""
+    size = int(height * 1.4)
+    for _ in range(8):
+        font = ImageFont.truetype(str(FONT), size)
+        b = font.getbbox(text, anchor='ls')
+        ink = b[3] - b[1]
+        size = max(8, round(size * height / ink))
+        if abs(ink - height) <= 1: break
+    return ImageFont.truetype(str(FONT), size)
+
+def glyph_record(name: str, font: ImageFont.FreeTypeFont) -> bytes:
+    """One glyph's ink mask at 4x: name (2 bytes), ink left and top from the pen on the baseline,
+    advance (16.16), width and height, then width*height coverage bytes."""
+    b = font.getbbox(name, anchor='ls')
+    w, h = b[2] - b[0], b[3] - b[1]
+    m = Image.new('L', (w, h), 0)
+    ImageDraw.Draw(m).text((-b[0], -b[1]), name, font=font, anchor='ls', fill=255)
+    advance = round(font.getlength(name, mode='L') * 65536)
+    return struct.pack('>2shhIHH', name.encode().ljust(2, b' '), b[0], b[1], advance, w, h) + m.tobytes()
+
+def write_glyphs(path: Path) -> None:
+    """rank_glyphs.bin: what rank_compose.cpp needs to draw any place past the files (256th+): the
+    digits at the size whose ink is digit_h high, and each suffix whole at suffix_h, as render() sizes
+    them. Layout constants (canvas, heights, baseline, palette) are rank_compose.cpp's own."""
+    digits = font_for_height('0123456789', 104 * S)
+    records = [glyph_record(str(d), digits) for d in range(10)]
+    for suffix in ('st', 'nd', 'rd', 'th'):
+        records.append(glyph_record(suffix, font_for_height(suffix, 40 * S)))
+    path.write_bytes(struct.pack('>4sHH', b'MKRG', 1, len(records)) + b''.join(records))
+
 def main():
     ap = argparse.ArgumentParser()
+    ap.add_argument('--glyphs', type=Path, help='write the glyph file for runtime-composed places and stop')
     ap.add_argument('--out', type=Path, default=ROOT / 'Out180')
     ap.add_argument('--first', type=int, default=13)
-    ap.add_argument('--last', type=int, default=1024)
+    ap.add_argument('--last', type=int, default=255)
     ap.add_argument('--green-until', type=int, default=24, help='places up to this use the green palette')
     ap.add_argument('--only', type=int, nargs='*')
     a = ap.parse_args()
+    if a.glyphs:
+        write_glyphs(a.glyphs)
+        print('glyphs written')
+        return
     (a.out / 'PNG').mkdir(parents=True, exist_ok=True); (a.out / 'TPL').mkdir(parents=True, exist_ok=True)
     for n in (a.only or range(a.first, a.last + 1)):
         img = render(n, 'green' if n <= a.green_until else 'blue')

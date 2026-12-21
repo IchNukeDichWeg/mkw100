@@ -53,6 +53,8 @@ constexpr uint32_t kPlace = 0x20;           // wbyte
 constexpr uint32_t kFlags = 0x38;           // bit 1: finished
 constexpr uint32_t kFinishTimer = 0x40;     // Timer*: minutes u16 +4, seconds u8 +6, ms u16 +8, valid +0xA
 constexpr uint32_t kMaxMs = 99u * 60000u + 59u * 1000u + 998u;
+constexpr uint32_t kRacedata = 0x809BD728;  // race scenario at +0x20, its settings at +0xB48
+constexpr uint32_t kLapCount = 0x20 + 0xB48 + 0x25;  // u8, what race_laps.cpp sets
 
 bool Ram(uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < Memory::kMem2CachedEnd); }
 
@@ -92,9 +94,8 @@ void Retime(uint32_t racers, const std::vector<std::pair<uint32_t, float>>& befo
     if (!Ram(players) || before.empty()) return;
     std::vector<bool> forced(racers, false);
     for (const auto& [id, completion] : before) forced[id] = true;
-    // Racers that finished by themselves: the last finish time, the winner's time and laps.
+    // Racers that finished by themselves: the last finish time and the winner's time.
     uint32_t last = 0, best = 0;
-    float laps = 0;
     for (uint32_t id = 0; id < racers; ++id) {
         const uint32_t p = PlayerAt(players, id);
         if (!Ram(p) || forced[id] || !Finished(p)) continue;
@@ -102,10 +103,13 @@ void Retime(uint32_t racers, const std::vector<std::pair<uint32_t, float>>& befo
         if (ms == 0) continue;
         last = std::max(last, ms);
         best = best == 0 ? ms : std::min(best, ms);
-        laps = std::max(laps, Memory::ReadFloat32(p + kCompletion) - 1.0f);
     }
     if (last == 0) return;
-    const float lapCount = std::max(1.0f, std::round(laps));
+    // The race's own lap count: finishers keep driving, so their completion overstates it (a 1-lap
+    // race read as 2 laps, which doubled the distance left and gave the racer just behind the last
+    // finisher half a minute more).
+    const uint32_t racedata = Memory::Read32(kRacedata);
+    const float lapCount = float(std::max<uint32_t>(1, Ram(racedata) ? Memory::Read8(racedata + kLapCount) : 3));
     const double pace = double(best) / lapCount;  // ms per lap
     struct Entry { uint32_t place, id, ms; };
     std::vector<Entry> entries;

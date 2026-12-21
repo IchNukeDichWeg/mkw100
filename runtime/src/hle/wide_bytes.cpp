@@ -5,6 +5,8 @@
 // are 0x100.. so 0 never is one). Pages are never freed; a race touches a few dozen.
 
 #include "guest_abi/wide_bytes.h"
+#include "hle/write_watch.h"
+#include "runtime_log.h"
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
@@ -45,6 +47,31 @@ Page* MakePage(uint32_t address) {
 
 bool Keeps(uint32_t value) { return value - 0x100u < WideBytes::kLimit - 0x100u; }
 
+// Trapped words (WideBytes::Trap): one bit per guest word of MEM1 (24 MiB) and MEM2 (256 MiB).
+constexpr uint32_t kTrapMem1Words = 0x01800000u / 4;
+constexpr uint32_t kTrapMem2Words = 0x10000000u / 4;
+std::atomic<bool> g_trapping{false};
+std::atomic<uint8_t>* g_trapBits = nullptr;
+std::atomic<uint32_t> g_trapHits{0};
+
+// The bit index of the word at `address`, or ~0u outside RAM.
+uint32_t TrapIndex(uint32_t address) {
+    if (address >= 0x80000000u && address < 0x81800000u) return (address - 0x80000000u) >> 2;
+    if (address >= 0x90000000u && address < 0xA0000000u) return kTrapMem1Words + ((address - 0x90000000u) >> 2);
+    return ~0u;
+}
+
+void TrapCheck(uint32_t address, uint32_t value) {
+    const uint32_t index = TrapIndex(address);
+    if (index == ~0u || (g_trapBits[index >> 3].load(std::memory_order_relaxed) & (1u << (index & 7))) == 0) return;
+    const uint32_t hit = ++g_trapHits;
+    if (hit > 40) return;
+    const uint32_t word = address & ~3u;
+    RT_LOGF("heap-guard", "racer byte store %u: 0x%08X = %u (0x%02X) into a sealed shadow header, word 0x%08X was %08X\n",
+            hit, address, value, value & 0xFF, word, Memory::Read32(word));
+    WriteWatch::LogHostStack(10);
+}
+
 // The kept value at `address` if it still matches the byte there, else 0.
 uint32_t Kept(uint32_t address, uint32_t byte) {
     const Page* page = FindPage(address);
@@ -66,7 +93,38 @@ uint32_t Read(uint32_t address) {
     return kept != 0 ? kept : byte;
 }
 
+void Trap(uint32_t address, uint32_t words, bool on) {
+    if (g_trapBits == nullptr) {
+        if (!on) return;
+        static std::mutex made;
+        const std::lock_guard lock(made);
+        if (g_trapBits == nullptr) {
+            const size_t bytes = (kTrapMem1Words + kTrapMem2Words) / 8;
+            auto* bits = static_cast<std::atomic<uint8_t>*>(std::calloc(bytes, 1));
+            if (bits == nullptr) return;
+            g_trapBits = bits;
+        }
+    }
+    for (uint32_t i = 0; i < words; ++i) {
+        const uint32_t index = TrapIndex(address + 4 * i);
+        if (index == ~0u) continue;
+        if (on) g_trapBits[index >> 3].fetch_or(uint8_t(1u << (index & 7)), std::memory_order_relaxed);
+        else g_trapBits[index >> 3].fetch_and(uint8_t(~(1u << (index & 7))), std::memory_order_relaxed);
+    }
+    if (on) g_trapping.store(true, std::memory_order_relaxed);
+}
+
+bool Trapped(uint32_t address, uint32_t size) {
+    if (!g_trapping.load(std::memory_order_relaxed) || g_trapBits == nullptr) return false;
+    for (uint32_t at = address & ~3u; at < address + size; at += 4) {
+        const uint32_t index = TrapIndex(at);
+        if (index != ~0u && (g_trapBits[index >> 3].load(std::memory_order_relaxed) & (1u << (index & 7))) != 0) return true;
+    }
+    return false;
+}
+
 void Write(uint32_t address, uint32_t value) {
+    if (g_trapping.load(std::memory_order_relaxed)) TrapCheck(address, value);
     Memory::Write8(address, static_cast<uint8_t>(value));
     const bool keep = Enabled() && Keeps(value);
     Page* page = keep ? MakePage(address) : FindPage(address);

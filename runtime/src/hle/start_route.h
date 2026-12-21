@@ -7,3 +7,10 @@ namespace StartRoute {
 // Every Raceinfo::Update (race_oracle.cpp), any race.
 void RaceFrame(uint32_t raceinfo);
 } // namespace StartRoute
+
+// start_route.cpp: past 12 racers, karts that respawn in a race's first 20 seconds are logged
+// ([start-check]), with their grid position.
+namespace StartCheck {
+// Every Raceinfo::Update (race_oracle.cpp).
+void RaceFrame(uint32_t raceinfo);
+} // namespace StartCheck

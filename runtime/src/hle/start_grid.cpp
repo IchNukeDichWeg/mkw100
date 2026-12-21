@@ -32,6 +32,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <vector>
 
 namespace {
@@ -117,7 +118,34 @@ constexpr float kGridRowDepth = 350.0f;
 constexpr uint32_t kGridMinLanes = 3;
 constexpr uint32_t kGridMaxLanes = 6;
 
-bool PlaceRoadGrid(uint32_t ktpt, uint32_t rank, uint32_t position, uint32_t rotation, float span) {
+// KMP::Manager::FindAREA(manager, Vec3* position, s16 last, type) (0x80516808): the index of an
+// AREA of `type` holding the position, or -1. Type 10 is a fall boundary: a kart inside one is out
+// of the course (0x80571D04 -> Kart::Collision::ActivateOOB) and is put back on the course 90
+// frames later. At 1024 racers, slots of the road grid's outer lanes in Luigi Circuit's last bend
+// stood in one: 53 to 61 karts went back to the start line right after the start.
+constexpr uint32_t kGridFindArea = 0x80516808;
+constexpr uint32_t kGridFallBoundary = 10;
+
+bool InFallBoundary(CpuContext* ctx, float x, float y, float z) {
+    const uint32_t manager = Memory::Read32(kKmpManager);
+    if (manager == 0) return false;
+    const CpuContext entry = *ctx;
+    ctx->gpr[1] -= kGridFrame;
+    const uint32_t vec = ctx->gpr[1] + 0x10;
+    Memory::WriteFloat32(vec, x);
+    Memory::WriteFloat32(vec + 4, y);
+    Memory::WriteFloat32(vec + 8, z);
+    ctx->gpr[3] = manager;
+    ctx->gpr[4] = vec;
+    ctx->gpr[5] = 0xFFFFFFFFu;
+    ctx->gpr[6] = kGridFallBoundary;
+    InvokeIndirectCpu(kGridFindArea, ctx);
+    const bool inside = int16_t(ctx->gpr[3] & 0xFFFF) >= 0;
+    *ctx = entry;
+    return inside;
+}
+
+bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t position, uint32_t rotation, float span) {
     const uint32_t lanes = std::clamp(uint32_t(span / kGridLaneSpacing + 0.5f) + 1, kGridMinLanes, kGridMaxLanes);
     const float spacing = std::max(span, kGridLaneSpacing * (kGridMinLanes - 1)) / float(lanes - 1);
     const uint32_t row = (rank - 1) / lanes;
@@ -153,10 +181,22 @@ bool PlaceRoadGrid(uint32_t ktpt, uint32_t rank, uint32_t position, uint32_t rot
         const float dx=b[0]-a[0], dz=b[2]-a[2], length=std::sqrt(dx*dx+dz*dz);
         if (length>1 && remaining<=length*fraction) {
             const float t=fraction-remaining/length;
-            const float lateral=(float((rank-1)%lanes)-float(lanes-1)/2.0f+(row%2 ? 0.25f : -0.25f))*spacing;
-            Memory::WriteFloat32(position,a[0]+t*dx+lateral*dz/length);
-            Memory::WriteFloat32(position+4,a[1]+t*(b[1]-a[1])+50.0f);
-            Memory::WriteFloat32(position+8,a[2]+t*dz-lateral*dx/length);
+            const float full=(float((rank-1)%lanes)-float(lanes-1)/2.0f+(row%2 ? 0.25f : -0.25f))*spacing;
+            const float cx=a[0]+t*dx, cy=a[1]+t*(b[1]-a[1])+50.0f, cz=a[2]+t*dz;
+            // An outer lane inside a fall boundary moves in towards the driving line, in quarters.
+            float lateral=full;
+            for (int quarter=4; quarter>=0; --quarter) {
+                lateral=full*float(quarter)/4.0f;
+                if (!InFallBoundary(ctx,cx+lateral*dz/length,cy,cz-lateral*dx/length)) break;
+            }
+            Memory::WriteFloat32(position,cx+lateral*dz/length);
+            Memory::WriteFloat32(position+4,cy);
+            Memory::WriteFloat32(position+8,cz-lateral*dx/length);
+            if (rank >= 250 && rank <= 300 && rank % 3 == 0) {
+                std::fprintf(stderr, "[start-grid] rank %u row %u lane %u of %u: (%.0f, %.0f, %.0f) lateral %.0f of %.0f, route point %u\n",
+                             rank, row, (rank - 1) % lanes, lanes, cx + lateral * dz / length, cy, cz - lateral * dx / length,
+                             lateral, full, end);
+            }
             if (rotation) {
                 Memory::WriteFloat32(rotation,0);
                 Memory::WriteFloat32(rotation+4,std::atan2(dx,dz)*180.0f/kGridPi);
@@ -276,7 +316,7 @@ extern "C" void KTPT_CalcCoordinates_80514b24(CpuContext* ctx) {
         least = i == 0 || across < least ? across : least;
         most = i == 0 || across > most ? across : most;
     }
-    if (road && PlaceRoadGrid(ktpt, rank, position, rotation, most - least)) {
+    if (road && PlaceRoadGrid(ctx, ktpt, rank, position, rotation, most - least)) {
         return;
     }
     if (block == 0) {

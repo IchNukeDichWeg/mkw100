@@ -1,6 +1,6 @@
-// mkw100: position icons for 13th..1024th on the race HUD's position counter (CtrlRaceRankNum).
+// mkw100: position icons for 13th and up on the race HUD's position counter (CtrlRaceRankNum).
 //
-// The game's counter only has pictures for 1st..12th. rank_icons/rank013.tpl .. rank1024.tpl next
+// The game's counter only has pictures for 1st..12th. rank_icons/rank013.tpl .. rank255.tpl next
 // to the executable (runtime/assets/rank_icons, 180x128 like the game's own; see the README there)
 // are read once. Each race keeps a few buffers (kSlots) in the race scene's structsDebug heap
 // (MEM2): a place shown is copied into one and bound as TPLBind does, then handed to the
@@ -9,8 +9,15 @@
 // changed), so a 255-racer race needs a few hundred KB however many places a player passes. Textures must sit in MEM1/MEM2: the GX layer rejects
 // texture data outside them (a fixed runtime span gave "GXLoadTexObj rejected data-out-of-range").
 // When the files are missing the HUD overlay's vector digits are used instead.
+//
+// Places without a file (256th and up; 4096 places would be 190 MB of pictures) are drawn from
+// rank_icons/rank_glyphs.bin by rank_compose.cpp, the way generate.py draws the files. That takes
+// about 0.1 s a place, so a worker thread does it: a place asked for is composed first, then the
+// places round it (the next ones a racer passes). Until a place is ready the counter keeps the icon
+// it shows (or, with none yet, the overlay digits), so the race never waits for it.
 
 #include "rank_icons.h"
+#include "rank_compose.h"
 
 #include "abi_bridge.h"
 #include "guest_abi/player_slots.h"
@@ -21,8 +28,13 @@
 
 #include <array>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <fstream>
+#include <memory>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -45,6 +57,78 @@ struct IconSlot { uint32_t tpl = 0, place = 0; std::chrono::steady_clock::time_p
 std::array<IconSlot, kSlots> g_slots{};
 bool g_anyMissingLogged = false;
 
+bool ValidTpl(const std::vector<uint8_t>& bytes) {
+    return bytes.size() >= 0x40 && bytes.size() <= kMaxTplBytes && bytes[0] == 0x00 && bytes[1] == 0x20 &&
+           bytes[2] == 0xAF && bytes[3] == 0x30 && bytes[7] == 1;
+}
+
+// Composed places (rank_compose.cpp), filled by the worker thread.
+namespace composer {
+constexpr uint32_t kAround = 8;  // places either side composed ahead of time
+std::mutex g_mutex;
+std::condition_variable g_wake;
+std::unordered_map<uint32_t, std::vector<uint8_t>> g_ready;
+uint32_t g_wanted = 0;  // the place the HUD last asked for, composed first
+bool g_started = false, g_glyphs = false;
+
+bool Ready(uint32_t place) {
+    std::lock_guard lock(g_mutex);
+    return g_ready.count(place) != 0;
+}
+
+void Worker() {
+    for (;;) {
+        uint32_t place = 0;
+        {
+            std::unique_lock lock(g_mutex);
+            for (;;) {
+                const uint32_t wanted = g_wanted;
+                if (wanted && !g_ready.count(wanted)) { place = wanted; break; }
+                // Then the places round it, nearest first.
+                for (uint32_t d = 1; d <= kAround && !place; ++d) {
+                    if (wanted + d <= kLastPlace && !g_ready.count(wanted + d)) place = wanted + d;
+                    else if (wanted > kFirstPlace + d - 1 && !g_ready.count(wanted - d)) place = wanted - d;
+                }
+                if (place) break;
+                g_wake.wait(lock);
+            }
+        }
+        std::vector<uint8_t> tpl = RankCompose::Tpl(place);
+        std::lock_guard lock(g_mutex);
+        g_ready[place] = std::move(tpl);
+    }
+}
+
+// Asks for `place`; true once it is composed. Loads the glyphs and starts the worker the first time.
+bool Want(uint32_t place) {
+    if (!g_started) {
+        g_started = true;
+        const auto dir = RuntimeConfigFile::ExecutableDirectory();
+        std::vector<uint8_t> bytes;
+        if (dir) {
+            std::ifstream file(*dir / "rank_icons" / "rank_glyphs.bin", std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
+        }
+        g_glyphs = RankCompose::LoadGlyphs(bytes);
+        if (g_glyphs) RT_LOGF("rank-icons", "places without a file are composed from rank_icons/rank_glyphs.bin\n");
+        else RT_LOGF("rank-icons", "rank_icons/rank_glyphs.bin missing or invalid: no icons past the files\n");
+        if (g_glyphs) std::thread(Worker).detach();
+    }
+    if (!g_glyphs) return false;
+    std::lock_guard lock(g_mutex);
+    if (g_wanted != place) {
+        g_wanted = place;
+        g_wake.notify_one();
+    }
+    return g_ready.count(place) != 0;
+}
+
+const std::vector<uint8_t>& Bytes(uint32_t place) {
+    std::lock_guard lock(g_mutex);
+    return g_ready.at(place);  // entries are never removed or replaced once ready
+}
+} // namespace composer
+
 bool ReadFile(uint32_t place) {
     if (g_file[place] != 0) return g_file[place] > 0;
     g_file[place] = -1;
@@ -54,10 +138,8 @@ bool ReadFile(uint32_t place) {
     std::snprintf(name, sizeof name, "rank%03u.tpl", place);
     std::ifstream file(*dir / "rank_icons" / name, std::ios::binary);
     std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
-    const bool tpl = bytes.size() >= 0x40 && bytes.size() <= kMaxTplBytes && bytes[0] == 0x00 && bytes[1] == 0x20 &&
-                     bytes[2] == 0xAF && bytes[3] == 0x30 && bytes[7] == 1;
-    if (!tpl) {
-        if (!g_anyMissingLogged) {
+    if (!ValidTpl(bytes)) {
+        if (!g_anyMissingLogged && place <= 0xFF) {
             g_anyMissingLogged = true;
             RT_LOGF("rank-icons", "rank_icons/%s missing or invalid (%zu bytes); using the overlay counter\n", name,
                     bytes.size());
@@ -67,6 +149,13 @@ bool ReadFile(uint32_t place) {
     g_bytes[place] = std::move(bytes);
     g_file[place] = 1;
     return true;
+}
+
+// The icon's TPL bytes: the file, else the composed picture (nullptr while it is being composed).
+const std::vector<uint8_t>* IconBytes(uint32_t place) {
+    if (ReadFile(place)) return &g_bytes[place];
+    if (!composer::Want(place)) return nullptr;
+    return &composer::Bytes(place);
 }
 
 uint32_t AllocBuffer(CpuContext* ctx) {
@@ -103,7 +192,9 @@ uint32_t GuestCopy(CpuContext* ctx, uint32_t place, const std::array<uint32_t, 4
     if (!pick) return 0;  // every buffer just shown: the overlay digits this once
     if (pick->tpl == 0 && (pick->tpl = AllocBuffer(ctx)) == 0) return 0;
     const uint32_t tpl = pick->tpl;
-    const auto& bytes = g_bytes[place];
+    const std::vector<uint8_t>* icon = IconBytes(place);
+    if (!icon) return 0;
+    const auto& bytes = *icon;
     for (uint32_t i = 0; i < bytes.size(); ++i) Memory::Write8(tpl + i, bytes[i]);
     // Bind as TPLBind does: the game's texture tables hold bound TPLs, whose offsets are pointers.
     // Header: version, image count, descriptor table offset; descriptor: image header, palette
@@ -126,7 +217,7 @@ uint32_t GuestCopy(CpuContext* ctx, uint32_t place, const std::array<uint32_t, 4
 namespace RankIcons {
 
 bool Available(uint32_t place) {
-    return place >= kFirstPlace && place <= kLastPlace && ReadFile(place);
+    return place >= kFirstPlace && place <= kLastPlace && IconBytes(place) != nullptr;
 }
 
 namespace {
@@ -185,7 +276,11 @@ bool Show(CpuContext* ctx, uint32_t control, uint32_t place) {
         counter.entry = 0;
         return true;
     }
-    if (!Available(place)) return false;
+    if (place > kLastPlace) return false;
+    if (!Available(place)) {
+        // Being composed: keep the icon this counter shows until it is ready.
+        return counter.entry != 0 && Memory::Read32(counter.entry) != counter.stock;
+    }
     const uint32_t entry = TableEntry(control);
     if (!entry) return false;
     if (!counter.entry) {

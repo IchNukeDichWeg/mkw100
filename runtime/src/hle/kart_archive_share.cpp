@@ -17,6 +17,13 @@
 // (0x80519370). Before them a file that still shares its archive with another lets go of it
 // (+0x8..+0x10 set to 0), so only the last one frees it, whichever that is.
 //
+// What is recorded lives in a scene's heaps: before one is emptied or destroyed (race_heap.cpp:
+// EGG::ExpHeap::FreeAll and destroy, MEMDestroyExpHeap) the files and archives in it are forgotten
+// (KartShare_ForgetHeap). Kept, the next race (whose heaps the game builds at the same addresses)
+// mounted race 1's archives, by then freed and reused: G3D's writes into them (resource flags of
+// 1) broke heap headers and vtables of other objects, and race 2 of a 1024-racer Grand Prix crashed
+// (r1k-gp1024h, r1k-gp1024n).
+//
 // The archive is read only once loaded (G3D binds a model's textures in place, the same way for
 // every racer). Up to 255 racers nothing changes. ArchiveFile::Load has one native wrapper, in
 // hud_speedometer.cpp, which calls KartShare_ArchiveFileLoad first.
@@ -33,6 +40,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -166,6 +174,44 @@ bool KartShare_ArchiveFileLoad(CpuContext* ctx) {
     g_loaded[key] = file;
     g_users[buffer] = {file};  // a new archive, whatever an old one at this address left behind
     return true;
+}
+
+// Before the heap spanning [start, end) is emptied or destroyed (race_heap.cpp): forget the files
+// and archives in it.
+void KartShare_ForgetHeap(uint32_t start, uint32_t end) {
+    if (start >= end) return;
+    const auto in = [&](uint32_t a) { return a >= start && a < end; };
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (g_users.empty() && g_loaded.empty()) return;
+    size_t forgot = 0;
+    std::unordered_set<uint32_t> kept;
+    for (auto it = g_users.begin(); it != g_users.end();) {
+        if (in(it->first)) {
+            forgot++;
+            it = g_users.erase(it);
+            continue;
+        }
+        auto& list = it->second;
+        list.erase(std::remove_if(list.begin(), list.end(), in), list.end());
+        if (list.empty()) {
+            forgot++;
+            it = g_users.erase(it);
+            continue;
+        }
+        kept.insert(list.begin(), list.end());
+        ++it;
+    }
+    for (auto it = g_loaded.begin(); it != g_loaded.end();) {
+        if (in(it->second) || in(it->first.second) || kept.count(it->second) == 0) {
+            it = g_loaded.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    static uint32_t logged = 0;
+    if (forgot != 0 && logged++ < 8) {
+        RT_LOGF("kart-share", "heap 0x%08X-0x%08X emptied: %zu shared kart archives forgotten\n", start, end, forgot);
+    }
 }
 
 extern "C" void KartShare_ArchiveFileDtor_80518cf4(CpuContext* ctx) {

@@ -273,8 +273,18 @@ void DrawSettings() {
     ImGui::TextUnformatted("Applies when starting a new single-player VS series.");
     int lapCount = laps.load();
     if (!RuntimeProduct::IsRetroRewind()) {
+        // The slider is 2 pixels a lap, so 1 and 2 were hard to hit (it seemed to start at 3):
+        // - and + step one lap; Ctrl+click types a number.
         ImGui::SetNextItemWidth(240);
-        if (ImGui::SliderInt("Laps", &lapCount, 0, 99, lapCount == 0 ? "Default (3)" : "%d", ImGuiSliderFlags_AlwaysClamp)) {
+        bool lapsChanged = ImGui::SliderInt("##laps", &lapCount, 0, 99, lapCount == 0 ? "Default (3)" : "%d",
+                                            ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SameLine();
+        if (ImGui::Button("-##laps") && lapCount > 0) { --lapCount; lapsChanged = true; }
+        ImGui::SameLine();
+        if (ImGui::Button("+##laps") && lapCount < 99) { ++lapCount; lapsChanged = true; }
+        ImGui::SameLine();
+        ImGui::TextUnformatted("Laps");
+        if (lapsChanged) {
             laps = lapCount;
             RuntimeConfigFile::WriteSetting("local_vs", "laps", std::to_string(lapCount));
         }

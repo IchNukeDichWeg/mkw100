@@ -323,6 +323,27 @@ try {
     }
     InvokeTool $dotnet.Source $shardArgs '05_shards'
     $cmake = Join-Path $Toolkit 'CMake\bin\cmake.exe'
+    # Netplay matches games by the source they were built from (each PC builds its own exe, so the
+    # exe files differ): git's ids of the folders that make the exe, so a docs-only commit keeps it.
+    # A checkout with changes there (line endings aside) gets no id: netplay then compares the exe.
+    $sourceId = ''
+    $codePaths = @('Build-MKW100.ps1','aurora-main','patches','projects','runtime','translator')
+    $gitTool = Get-Command git.exe -ErrorAction SilentlyContinue
+    if ($gitTool) {
+        # git warns about line endings on stderr; that must not stop the build.
+        $savedPreference = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        $trees = (& $gitTool.Source -C $Repo ls-tree HEAD -- @codePaths 2>$null | Out-String).Trim()
+        & $gitTool.Source -C $Repo diff --quiet --ignore-cr-at-eol --ignore-submodules=dirty HEAD -- @codePaths 2>&1 | Out-Null
+        $clean = $LASTEXITCODE -eq 0
+        $ErrorActionPreference = $savedPreference
+        if ($clean -and $trees) {
+            $bytes = [Text.Encoding]::UTF8.GetBytes(($trees -replace "`r", ''))
+            $sha = [Security.Cryptography.SHA256]::Create()
+            $sourceId = ([BitConverter]::ToString($sha.ComputeHash($bytes)) -replace '-', '').Substring(0, 16).ToLowerInvariant()
+        }
+    }
+    Record ('Netplay build id: ' + $(if ($sourceId) { $sourceId } else { '(changed checkout: the exe hash)' }))
     $configure = Get-MkwNativeConfigureArguments `
         -SourceDirectory (Join-Path $Repo 'runtime') -BuildDirectory $NativeBuild `
         -Ninja (Join-Path $Toolkit 'Ninja\ninja.exe') `
@@ -330,7 +351,7 @@ try {
         -CxxCompiler (Join-Path $bin 'x86_64-w64-mingw32-clang++.exe') `
         -ResourceCompiler (Join-Path $bin 'x86_64-w64-mingw32-windres.exe') `
         -DependenciesDirectory (Join-Path $Repo 'Dependencies') -NativePrebuiltDirectory $prebuilt `
-        -AdditionalArguments @('-DMKW_TRANSLATED_COMPILE_JOBS=4','-DMKW_X86_CPU_PROFILE=v3',('-DMKW_AURORA_DIR=' + $auroraDir.Replace('\','/')))
+        -AdditionalArguments @('-DMKW_TRANSLATED_COMPILE_JOBS=4','-DMKW_X86_CPU_PROFILE=v3',('-DMKW_AURORA_DIR=' + $auroraDir.Replace('\','/')),('-DMKW100_SOURCE_ID=' + $sourceId))
     InvokeTool $cmake $configure '06_configure'
     $targets = @('WiiCompiled') + $(if ($ModPack) { @('RetroRewind') } else { @() })
     InvokeTool $cmake (@('--build',$NativeBuild,'--target') + $targets + @('--parallel',"$threads")) '07_compile'

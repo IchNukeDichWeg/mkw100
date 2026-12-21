@@ -98,11 +98,25 @@ REGISTER_NATIVE_WRAPPER_AS(0x8006F1A0, ScnRoot_Construct_8006f1a0, "ScnRoot_Cons
 
 // A model a full group turned away is never drawn (an item on the ground can then be invisible
 // yet still collide); counted in the log so a full group shows up.
+// ScnGroup::Insert(group, index, obj) fails when index > the group's count (+0xE4), the count reached
+// its size (+0xE0), obj is null or obj is in a group already (its parent, +4). The last is the stock
+// menus' own doing and harmless: RendererMenu::DrawModels inserts its scene's group 0 again each frame
+// (ScnMgr::InsertGroup 0x80564140, from 0x8059F4A8) while it is still in (it stays drawn). It used to
+// fill the log as "group full" (test others-ww-d), so only the other failures are counted.
 extern "C" void ScnGroup_Insert_8006eb60(CpuContext* ctx) {
+    const uint32_t group = ctx->gpr[3], index = ctx->gpr[4], obj = ctx->gpr[5], caller = ctx->lr;
+    const uint32_t size = Memory::Read32(group + 0xE0), count = Memory::Read32(group + 0xE4);
+    const bool inAGroup = obj != 0 && Memory::Read32(obj + 4) != 0;
     MKW_GUEST_NEXT(8006EB60)(ctx);
+    if (ctx->gpr[3] != 0 || inAGroup) return;
     static uint32_t failed = 0;
-    if (ctx->gpr[3] == 0 && (failed++ % 1000) == 0) {
-        RT_LOGF("scene", "a model could not join its scene group (group full); %u so far\n", failed);
+    if (failed < 12) {
+        const char* why = obj == 0 ? "no model" : count >= size ? "group full" : "index past the group's count";
+        RT_LOGF("scene", "a model could not join scene group %08X (%s: index %u, %u of %u, model %08X, from %08X)\n",
+                group, why, index, count, size, obj, caller);
+    }
+    if ((failed++ % 1000) == 0) {
+        RT_LOGF("scene", "a model could not join its scene group (it is not drawn); %u so far\n", failed);
     }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8006EB60, ScnGroup_Insert_8006eb60, "ScnGroup_Insert_8006eb60");

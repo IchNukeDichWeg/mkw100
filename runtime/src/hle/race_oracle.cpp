@@ -30,6 +30,8 @@
 #include "hle/insane_kart.h"
 #include "hle/rr_item_fever.h"
 #include "hle/thunder_cloud.h"
+#include "hle/race_oracle.h"
+#include "hle/netplay.h"
 
 #include <algorithm>
 #include <atomic>
@@ -39,6 +41,7 @@
 #include <cstring>
 #include <chrono>
 #include <thread>
+#include <vector>
 
 void TestProfiler_Start();  // test_profiler.cpp
 void TestProfiler_Dump();
@@ -72,7 +75,17 @@ constexpr uint32_t kRacedataRaceScenarioPlayerCount = 0x20 + 0x4;
 constexpr uint32_t kCheckpointFrames = 600;
 // Diagnostic: print every racer's raw state for the first kTraceFrames race frames, to find
 // the first frame two runs disagree on. 0 in normal use.
-constexpr uint32_t kTraceFrames = 0;
+// MKW100_TEST_TRACE_FRAMES=<n> sets it for a run (netplay desync hunting).
+const uint32_t kTraceFrames = [] {
+    const char* text = std::getenv("MKW100_TEST_TRACE_FRAMES");
+    return text ? uint32_t(std::strtoul(text, nullptr, 0)) : 0u;
+}();
+// Diagnostic: MKW100_TEST_TRACE_EVERY=<n> prints every racer's state every n race frames for the
+// whole race (play-tests: a desync's first racer and frame, at n-frame resolution). 0 in normal use.
+const uint32_t kTraceEvery = [] {
+    const char* text = std::getenv("MKW100_TEST_TRACE_EVERY");
+    return text ? uint32_t(std::strtoul(text, nullptr, 0)) : 0u;
+}();
 // Diagnostic: sleep this long in every race frame to simulate a host too slow for 60 fps, the
 // situation 100 karts will create. At 40000 both hashes matched the baseline with and without
 // --lockstep (10.11.2026). 0 in normal use.
@@ -102,6 +115,23 @@ void Fold(uint64_t& hash, uint32_t value) {
         hash ^= (value >> shift) & 0xFF;
         hash *= kFnvPrime;
     }
+}
+
+// The trace's kart position bits (x, z): Kart::Manager (0x809C18F8) +0x20 karts, then as
+// auto_driver.cpp's KartPose. Battles have no completion, so their trace needs where the karts are.
+bool OracleKartXZ(uint32_t id, uint32_t& x, uint32_t& z) {
+    const auto ram = [](uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x98000000u); };
+    const uint32_t manager = Memory::Read32(0x809C18F8);
+    const uint32_t karts = ram(manager) ? Memory::Read32(manager + 0x20) : 0;
+    const uint32_t kart = ram(karts) ? Memory::Read32(karts + id * 4) : 0;
+    const uint32_t pointers = ram(kart) ? Memory::Read32(kart) : 0;
+    const uint32_t body = ram(pointers) ? Memory::Read32(pointers + 8) : 0;
+    const uint32_t holder = ram(body) ? Memory::Read32(body + 0x90) : 0;
+    const uint32_t physics = ram(holder) ? Memory::Read32(holder + 4) : 0;
+    if (!ram(physics)) return false;
+    x = Memory::Read32(physics + 0x68);
+    z = Memory::Read32(physics + 0x70);
+    return true;
 }
 
 uint32_t FloatBits(float value) {
@@ -171,6 +201,13 @@ void Finish(uint32_t raceinfo, uint32_t playerCount) {
                 static_cast<unsigned long long>(g_trajectory));
     std::fflush(stdout);
     std::fflush(stderr);
+    Netplay::LetPeersFinish();  // a netplay host: its relay exits with it
+    if (Netplay::MenuRace()) {
+        // A race of netplay's in-game room: the results pages, then back to the room.
+        std::printf("[race-oracle] netplay room race done; the game goes on\n");
+        std::fflush(stdout);
+        return;
+    }
     if (SeriesLimit() != 0) {
         ++g_seriesRaces;
         std::printf("[race-oracle] series race %u done\n", g_seriesRaces);
@@ -198,6 +235,20 @@ void Finish(uint32_t raceinfo, uint32_t playerCount) {
 }
 
 } // namespace
+
+uint64_t RaceOracle::Trajectory() {
+    return g_trajectory;
+}
+
+void RaceOracle::Reset() {
+    g_done = false;
+    g_framesSeen = 0;
+    g_lagFrames = 0;
+    g_lastRetrace = 0;
+    g_raceinfo = 0;
+    g_trajectory = kFnvOffset;
+    g_seriesWait = false;
+}
 
 // Raceinfo::Update
 extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
@@ -247,6 +298,27 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
             std::fflush(stderr);
         }
     }
+    // How many race scene updates came before the countdown (stage 0: the course's intro). Course
+    // objects already run then, so every game of a netplay race needs the same count (watcher desync
+    // hunting: a watcher's live view section against the racers' VS one).
+    {
+        static uint32_t introScene = 0, introUpdates = 0;
+        static bool introLogged = false;
+        const uint32_t introStage = Memory::Read32(raceinfo + kRaceinfoStage);
+        if (raceinfo != introScene || (introLogged && introStage == 0)) {
+            introScene = raceinfo;
+            introUpdates = 0;
+            introLogged = false;
+        }
+        if (introStage == 0) {
+            ++introUpdates;
+        } else if (!introLogged) {
+            introLogged = true;
+            RT_LOGF("race-oracle", "intro: %u race scene updates before the countdown (now stage %u, race frame %u)\n", introUpdates,
+                    introStage, Memory::Read32(raceinfo + kRaceinfoFrames));
+        }
+    }
+    Netplay::TestWatchFast(ctx, Memory::Read32(raceinfo + kRaceinfoFrames));
     LocalVs::TestItems(ctx, raceinfo);
     ItemFever::RaceFrame(ctx, raceinfo);
     InsaneKart::RaceFrame(raceinfo);
@@ -279,7 +351,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     const uint32_t stage = Memory::Read32(raceinfo + kRaceinfoStage);
     // A second race, or this one rewinding, means the finish was never observed: with lag the
     // game was seen to leave the race scene and start another without Update reporting stage 4.
-    if (g_framesSeen > 0 && (raceinfo != g_raceinfo || stage < kStageRace)) {
+    if (g_framesSeen > 0 && (raceinfo != g_raceinfo || stage < kStageRace) && !Netplay::MenuRace()) {
         g_done = true;
         std::printf("[race-oracle] FAIL: race restarted at race frame %u without a finish, lag %u\n",
                     g_framesSeen, g_lagFrames);
@@ -301,17 +373,32 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     g_lastRetrace = retrace;
     const uint32_t playerCount = PlayerCount();
     const uint32_t players = Memory::Read32(raceinfo + kRaceinfoPlayers);
+    // With MKW100_TEST_TRACE_EVERY: every racer every frame for 2 s after any racer finishes (the
+    // play-test desyncs began at a human's finish).
+    static uint32_t traceUntil = 0;
+    static std::vector<uint32_t> lastFlags;
+    if (g_framesSeen == 0) {
+        traceUntil = 0;
+        lastFlags.assign(playerCount, 0);
+    }
+    if (lastFlags.size() < playerCount) lastFlags.resize(playerCount, 0);
     for (uint32_t id = 0; id < playerCount; ++id) {
         const uint32_t player = Memory::Read32(players + id * 4);
         Fold(g_trajectory, WideBytes::Read(player + kPlayerPosition));
         Fold(g_trajectory, Memory::Read16(player + kPlayerLap));
         Fold(g_trajectory, FloatBits(Memory::ReadFloat32(player + kPlayerCompletion)));
         Fold(g_trajectory, Memory::Read32(player + kPlayerStateFlags));
-        if (g_framesSeen < kTraceFrames) {
-            std::printf("[race-trace] f%u r%u pos %u lap %u comp %08x flags %08x\n", g_framesSeen, id,
+        const uint32_t flags = Memory::Read32(player + kPlayerStateFlags);
+        if (kTraceEvery != 0 && (flags & 2) && !(lastFlags[id] & 2)) traceUntil = g_framesSeen + 120;
+        lastFlags[id] = flags;
+        if (g_framesSeen < kTraceFrames || (kTraceEvery != 0 && (g_framesSeen % kTraceEvery == 0 || g_framesSeen < traceUntil))) {
+            uint32_t kx = 0, kz = 0;
+            OracleKartXZ(id, kx, kz);
+            std::printf("[race-trace] f%u r%u pos %u lap %u comp %08x flags %08x score %u xz %08x %08x\n", g_framesSeen, id,
                         WideBytes::Read(player + kPlayerPosition), Memory::Read16(player + kPlayerLap),
                         FloatBits(Memory::ReadFloat32(player + kPlayerCompletion)),
-                        Memory::Read32(player + kPlayerStateFlags));
+                        Memory::Read32(player + kPlayerStateFlags),
+                        unsigned(Memory::Read16(player + 0x22)), kx, kz);  // RaceinfoPlayer battle score (coins)
         }
     }
     if (g_framesSeen < kTraceFrames) {
@@ -344,7 +431,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
         RaceHeap_LogUse(ctx, "race end");
         Finish(raceinfo, playerCount);
     }
-    if (g_framesSeen >= kFrameLimit) {
+    if (g_framesSeen >= kFrameLimit && !Netplay::MenuRace()) {  // the room's races end at 5:00 anyway
         g_done = true;
         std::printf("[race-oracle] FAIL: no finish after %u frames, stage %u\n", g_framesSeen, stage);
         for (uint32_t id = 0, shown = 0; id < playerCount && shown < 64; ++id) {  // who is still racing
@@ -412,12 +499,21 @@ extern "C" void RaceOracle_PageActivate_80601aec(CpuContext* ctx) {
         // Past 12 racers every page change is logged, to place a stuck screen (battle results).
         RT_LOGF("pages", "page 0x%02X activated\n", Memory::Read32(ctx->gpr[3] + 4));
     }
+    const uint32_t page = ctx->gpr[3];
     MKW_GUEST_NEXT(80601AEC)(ctx);
+    Netplay::WfcPageActivated(ctx, page);  // a room race's results countdown over the last results page
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80601AEC, RaceOracle_PageActivate_80601aec, "RaceOracle_PageActivate_80601aec");
 
 // SectionMgr::SetNextSection(this, id, animDirection)
 extern "C" void RaceOracle_SetNextSection_80635a3c(CpuContext* ctx) {
+    // Netplay: the online buttons open the in-game room's panel; after a race of the room, back to it.
+    if (const uint32_t routed = Netplay::RouteSection(ctx->gpr[4]); routed != ctx->gpr[4]) {
+        if (routed == Netplay::kRouteHold) return;
+        ctx->gpr[4] = routed;
+        MKW_GUEST_NEXT(80635A3C)(ctx);
+        return;
+    }
     ctx->gpr[4] = Teams::AwardSection(ctx->gpr[4]);  // the ceremony of a teams series
     // Series tests: after a race the next one starts straight away in the boot race's section
     // (same course; the menu scenario carries the series on), not through the menus.

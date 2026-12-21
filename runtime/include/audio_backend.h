@@ -24,6 +24,7 @@ public:
     void SetMuted(bool muted);
     // Mutes output without touching the user's persisted mute setting.
     void SetSilenced(bool silenced);
+    bool Silenced() const { return m_silenced; }
 
 private:
     AudioBackend() = default;

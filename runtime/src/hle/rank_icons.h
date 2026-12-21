@@ -12,7 +12,8 @@ bool Available(uint32_t place);
 
 // The race HUD position counter `control` (CtrlRaceRankNum) shows `place`: for 13+ its texture
 // pattern's 12th entry is the place's icon, for 1..12 the stock texture. False when 13+ has no
-// icon. Allocates in the race scene's heap through `ctx` and restores it.
+// icon: the counter is hidden then, and shown again at the next place with a picture. Allocates in
+// the race scene's heap through `ctx` and restores it.
 bool Show(CpuContext* ctx, uint32_t control, uint32_t place);
 
 // A race is being built (Raceinfo's constructor): forget the last race's buffers and counters,

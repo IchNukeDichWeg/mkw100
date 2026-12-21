@@ -306,13 +306,17 @@ extern "C" void ArchiveMgr_CreateInstance_8053fc4c(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x8053FC4C, ArchiveMgr_CreateInstance_8053fc4c, "ArchiveMgr_CreateInstance_8053fc4c");
 
 // Item::GessoMgr::ApplyBlooper starts by clearing ink[0..11] with 12 unrolled stores; clear the
-// windows of elements 12+ as well (a previous Blooper's ink would stay otherwise).
+// windows of elements 12+ as well (a previous Blooper's ink would stay otherwise). Afterwards
+// places 13-16, which its strength formula leaves at 0, are inked (blooper_places.cpp).
+void BlooperInkMidPlaces(CpuContext* ctx, uint32_t mgr);
 extern "C" void GessoMgr_ApplyBlooper_807a972c(CpuContext* ctx) {
     const ArrayClass& c = Class(7);
     for (uint32_t index = kInlineSlots; index < kMaxPlayers; ++index) {
         Memory::Write32(Window(c, index) + c.arraysBegin, 0);
     }
+    const uint32_t mgr = ctx->gpr[3];
     MKW_GUEST_NEXT(807A972C)(ctx);
+    BlooperInkMidPlaces(ctx, mgr);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807A972C, GessoMgr_ApplyBlooper_807a972c, "GessoMgr_ApplyBlooper_807a972c");
 

@@ -54,6 +54,17 @@ constexpr uint32_t kTeamLabelSlots = 40;
 static_assert(kTeamLabelText + kTeamLabelSlots * kTeamLabelBytes <= ArrayOverflow::kMenuText + 0x4000);
 static_assert(kTeamIndexBase + kTeamMessages <= kTeamLabelIndexBase && kTeamLabelIndexBase + kTeamLabelSlots < 0x7FFE);
 
+// Racer names (RacerNameBmg): ids 0x00FD0000 + racer, msg indices 0x7B00 + racer (below the teams'
+// 0x7D00), text past the places' span.
+constexpr uint32_t kRacerNameBmgBase = 0x00FD0000;
+constexpr uint32_t kRacerNameIndexBase = 0x7B00;
+constexpr uint32_t kRacerNames = PlayerSlots::kMaxPlayers;
+constexpr uint32_t kRacerNameBytes = 32;  // 15 characters and the terminator, UTF-16BE
+constexpr uint32_t kRacerNameText = ArrayOverflow::kMenuText + 0x12000;
+static_assert(kRacerNameText + kRacerNames * kRacerNameBytes <= ArrayOverflow::kMenuText + 0x14000);
+static_assert(kRacerNameIndexBase + kRacerNames <= kTeamIndexBase);
+std::array<uint32_t, kRacerNames> g_racerNameFontIndex{};
+
 std::array<uint32_t, kLastPlace + 1> g_fontIndex{};  // msg index of 1312 in the holder that asked
 std::array<uint32_t, kTeamMessages> g_teamFontIndex{};
 std::array<uint32_t, kTeamLabelSlots> g_teamLabelFontIndex{};
@@ -94,6 +105,26 @@ uint32_t LabelBmg(uint32_t slot, const std::string& text, uint32_t fontBmg) {
     return kTeamLabelBmgBase + slot;
 }
 
+uint32_t RacerNameBmg(uint32_t racer, const std::string& utf8) {
+    if (racer >= kRacerNames) return 0;
+    // UTF-8 to UTF-16 (a Mii's name can be any of its characters; a bad byte shows as '?').
+    std::u16string text;
+    for (size_t i = 0; i < utf8.size() && text.size() < kRacerNameBytes / 2 - 1;) {
+        const uint8_t c = uint8_t(utf8[i]);
+        uint32_t code = '?', length = 1;
+        if (c < 0x80) code = c;
+        else if ((c & 0xE0) == 0xC0 && i + 1 < utf8.size()) code = (c & 0x1Fu) << 6 | (uint8_t(utf8[i + 1]) & 0x3Fu), length = 2;
+        else if ((c & 0xF0) == 0xE0 && i + 2 < utf8.size())
+            code = (c & 0x0Fu) << 12 | (uint8_t(utf8[i + 1]) & 0x3Fu) << 6 | (uint8_t(utf8[i + 2]) & 0x3Fu), length = 3;
+        else if ((c & 0xF8) == 0xF0) length = 4;
+        text.push_back(char16_t(code));
+        i += length;
+    }
+    const uint32_t base = kRacerNameText + racer * kRacerNameBytes;
+    for (uint32_t i = 0; i <= text.size(); ++i) Memory::Write16(base + 2 * i, i < text.size() ? uint16_t(text[i]) : 0);
+    return kRacerNameBmgBase + racer;
+}
+
 uint32_t TeamLabelBmg(uint32_t colour, const std::string& text) { return colour < kTeams ? LabelBmg(colour, text) : 0; }
 
 uint32_t TeamNameBmg(uint32_t colour, bool average) {
@@ -101,6 +132,10 @@ uint32_t TeamNameBmg(uint32_t colour, bool average) {
 }
 
 bool IsCustom(uint32_t bmgId, uint32_t& fontBmg) {
+    if (bmgId >= kRacerNameBmgBase && bmgId < kRacerNameBmgBase + kRacerNames) {
+        fontBmg = kTeamFontBmg;
+        return true;
+    }
     if (bmgId >= kTeamLabelBmgBase && bmgId < kTeamLabelBmgBase + kTeamLabelSlots) {
         const uint32_t font = g_teamLabelFont[bmgId - kTeamLabelBmgBase];
         fontBmg = font ? font : kTeamFontBmg;
@@ -117,6 +152,10 @@ bool IsCustom(uint32_t bmgId, uint32_t& fontBmg) {
 
 uint32_t Index(uint32_t bmgId, uint32_t fontMsgIndex) {
     WriteTexts();
+    if (bmgId >= kRacerNameBmgBase && bmgId < kRacerNameBmgBase + kRacerNames) {
+        g_racerNameFontIndex[bmgId - kRacerNameBmgBase] = fontMsgIndex;
+        return kRacerNameIndexBase + (bmgId - kRacerNameBmgBase);
+    }
     if (bmgId >= kTeamLabelBmgBase && bmgId < kTeamLabelBmgBase + kTeamLabelSlots) {
         g_teamLabelFontIndex[bmgId - kTeamLabelBmgBase] = fontMsgIndex;
         return kTeamLabelIndexBase + (bmgId - kTeamLabelBmgBase);
@@ -131,6 +170,10 @@ uint32_t Index(uint32_t bmgId, uint32_t fontMsgIndex) {
 }
 
 bool Text(uint32_t msgIndex, uint32_t& text) {
+    if (msgIndex >= kRacerNameIndexBase && msgIndex < kRacerNameIndexBase + kRacerNames) {
+        text = kRacerNameText + (msgIndex - kRacerNameIndexBase) * kRacerNameBytes;
+        return true;
+    }
     if (msgIndex >= kTeamLabelIndexBase && msgIndex < kTeamLabelIndexBase + kTeamLabelSlots) {
         text = kTeamLabelText + (msgIndex - kTeamLabelIndexBase) * kTeamLabelBytes;
         return true;
@@ -145,6 +188,10 @@ bool Text(uint32_t msgIndex, uint32_t& text) {
 }
 
 bool FontIndex(uint32_t msgIndex, uint32_t& realMsgIndex) {
+    if (msgIndex >= kRacerNameIndexBase && msgIndex < kRacerNameIndexBase + kRacerNames) {
+        realMsgIndex = g_racerNameFontIndex[msgIndex - kRacerNameIndexBase];
+        return true;
+    }
     if (msgIndex >= kTeamLabelIndexBase && msgIndex < kTeamLabelIndexBase + kTeamLabelSlots) {
         realMsgIndex = g_teamLabelFontIndex[msgIndex - kTeamLabelIndexBase];
         return true;

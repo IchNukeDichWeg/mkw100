@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <stdexcept>
+#include <string>
 
 #pragma clang fp contract(off)  // the game rounds after each fmul/fsub/fadd
 
@@ -71,8 +72,15 @@ extern "C" void GMData_HandlePositionTracking_805336d8(CpuContext* ctx) {
         const uint32_t gm = Memory::Read32(Memory::Read32(Memory::Read32(self + 4) + 0xC) + i * 4);
         const int32_t slot = int32_t(WideBytes::Read(gm + 0x20)) - 1;  // u8 rank, 0 = none (128 racers: rank 128 is past int8)
         if (slot < 0 || static_cast<uint32_t>(slot) >= count || placed[slot]) {
-            char message[96];
-            std::snprintf(message, sizeof message, "mkw100 race positions: racer %u has rank %d of %u", i, slot + 1, count);
+            // The first racers' ranks, for the log (a newcomer's grid: play-test 18.12.2026).
+            std::string ranks;
+            for (uint32_t k = 0; k < std::min<uint32_t>(count, 8); ++k) {
+                const uint32_t other = Memory::Read32(Memory::Read32(Memory::Read32(self + 4) + 0xC) + k * 4);
+                ranks += (k ? " " : "") + std::to_string(Memory::Read8(other + 0x20));
+            }
+            char message[160];
+            std::snprintf(message, sizeof message, "mkw100 race positions: racer %u has rank %d of %u (racers 0-7: %s)", i, slot + 1,
+                          count, ranks.c_str());
             throw std::runtime_error(message);
         }
         placed[slot] = true;

@@ -57,7 +57,6 @@ constexpr uint32_t kRacedata = 0x809BD728;
 constexpr uint32_t kRaceScenarioPlayers = 0x28;                          // Racedata + 0x20 + 8
 constexpr uint32_t kPlayerType = 0x10;                                   // 0 = real local
 
-constexpr uint32_t kBalloonPlayer = 4;              // UpdateInfo's player id argument (r4)
 constexpr uint32_t kMapPlayer = 0x1B4;              // CtrlRace2DMapCharacter: u8 player id
 constexpr uint32_t kMapChara = 0x1B8;               // charaPane, charaShadow0Pane, charaShadow1Pane
 
@@ -205,11 +204,11 @@ void TeamUiPaintAwardRow(CpuContext* ctx, uint32_t control, uint32_t colour, boo
 }
 } // namespace
 
-// CtrlRaceNameBalloon::UpdateInfo(this, playerId)
-extern "C" void TeamUi_BalloonUpdateInfo_807f0044(CpuContext* ctx) {
-    const uint32_t balloon = ctx->gpr[3];
-    const uint32_t player = ctx->gpr[kBalloonPlayer] & 0xFF;
-    MKW_GUEST_NEXT(807F0044)(ctx);
+// CtrlRaceNameBalloon::UpdateInfo(this, playerId), after the game's: the name in its team's colour.
+// Not a wrapper of its own: netplay.cpp's wrapper of UpdateInfo (online names) calls this after the
+// game's function, with UpdateInfo's arguments (the runtime keeps one native an address; this one's
+// was ignored, so team VS name tags lost their colours in online builds).
+void TeamUiBalloonTint(CpuContext* ctx, uint32_t balloon, uint32_t player) {
     if (!Teams::Active()) return;
     const uint32_t team = Teams::TeamOf(player);
     if (team >= Teams::kMaxTeams) return;
@@ -233,7 +232,6 @@ extern "C" void TeamUi_BalloonUpdateInfo_807f0044(CpuContext* ctx) {
     }
     *ctx = saved;
 }
-REGISTER_NATIVE_WRAPPER_AS(0x807F0044, TeamUi_BalloonUpdateInfo_807f0044, "TeamUi_BalloonUpdateInfo_807f0044");
 
 namespace {
 bool gInMapMarker = false;  // game thread only

@@ -233,8 +233,10 @@ constexpr uint32_t kTransform = 0x0;      // Animation: AnimTransformBasic*
 constexpr uint32_t kTextureTable = 0x14;  // AnimTransformBasic: TPL* per pattern texture
 constexpr uint32_t kLastStock = 11;       // the 12th place's entry
 
-// One per local player's counter (split screen: up to 4): its table entry and original TPL.
-struct IconCounter { uint32_t control = 0, entry = 0, stock = 0; };
+// One per local player's counter (split screen: up to 4): its table entry and original TPL, and
+// whether Show hid it (no icon for its place).
+struct IconCounter { uint32_t control = 0, entry = 0, stock = 0; bool hidden = false; };
+constexpr uint32_t kControlHidden = 0x80;  // LayoutUIControl: hidden
 std::array<IconCounter, 4> g_counters{};
 
 IconCounter& CounterFor(uint32_t control) {
@@ -269,20 +271,36 @@ void NewRace() {
     g_slots.fill(IconSlot{});
 }
 
+namespace {
+// A place without an icon hides the counter; the next place with a picture shows it again (only if
+// hidden here). Play-test 09.12: a stage with three unreadable icons (rank030..032.tpl) started on
+// one, and the counter stayed hidden for every other place.
+bool Shown(IconCounter& counter, bool icon) {
+    if (!icon) {
+        Memory::Write8(counter.control + kControlHidden, 1);
+        counter.hidden = true;
+    } else if (counter.hidden) {
+        Memory::Write8(counter.control + kControlHidden, 0);
+        counter.hidden = false;
+    }
+    return icon;
+}
+} // namespace
+
 bool Show(CpuContext* ctx, uint32_t control, uint32_t place) {
     IconCounter& counter = CounterFor(control);
     if (place < kFirstPlace) {
         if (counter.entry) Memory::Write32(counter.entry, counter.stock);
         counter.entry = 0;
-        return true;
+        return Shown(counter, true);
     }
-    if (place > kLastPlace) return false;
+    if (place > kLastPlace) return Shown(counter, false);
     if (!Available(place)) {
         // Being composed: keep the icon this counter shows until it is ready.
-        return counter.entry != 0 && Memory::Read32(counter.entry) != counter.stock;
+        return Shown(counter, counter.entry != 0 && Memory::Read32(counter.entry) != counter.stock);
     }
     const uint32_t entry = TableEntry(control);
-    if (!entry) return false;
+    if (!entry) return Shown(counter, false);
     if (!counter.entry) {
         counter.entry = entry;
         counter.stock = Memory::Read32(entry);
@@ -294,9 +312,9 @@ bool Show(CpuContext* ctx, uint32_t control, uint32_t place) {
         if (&c != &counter && c.entry) shown[i] = Memory::Read32(c.entry);
     }
     const uint32_t tpl = GuestCopy(ctx, place, shown);
-    if (!tpl) return false;
+    if (!tpl) return Shown(counter, false);
     Memory::Write32(entry, tpl);
-    return true;
+    return Shown(counter, true);
 }
 
 } // namespace RankIcons

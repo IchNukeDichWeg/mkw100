@@ -445,6 +445,15 @@ void VI_HLE_EnableLockstep() {
     }
 }
 
+void VI_HLE_SetTurbo(bool on) {
+    std::lock_guard<std::mutex> lock(g_viMutex);
+    EnsureInitializedLocked();
+    g_vi.retraceInterval = on ? std::chrono::microseconds(1000) : IntervalForFormat(g_vi.tvFormat);
+    // From now on: no burst of the retraces a longer period "missed".
+    g_vi.lastRetrace = Clock::now();
+    RT_LOGF("vi", "turbo %s: a retrace every %lld us\n", on ? "on" : "off", (long long)g_vi.retraceInterval.count());
+}
+
 bool VI_HLE_LockstepEnabled() {
     return s_lockstep.load(std::memory_order_acquire);
 }

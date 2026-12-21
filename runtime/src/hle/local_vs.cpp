@@ -11,6 +11,8 @@
 #include "hle/auto_driver.h"
 #include "hle/base_skins.h"
 #include "hle/mod_build.h"
+#include "hle/netplay.h"
+#include "hle/netplay_vr.h"
 #include "hle/splitscreen8.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
@@ -123,6 +125,12 @@ uint32_t RaceCount() {
     const auto rd = Memory::Read32(MKW_GADDR(809BD728));
     return rd ? WideBytes::Read(rd + 0x24) : 0;
 }
+// This game's own racer: racer 0, or in netplay its slot (racer 0 is slot 0's human on every game; a
+// joiner whose own racer is another slot saw the results open around slot 0's, ww-play-g).
+uint32_t OwnRacer() {
+    return Netplay::Active() ? Netplay::LocalSlot() : 0;
+}
+
 bool ExpandedOffline() {
     const auto rd = Memory::Read32(MKW_GADDR(809BD728));
     return rd && RaceCount() > 12 && RaceCount() <= PlayerSlots::kMaxPlayers &&
@@ -242,6 +250,12 @@ uint32_t LocalPlayers() {
 }
 int Laps() { return local_vs_detail::bootLaps.load() ? local_vs_detail::bootLaps.load() : local_vs_detail::laps.load(); }
 void SetBootLaps(int n) { local_vs_detail::bootLaps = std::clamp(n, 1, 99); }
+int BootLaps() { return local_vs_detail::bootLaps.load(); }
+int BootCpuTier() { return local_vs_detail::bootTier.load(); }
+void ResetBootOptions() {
+    local_vs_detail::bootLaps = 0;
+    local_vs_detail::bootTier = 0;
+}
 int DesiredCount() { return std::min(local_vs_detail::desiredCount.load(), MaxRacers()); }
 void SetDesiredCount(int count) {
     count = std::clamp(count, 1, MaxRacers());
@@ -271,6 +285,12 @@ void DrawSettings() {
         SetDesiredCount(count);
     }
     ImGui::TextUnformatted("Applies when starting a new single-player VS series.");
+    int gpRaces = int(Netplay::GpRacesSetting());
+    ImGui::SetNextItemWidth(240);
+    if (ImGui::SliderInt("Online friend room GP races", &gpRaces, 1, int(Netplay::kWfcGpRacesMax), "%d", ImGuiSliderFlags_AlwaysClamp)) {
+        Netplay::SetGpRacesSetting(uint32_t(gpRaces));
+    }
+    ImGui::TextUnformatted("When you host a friend room: from its next GP (racers and laps go with it too).");
     int lapCount = laps.load();
     if (!RuntimeProduct::IsRetroRewind()) {
         // The slider is 2 pixels a lap, so 1 and 2 were hard to hit (it seemed to start at 3):
@@ -469,8 +489,8 @@ void DrawSettings() {
         ImGui::TableSetupColumn("Earned"); ImGui::TableSetupColumn("Total"); ImGui::TableHeadersRow();
         for (const auto& e : copy) {
             ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::Text("%u", e.place);
-            ImGui::TableNextColumn(); ImGui::Text("%s #%u%s", e.character < names.size() ? names[e.character] : "Mii", e.id+1, e.id == 0 ? " (you)" : "");
-            ImGui::TableNextColumn(); ImGui::Text("+%u", e.earned);
+            ImGui::TableNextColumn(); ImGui::Text("%s #%u%s", e.character < names.size() ? names[e.character] : "Mii", e.id+1, e.id == local_vs_detail::OwnRacer() ? " (you)" : "");
+            ImGui::TableNextColumn(); ImGui::Text("%+d", int32_t(e.earned));
             ImGui::TableNextColumn(); ImGui::Text("%u", e.total);
         }
         ImGui::EndTable();
@@ -822,6 +842,61 @@ extern "C" void LocalVs_AdvanceRace_8052e770(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8052E770, LocalVs_AdvanceRace_8052e770, "LocalVs_AdvanceRace_8052e770");
 
+// Worldwide (Netplay::VrRace): the race scores VR, as the game's online modes do in UpdatePoints, but
+// past 9999 (netplay_vr.h, docs/mkw100/netplay.md "VR past 9999"): up to 1,000,000, Retro Rewind's
+// spline for every pair of racers (the stock pairwise functions 0x8052D118 / 0x8052D1C0 read the u16
+// Rating and stop at 9999), scaled past 12 racers by sqrt(11 / (racers - 1)). The winner gains at
+// least 1. Every game has the same VRs (the host's Start) and places, so the same changes. The
+// results pages show VR before, the change and VR after from the rows (u32: FillScore prints up to 7
+// digits); the menu scenario's u16 fields (+0xD8, +0xDA, the Rating at +0xE4 / +0xE8) get at most
+// 9999, as the stock code expects. Once per race: this function runs again from the results page.
+namespace {
+void ScoreVr(CpuContext* ctx, uint32_t menu, uint32_t rd, uint32_t info, std::vector<local_vs_detail::Entry>& rows) {
+    using namespace local_vs_detail;
+    (void)ctx; (void)rd;
+    static uint64_t scored = 0;
+    static std::vector<std::pair<uint32_t, int32_t>> result;  // VR before, change
+    // The room's race number: the scenario's stayed the same between the room's races (wfc15-vr).
+    const uint64_t key = (uint64_t(info) << 32) | Netplay::RoomRace();
+    if (key != scored || result.size() != rows.size()) {
+        scored = key;
+        result.assign(rows.size(), {0, 0});
+        std::vector<uint32_t> vrs(rows.size(), NetplayVr::kStartVr), places(rows.size(), 0);
+        for (const Entry& e : rows) {
+            if (e.id >= rows.size()) continue;
+            vrs[e.id] = Netplay::RacerVr(e.id);
+            places[e.id] = e.place;
+            result[e.id].first = vrs[e.id];
+        }
+        for (const Entry& e : rows) {
+            if (e.id < rows.size()) result[e.id].second = NetplayVr::Change(vrs, places, e.id);
+        }
+        const uint32_t own = Netplay::LocalSlot();
+        if (own < result.size()) {
+            const auto& [before, change] = result[own];
+            Netplay::SetOwnVr(NetplayVr::Clamp(int64_t(before) + change));
+        }
+        for (const Entry& e : rows) {
+            if (e.id >= rows.size() || (!Netplay::IsRemoteHuman(e.id) && e.id != own)) continue;
+            RT_LOGF("local-vs", "worldwide: racer %u place %u, VR %u -> %u (%+d), %zu racers\n", e.id, e.place,
+                    result[e.id].first, NetplayVr::Clamp(int64_t(result[e.id].first) + result[e.id].second),
+                    result[e.id].second, rows.size());
+        }
+    }
+    for (Entry& e : rows) {
+        if (e.id >= result.size()) continue;
+        const auto& [before, change] = result[e.id];
+        const uint32_t after = NetplayVr::Clamp(int64_t(before) + change);
+        const uint32_t p = Player(menu, e.id);
+        Memory::Write16(p + 0xD8, NetplayVr::LicenceVr(before));
+        Memory::Write16(p + 0xDA, NetplayVr::LicenceVr(after));
+        Memory::Write16(p + 0xE8, NetplayVr::LicenceVr(after));
+        e.earned = uint32_t(int32_t(after) - int32_t(before));  // signed, as the "+N" message (1315) shows it
+        e.total = after;
+    }
+}
+} // namespace
+
 extern "C" void LocalVs_UpdatePoints_8052e950(CpuContext* ctx) {
     using namespace local_vs_detail;
     if (ExpandedOfflineBattle() && Memory::Read32(ctx->gpr[3] + 0xB54) == 0) {
@@ -856,6 +931,7 @@ extern "C" void LocalVs_UpdatePoints_8052e950(CpuContext* ctx) {
         WideBytes::Write(p+0xE2,place);  // places past 255 (racers-1024): the next start rank
         rows.push_back({i,Memory::Read32(raceP+0xC),place,earned,total});
     }
+    if (Netplay::VrRace()) ScoreVr(ctx, menu, rd, info, rows);
     std::stable_sort(rows.begin(),rows.end(),[](const Entry& a,const Entry& b){return a.place<b.place;});
     { std::lock_guard lock(standingsMutex); standings=std::move(rows); }
     RT_LOGF("local-vs", "scored %u racers without vanilla 12-player table\n",count);
@@ -910,6 +986,8 @@ constexpr uint32_t kRows = 12;
 constexpr uint32_t kPositionPane = 0x808AA470;  // "position", CtrlRaceResult's place text box
 constexpr uint32_t kGetPointPane = 0x808AF204;  // "get_point", hidden on the standings page
 constexpr uint32_t kNumberMessage = 1313;       // FillScore's style message ("pts")
+constexpr uint32_t kVrMessage = 1343;           // "VR", as WWLeaderboardUpdate::FillRows (1344: BR)
+constexpr uint32_t kOnlineVs = 8;               // Racedata game mode: online VS
 constexpr uint32_t kIntegerMessage = 1314;      // Race.bmg: just integer 0 (the score's number)
 constexpr uint32_t kPointsPane = 0x808AA416;     // "get_point", the "+N" text box
 constexpr uint32_t kSignedMessage = 1315;       // Race.bmg: signed integer 0 ("+N")
@@ -970,8 +1048,17 @@ void FillRaceRow(CpuContext* ctx, const CpuContext& saved, uint32_t pg, uint32_t
     const uint32_t after = e.total;
     const uint32_t before = e.total - e.earned;
     FillPlace(ctx, saved, control, place, player);
-    Call(ctx, saved, 0x807F56D4, control, animate ? before : after, kNumberMessage);  // FillScore
-    if (animate) Call(ctx, saved, 0x807F579C, control, after - before, row == 0 ? 1 : 0);  // FillScoreDiff
+    const bool vr = Netplay::VrRace();
+    Call(ctx, saved, 0x807F56D4, control, animate ? before : after, vr ? kVrMessage : kNumberMessage);  // FillScore
+    if (animate) {
+        // Worldwide: FillScoreDiff's online timing (game modes 7..10: the change over a set time, up
+        // or down). Its offline step is a fixed amount a frame, so +289 VR was cut off by the results
+        // pages' timeout (ww-play-f) and a change down never ended the page (wfc15-vr).
+        const uint32_t mode = Memory::Read32(rd + 0xB70);
+        if (vr) Memory::Write32(rd + 0xB70, kOnlineVs);
+        Call(ctx, saved, 0x807F579C, control, after - before, row == 0 ? 1 : 0);  // FillScoreDiff
+        if (vr) Memory::Write32(rd + 0xB70, mode);
+    }
     SetPaneMessage(ctx, saved, control, kPointsPane, kSignedMessage, e.earned);  // "+N" of this racer
     Call(ctx, saved, Memory::Read32(rd + 0xB70) == 0 ? 0x807F595C : 0x807F52F4, control, player);  // time or name
     rowPlayer[row] = player;
@@ -1008,7 +1095,7 @@ void FillStandingsRows(CpuContext* ctx, const CpuContext& saved, uint32_t pg,
         const uint32_t entry = Memory::Read32(pg + 0x1A4) + 12 * row;
         Memory::Write32(entry, e.total); Memory::Write32(entry + 4, e.earned); WideBytes::Write(entry + 8, e.id);
         FillPlace(ctx, saved, control, index + 1, e.id);
-        Call(ctx, saved, 0x807F56D4, control, e.total, kNumberMessage);
+        Call(ctx, saved, 0x807F56D4, control, e.total, Netplay::VrRace() ? kVrMessage : kNumberMessage);
         Call(ctx, saved, 0x8063DEEC, control, kGetPointPane);  // as the game's standings page does
         Call(ctx, saved, 0x807F52F4, control, e.id);           // FillName
         rowPlayer[row] = e.id;
@@ -1043,7 +1130,7 @@ extern "C" void LocalVs_UpdateRows_8085c858(CpuContext* ctx) {
     LocalVs_UpdatePoints_8052e950(ctx);
     const auto byPlace = StandingsByPlace();
     uint32_t mine = 0;
-    for (const auto& e : byPlace) if (e.id == 0) mine = e.place;
+    for (const auto& e : byPlace) if (e.id == local_vs_detail::OwnRacer()) mine = e.place;
     page = pg; standingsPage = false; count = uint32_t(byPlace.size()); repeat = 0;
     offset = OffsetAround(mine, count);
     for (uint32_t row = 0; row < kRows && row < count; ++row) FillRaceRow(ctx, saved, pg, row, true, byPlace);
@@ -1066,7 +1153,7 @@ extern "C" void LocalVs_TotalRows_8085cae8(CpuContext* ctx) {
         RrKoModes::OnSeriesStandings(ctx, standings);
     }
     uint32_t mine = 0;
-    for (uint32_t i = 0; i < rows.size(); ++i) if (rows[i].id == 0) mine = i + 1;
+    for (uint32_t i = 0; i < rows.size(); ++i) if (rows[i].id == local_vs_detail::OwnRacer()) mine = i + 1;
     page = pg; standingsPage = true; repeat = 0;
     count = uint32_t(rows.size() + (Teams::Active() ? Teams::LastStandings().size() : 0));
     {
@@ -1091,9 +1178,12 @@ constexpr uint32_t kCountLeft = 384, kCountStep = 388, kCountShown = 392, kCount
 void LocalVsFinishCounting(uint32_t pg, bool showFinal) {
     for (uint32_t row = 0; row < results_scroll::kRows; ++row) {
         const uint32_t c = results_scroll::Control(pg, row);
-        if (!(Memory::ReadFloat32(c + kCountLeft) > 0.0f)) continue;
+        // Counting up (points, VR) or down (VR, Worldwide): left and step have the change's sign.
+        const float left = Memory::ReadFloat32(c + kCountLeft);
+        if (!(left != 0.0f)) continue;
         if (!showFinal) { Memory::WriteFloat32(c + kCountLeft, 0.0f); continue; }
-        const float step = std::max(Memory::ReadFloat32(c + kCountStep), 1.0f);
+        const float raw = Memory::ReadFloat32(c + kCountStep);
+        const float step = left > 0.0f ? std::max(raw, 1.0f) : std::min(raw, -1.0f);
         Memory::WriteFloat32(c + kCountShown, float(int32_t(Memory::Read32(c + kCountTarget))) - step);
         Memory::WriteFloat32(c + kCountLeft, step);
     }
@@ -1165,7 +1255,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8054FC44, LocalVs_CupUnlocked_8054fc44, "LocalVs_Cu
 // (rank_icons.cpp) when rank_icons/ is installed; otherwise the overlay draws the number. The
 // overlay never reads guest objects that may be destroyed.
 namespace {
-// Player 0's kart position (Kart::Manager players[0] -> pointers -> body +0x90 holder -> physics,
+// This game's kart position (Kart::Manager players[own racer] -> pointers -> body +0x90 holder -> physics,
 // position at +0x68; as auto_driver.cpp reads it).
 bool LocalVsKartPosition(float& x, float& y, float& z) {
     const auto ram = [](uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < Memory::kMem2CachedEnd); };
@@ -1173,7 +1263,7 @@ bool LocalVsKartPosition(float& x, float& y, float& z) {
     if (!ram(manager)) return false;
     const uint32_t players = Memory::Read32(manager + 0x20);
     if (!ram(players)) return false;
-    const uint32_t kart = Memory::Read32(players);
+    const uint32_t kart = Memory::Read32(players + 4 * local_vs_detail::OwnRacer());  // this game's racer
     if (!ram(kart)) return false;
     const uint32_t pointers = Memory::Read32(kart);
     if (!ram(pointers)) return false;
@@ -1252,6 +1342,41 @@ void PollFinishNow(CpuContext* ctx) {
     const uint32_t info = Memory::Read32(MKW_GADDR(809BD730));
     if (testFinish > 0 && BootRace::Scripted() && info >= 0x80000000u && Memory::Read32(info + 0x20) == uint32_t(testFinish))
         local_vs_detail::finishRaceNow = true;
+    // Netplay: the race ends as online races do: once every racer but one has finished (the last
+    // place is decided), 30 s after the leader finished, or 5:00 after the start, so a frozen or lost
+    // racer cannot hold up everyone. The rest finish in their places. Every client sees the same
+    // race, so every client ends it at the same race frame.
+    if (Netplay::Active() && info >= 0x80000000u) {
+        static uint32_t lastInfo = 0, startFrame = 0, leaderFrame = 0;
+        static bool ended = false;
+        constexpr uint32_t kAfterLeader = 30 * 60, kRaceLimit = 5 * 60 * 60;
+        const uint32_t stage = Memory::Read32(info + 0x28);
+        // A new race: the in-game room's next race may get the same Raceinfo address.
+        if (info != lastInfo || stage < 2) { lastInfo = info; startFrame = 0; leaderFrame = 0; ended = false; }
+        const uint32_t frame = Memory::Read32(info + 0x20);
+        if (stage == 2 && !ended) {  // racing
+            if (startFrame == 0) startFrame = frame;
+            const uint32_t players = Memory::Read32(info + 0xC);
+            const uint32_t count = local_vs_detail::RaceCount();
+            uint32_t finished = 0;
+            for (uint32_t i = 0; i < count; ++i) {
+                const uint32_t p = Memory::Read32(players + 4 * i);
+                if (p >= 0x80000000u && (Memory::Read32(p + 0x38) & 2)) ++finished;
+            }
+            if (leaderFrame == 0 && finished != 0) leaderFrame = frame;
+            const uint32_t testLimit = Netplay::RaceSeconds() * 60;  // the host's, the same on every game
+            const char* why = nullptr;
+            if (count >= 2 && finished != 0 && finished + 1 >= count) why = "every racer but one finished";
+            else if (leaderFrame && frame == leaderFrame + kAfterLeader) why = "30 s after the leader finished";
+            else if (testLimit && frame == startFrame + testLimit) why = "the host's test limit (MKW100_NETPLAY_TEST_RACE_SECONDS)";
+            else if (frame == startFrame + kRaceLimit) why = "5:00 limit";
+            if (why) {
+                RT_LOGF("netplay", "race frame %u: %s, ending the race\n", frame, why);
+                ended = true;
+                local_vs_detail::finishRaceNow = true;
+            }
+        }
+    }
     if (local_vs_detail::finishRaceNow.exchange(false)) LocalVsFinishRaceNow(ctx);
     // Tests: MKW100_TEST_FINAL makes this race the series' last (scripted runs only). The menu's
     // global context (SectionMgr +0x98) counts it: VS ends when +0x60 equals +0x64 (Pages::Leaderboard
@@ -1275,7 +1400,8 @@ void PollFinishNow(CpuContext* ctx) {
 extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
     const uint32_t self=ctx->gpr[3];
     MKW_GUEST_NEXT(807F4A08)(ctx);
-    if (Memory::Read32(self+0x19C)==0) LocalVsSampleSpeed();  // any race, player 0's counter
+    // Any race, the first local player's counter (netplay: this game's own racer, not always racer 0).
+    if (Memory::Read32(self+0x19C)==local_vs_detail::OwnRacer()) LocalVsSampleSpeed();
     if (!local_vs_detail::ExpandedOffline()) return;
     const uint32_t id=Memory::Read32(self+0x19C);  // the counter's racer (each split-screen player)
     const uint32_t info=Memory::Read32(MKW_GADDR(809BD730));
@@ -1284,10 +1410,8 @@ extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
     const uint32_t rank=WideBytes::Read(player+0x20);
     if (!rank || rank>local_vs_detail::RaceCount()) return;
     const bool icon=RankIcons::Show(ctx,self,rank);
-    if (id!=0) {  // other local players: the icon, or no counter (the overlay draws player 1's only)
-        if (!icon) Memory::Write8(self+0x80,1);
-        return;
-    }
+    // No icon: Show hid the counter, and the overlay draws player 1's number.
+    if (id!=local_vs_detail::OwnRacer()) return;  // other local players: the icon, or no counter
     local_vs_detail::hudIcons=icon;
     if (!icon) Memory::Write8(self+0x80,1);  // no icon: hide the counter, the overlay draws the number
     // 16 bits each: with 8 for the place, 1021st of 1024 showed as "253/1027".
@@ -1337,7 +1461,26 @@ namespace {
 uint32_t g_framerateScene = 0;    // GameScene::SetFramerate's `this` for the running race
 bool g_framerateHalf = false;     // as last set
 bool g_framerateAdapting = false; // AdaptiveFramerate's own call
+bool g_framerateForced = false;   // LocalVs::ForceHalfRate holds half rate
+
+void SetSceneHalfRate(CpuContext* ctx, bool half) {
+    const CpuContext saved = *ctx;
+    ctx->gpr[3] = g_framerateScene;
+    ctx->gpr[4] = half ? 1 : 0;
+    g_framerateAdapting = true;
+    InvokeIndirectCpu(MKW_GADDR(8051AF84), ctx);
+    g_framerateAdapting = false;
+    *ctx = saved;
+    g_framerateHalf = half;
+}
 } // namespace
+
+void LocalVs::ForceHalfRate(CpuContext* ctx, bool on) {
+    g_framerateForced = on;
+    if (!ctx || g_framerateScene == 0 || on == g_framerateHalf) return;
+    SetSceneHalfRate(ctx, on);
+    RT_LOGF("local-vs", "frame skip %s\n", on ? "forced: 30 FPS rendering" : "no longer forced: back to 60");
+}
 
 extern "C" void LocalVs_Framerate_8051af84(CpuContext* ctx) {
     if (g_framerateAdapting) { MKW_GUEST_NEXT(8051AF84)(ctx); return; }
@@ -1366,6 +1509,7 @@ void LocalVs::AdaptiveFramerate(CpuContext* ctx) {
     static Clock::time_point start;
     static uint64_t cpuStart = 0;
     static const bool test = std::getenv("MKW100_TEST_ADAPTIVE") != nullptr;
+    if (g_framerateForced) return;
     if (!adaptiveFps.load() || (BootRace::Scripted() ? !test : thirtyFps.load()) || RaceCount() <= 12 ||
         g_framerateScene == 0)
         return;
@@ -1397,23 +1541,19 @@ void LocalVs::AdaptiveFramerate(CpuContext* ctx) {
     slow = fast = 0;
     RT_LOGF("local-vs", "adaptive frame skip: %s (%.1f frames/s, busy %.0f%%)\n",
             half ? "30 FPS rendering" : "back to 60", rate, busy * 100.0);
-    const CpuContext saved = *ctx;
-    ctx->gpr[3] = g_framerateScene;
-    ctx->gpr[4] = half ? 1 : 0;
-    g_framerateAdapting = true;
-    InvokeIndirectCpu(MKW_GADDR(8051AF84), ctx);
-    g_framerateAdapting = false;
-    *ctx = saved;
-    g_framerateHalf = half;
+    SetSceneHalfRate(ctx, half);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8051AF84, LocalVs_Framerate_8051af84, "LocalVs_Framerate_8051af84");
 
 // GPVSLeaderboardUpdate::GetNextPage (0x8085C974): the Team VS sections go on to the team columns
 // page (0x32, TeamVSLeaderboardTotal: six rows a team); a teams race past 12 goes to the scrolling
-// standings page (0x30) instead, which lists the teams first (FillStandingsRows).
+// standings page (0x30) instead, which lists the teams first (FillStandingsRows). A Worldwide race
+// (Netplay::VrRace) has no series total, as the game's online results (one VR page): it goes on to
+// the next race / quit menu (0x22, GPVSLeaderboardTotal::GetNextPage's) at once.
 extern "C" void LocalVs_NextPage_8085c974(CpuContext* ctx) {
     MKW_GUEST_NEXT(8085C974)(ctx);
     if (ctx->gpr[3] == 0x32 && Teams::Active()) ctx->gpr[3] = 0x30;
+    if (ctx->gpr[3] == 0x30 && Netplay::VrRace()) ctx->gpr[3] = 0x22;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8085C974, LocalVs_NextPage_8085c974, "LocalVs_NextPage_8085c974");
 
@@ -1424,6 +1564,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8085C974, LocalVs_NextPage_8085c974, "LocalVs_NextP
 extern "C" void LocalVs_SectionPages_8062c3a4(CpuContext* ctx) {
     const uint32_t section = ctx->gpr[3];
     MKW_GUEST_NEXT(8062C3A4)(ctx);
+    Netplay::WfcSectionPages(ctx, section);  // a room race's results countdown
     constexpr uint32_t kPages = 0x8;
     if (section == 0 || Memory::Read32(section + kPages + 0x32 * 4) == 0 || Memory::Read32(section + kPages + 0x30 * 4) != 0) return;
     const CpuContext saved = *ctx;

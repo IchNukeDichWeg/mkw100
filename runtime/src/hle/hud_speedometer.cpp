@@ -233,13 +233,14 @@ extern "C" void HudSpeedo_ArchiveFileLoad_80518e10(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x80518E10, HudSpeedo_ArchiveFileLoad_80518e10, "HudSpeedo_ArchiveFileLoad_80518e10");
 
 // Page::InitControlGroup(page, count) from Pages::RaceHUD::OnInit: room for the speedometers, then
-// build them in the extra slots.
-extern "C" void HudSpeedo_InitControlGroup_8060245c(CpuContext* ctx) {
+// build them in the extra slots. Not a wrapper of its own: netplay_wfc.cpp's wrapper of the same
+// function (more controls for the online pages) calls this first. The runtime keeps one native an
+// address and ignores the second ("Duplicate native registration ... ignored"): with both
+// registered, online builds never got these speedometers and showed local_vs.cpp's overlay
+// (play-test 18.12.2026). Returns false, without calling the function, for any other page.
+bool HudSpeedoInitControlGroup(CpuContext* ctx) {
     const bool raceHud = ctx->lr == 0x808562D4;
-    if (!raceHud) {
-        MKW_GUEST_NEXT(8060245C)(ctx);
-        return;
-    }
+    if (!raceHud) return false;
     gSpeedos.fill(0);
     const uint32_t page = ctx->gpr[3];
     const uint32_t base = ctx->gpr[4];
@@ -247,7 +248,7 @@ extern "C" void HudSpeedo_InitControlGroup_8060245c(CpuContext* ctx) {
     const uint32_t extra = SpeedoProduct() && LocalVs::SpeedometerEnabled() ? players : 0;
     ctx->gpr[4] = base + extra;
     MKW_GUEST_NEXT(8060245C)(ctx);
-    if (extra == 0) return;
+    if (extra == 0) return true;
     WriteStrings();
     const CpuContext saved = *ctx;
     const uint32_t type = players == 3 ? 4 : players;
@@ -273,7 +274,7 @@ extern "C" void HudSpeedo_InitControlGroup_8060245c(CpuContext* ctx) {
     }
     *ctx = saved;
     RT_LOGF("speedometer", "race HUD: %u speedometer(s) added\n", extra);
+    return true;
 }
-REGISTER_NATIVE_WRAPPER_AS(0x8060245C, HudSpeedo_InitControlGroup_8060245c, "HudSpeedo_InitControlGroup_8060245c");
 
 bool HudSpeedometerNative() { return SpeedoProduct() && gSpeedos[0] != 0; }

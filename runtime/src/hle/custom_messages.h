@@ -24,6 +24,11 @@ uint32_t TeamLabelBmg(uint32_t colour, const std::string& text);
 // reads (0: Common.bmg 9501, the player name, which menu value texts do not reach).
 uint32_t LabelBmg(uint32_t slot, const std::string& text, uint32_t fontBmg = 0);
 
+// A racer's name (UTF-8, at most 15 characters shown) in the player name font (Common.bmg 9501):
+// one message per racer (0..PlayerSlots::kMaxPlayers - 1), its text rewritten on every call. The
+// online room race's results show the other humans' names with it (netplay.cpp).
+uint32_t RacerNameBmg(uint32_t racer, const std::string& utf8);
+
 // For BMGHolder::GetMsgId(holder, bmgId): true for a custom id. `fontBmg` is the real message
 // whose INF entry it uses; after the game looks that one up, call Index for the msg index to return.
 bool IsCustom(uint32_t bmgId, uint32_t& fontBmg);

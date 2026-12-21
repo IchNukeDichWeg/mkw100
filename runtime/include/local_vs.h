@@ -11,6 +11,9 @@ void TestItems(CpuContext* ctx, uint32_t raceinfo);
 void PollFinishNow(CpuContext* ctx);
 // Adaptive frame skip past 12 racers: 30 FPS rendering while the race cannot keep 60, every race frame.
 void AdaptiveFramerate(CpuContext* ctx);
+// The running race at half rendering rate (on) or as AdaptiveFramerate has it (off), for a netplay
+// watcher catching up (netplay.cpp). ctx null: only lets AdaptiveFramerate decide again.
+void ForceHalfRate(CpuContext* ctx, bool on);
 void PrepareRace(uint32_t racedata);
 // After RaceConfig::InitRace: past 12 racers in GP, every racer's start position from the cup standings.
 void AfterInitRace(uint32_t racedata);
@@ -41,6 +44,11 @@ void KoKeep(const std::vector<uint32_t>& kept);
 // [local_vs] laps (F10): laps for offline GP and VS races, 1..9; 0 keeps the game's 3 (race_laps.cpp).
 int Laps();
 void SetBootLaps(int laps);  // --race-laps, for this run only
+// The run's --race-laps (0: none) and --race-very-hard / --race-impossible tier (0: none), and back to
+// none (netplay applies the host's instead).
+int BootLaps();
+int BootCpuTier();
+void ResetBootOptions();
 // Expanded (13+) offline VS balancing, F10 and Config.toml [local_vs] scoring / item_distribution.
 enum class Scoring : uint32_t { ClassicSpread, ClassicTop12, Linear };
 enum class ItemDistribution : uint32_t { Even, Generous, Tight, ClassicTop11 };

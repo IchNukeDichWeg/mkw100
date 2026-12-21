@@ -23,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include "hle/netplay.h"
 
 namespace {
 
@@ -149,7 +150,7 @@ bool AutoDriver::MenuAuto() {
     return on;
 }
 
-void AutoDriver::FillPad(PADStatus& status) {
+void AutoDriver::FillPad(PADStatus& status, uint32_t player) {
     // Tests: MKW100_TEST_MENU_AUTO drives the same way without a boot race: it taps A through the
     // title screen and menus (their default choices: Grand Prix, 50cc, the first cup), drives the
     // races and taps through the results, so a series started from the menus runs to its end.
@@ -171,37 +172,60 @@ void AutoDriver::FillPad(PADStatus& status) {
     const uint32_t raceinfo = Memory::Read32(kRaceinfoGlobal);
     const uint32_t kartManager = Memory::Read32(kKartManager);
     if (!InGuestRam(raceinfo) || !InGuestRam(kartManager)) {
-        // Outside a race: tap A so any screen waiting for a press moves on.
+        // Outside a race: tap A so any screen waiting for a press moves on. A game playing netplay's
+        // in-game room by itself waits in the main menu: a tap there would leave it. The online pages'
+        // test (MKW100_NETPLAY_WFC_TEST) presses its own buttons there.
+        if (Netplay::AutoMenu() || Netplay::WfcTestPad() >= 0) return;
         status.button = (g_frame / 15) % 2 == 0 ? PAD_BUTTON_A : 0;
         return;
     }
     const uint32_t stage = Memory::Read32(raceinfo + kRaceinfoStage);
     if (stage < 2) {
-        return;  // countdown: holding A early would burn out
+        // Countdown: holding A early would burn out. Netplay tests (MKW100_NETPLAY_COUNTDOWN_INPUT=1):
+        // each human holds A in its own pattern, as players do, so a countdown input that lockstep
+        // does not carry desyncs the test.
+        static const bool countdownInput = std::getenv("MKW100_NETPLAY_COUNTDOWN_INPUT") != nullptr;
+        if (countdownInput && stage == 1 && Netplay::Active()) {
+            const uint32_t frames = Memory::Read32(raceinfo + 0x20);
+            if ((frames / 24 + Netplay::LocalSlot()) % 3 == 0) status.button = PAD_BUTTON_A;
+        }
+        return;
     }
     if (stage > 2) {  // finished: tap A through the results pages
         status.button = (g_frame / 20) % 2 == 0 ? PAD_BUTTON_A : 0;
         return;
     }
     const uint32_t players = Memory::Read32(raceinfo + 0xC);
-    const uint32_t player0 = InGuestRam(players) ? Memory::Read32(players) : 0;
+    const uint32_t player0 = InGuestRam(players) ? Memory::Read32(players + player * 4) : 0;
     const uint32_t karts = Memory::Read32(kartManager + 0x20);
-    const uint32_t kart = InGuestRam(karts) ? Memory::Read32(karts) : 0;
+    const uint32_t kart = InGuestRam(karts) ? Memory::Read32(karts + player * 4) : 0;
     if (!InGuestRam(player0) || !InGuestRam(kart)) {
         status.button = PAD_BUTTON_A;
         return;
     }
 
+    // DIAG MKW100_AUTO_RACE_CLOCK=N: the item presses and the stuck check count race frames (Raceinfo
+    // +0x20) plus N, not this driver's calls since boot: a netplay test race then comes out the same in
+    // every run (the menus' length shifted every bot's item presses; watcher desync hunting), and N
+    // picks another such race.
+    static const char* raceClockText = std::getenv("MKW100_AUTO_RACE_CLOCK");
+    static const bool raceClock = raceClockText != nullptr;
+    static const uint32_t raceClockOffset = raceClock ? uint32_t(std::strtoul(raceClockText, nullptr, 0)) : 0;
+    const uint32_t clock = raceClock ? Memory::Read32(raceinfo + 0x20) + raceClockOffset : g_frame;
+    if (raceClock && clock < g_lastProgressFrame) {  // a new race
+        g_lastProgressFrame = clock;
+        g_reverseUntil = 0;
+    }
     const uint32_t checkpoint = Memory::Read16(player0 + kRaceinfoPlayerCheckpoint);
     float x = 0, z = 0, fx = 0, fz = 1, tx = 0, tz = 0;
     float steer = 0.0f;
     const bool posed = KartPose(kart, x, z, fx, fz);
-    if (posed && g_frame - g_lastProgressFrame >= kStuckFrames) {
+    if (posed && clock - g_lastProgressFrame >= kStuckFrames) {
         const float mx = x - g_stuckX, mz = z - g_stuckZ;
-        if (mx * mx + mz * mz < kStuckDistance * kStuckDistance && g_reverseUntil < g_frame) {
-            g_reverseUntil = g_frame + kReverseFrames;
+        if (mx * mx + mz * mz < kStuckDistance * kStuckDistance && g_reverseUntil < clock) {
+            g_reverseUntil = clock + kReverseFrames;
         }
-        g_stuckX = x; g_stuckZ = z; g_lastProgressFrame = g_frame;
+        g_stuckX = x; g_stuckZ = z; g_lastProgressFrame = clock;
     }
     if (posed && (CheckpointTarget(checkpoint, kLookAhead, tx, tz) || RouteTarget(x, z, kRouteAhead, tx, tz))) {
         const float dx = tx - x, dz = tz - z;
@@ -214,19 +238,19 @@ void AutoDriver::FillPad(PADStatus& status) {
             steer = SteerSign() * std::atan2(cross, dot) * 2.0f;  // full lock at ~30 degrees
         }
     }
-    const bool reversing = g_frame < g_reverseUntil;
+    const bool reversing = clock < g_reverseUntil;
     if (reversing) {
         steer = -steer;
     }
     steer = std::clamp(steer, -1.0f, 1.0f);
     status.stickX = static_cast<s8>(std::lround(steer * 100.0f));
     status.button = reversing ? PAD_BUTTON_B : PAD_BUTTON_A;
-    if (!reversing && g_frame % kItemPeriod < 2) {
+    if (!reversing && clock % kItemPeriod < 2) {
         status.button |= PAD_TRIGGER_L;
         status.triggerL = 255;
     }
     if (g_frame % 600 == 0) {
-        RT_LOGF("race-auto", "frame %u checkpoint %u pos (%.0f, %.0f) target (%.0f, %.0f) steer %d%s\n", g_frame,
-                checkpoint, x, z, tx, tz, int(status.stickX), reversing ? " reversing" : "");
+        RT_LOGF("race-auto", "frame %u (race frame %u) checkpoint %u pos (%.0f, %.0f) target (%.0f, %.0f) steer %d%s\n", g_frame,
+                Memory::Read32(raceinfo + 0x20), checkpoint, x, z, tx, tz, int(status.stickX), reversing ? " reversing" : "");
     }
 }

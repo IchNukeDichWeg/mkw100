@@ -60,6 +60,7 @@
 #include "abi_bridge.h"
 #include "audio_backend.h"
 #include "boot_race.h"
+#include "hle/netplay.h"
 #include "runtime_exit.h"
 #include "guest_abi/access_trace.h"
 #include "guest_abi/guest_region.h"
@@ -1392,13 +1393,18 @@ int RuntimeMain(int argc, char** argv) {
 
     try {
         for (int i = 1; i < argc; ++i) {
-            if (std::string_view(argv[i]) != "--headless" && !BootRace::ParseArgument(argv[i])) {
+            if (std::string_view(argv[i]) != "--headless" && !BootRace::ParseArgument(argv[i]) &&
+                !Netplay::ParseArgument(argv[i])) {
                 throw std::invalid_argument(std::string("Unknown command-line option '") + argv[i] +
-                                            "'; the game runtime only accepts --race[=<course id>], --race-cpu, --race-auto, --race-teams, --race-players=N, --lockstep, --heap-check and --headless, use Config.toml through the installed host.");
+                                            "'; the game runtime only accepts --race[=<course id>], --race-cpu, --race-auto, --race-teams, --race-players=N, --lockstep, --heap-check, --netplay-* and --headless, use Config.toml through the installed host.");
             }
         }
-        if (g_headless && !BootRace::Requested()) {
-            throw std::invalid_argument("--headless needs --race[=<course id>], --race-cpu or --race-auto");
+        Netplay::Validate(argc, argv);
+        if (Netplay::Active() && !BootRace::Requested()) {
+            throw std::invalid_argument("--netplay-* needs a boot race (--race, --race-auto) for now");
+        }
+        if (g_headless && !BootRace::Requested() && !BootRace::BootMenu()) {
+            throw std::invalid_argument("--headless needs --race[=<course id>], --race-cpu, --race-auto or --boot-menu");
         }
         if (BootRace::Lockstep() && !BootRace::Scripted()) {
             throw std::invalid_argument("--lockstep needs --race-cpu or --race-auto");

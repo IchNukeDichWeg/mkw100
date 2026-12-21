@@ -1,7 +1,13 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
+#include <vector>
+
+struct CpuContext;
 
 // `--race[=<course id>]`: boot straight into a 1P VS race instead of the title screen.
 // `--race-cpu`: the same, with the local racer driven by the CPU.
@@ -10,6 +16,18 @@ namespace BootRace {
 // False when `arg` is not a boot-race option; throws on a malformed one.
 bool ParseArgument(std::string_view arg);
 bool Requested();
+// `--boot-menu[=LICENSE]`: the game starts in the main menu with that save license (default 0) and a
+// GameCube pad on port 1, as after the title screen, through the game's own developer boot arguments
+// (-s -l -p). No boot race; for the in-game room's tests (--netplay-auto-*).
+bool BootMenu();
+// Netplay (a host sends its race to everyone): the race's options as arguments ParseArgument takes
+// (course, racers, mode, laps, CPU tier, racer choices), and back to the defaults before a joiner
+// parses the host's. Who drives (--race-auto, --race-cpu) and --lockstep stay.
+std::vector<std::string> SetupArguments();
+void ResetSetup();
+// Racer `racer` drives this character and vehicle (a human's own choice), or the override, if any.
+void SetRacer(uint32_t racer, uint32_t character, uint32_t vehicle);
+std::optional<std::pair<uint32_t, uint32_t>> RacerFor(uint32_t racer);
 // `--race-cpu`: every racer is CPU driven with fixed RNG seeds, so the race is repeatable.
 bool CpuDriven();
 // `--race-auto`: player 0 stays a real local racer, driven by a scripted GameCube pad
@@ -27,4 +45,24 @@ bool Lockstep();
 bool HeapCheck();
 // The section the boot race runs in (1P VS, Team VS, battle or GP).
 uint32_t Section();
+// Netplay's in-game room: the race its host set up (the options above, from the host's Start),
+// started from the main menu like the boot race (the same menu scenario, then the race section).
+// False when no race is set up. EndMenuRace: back to no boot race once the game is in the menus again.
+bool StartMenuRace(CpuContext* ctx);
+void EndMenuRace();
+// Racedata::InitRace (player_slots.cpp), before it copies the menu scenario: a race of netplay's
+// online-pages room writes its setup again, as the stock vote pages may have written their online
+// race over it after StartMenuRace (wfc9-modes: page 0x90 opened as the race began; GMDataOnlineVS
+// with 14 players crashed).
+void ReapplyMenuRace();
+// Netplay's online-pages room: the next menu race is race `index` (from 0) of a series whose points
+// add up (a GP of the room's races). Race 0 clears every racer's points; a later race carries the
+// totals on as the game does between offline VS races (RacedataScenario::AdvanceRace). -1: not a
+// series (every race on its own, the in-game panel's room).
+void SetSeriesRace(int index);
+// The series so far, as the host's Start carries it to the room (netplay_protocol.h): per racer its
+// points total (u16, little-endian) and its place in the last race (u8). SetSeriesState: a newcomer
+// takes the host's.
+std::vector<uint8_t> SeriesBytes();
+void SetSeriesState(const uint8_t* data, size_t size);
 } // namespace BootRace

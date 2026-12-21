@@ -224,6 +224,15 @@ set_source_files_properties(${MKW_PPC_SEMANTIC_RUNTIME_SOURCES} PROPERTIES
     SKIP_UNITY_BUILD_INCLUSION ON
     SKIP_PRECOMPILE_HEADERS ON
     COMPILE_OPTIONS "${MKW_TRANSLATED_PPC_FP_OPTIONS}")
+# netplay.cpp includes winsock2.h, which must come before any windows.h in its translation unit.
+set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/hle/netplay.cpp" PROPERTIES
+    SKIP_UNITY_BUILD_INCLUSION ON
+    SKIP_PRECOMPILE_HEADERS ON)
+# An id of the source this build was made from (Build-MKW100.ps1; empty for a changed checkout): netplay
+# matches games built on different PCs by it.
+set(MKW100_SOURCE_ID "" CACHE STRING "id of an unchanged MKW100 checkout's source, for netplay")
+set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/hle/netplay.cpp" APPEND PROPERTY
+    COMPILE_DEFINITIONS "MKW100_SOURCE_ID=\"${MKW100_SOURCE_ID}\"")
 # Match the optimization policy of the translated callers as well as their FP policy.
 set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/ppc_quantized.cpp" APPEND PROPERTY
     COMPILE_OPTIONS -O2 -fno-slp-vectorize)

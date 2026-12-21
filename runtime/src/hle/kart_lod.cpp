@@ -27,6 +27,7 @@
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
 #include "guest_abi/wide_bytes.h"
+#include "hle/netplay.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -65,7 +66,20 @@ bool KartLod_UseLowDetail(uint32_t racer) {
         kind != ModBuild::Kind::SplitScreen8) return false;
     const uint32_t rd = Memory::Read32(KartLod_Racedata);
     if (rd < 0x80000000u || rd >= Memory::kMem2CachedEnd) return false;
-    if (forced < 0 && (!RuntimeConfigFile::LowDetailCpus(true) || WideBytes::Read(rd + KartLod_RacerCount) <= 12)) {
+    // Netplay: every human but slot 0 is a CPU-type racer (netplay.md, "Racers"), and the
+    // low-detail driver ("model_cpu", DriverController +0xA8) has no animations: the trick
+    // (DriverController vtable +0x1C, 0x807D18EC, does nothing while +0xA8 is set), leaning and the
+    // rest were gone for them on every screen, the joiner's own racer included (06.12.2026, slot 1 of 3).
+    // Humans keep the full models. The models change the race, so every client must choose the same
+    // racers: netplay ignores this PC's setting ([video] low_detail_cpus) and always uses the default.
+    const bool netplay = Netplay::Active();
+    if (netplay && Netplay::IsRemoteHuman(racer)) {
+        static uint32_t logged = 0;
+        if (logged++ < 4) RT_LOGF("kart-lod", "racer %u is a netplay human: full kart and driver models\n", racer);
+        return false;
+    }
+    const bool setting = netplay ? true : RuntimeConfigFile::LowDetailCpus(true);
+    if (forced < 0 && (!setting || WideBytes::Read(rd + KartLod_RacerCount) <= 12)) {
         return false;
     }
     return Memory::Read32(rd + MKW100_PlayerSlotOffset(racer) + KartLod_PlayerType) == 1;  // CPU

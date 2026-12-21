@@ -54,14 +54,15 @@ constexpr uint32_t kTeamLabelSlots = 40;
 static_assert(kTeamLabelText + kTeamLabelSlots * kTeamLabelBytes <= ArrayOverflow::kMenuText + 0x4000);
 static_assert(kTeamIndexBase + kTeamMessages <= kTeamLabelIndexBase && kTeamLabelIndexBase + kTeamLabelSlots < 0x7FFE);
 
-// Racer names (RacerNameBmg): ids 0x00FD0000 + racer, msg indices 0x7B00 + racer (below the teams'
-// 0x7D00), text past the places' span.
+// Racer names (RacerNameBmg): ids 0x00FD0000 + racer, msg indices 0x7500 + racer (above the places'
+// 0x7000..0x7400, below the teams' 0x7D00), text past the places' span (1024 x 32 bytes).
 constexpr uint32_t kRacerNameBmgBase = 0x00FD0000;
-constexpr uint32_t kRacerNameIndexBase = 0x7B00;
+constexpr uint32_t kRacerNameIndexBase = 0x7500;
 constexpr uint32_t kRacerNames = PlayerSlots::kMaxPlayers;
 constexpr uint32_t kRacerNameBytes = 32;  // 15 characters and the terminator, UTF-16BE
-constexpr uint32_t kRacerNameText = ArrayOverflow::kMenuText + 0x12000;
-static_assert(kRacerNameText + kRacerNames * kRacerNameBytes <= ArrayOverflow::kMenuText + 0x14000);
+constexpr uint32_t kRacerNameText = ArrayOverflow::kMenuText + 0x14000;
+static_assert(kRacerNameText + kRacerNames * kRacerNameBytes <= ArrayOverflow::kMenuText + 0x1C000);
+static_assert(kRacerNameIndexBase > kPlaceIndexBase + kLastPlace);
 static_assert(kRacerNameIndexBase + kRacerNames <= kTeamIndexBase);
 std::array<uint32_t, kRacerNames> g_racerNameFontIndex{};
 

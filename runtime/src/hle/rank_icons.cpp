@@ -1,6 +1,6 @@
-// mkw100: position icons for 13th..255th on the race HUD's position counter (CtrlRaceRankNum).
+// mkw100: position icons for 13th..1024th on the race HUD's position counter (CtrlRaceRankNum).
 //
-// The game's counter only has pictures for 1st..12th. rank_icons/rank013.tpl .. rank255.tpl next
+// The game's counter only has pictures for 1st..12th. rank_icons/rank013.tpl .. rank1024.tpl next
 // to the executable (runtime/assets/rank_icons, 180x128 like the game's own; see the README there)
 // are read once. Each race keeps a few buffers (kSlots) in the race scene's structsDebug heap
 // (MEM2): a place shown is copied into one and bound as TPLBind does, then handed to the

@@ -179,8 +179,15 @@ that are no racer ids).
 - Never a `wtrunc` site: `RaceinfoPlayer::EndLap` 0x80534BC8 computes laps - 1 as laps + 0xFF cut to
   a byte; trunc traces of 1-lap races show it (0x100).
 - At 512 racers the effect pools (doubled, 300 effects) fill up and some effects are not created
-  (cosmetic, logged once). Places without a rank icon (`rank_icons/rank512.tpl` and up) use the
-  overlay counter.
+  (cosmetic, logged once).
+- Position counter (21.12): `rank_icons/rank256.tpl` to `rank1024.tpl` were rendered with the
+  same `generate.py` and font (it reproduces 13th to 255th byte for byte), so the game's counter
+  shows every place. The overlay counter (used when an icon is missing) packed place and count
+  into 8 + 24 bits: 1021st of 1024 showed as "253/1027"; it now uses 16 bits each and four-digit
+  widths (`local_vs.cpp`).
+- Playing it: `--race-auto` drives racer 0 with the scripted test pad (no controller); a plain
+  `--race=<course> --race-players=N [--race-laps=N]` boot race, or the menus with Racers set past
+  255 (F10 or the VS rules page, `[local_vs] players`), give a human racer 0.
 - The race audio manager's `u32 [12]` at +0x4728 (random values its reset fills) is indexed by
   racer at 0x80863EB8 and only read: past 12 racers it reads beyond the object, in main as well.
   Left as it is, since nothing writes past slot 11 (an `objadd` site could give racers 12+ their

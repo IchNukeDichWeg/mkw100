@@ -4,10 +4,10 @@
 
 struct CpuContext;
 
-// mkw100 position icons for 13th..128th (runtime/src/hle/rank_icons.cpp).
+// mkw100 position icons for 13th..1024th (runtime/src/hle/rank_icons.cpp).
 namespace RankIcons {
 
-// rank_icons/rankNNN.tpl for `place` is present and loaded (13..128).
+// rank_icons/rankNNN.tpl for `place` is present and loaded (13..PlayerSlots::kMaxPlayers).
 bool Available(uint32_t place);
 
 // The race HUD position counter `control` (CtrlRaceRankNum) shows `place`: for 13+ its texture

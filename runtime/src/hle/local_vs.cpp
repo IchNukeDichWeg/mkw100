@@ -529,7 +529,7 @@ void DrawHud() {
     DrawSpeedometer();
     const uint32_t packed=hudRank.load();
     if (!packed || NowMs()-hudTime.load()>250) return;
-    const uint32_t rank = packed & 255, count = packed >> 8;
+    const uint32_t rank = packed & 0xFFFF, count = packed >> 16;  // both up to 1024 (LocalVs_Rank_807f4a08)
     const auto* vp=ImGui::GetMainViewport();
     ImDrawList* list = ImGui::GetForegroundDrawList();
     if (hudIcons.load()) {  // the game's counter shows the place; keep the game speed readout
@@ -550,7 +550,7 @@ void DrawHud() {
     const ImU32 outline = IM_COL32(15, 15, 30, 235);
     char total[8];
     std::snprintf(total, sizeof total, "%u", count);
-    const float width = big * 0.72f * float(rank >= 100 ? 3 : rank >= 10 ? 2 : 1) +
+    const float width = big * 0.72f * float(rank >= 1000 ? 4 : rank >= 100 ? 3 : rank >= 10 ? 2 : 1) +
                         small * 0.72f * float(std::strlen(total) + 1);
     ImVec2 at(vp->Pos.x + vp->Size.x * 0.96f - width, vp->Pos.y + vp->Size.y * 0.80f);
     const float end = DrawSegmentNumber(list, at, big, rank, fill, outline);
@@ -1272,7 +1272,8 @@ extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
     }
     local_vs_detail::hudIcons=icon;
     if (!icon) Memory::Write8(self+0x80,1);  // no icon: hide the counter, the overlay draws the number
-    local_vs_detail::hudRank=rank | (local_vs_detail::RaceCount()<<8);
+    // 16 bits each: with 8 for the place, 1021st of 1024 showed as "253/1027".
+    local_vs_detail::hudRank=rank | (local_vs_detail::RaceCount()<<16);
     local_vs_detail::hudTime=local_vs_detail::NowMs();
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807F4A08, LocalVs_Rank_807f4a08, "LocalVs_Rank_807f4a08");

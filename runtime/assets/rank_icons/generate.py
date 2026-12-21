@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""MKW100 position icons 13th-255th at the game's own size (180x128, RGB5A3 TPL).
+"""MKW100 position icons 13th-1024th at the game's own size (180x128, RGB5A3 TPL).
 
 The game's 1st-12th (Race_E.szs, tt_position_no_st_64x64_NN.tpl) are 180x128: digits fill the
 height (ink y 5..124), the suffix sits small at the lower right. Earlier MKW100 icons were 64x64
@@ -122,7 +122,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--out', type=Path, default=ROOT / 'Out180')
     ap.add_argument('--first', type=int, default=13)
-    ap.add_argument('--last', type=int, default=255)
+    ap.add_argument('--last', type=int, default=1024)
     ap.add_argument('--green-until', type=int, default=24, help='places up to this use the green palette')
     ap.add_argument('--only', type=int, nargs='*')
     a = ap.parse_args()

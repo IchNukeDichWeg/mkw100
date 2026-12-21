@@ -12,6 +12,10 @@
 
 #include "abi_bridge.h"
 #include "boot_race.h"
+#include "hle/auto_driver.h"
+#include "hle/race_heap.h"
+#include "hle/start_route.h"
+#include "hle/write_watch.h"
 #include "guest_abi/guest_region.h"
 #include "guest_function_imports.h"
 #include "hle_stubs.h"
@@ -248,6 +252,8 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     InsaneKart::RaceFrame(raceinfo);
     RrItemFever::TestGiveItem(ctx, raceinfo);
     ThunderCloud::RaceFrame(ctx, raceinfo);
+    StartRoute::RaceFrame(raceinfo);  // past 255 racers only
+    WriteWatch::RaceFrame(raceinfo);  // MKW100_WATCH_WRITE only
     LocalVs::PollFinishNow(ctx);
     LocalVs::AdaptiveFramerate(ctx);
     if (g_done && g_seriesWait && Memory::Read32(raceinfo + kRaceinfoStage) < kStageRace) {
@@ -259,7 +265,8 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
         g_raceinfo = 0;
         g_trajectory = kFnvOffset;
     }
-    if (!BootRace::Scripted() || g_done) {
+    // MKW100_TEST_MENU_AUTO (auto_driver.cpp): races started from the menus are checked too.
+    if (!(BootRace::Scripted() || AutoDriver::MenuAuto()) || g_done) {
         return;
     }
     // Boot and loading keep wall-clock retraces (they wait on retraces before any frame is
@@ -280,6 +287,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
         return;
     }
     g_raceinfo = raceinfo;
+    if (g_framesSeen == 0) RaceHeap_LogUse(ctx, "race start");
     static const bool performanceTest = std::getenv("MKW100_TEST_PERF") != nullptr;
     static const auto performanceStart = std::chrono::steady_clock::now();
     const uint32_t retrace = Memory::Read32(kRetraceCountAddr);
@@ -331,6 +339,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     }
     if (stage >= kStageFinished) {
         g_done = true;
+        RaceHeap_LogUse(ctx, "race end");
         Finish(raceinfo, playerCount);
     }
     if (g_framesSeen >= kFrameLimit) {
@@ -411,7 +420,13 @@ extern "C" void RaceOracle_SetNextSection_80635a3c(CpuContext* ctx) {
     // Series tests: after a race the next one starts straight away in the boot race's section
     // (same course; the menu scenario carries the series on), not through the menus.
     // Any other section after a race (the series is over: back to the menus) ends the test.
+    // Menu series (MKW100_TEST_MENU_AUTO) follow the game's own sections (a Grand Prix's next race
+    // goes through 0x19) and end after their races are counted.
     constexpr uint32_t kSectionNextRace = 0x4B;
+    if (AutoDriver::MenuAuto()) {
+        MKW_GUEST_NEXT(80635A3C)(ctx);
+        return;
+    }
     if (SeriesLimit() != 0 && g_seriesWait && ctx->gpr[4] != kSectionNextRace && ctx->gpr[4] != BootRace::Section()) {
         std::printf("[race-oracle] series over after %u races (next section 0x%02X)\n", g_seriesRaces, ctx->gpr[4]);
         RuntimeFlushAndExit(EXIT_SUCCESS);

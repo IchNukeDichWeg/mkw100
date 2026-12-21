@@ -144,8 +144,16 @@ float SteerSign() {
 
 } // namespace
 
+bool AutoDriver::MenuAuto() {
+    static const bool on = std::getenv("MKW100_TEST_MENU_AUTO") != nullptr;
+    return on;
+}
+
 void AutoDriver::FillPad(PADStatus& status) {
-    if (!BootRace::AutoDriven()) {
+    // Tests: MKW100_TEST_MENU_AUTO drives the same way without a boot race: it taps A through the
+    // title screen and menus (their default choices: Grand Prix, 50cc, the first cup), drives the
+    // races and taps through the results, so a series started from the menus runs to its end.
+    if (!BootRace::AutoDriven() && !MenuAuto()) {
         return;
     }
     ++g_frame;

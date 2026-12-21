@@ -361,6 +361,28 @@ uint32_t RaceHeap_FallbackFree(CpuContext* ctx, uint32_t egg) {
     return uint32_t(std::min<uint64_t>(free, 0x7FFFFFFFu));
 }
 
+void RaceHeap_LogUse(CpuContext* ctx, const char* when) {
+    const uint32_t scene = CurrentGameScene();
+    if (scene == 0) return;
+    const uint32_t fields[5] = {kArchivesMem1, kArchivesMem2, kStructsMem1, kStructsMem2, kStructsDebug};
+    uint32_t free[5] = {};
+    const CpuContext saved = *ctx;
+    for (int i = 0; i < 5; ++i) {
+        if (SceneRvlHeap(scene, fields[i]) == 0) continue;
+        ctx->gpr[3] = Memory::Read32(scene + fields[i]);
+        InvokeIndirectCpu(0x80226C88, ctx);  // EGG::ExpHeap::getTotalFreeSize
+        free[i] = ctx->gpr[3];
+        *ctx = saved;
+    }
+    uint32_t arena = 0;
+    {
+        std::lock_guard<std::mutex> guard(g_lock);
+        arena = g_arenaBytes;
+    }
+    RT_LOGF("race-heap", "%s: free KB archives mem1 %u mem2 %u, structs mem1 %u mem2 %u debug %u; arena %u of %u KB in use\n",
+            when, free[0] >> 10, free[1] >> 10, free[2] >> 10, free[3] >> 10, free[4] >> 10, arena >> 10, kArenaSize >> 10);
+}
+
 // MEMAllocFromExpHeapEx(heap, size, alignment)
 extern "C" void MEM_AllocFromExpHeapEx_80198d88(CpuContext* ctx) {
     const uint32_t heap = ctx->gpr[3];

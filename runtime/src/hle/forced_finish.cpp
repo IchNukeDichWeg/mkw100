@@ -20,17 +20,113 @@
 // nested loops would (both go by racer index and skip finished racers), so the times come out the
 // same. Returning 0 instead of the game's 1 keeps EndPlayerRace from setting the race stage (3) at
 // that level; as in the game, it is first set when the last racer's finish finds everyone finished.
+//
+// The game's estimate (0x805342E8) is elapsed time x (laps + 1) / completion, and for a racer not
+// yet across the start line 100 minutes x (laps + 2 - completion), offline. Past 255 racers a
+// thousand karts start behind the line, so many results showed 99:59.999 (the display's cap), and
+// the estimates did not follow the places: a racer could get a slower time than ones placed behind.
+// Past 255 racers the forced times are therefore set again once the loop is done: the time of the
+// last racer to finish by itself, plus the distance still to go (laps + 1 - completion, the
+// completion as it was when the loop started) at the winner's pace per lap; then, in place order,
+// each forced time is at least 1 ms more than the one before.
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
+#include "memory.h"
 #include "runtime_log.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace forced_finish {
 uint32_t g_depth = 0;      // vf_0x24 calls running (the outer one runs the loop)
 uint32_t g_flattened = 0;  // nested loop starts skipped since the outer call began
+
+constexpr uint32_t kRaceinfo = 0x809BD730;  // Raceinfo*: RaceinfoPlayer** at +0xC
+constexpr uint32_t kPlayers = 0xC;
+constexpr uint32_t kCompletion = 0x0C;      // RaceinfoPlayer: f32 race completion (laps, from 1)
+constexpr uint32_t kPlace = 0x20;           // wbyte
+constexpr uint32_t kFlags = 0x38;           // bit 1: finished
+constexpr uint32_t kFinishTimer = 0x40;     // Timer*: minutes u16 +4, seconds u8 +6, ms u16 +8, valid +0xA
+constexpr uint32_t kMaxMs = 99u * 60000u + 59u * 1000u + 998u;
+
+bool Ram(uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < Memory::kMem2CachedEnd); }
+
+uint32_t PlayerAt(uint32_t players, uint32_t id) { return Memory::Read32(players + 4 * id); }
+bool Finished(uint32_t p) { return (Memory::Read32(p + kFlags) & 2) != 0; }
+uint32_t TimeMs(uint32_t p) {
+    const uint32_t t = Memory::Read32(p + kFinishTimer);
+    if (!Ram(t) || !Memory::Read8(t + 0xA)) return 0;
+    return Memory::Read16(t + 4) * 60000u + Memory::Read8(t + 6) * 1000u + Memory::Read16(t + 8);
+}
+void SetTimeMs(uint32_t p, uint32_t ms) {
+    const uint32_t t = Memory::Read32(p + kFinishTimer);
+    if (!Ram(t)) return;
+    ms = std::min(ms, kMaxMs);
+    Memory::Write16(t + 4, uint16_t(ms / 60000));
+    Memory::Write8(t + 6, uint8_t(ms / 1000 % 60));
+    Memory::Write16(t + 8, uint16_t(ms % 1000));
+    Memory::Write8(t + 0xA, 1);
+}
+
+// Before the loop: the racers still out and their completion.
+std::vector<std::pair<uint32_t, float>> StillOut(uint32_t racers) {
+    std::vector<std::pair<uint32_t, float>> out;
+    const uint32_t info = Memory::Read32(kRaceinfo);
+    const uint32_t players = Ram(info) ? Memory::Read32(info + kPlayers) : 0;
+    if (!Ram(players)) return out;
+    for (uint32_t id = 0; id < racers; ++id) {
+        const uint32_t p = PlayerAt(players, id);
+        if (Ram(p) && !Finished(p)) out.emplace_back(id, Memory::ReadFloat32(p + kCompletion));
+    }
+    return out;
+}
+
+void Retime(uint32_t racers, const std::vector<std::pair<uint32_t, float>>& before) {
+    const uint32_t info = Memory::Read32(kRaceinfo);
+    const uint32_t players = Ram(info) ? Memory::Read32(info + kPlayers) : 0;
+    if (!Ram(players) || before.empty()) return;
+    std::vector<bool> forced(racers, false);
+    for (const auto& [id, completion] : before) forced[id] = true;
+    // Racers that finished by themselves: the last finish time, the winner's time and laps.
+    uint32_t last = 0, best = 0;
+    float laps = 0;
+    for (uint32_t id = 0; id < racers; ++id) {
+        const uint32_t p = PlayerAt(players, id);
+        if (!Ram(p) || forced[id] || !Finished(p)) continue;
+        const uint32_t ms = TimeMs(p);
+        if (ms == 0) continue;
+        last = std::max(last, ms);
+        best = best == 0 ? ms : std::min(best, ms);
+        laps = std::max(laps, Memory::ReadFloat32(p + kCompletion) - 1.0f);
+    }
+    if (last == 0) return;
+    const float lapCount = std::max(1.0f, std::round(laps));
+    const double pace = double(best) / lapCount;  // ms per lap
+    struct Entry { uint32_t place, id, ms; };
+    std::vector<Entry> entries;
+    for (const auto& [id, completion] : before) {
+        const uint32_t p = PlayerAt(players, id);
+        if (!Ram(p) || !Finished(p)) continue;
+        const double toGo = std::clamp(double(lapCount) + 1.0 - double(completion), 0.0, double(lapCount) + 1.0);
+        entries.push_back({WideBytes::Read(p + kPlace), id, last + uint32_t(std::lround(toGo * pace))});
+    }
+    std::sort(entries.begin(), entries.end(), [](const Entry& a, const Entry& b) { return a.place < b.place; });
+    uint32_t previous = last;
+    for (Entry& e : entries) {
+        e.ms = std::max(e.ms, previous + 1);
+        previous = e.ms;
+        SetTimeMs(PlayerAt(players, e.id), e.ms);
+    }
+    if (!entries.empty())
+        RT_LOGF("forced-finish", "past 255 racers: %zu forced times from %u:%02u.%03u to %u:%02u.%03u (pace %.0f ms a lap)\n",
+                entries.size(), last / 60000, last / 1000 % 60, last % 1000, previous / 60000, previous / 1000 % 60,
+                previous % 1000, pace);
+}
 }  // namespace forced_finish
 
 extern "C" void GMData_EndRaceIfAllOut_80533c34(CpuContext* ctx) {
@@ -46,9 +142,13 @@ extern "C" void GMData_EndRaceIfAllOut_80533c34(CpuContext* ctx) {
         ctx->gpr[3] = 0;
         return;
     }
+    // The race itself past 255 racers (WideBytes is also on when the settings ask for more).
+    const bool outer = ff::g_depth == 0 && finished < racers && racers > 0xFF;
+    const auto before = outer ? ff::StillOut(racers) : std::vector<std::pair<uint32_t, float>>{};
     ++ff::g_depth;
     MKW_GUEST_NEXT(80533C34)(ctx);
     --ff::g_depth;
+    if (outer) ff::Retime(racers, before);
     if (ff::g_depth == 0 && ff::g_flattened != 0) {
         RT_LOGF("forced-finish", "past 255 racers: %u racers given their time without nesting\n",
                 ff::g_flattened);

@@ -8,6 +8,7 @@
 #include "hle/custom_messages.h"
 #include "hle/teams.h"
 #include "hle/rank_icons.h"
+#include "hle/auto_driver.h"
 #include "hle/base_skins.h"
 #include "hle/mod_build.h"
 #include "hle/splitscreen8.h"
@@ -610,6 +611,13 @@ void PrepareRace(uint32_t rd) {
     RT_LOGF("local-vs", "prepare: mode=%u type=%u flags=0x%X p0=%u p1=%u raceNumber=%u\n",
         Memory::Read32(menu+0xB50),Memory::Read32(menu+0xB54),Memory::Read32(menu+0xB70),
         Memory::Read32(Player(menu,0)+0x10),Memory::Read32(Player(menu,1)+0x10),Memory::Read8(menu+0xB6C));
+    // Tests: MKW100_TEST_MENU_AUTO taps A through the menus, which picks 50cc; race 150cc instead
+    // (settings +0x4, engine class: 0 50cc, 1 100cc, 2 150cc), or MKW100_TEST_MENU_CC's class.
+    if (AutoDriver::MenuAuto()) {
+        const char* cc = std::getenv("MKW100_TEST_MENU_CC");
+        const uint32_t engineClass = cc ? std::min<uint32_t>(uint32_t(std::atoi(cc)), 2) : 2;
+        Memory::Write32(menu+0xB4C, engineClass);
+    }
     // The CPU row reads, by the game's stored option (vs_racers_option.cpp relabels the buttons):
     //   1P (3 buttons, 0-2):    Hard, Very Hard, Impossible
     //   2-4P (4 options, 0-3):  Normal, Hard, Very Hard, Impossible ("Off", the game's no-CPUs)

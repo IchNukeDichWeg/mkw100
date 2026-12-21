@@ -14,3 +14,7 @@ uint32_t RaceHeap_CurrentSceneHeap(uint32_t field);
 // (0 otherwise, and for heaps it does not cover), for pack code that checks free space before it
 // allocates. Calls guest code through `ctx` and restores it.
 uint32_t RaceHeap_FallbackFree(CpuContext* ctx, uint32_t egg);
+
+// Tests (race_oracle.cpp, at race start and finish): logs `[race-heap] <when>:` with the race scene's
+// archive and struct heaps' free bytes and the arena in use, to measure memory per racer.
+void RaceHeap_LogUse(CpuContext* ctx, const char* when);

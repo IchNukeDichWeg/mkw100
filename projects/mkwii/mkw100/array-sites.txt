@@ -3337,3 +3337,5 @@
 # Series test of w10 (r1k-300t): the last two.
 0x805333B8  0  wbyte  0  0x0  # count lbz 0x24 Raceinfo::Update (any racer's input; its u8 loop cuts are listed)
 0x807F1E54  0  wtrunc  0  0x0  # racer rlwinm RaceBalloons::OnItemObjTargeting (blue shell target vs the local racer)
+# Menu GP of w15 (r1k-gp1024c): results rows past 255 showed the time of racer & 0xFF.
+0x807F5994  0  wtrunc  0  0x0  # racer rlwinm (scale2) CtrlRaceResult::FillFinishTime: Raceinfo players[racer]

@@ -186,7 +186,22 @@ r2k-gp2048b: a Grand Prix race through the menus, every racer placed and timed. 
 start, all scene heaps and the arena together: 93 MiB free at 1024 through the menus, 13 MiB at 2048
 (27 of the arena's 40 MiB in use; a boot race of 2048 leaves 48 MiB), so about 80 MiB per 1024 racers.
 
-## Toward 4096 (22.12; built and used up to 2048, 4096 itself not run)
+## 4096 racers (22.12)
+
+r4k-gp4096a (w44, items, 1 lap, menus, Luigi Circuit): one Grand Prix race to the end, exit code 0,
+all 4096 places and times, no neighbouring pair out of order, 2 start respawns, 5795 frames, result
+`bcc4022aa0910c60`, trajectory `0a2701d27c5bfd66`. 13 minutes from the start of the game to the
+race, 43 minutes of race (2.3 frames a second on the test PC). Not verified: the results pages, a
+second race, other courses.
+
+| | 4096 |
+|---|---|
+| Grid | 342 rows, 120,050 of the lap's 151,625 units, none skipped, usual distances |
+| Arena | 143 of 192 MiB in use at the race's start, 144 at its end; the other struct heaps full |
+| Frame buffers | vertex 65 of 128 MiB, index 39 of 64, storage 95 of 192, uniform 64 of 192 (vertex and index pass 2048's size) |
+| Process | 5.3 GB private; 405 MB of the PC's 14.8 GB free at the lowest |
+
+What it took:
 
 - Load time first. The course intro (`prepare: type=5`) builds the whole field, `GameScene::reinit`
   empties its heaps and the race builds it again. `ReleaseOverflow` (`race_heap.cpp`) freed the

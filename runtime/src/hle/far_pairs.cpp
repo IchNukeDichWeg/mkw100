@@ -7,8 +7,8 @@
 // only lose bumping each other. Kart-vs-kart is the one cost that grows with the square of the racer
 // count (fps-limits.md), and at large counts most pairs are far from the camera.
 //
-// On by default (distance 3000) in races of more than 255, where it saves about 9% of the game
-// thread at 1024. MKW100_TEST_FAR_PAIRS=0 turns it off; any other value sets the distance and
+// On by default (distance 3000) in races of more than 255, where it saves 8-10% of the game
+// thread at 1024 (nothing measurable at 512). MKW100_TEST_FAR_PAIRS=0 turns it off; any other value sets the distance and
 // applies past 12. Never online: each PC's camera differs, so lockstep peers would skip
 // different pairs and desync.
 

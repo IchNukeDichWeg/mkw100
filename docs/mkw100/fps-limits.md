@@ -177,24 +177,31 @@ shows no difference.
 
 ## Far-pair kart collision skip at 512 and 1024 (22 Dec, branch `perf-1k-pairs`)
 
-On by default in races of more than 255 (distance 3000), never online (lockstep peers have different cameras). `MKW100_TEST_FAR_PAIRS=0` turns it off; another value sets the distance and applies past 12. Kart-on-kart
-collision (`Kart::Collision::CheckKartCollision` 0x8056F7F0) is skipped when both
-karts are farther than the distance from every camera. Measured headless, profiled,
-1200 frames, real start grid (`MKW100_TEST_ROAD_GRID=1`), distance 3000. The 12-racer
+Kart-on-kart collision (`Kart::Collision::CheckKartCollision` 0x8056F7F0) is skipped for a pair when
+both karts are farther than 3000 from every camera. On by default in races of more than 255, never
+online (each PC's camera differs, so lockstep peers would skip different pairs).
+`MKW100_TEST_FAR_PAIRS=0` turns it off; another value sets the distance and applies past 12.
+
+Measured headless with the profiler, 1200 frames, course 0x08, `MKW100_TEST_ROAD_GRID=1`, one run per
+cell. "Old grid" is before cba3472, "new grid" after it (0 start respawns at both counts). The 12-racer
 oracle hash is unchanged (`fa906b50b69477e8`).
 
-| Racers | Kart-kart share (off -> on) | Pair checks skipped | Sim Hz (off -> on) |
+| Racers, grid | Kart-kart share, off → on | Sim Hz, off → on | Busy ms/frame, off → on |
 |---|---|---|---|
-| 255 | 2.4% -> 1.0% | 89.5% | measured on branch `perf-far-cpus` |
-| 512 | 3.9% -> 0.2% | 97.6% | 9.97 -> 11.81 |
-| 1024 | 10.1% -> 1.0% | 97.3% | 5.40 -> 6.20 |
+| 512, old | 3.9% → 0.2% | 9.97 → 11.81 | |
+| 512, new | 4.7% → 0.1% | 12.05 → 11.62 | 71 → 70 |
+| 1024, old | 10.1% → 1.0% | 5.40 → 6.20 | |
+| 1024, new | 7.7% → 0.1% | 5.81 → 6.83 | 143 → 130 |
 
-- The kart-kart cost grows about n²: 2.4% at 255, 3.9% at 512, 10.1% at 1024. At
-  2048 it would be roughly a quarter of the frame, and at 4096 close to half.
-- The skip removes about 90-95% of it. The sample counts are the cleanest measure:
-  about 9% of the game thread at 1024. Sim Hz rose 15-18%, but the machine was shared
-  with 1-2 cores of other load, so those figures are noisy.
-- At 1024, 962 of 1017 karts are past 3000 from the camera, so a larger distance
-  barely changes the count.
-- Kart::Manager::Update is still about half the frame. The rest is per-kart
-  ApplyPhysics (26-32%), which grows linearly.
+(Busy: mean of the last four 240-frame windows. The old-grid runs shared the machine with 1-2 cores of
+other load, the new-grid runs with about 0.5.)
+
+- **1024: about 8-10% less game-thread time.** Kart-kart was 7.7% of it and busy time fell 9%.
+- **512: no speed gain shown.** Kart-kart is only 4-5% there and the run with the skip was slightly
+  slower. The +18% of the old-grid pair was noise.
+- Kart-kart takes about 3.3 ms a frame at 512 and 11 ms at 1024, against about 0.13 ms per racer for
+  everything else. Extrapolated (not measured): about 15% of the frame at 2048, 25% at 4096.
+- Late in the new-grid 1024 run 1007 of 1017 karts were past 20000 from the camera, so this is close to
+  the best case. With the camera inside the pack fewer pairs are skipped.
+- Kart::Manager::Update is still 40-48% of the samples, ApplyPhysics 22-28%; both are mostly per kart.
+- Not checked on screen.

@@ -175,7 +175,7 @@ Generous default: more strong items in a normal race (more item objects, effects
 about -5% at 128 and -12% at 255. The `MKW100_TEST_ITEMS` exercise forces items in both builds, so it
 shows no difference.
 
-## Far-pair kart collision skip at 512 and 1024 (22 Dec, branch `perf-1k-pairs`)
+## Far-pair kart collision skip at 512 and 1024 (22 Dec, merged into `racers-1024`)
 
 Kart-on-kart collision (`Kart::Collision::CheckKartCollision` 0x8056F7F0) is skipped for a pair when
 both karts are farther than 3000 from every camera. On by default in races of more than 255, never
@@ -201,6 +201,8 @@ other load, the new-grid runs with about 0.5.)
   slower. The +18% of the old-grid pair was noise.
 - Kart-kart takes about 3.3 ms a frame at 512 and 11 ms at 1024, against about 0.13 ms per racer for
   everything else. Extrapolated (not measured): about 15% of the frame at 2048, 25% at 4096.
+- Those runs left out karts in memory past 0x94000000 (7 of 1024); fixed in the merge, so all 1024 and
+  2048 karts are looked at now. The merged build's checks are in racers-1024.md.
 - Late in the new-grid 1024 run 1007 of 1017 karts were past 20000 from the camera, so this is close to
   the best case. With the camera inside the pack fewer pairs are skipped.
 - Kart::Manager::Update is still 40-48% of the samples, ApplyPhysics 22-28%; both are mostly per kart.

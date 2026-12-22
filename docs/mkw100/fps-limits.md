@@ -1,4 +1,4 @@
-﻿# Frame rate at high racer counts: where it goes and where it stops
+# Frame rate at high racer counts: where it goes and where it stops
 
 Measured 17.11.2026 on branch `perf-high-count` (from `8262bb3`): AMD Ryzen 7 PRO 6850U laptop
 (8 cores, Radeon 680M iGPU), windowed 1920x1111, course 0x08, CPU-only races, base game with
@@ -12,7 +12,7 @@ rest of the machine stayed near idle (the runner logs other processes' CPU).
   85-87% of wall time and never waits for vsync; the GX worker (29-35%), Aurora's FIFO thread
   (24-30%) and render worker (11-15%) all have headroom. A faster GPU would not help.
 - **About 40% of the game thread at 255 is per-kart simulation** (physics, wheel physics, course
-  collision, kart-kart collision, AI), spread flat over the game's own code: about 50 Âµs per racer
+  collision, kart-kart collision, AI), spread flat over the game's own code: about 50 µs per racer
   per frame on this CPU, linear in the racer count. That part cannot move to another thread
   (guest code, shared state) and cannot be skipped without changing races. **That is the hard
   limit:** on this machine 255 racers can never pass about 65-70 fps even with free rendering and
@@ -27,7 +27,7 @@ rest of the machine stayed near idle (the runner logs other processes' CPU).
 
 frames/s, mean of two runs (A = before; each next column adds one change):
 
-| Race | A: before | B: + layout follow | C: + async CopyTex | S: + far-CPU sound | D: + far-CPU draw 8000 | A â†’ D |
+| Race | A: before | B: + layout follow | C: + async CopyTex | S: + far-CPU sound | D: + far-CPU draw 8000 | A → D |
 |---|---|---|---|---|---|---|
 | base 100 | 49.9 | | | | 60.0 (cap) | +20% |
 | base 128 | 48.3 | 48.5 | 50.4 | 52.3 | **58.9** | +22% |
@@ -62,15 +62,15 @@ Share of game-thread samples (`profile_buckets.py`, stack-walking profiler):
 | audio (race sound logic + sound thread) | 12% | 11% | 8% | 9% | 8% |
 | VI pacing, other | 2% | 2% | 1% | 1% | 1% |
 
-Per frame, from the clean A runs (128: 20.7 ms, 255: 30.7 ms), the cost grows by about 79 Âµs per
-racer: kart physics/collision 42 Âµs, HUD 9 Âµs, AI 8 Âµs, audio 6 Âµs, model calc 4 Âµs, model draw
-2 Âµs, the rest 8 Âµs. With D it grows by 65 Âµs per racer (128: 17.0 ms, 255: 25.3 ms), of which
-about 50 Âµs is simulation. Everything else per frame (course, camera, effects, present) is roughly
+Per frame, from the clean A runs (128: 20.7 ms, 255: 30.7 ms), the cost grows by about 79 µs per
+racer: kart physics/collision 42 µs, HUD 9 µs, AI 8 µs, audio 6 µs, model calc 4 µs, model draw
+2 µs, the rest 8 µs. With D it grows by 65 µs per racer (128: 17.0 ms, 255: 25.3 ms), of which
+about 50 µs is simulation. Everything else per frame (course, camera, effects, present) is roughly
 8-9 ms.
 
 ## What was changed (all on branch `perf-high-count`)
 
-### 1. Display-list and FIFO layout following â€” `[video] gx_follow_layout`, default on
+### 1. Display-list and FIFO layout following — `[video] gx_follow_layout`, default on
 
 nw4r's particle code (`DrawStrategyImpl::SetupGP`) asks for the vertex descriptor
 (`GXGetVtxDesc`) about 780 times a frame. The game thread keeps a copy so it need not wait for the
@@ -90,7 +90,7 @@ the copy with the worker's state on every query: 0 differences over 936,462 quer
 
 On its own this gains little (about +2% at 255): the wait moves to the next sync point, `GXCopyTex`.
 
-### 2. Asynchronous GXCopyTex â€” `[video] gx_async_copy_tex`, **default off**
+### 2. Asynchronous GXCopyTex — `[video] gx_async_copy_tex`, **default off**
 
 `EGG::CapTexture::copyFromEFB` calls `GXCopyTex` once a frame; the HLE synced with the GX worker
 and drained Aurora's FIFO thread (`GXDrawDone`) on the game thread first, so the game thread waited
@@ -104,7 +104,7 @@ destination is now registered on the worker, a little after the game thread move
 in `UserData/Config.toml` (`[video]` `gx_async_copy_tex = true`) and check the bloom / depth of
 field and the item-box / water reflections.
 
-### 3. Far CPU racers â€” `[video] far_cpu_distance`, **default 0 (off)**
+### 3. Far CPU racers — `[video] far_cpu_distance`, **default 0 (off)**
 
 From the camera distance the game already computes per kart each frame (ClipInfoMgr, the kart's
 ClipInfo at `Kart::Player +0x6C`), races of more than 12 (far_cpu.cpp):
@@ -128,14 +128,14 @@ decision, not a free optimisation.
 
 | Lever | Expected gain | Notes |
 |---|---|---|
-| HUD per racer (9 Âµs/racer, 8-9% at 255) | 5-8% at 255 | `MainLayout` animate + draw grows with racers (position tracker / map icons). Skipping far CPUs' icons or animating them every other frame. Not investigated further. |
+| HUD per racer (9 µs/racer, 8-9% at 255) | 5-8% at 255 | `MainLayout` animate + draw grows with racers (position tracker / map icons). Skipping far CPUs' icons or animating them every other frame. Not investigated further. |
 | Remaining fixed syncs (`GXCopyDisp`, VI present, `GetTexObjLODAll`) | 1-3% | about 1-3% of the frame left in `GxWorker::Sync`. |
 | Draw cut at 255 | small | With the draw cut on, 255 gains only 2%: the pack around the camera is still on screen, and most far karts were already clipped by the camera frustum. |
-| Model calc for hidden CPUs (4 Âµs/racer) | 3-5% at 255 | nw4r still animates and builds matrices for clipped karts. |
+| Model calc for hidden CPUs (4 µs/racer) | 3-5% at 255 | nw4r still animates and builds matrices for clipped karts. |
 | Adaptive 30 fps rendering (existing, F10) | up to ~1.5x on rendering | halves render + HUD + model draw per simulated frame; simulation unchanged. At 255 rendering is about 35-40% of the frame, so 30 fps rendering gives roughly 1.25x simulation rate, not 2x. |
-| Kart simulation (42 Âµs/racer physics + collision, 8 Âµs AI) | none without changing races | flat over physics (27%), wheel physics (7%), course collision (10%), kart-kart collision (3%), AI (6%) at 255. Guest code on one thread. |
+| Kart simulation (42 µs/racer physics + collision, 8 µs AI) | none without changing races | flat over physics (27%), wheel physics (7%), course collision (10%), kart-kart collision (3%), AI (6%) at 255. Guest code on one thread. |
 
-The hard ceiling, per racer: about 50 Âµs of simulation per racer per frame on this CPU. At 255
+The hard ceiling, per racer: about 50 µs of simulation per racer per frame on this CPU. At 255
 racers that alone is 12.7 ms, plus about 1-2 ms fixed simulation, so even with rendering, HUD and
 sound at zero cost 255 racers stop around 65-70 fps here; 160 around 100, 128 around 120. With
 rendering as it is after these changes the practical numbers are the D column: about 40 at 255,
@@ -189,7 +189,7 @@ oracle hash is unchanged (`fa906b50b69477e8`).
 | 512 | 3.9% -> 0.2% | 97.6% | 9.97 -> 11.81 |
 | 1024 | 10.1% -> 1.0% | 97.3% | 5.40 -> 6.20 |
 
-- The kart-kart cost grows about nÂ²: 2.4% at 255, 3.9% at 512, 10.1% at 1024. At
+- The kart-kart cost grows about n²: 2.4% at 255, 3.9% at 512, 10.1% at 1024. At
   2048 it would be roughly a quarter of the frame, and at 4096 close to half.
 - The skip removes about 90-95% of it. The sample counts are the cleanest measure:
   about 9% of the game thread at 1024. Sim Hz rose 15-18%, but the machine was shared

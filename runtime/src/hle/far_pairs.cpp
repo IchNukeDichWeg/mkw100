@@ -1,4 +1,4 @@
-﻿// mkw100: no kart-vs-kart collision between two karts both far from every camera.
+// mkw100: no kart-vs-kart collision between two karts both far from every camera.
 //
 // MKW100_TEST_FAR_PAIRS=<distance>: Kart::Collision::CheckKartCollision (0x8056F7F0, through
 // teams.cpp's wrapper) is skipped for a pair when both karts are farther than <distance> from every

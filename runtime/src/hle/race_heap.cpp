@@ -314,6 +314,56 @@ private:
     bool locked_ = false;
 };
 
+// MKW100_HEAP_CHECK (tests): what a heap's lists must be once `blocks` of it are free, worked out from
+// what they were (free ranges joined where they touch; the used list without the blocks, in its order).
+// Two runs cannot be compared for this: the heaps' addresses and contents vary a little from run to run.
+class ExpectedLists {
+public:
+    ExpectedLists(uint32_t heap, const std::vector<uint32_t>& blocks) : heap_(heap) {
+        std::vector<std::pair<uint32_t, uint32_t>> ranges;
+        for (uint32_t b = Memory::Read32(heap + 0x3C); b != 0; b = Memory::Read32(b + 0xC)) {
+            ranges.emplace_back(b, b + 0x10 + Memory::Read32(b + 4));
+        }
+        std::unordered_set<uint32_t> gone;
+        for (const uint32_t block : blocks) {
+            const uint32_t head = block - 0x10;
+            gone.insert(head);
+            ranges.emplace_back(head - ((Memory::Read16(head + 2) >> 8) & 0x7F), block + Memory::Read32(head + 4));
+        }
+        std::sort(ranges.begin(), ranges.end());
+        for (const auto& r : ranges) {
+            if (!free_.empty() && free_.back().second == r.first) free_.back().second = r.second;
+            else free_.push_back(r);
+        }
+        for (uint32_t b = Memory::Read32(heap + 0x44); b != 0; b = Memory::Read32(b + 0xC)) {
+            if (!gone.count(b)) used_.push_back(b);
+        }
+    }
+    void Compare() const {
+        size_t wrong = 0, i = 0;
+        uint32_t previous = 0;
+        for (uint32_t b = Memory::Read32(heap_ + 0x3C); b != 0 && i < 4000000; previous = b, b = Memory::Read32(b + 0xC), ++i) {
+            wrong += i >= free_.size() || b != free_[i].first || b + 0x10 + Memory::Read32(b + 4) != free_[i].second ||
+                     Memory::Read32(b + 8) != previous || Memory::Read16(b) != 0x4652;
+        }
+        wrong += i != free_.size() || Memory::Read32(heap_ + 0x40) != previous;
+        const size_t freeBlocks = i;
+        previous = 0;
+        i = 0;
+        for (uint32_t b = Memory::Read32(heap_ + 0x44); b != 0 && i < 4000000; previous = b, b = Memory::Read32(b + 0xC), ++i) {
+            wrong += i >= used_.size() || b != used_[i] || Memory::Read32(b + 8) != previous || Memory::Read16(b) != 0x5544;
+        }
+        wrong += i != used_.size() || Memory::Read32(heap_ + 0x48) != previous;
+        RT_LOGF("race-heap", "lists of 0x%08X after emptying: %zu free, %zu used, %zu wrong%s\n", heap_, freeBlocks, i, wrong,
+                wrong ? " LISTS DIFFER" : "");
+    }
+
+private:
+    uint32_t heap_;
+    std::vector<std::pair<uint32_t, uint32_t>> free_;
+    std::vector<uint32_t> used_;
+};
+
 // Before `heap` is emptied or destroyed: free its blocks that live in other heaps, and forget the
 // blocks that live in it (they go with it), and the shared kart archives in it.
 void ReleaseOverflow(CpuContext* ctx, uint32_t heap, bool destroyed) {
@@ -352,6 +402,14 @@ void ReleaseOverflow(CpuContext* ctx, uint32_t heap, bool destroyed) {
     const CpuContext saved = *ctx;
     // MKW100_TEST_GAME_FREE (tests): the game's own free, block by block.
     static const bool gameFree = std::getenv("MKW100_TEST_GAME_FREE") != nullptr;
+    static const bool check = std::getenv("MKW100_HEAP_CHECK") != nullptr;
+    std::vector<ExpectedLists> expected;
+    for (size_t i = 0; check && i < release.size();) {
+        const uint32_t held = release[i].second;
+        std::vector<uint32_t> blocks;
+        for (; i < release.size() && release[i].second == held; ++i) blocks.push_back(release[i].first);
+        expected.emplace_back(held, blocks);
+    }
     for (size_t i = 0; i < release.size();) {
         const uint32_t held = release[i].second;
         if (gameFree) {
@@ -365,19 +423,7 @@ void ReleaseOverflow(CpuContext* ctx, uint32_t heap, bool destroyed) {
     }
     *ctx = saved;
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-    // MKW100_HEAP_CHECK (tests): the free lists it left, to compare a run with MKW100_TEST_GAME_FREE.
-    static const bool check = std::getenv("MKW100_HEAP_CHECK") != nullptr;
-    for (size_t i = 0; check && i < release.size(); ++i) {
-        const uint32_t held = release[i].second;
-        if (i != 0 && release[i - 1].second == held) continue;
-        uint64_t hash = 0xCBF29CE484222325ull, bytes = 0, blocks = 0;
-        for (uint32_t b = Memory::Read32(held + 0x3C); b != 0 && blocks < 4000000; b = Memory::Read32(b + 0xC), ++blocks) {
-            bytes += Memory::Read32(b + 4);
-            for (const uint32_t v : {b, Memory::Read32(b + 4), Memory::Read32(b + 8)}) hash = (hash ^ v) * 0x100000001B3ull;
-        }
-        RT_LOGF("race-heap", "heap 0x%08X emptied (%zu blocks): free list of 0x%08X has %llu blocks, %llu bytes, hash %016llx\n", heap,
-                release.size(), held, (unsigned long long)blocks, (unsigned long long)bytes, (unsigned long long)hash);
-    }
+    for (const ExpectedLists& lists : expected) lists.Compare();
     if (ms >= 100) {
         RT_LOGF("race-heap", "heap 0x%08X emptied: %zu blocks made elsewhere freed in %lld ms\n", heap, release.size(),
                 static_cast<long long>(ms));

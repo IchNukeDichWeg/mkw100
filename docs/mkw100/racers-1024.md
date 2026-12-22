@@ -247,9 +247,22 @@ showed:
   stay 60 seconds, counted again from each scroll (A still ends them, online keeps the room's clock),
   and a held stick crosses the whole field in about 20 seconds (`local_vs.cpp`).
 - 69 and 77 seconds to free the blocks a race leaves in other heaps (1.3 million and 300,000). They
-  are freed in one pass down the free list now (`DescendingFree`, `race_heap.cpp`).
-- Stars that seemed not to hit: `MKW100_TEST_STAR_TRACE` (`star_trace.cpp`) counts touches and hits by
-  the star kart's number.
+  are freed in one pass down the free list now (`DescendingFree`, `race_heap.cpp`). `MKW100_HEAP_CHECK=1`
+  works out before each clean-up what the heap's lists must be and compares every block after it: 0 wrong of
+  8731 free and 77,215 used after both races of a 1024-racer pair, with the one pass and with the game's own
+  free (`MKW100_TEST_GAME_FREE=1`) alike. (Free lists of two runs cannot be compared: they vary by about 200 bytes.)
+- Stars that seemed not to hit: no racer-number limit. `MKW100_TEST_STAR_TRACE=16` (`star_trace.cpp`, every
+  16th racer in a star every 10 s) at 1024 racers, 2500 frames, far-pair skip off: 324 frames with a kart
+  within 130 units of a star's, 321 of them checked by the game, the other kart hurt or protected after a hit in
+  all of them; 19, 908 and 1382 hits by the stars of racers 0-15, 16-255 and 256-1023 (r1k-star0-w46). Racers
+  past 1023 were not measured. A kart that was just hit cannot be hit again while it spins and blinks, which
+  is the likely reason in a dense field.
+- The far-pair skip did drop star hits between far CPUs: the check it skips is also what makes a star, a
+  mega mushroom and a Bullet Bill hit. Karts in one of those are never far now (`Pair_Hits`,
+  `far_pairs.cpp`): 14, 1267 and 1766 hits in the same test with the skip on (r1k-star-w46).
+- Known and left alone: the game marks "this pair is done" in 16 bits by racer number mod 64
+  (kart state +0x84), so numbers 64 apart share a bit. A check is only lost when both karts met such a
+  number earlier in the same frame.
 
 ## Past 4096: what 5120, 8192 and 10240 need (study, 22.12)
 

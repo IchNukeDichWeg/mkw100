@@ -297,9 +297,9 @@ make a course skip karts. The second area is the big step and serves every count
 are best raised to 10240 once, then tested at 5120, 8192 and 10240 with short runs (load and the first
 20 seconds) before one full race.
 
-## 10240 racers: the code (branch racers-10k, 22.12, not built yet)
+## 10240 racers: the code (branch racers-10k, 22.12)
 
-What the study above asked for, in one change. Nothing here has been compiled or run yet.
+What the study above asked for, in one change.
 
 - **Limit:** `PlayerSlots::kMaxPlayers` is 10240, `WideBytes::kLimit` 0x4000. A start of the game is made for
   the racers setting (or `--race-players`) rounded up to a multiple of 2048 (`LocalVs::PlanStart`);
@@ -320,6 +320,23 @@ What the study above asked for, in one change. Nothing here has been compiled or
 
 Checked by reading: the scene's groups and draw lists count in 32 bits; the start grid walks the lap
 with no limit on karts.
+
+First runs (build x1, Luigi Circuit, headless, CPU racers, road grid, race frame 300 and then every racer
+placed; "auto" graphics memory, so 2 staging buffers on this PC with 14.8 GB):
+
+| | 12 | 255 (items, cfg255) | 5120 | 8192 | 10240 |
+|---|---|---|---|---|---|
+| Result | main's hashes | main's hashes | `9f3084af615d052d` | `7dd09cfa65a13d05` | `6f33d4153a97b799` |
+| Loading and race together, minutes | | | 7 | 14 | 20 |
+| Start grid spacing | | | 1.0 | 0.7 | 0.7 (603 rows) |
+| Arenas in use, MiB of 704 | | | 188 | 419 | 573 |
+| Game's private memory, GB | | | 3.2 | 4.0 | 4.6 |
+
+Frame buffers at 10240 (vertex / index / storage / uniform): 86 / 52 / 134 / 90 of 200 / 120 / 300 / 200 MiB
+with most karts out of sight; more in view needs more. Lowest free memory of the PC during that run: 449 MB.
+
+Not run yet: anything past race frame 300, a race through the menus or in a window, the results pages, a
+second race, other courses, and "full" graphics memory past 4096.
 
 ## Minimap past 1500 racers (22.12)
 

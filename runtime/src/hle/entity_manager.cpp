@@ -29,6 +29,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "memory.h"
 #include "runtime_log.h"
@@ -43,13 +44,13 @@
 
 namespace {
 
-constexpr uint32_t kMaxUnits = 8 * PlayerSlots::kMaxPlayers;  // the racers, their items and the course objects
+// The racers, their items and the course objects; a unit's point numbers are s16.
+constexpr uint32_t kMaxUnits = std::min<uint32_t>(8 * PlayerSlots::kMaxPlayers, 32000);
 constexpr uint32_t kGameMaxUnits = 256;
 constexpr uint32_t kUnitSize = 0x20;
-// Array shadow class span 12 (array_overflow.h), unused by any array class.
-constexpr uint32_t kPool = 0x82C00000;                       // kMaxUnits units
+constexpr uint32_t kPool = ArrayOverflow::kEntityUnits;      // kMaxUnits units
 constexpr uint32_t kResults = kPool + kMaxUnits * kUnitSize;  // kMaxUnits unit pointers
-static_assert(kResults + kMaxUnits * 4 <= kPool + 0x100000);  // inside span 12
+static_assert(kResults + kMaxUnits * 4 <= kPool + ArrayOverflow::kNativeTablesPart);
 
 constexpr uint32_t kHighPoints = 0x10, kLowPoints = 0x14, kUnitPool = 0x18, kUnitList = 0x1C;
 constexpr uint32_t kCount = 0x420, kNextUnit = 0x424, kIterators = 0x428, kMaxId = 0x438;

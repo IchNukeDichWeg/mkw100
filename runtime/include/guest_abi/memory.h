@@ -27,6 +27,25 @@ public:
         kMem2CachedBase + static_cast<uint32_t>(kMem2Size);
     static constexpr uint32_t kMem2UncachedEnd =
         kMem2UncachedBase + static_cast<uint32_t>(kMem2Size);
+    // mkw100 past 2048 racers: more RAM for the race scene (race_heap.cpp's arena), in the unused
+    // space below MEM2. It has a physical alias like MEM1 and MEM2, because the game hands the GPU
+    // physical addresses (a texture's keeps 29 bits), and no uncached one (the hardware registers
+    // are at 0xCC000000).
+    static constexpr size_t kExtraRamSize = 192u * 1024u * 1024u;
+    static constexpr uint32_t kExtraRamPhysicalBase = 0x04000000u;
+    static constexpr uint32_t kExtraRamCachedBase = 0x84000000u;
+    static constexpr uint32_t kExtraRamPhysicalEnd =
+        kExtraRamPhysicalBase + static_cast<uint32_t>(kExtraRamSize);
+    static constexpr uint32_t kExtraRamCachedEnd =
+        kExtraRamCachedBase + static_cast<uint32_t>(kExtraRamSize);
+    static_assert(kExtraRamCachedEnd <= kMem2CachedBase && kExtraRamPhysicalEnd <= kMem2PhysicalBase);
+
+    // A cached address a game object can live at: MEM1, MEM2 or the extra RAM.
+    static constexpr bool IsObjectRam(uint32_t a) {
+        return (a >= kMem1CachedBase && a < kMem1CachedBase + static_cast<uint32_t>(kMem1Size)) ||
+               (a >= kMem2CachedBase && a < kMem2CachedEnd) ||
+               (a >= kExtraRamCachedBase && a < kExtraRamCachedEnd);
+    }
 
     struct RegionConfig {
         std::string name;

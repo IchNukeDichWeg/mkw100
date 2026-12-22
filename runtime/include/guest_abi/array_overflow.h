@@ -30,20 +30,27 @@ struct CpuContext;
 namespace ArrayOverflow {
 
 inline constexpr uint32_t kInlineSlots = 12;
-inline constexpr uint32_t kMaxPlayers = 2048;  // PlayerSlots::kMaxPlayers
+inline constexpr uint32_t kMaxPlayers = 4096;  // PlayerSlots::kMaxPlayers
 inline constexpr uint32_t kWindows = kMaxPlayers - kInlineSlots;
-// Above the Kamek overlay (0x81800000, 2 MiB) and below the player slot overflow (0x83000000).
+// Above the Kamek overlay (0x81800000, 2 MiB) and below the extra RAM (0x84000000, memory.h).
 inline constexpr uint32_t kShadowBase = 0x82000000;
 inline constexpr uint32_t kClassSpan = 0x100000;
 inline constexpr uint32_t kMaxClasses = 16;
 inline constexpr uint32_t kShadowSize = kClassSpan * kMaxClasses;
 // Fixed-address tables the runtime gives the game in place of tables sized for 12 players that live
 // as long as the game (effect_groups.cpp), in a region of their own above the player slots (they
-// were the last class span; 2050 effect groups' activity lists alone take 900 KB).
-inline constexpr uint32_t kNativeTables = 0x88000000;
-inline constexpr uint32_t kNativeTablesSize = 0x400000;
-// Its second half: runtime strings handed to the menu text lookup (vs_racers_option.cpp).
-inline constexpr uint32_t kMenuText = kNativeTables + kNativeTablesSize / 2;
+// were the last class span; 4098 effect groups' activity lists alone take 1.8 MB). In 2 MiB parts:
+inline constexpr uint32_t kNativeTables = 0xA4000000;
+inline constexpr uint32_t kNativeTablesPart = 0x200000;
+inline constexpr uint32_t kNativeTablesSize = 6 * kNativeTablesPart;
+// Runtime strings handed to the menu text lookup (vs_racers_option.cpp).
+inline constexpr uint32_t kMenuText = kNativeTables + kNativeTablesPart;
+// The EntityManager's units and search results (entity_manager.cpp).
+inline constexpr uint32_t kEntityUnits = kNativeTables + 2 * kNativeTablesPart;
+// The windows of the classes that outgrow kClassSpan at 4096 racers (ClassBase).
+inline constexpr uint32_t kWideClasses = kNativeTables + 3 * kNativeTablesPart;
+inline constexpr uint32_t kWideClassIds[] = {5, 8, 9};  // input_manager, driver_manager, archive_manager
+static_assert(3 + std::size(kWideClassIds) <= kNativeTablesSize / kNativeTablesPart);
 
 // objadd tables of the base game (array-sites.txt): 0x4000 bytes per object, room for 1012
 // elements of 12 bytes, where the player slots were up to 255 racers. Packs' objadd tables stay in
@@ -124,10 +131,25 @@ inline constexpr ArrayClass kClasses[] = {
     {12, "character_actors", 0x809C4740, -1, 0x3F58, 0x3FF0, 0, {kNoArray, kNoArray}},
 };
 
+// First guest address of a class's window blocks, and the room there. The packs' tables sit at fixed
+// addresses among the class spans, so only the classes that need more room have it elsewhere.
+constexpr uint32_t WideClassIndex(uint32_t id) {
+    uint32_t i = 0;
+    while (i < std::size(kWideClassIds) && kWideClassIds[i] != id) ++i;
+    return i;
+}
+constexpr uint32_t ClassBase(uint32_t id) {
+    const uint32_t wide = WideClassIndex(id);
+    return wide < std::size(kWideClassIds) ? kWideClasses + wide * kNativeTablesPart : kShadowBase + (id - 1) * kClassSpan;
+}
+constexpr uint32_t ClassRoom(uint32_t id) {
+    return WideClassIndex(id) < std::size(kWideClassIds) ? kNativeTablesPart : kClassSpan;
+}
+
 constexpr bool ValidTable() {
     for (uint32_t i = 0; i < std::size(kClasses); ++i) {
         const ArrayClass& c = kClasses[i];
-        if (c.id != i + 1 || c.arraysEnd <= c.arraysBegin || (kWindows + 1) * c.window() > kClassSpan) {
+        if (c.id != i + 1 || c.arraysEnd <= c.arraysBegin || (kWindows + 1) * c.window() > ClassRoom(c.id)) {
             return false;
         }
     }
@@ -135,8 +157,6 @@ constexpr bool ValidTable() {
 }
 static_assert(ValidTable(), "class ids must be 1..n in order, and the windows must fit the span");
 
-// First guest address of a class's window blocks.
-constexpr uint32_t ClassBase(uint32_t id) { return kShadowBase + (id - 1) * kClassSpan; }
 
 // The object-relative origin of the window holding element `index` (>= 12) of every array.
 constexpr uint32_t Window(const ArrayClass& c, uint32_t index) {

@@ -181,9 +181,65 @@ WebGPU's 256 MiB default, since each of the 5 staging buffers holds them all (31
 classes still fit their 1 MiB spans (the largest window, 384 bytes, times 2037).
 
 r2k-2048b (w41): Luigi Circuit, 1 lap, 2048 racers (one human on the scripted pad) to the end, every
-racer placed and timed, 10 start respawns. Memory is the limit now: at the race's start the race
-scene's MEM2 struct heap had 1 KB free (34 MB at 1024), and the index buffer reached 26.7 of
-32 MiB. Not run yet at 2048: a second race, other courses, the menus.
+racer placed and timed, 10 start respawns, the index buffer at 26.7 of 32 MiB.
+r2k-gp2048b: a Grand Prix race through the menus, every racer placed and timed. Memory at the race's
+start, all scene heaps and the arena together: 93 MiB free at 1024 through the menus, 13 MiB at 2048
+(27 of the arena's 40 MiB in use; a boot race of 2048 leaves 48 MiB), so about 80 MiB per 1024 racers.
+
+## Toward 4096 (22.12, written, not built or run)
+
+- Load time first. The course intro (`prepare: type=5`) builds the whole field, `GameScene::reinit`
+  empties its heaps and the race builds it again. `ReleaseOverflow` (`race_heap.cpp`) freed the
+  blocks made in other heaps in hash-map order, and `RecycleRegion_` (0x80198B40) walks the sorted
+  free list from its lowest block on each free, so the cost grew with the square of the block count:
+  57.5% of a 14.6-minute load at 2048 (r2k-gp2048c's profile). They are freed from the highest
+  address down now (gain not measured yet).
+- Memory: 4096 need about 160 MiB more than 2048. MEM2 cannot grow (its uncached mirror ends at the
+  locked cache, 0xE0000000), so the arena is a RAM of its own, `Memory::kExtraRam*`: 192 MiB at
+  0x84000000 with a physical alias at 0x04000000 (textures and display lists reach the GPU by
+  physical address; `CanonicalizeGxMainRamAddress` and `GuestFlat::Backing::Extra` know it). The
+  system's debug heap keeps the 40 MiB the arena took from it. The runtime's "is this guest RAM"
+  tests go through `Memory::IsObjectRam`.
+- Moved above MEM2, where the GPU never reads: the player slots (64 MiB at 0xA0000000) and, from
+  0xA4000000 in 2 MiB parts, the native tables, the menu texts, the EntityManager's units and the
+  windows of input_manager, driver_manager and archive_manager, which pass 1 MiB (`ClassBase`). The
+  other class spans stay at 0x82000000: the packs' tables have fixed addresses there.
+- `WideBytes::kLimit` 0x2000 (the count itself is 0x1000), EntityManager 32,000 units (point
+  numbers are s16), 8192 effect slots, place messages from 0x6000.
+- Renderer: about twice 2048's 44/27/64 MiB (vertex/index/storage). A game started for more than
+  2048 racers doubles the frame buffers (`aurora_set_frame_buffer_scale`,
+  `LocalVs::FrameBufferScale`); without that start `MaxRacers` stays at 2048 and F10 says so. The
+  5 staging buffers then come to about 3 GB: a lot for a PC with 16 GB and integrated graphics.
+- Track: rows 350 apart, 12 lanes at most. 2048 racers took 60,200 units on Luigi Circuit, 4096 need
+  about 120,000 of its 151,600. Laps along the CPU route: Ghost Valley 2 140,000, Yoshi Falls
+  143,900, Luigi Circuit 151,600, Peach Beach 154,200, Moo Moo Meadows 159,300 up to DK Mountain
+  368,100. The first two need 10 lanes on average all the way round. `BuildRoadGrid` stops after one
+  lap now, and tries again with rows and lanes at 0.85, 0.7 and 0.6 of the distance. Not checked:
+  DS Peach Gardens, whose last route points lead back to a group without a previous one.
+
+## Minimap past 1500 racers (22.12, written, not built)
+
+The map was empty at 2048. A marker's depth is `racers - 0.1 x place` (`CtrlRace2DMapCharacter::
+CalculatePosition` 0x807EB3CC): 1843 to 2048 there, read from the running game, all in front of what
+the 2D screen shows, while 1024's still fit. Past 12 racers the places share a 12-racer race's
+depths (`TeamUiMapDepth`). The map's methods also skipped `team_ui.cpp`'s wrappers since online play
+(`Netplay_MapUpdate` and the two like it called the translations directly), so the team colours on
+the map were never applied; main has this too.
+
+## Finish order past 255 racers (22.12, last fix written, not built)
+
+At 2048 some places had a faster time than the place before: 296 neighbouring pairs in r2k-gp2048b,
+up to 15 ms. The game ranks finished racers by `0.01 x racer number + (6000099 - time in ms)` every
+frame (0x805336D8), so past 100 racers the number outweighs a millisecond, up to 20 ms at 2048. That
+gives the order of all but 10 of about 2000 neighbouring pairs in two races; those 10 miss by under
+1 ms, not explained. Past 255 racers the number's part now stays below 1 ms (`race_positions.cpp`).
+From 101 to 255 it is the game's, off by 2.5 ms at most, so the 255 hashes stay. Sorting the racers
+that finish in one frame (`FinishOrder`, w42) was not enough: r2k-gp2048c still had 52 pairs, up to
+13 ms, because the next frame's ranking undid it.
+
+r2k-gp2048c (w42, Luigi Circuit, 1 lap, items): one race to the end, all 2048 places and times, no
+crash, result `e603b9ccafb87999`, trajectory `025cef1fbdc8d292`, 4437 frames, 32.5 minutes with the
+load. Not verified at 2048: the results pages, a second race, other courses.
 
 ## Start grid past 12 (22.12)
 

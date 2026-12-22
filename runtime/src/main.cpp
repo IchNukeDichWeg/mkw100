@@ -60,6 +60,7 @@
 #include "abi_bridge.h"
 #include "audio_backend.h"
 #include "boot_race.h"
+#include "local_vs.h"
 #include "hle/netplay.h"
 #include "runtime_exit.h"
 #include "guest_abi/access_trace.h"
@@ -1513,6 +1514,11 @@ int RuntimeMain(int argc, char** argv) {
         // SDL reads its device hints when the joystick subsystem starts, which
         // aurora_initialize does.
         Wiimote::ConfigureSdlHints(RuntimeConfigFile::WiiRemotesEnabled());
+
+        // mkw100: more than 2048 racers need larger frame buffers, made once here.
+        if (const uint32_t frameScale = LocalVs::FrameBufferScale(BootRace::Players()); frameScale > 1) {
+            aurora_set_frame_buffer_scale(frameScale);
+        }
 
         const AuroraInfo auroraInfo = aurora_initialize(0, nullptr, &auroraConfig);
         if (auroraInfo.initializationStatus != AURORA_INITIALIZATION_SUCCESS) {

@@ -46,7 +46,7 @@ constexpr uint32_t FarCpu_ActorLink = 0xDC;           // Audio::KartActor: Kart:
 constexpr uint32_t FarCpu_Racers = PlayerSlots::kMaxPlayers;
 constexpr uint32_t FarCpu_KeepSound = 12;
 
-bool FarCpu_InRam(uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x94000000u); }
+bool FarCpu_InRam(uint32_t a) { return Memory::IsObjectRam(a); }
 
 struct FarCpuConfig {
     float distance = 0;

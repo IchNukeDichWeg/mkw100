@@ -9,7 +9,9 @@
 // Up to 12 racers the game's function runs unchanged. Above, this reimplements it with the same
 // keys and the same double arithmetic step by step (constants read from the game's data):
 //   finished (Raceinfo player +0x38 bit 1): key = i * k1 + (k2 - time_ms), the finish time clamped
-//       to 99:59.999 as the game does;
+//       to 99:59.999 as the game does. k1 is 0.01 ms, so i * k1 only decides equal times up to 100
+//       racers; at 2048 it reached 20 ms and put racers ahead of faster ones (22.12.2026), so past
+//       255 racers it is scaled to stay below 1 ms (up to 255 it is the game's, at most 2.5 ms);
 //   racing: key = the float at GM player +0xC (race progress).
 
 #include "abi_bridge.h"
@@ -60,7 +62,7 @@ extern "C" void GMData_HandlePositionTracking_805336d8(CpuContext* ctx) {
     }
     const uint32_t self = ctx->gpr[3];
     const uint32_t raceinfoPlayers = Memory::Read32(Memory::Read32(kPositionsRaceinfoGlobal) + 0xC);
-    const double k1 = ReadDouble(kTieBreak);
+    const double k1 = ReadDouble(kTieBreak) * (count > 255 ? 99.0 / count : 1.0);
     const double k2 = ReadDouble(kTimeBase);
     const double bias = ReadDouble(kIntBias);
 

@@ -46,6 +46,10 @@ std::atomic<bool> thirtyFps{false};
 std::atomic<bool> adaptiveFps{true};
 std::atomic<bool> instantBoxes{true};
 std::atomic<int> laps{0};      // [local_vs] laps; 0: the game's count
+// [local_vs] start_position: your place on the grid of a series' first race. 0: last (the game's
+// way), kRandomStart: anywhere, else that position (past the field: last).
+constexpr int kRandomStart = 65535;
+std::atomic<int> startPosition{0};
 std::atomic<int> bootLaps{0};  // --race-laps
 // [local_vs] cpu_difficulty (F10): 0 the rules page's CPU row, 1 Easy, 2 Normal, 3 Hard, 4 Very Hard,
 // 5 Impossible.
@@ -149,6 +153,7 @@ void Initialize() {
     local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(true);
     local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
     local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
+    local_vs_detail::startPosition = std::clamp(int(c.localVsStartPosition.value_or(0)), 0, local_vs_detail::kRandomStart);
     local_vs_detail::cpuDifficulty = std::clamp(int(c.localVsCpuDifficulty.value_or(0)), 0, 5);
     local_vs_detail::veryHardBoost = std::clamp(int(c.localVsVeryHardBoost.value_or(40)), 0, local_vs_detail::kMaxCpuBoost);
     local_vs_detail::impossibleBoost = std::clamp(int(c.localVsImpossibleBoost.value_or(80)), 0, local_vs_detail::kMaxCpuBoost);
@@ -229,8 +234,17 @@ constexpr int kSplitScreen8MaxRacers = 255;
 constexpr int kInsaneKartMaxRacers = 255;
 // A pack build MKW100's pack fixes were not measured on (mod_build.h) keeps the game's 12.
 constexpr int kUnknownModMaxRacers = 12;
+// The renderer's frame buffers hold 2048 racers' geometry (44, 27 and 64 of 64, 32 and 96 MiB). They
+// are made once, so more racers need a game started with that setting (FrameBufferScale).
+constexpr int kFrameRacers = 2048;
+static bool bigFrames = false;
+uint32_t FrameBufferScale(uint32_t bootPlayers) {
+    bigFrames = !RuntimeProduct::IsRetroRewind() &&
+                std::max(int(bootPlayers), int(RuntimeConfigFile::Get().localVsPlayers.value_or(100))) > kFrameRacers;
+    return bigFrames ? 2 : 1;
+}
 int MaxRacers() {
-    if (!RuntimeProduct::IsRetroRewind()) return int(PlayerSlots::kMaxPlayers);
+    if (!RuntimeProduct::IsRetroRewind()) return bigFrames ? int(PlayerSlots::kMaxPlayers) : kFrameRacers;
     switch (ModBuild::Current()) {
     case ModBuild::Kind::ItemFever: return kItemFeverMaxRacers;
     case ModBuild::Kind::FormulaKart: return kFormulaKartMaxRacers;
@@ -257,8 +271,10 @@ void ResetBootOptions() {
     local_vs_detail::bootTier = 0;
 }
 int DesiredCount() { return std::min(local_vs_detail::desiredCount.load(), MaxRacers()); }
+// What the setting may hold: past MaxRacers it applies from the next start.
+static int MaxSetting() { return RuntimeProduct::IsRetroRewind() ? MaxRacers() : int(PlayerSlots::kMaxPlayers); }
 void SetDesiredCount(int count) {
-    count = std::clamp(count, 1, MaxRacers());
+    count = std::clamp(count, 1, MaxSetting());
     local_vs_detail::desiredCount = count;
     if (count > 0xFF) WideBytes::Enable(true);
     RuntimeConfigFile::WriteSetting("local_vs", "players", std::to_string(count));
@@ -281,9 +297,10 @@ void DrawSettings() {
     using namespace local_vs_detail;
     int count = desiredCount.load();
     ImGui::SetNextItemWidth(240);
-    if (ImGui::SliderInt("Racers", &count, 1, MaxRacers(), "%d", ImGuiSliderFlags_AlwaysClamp)) {
+    if (ImGui::SliderInt("Racers", &count, 1, MaxSetting(), "%d", ImGuiSliderFlags_AlwaysClamp)) {
         SetDesiredCount(count);
     }
+    if (count > MaxRacers()) ImGui::Text("More than %d racers: from the next start of the game.", MaxRacers());
     ImGui::TextUnformatted("Applies when starting a new single-player VS series.");
     int gpRaces = int(Netplay::GpRacesSetting());
     ImGui::SetNextItemWidth(240);
@@ -318,6 +335,33 @@ void DrawSettings() {
             RuntimeConfigFile::WriteSetting("local_vs", "lap_ko_per_lap", std::to_string(perLap));
         }
         ImGui::TextUnformatted("Past 12 racers. At most 50 laps: a field too big for that gets a few more per lap.");
+    }
+    {
+        // Your grid position in a series' first race (later GP races go by the standings).
+        int start = startPosition.load();
+        int mode = start == 0 ? 0 : start == 1 ? 1 : start == kRandomStart ? 2 : 3;
+        const char* modes[] = {"Last", "First", "Random", "Position"};
+        ImGui::SetNextItemWidth(120);
+        bool changed = false;
+        if (ImGui::Combo("##start", &mode, modes, 4)) {
+            start = mode == 0 ? 0 : mode == 1 ? 1 : mode == 2 ? kRandomStart : std::max(2, std::min(int(desiredCount.load()), 12));
+            changed = true;
+        }
+        if (mode == 3) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(120);
+            if (ImGui::InputInt("##startpos", &start, 1, 100)) {
+                start = std::clamp(start, 1, int(PlayerSlots::kMaxPlayers));
+                changed = true;
+            }
+        }
+        ImGui::SameLine();
+        ImGui::TextUnformatted("Your start position");
+        if (changed) {
+            startPosition = start;
+            RuntimeConfigFile::WriteSetting("local_vs", "start_position", std::to_string(start));
+        }
+        ImGui::TextUnformatted("Offline GP and VS: the grid of a series' first race (later GP races go by the standings).");
     }
     bool varied = diversity.load();
     if (ImGui::Checkbox("Varied CPU characters, karts and bikes", &varied)) {
@@ -389,7 +433,7 @@ void DrawSettings() {
         RuntimeConfigFile::WriteSetting("local_vs", "scoring", RuntimeConfigFile::FormatString(scoringKeys[score]));
     }
     {
-        const uint32_t n = std::max(13, desiredCount.load());
+        const uint32_t n = std::max(13, LocalVs::DesiredCount());
         ImGui::Text("At %u racers: 1st %u, 2nd %u, 3rd %u, middle %u, last %u.", n, LocalVs::PointsFor(1,n),
                     LocalVs::PointsFor(2,n), LocalVs::PointsFor(3,n), LocalVs::PointsFor((n+1)/2,n), LocalVs::PointsFor(n,n));
     }
@@ -713,7 +757,7 @@ void PrepareRace(uint32_t rd) {
     if (restart) RT_LOGF("local-vs", "race restarted: series %u keeps its roster\n", seriesId.load());
     const bool first = !restart && (Memory::Read8(menu+0xB6C)==0 || seriesCount==0);
     if (first) {
-        seriesCount=desiredCount.load();
+        seriesCount=uint32_t(LocalVs::DesiredCount());
         // 5-8 local players (MKWii 8P Splitscreen): at most SplitScreen8::kWideMaxRacers racers.
         if (SplitScreen8::MenuLocals() > 4 && seriesCount > SplitScreen8::kWideMaxRacers) {
             RT_LOGF("local-vs", "%u local players: %u racers instead of %u\n", SplitScreen8::MenuLocals(),
@@ -744,6 +788,24 @@ void PrepareRace(uint32_t rd) {
             WideBytes::Write(p+0xE1, i<seriesCount ? seriesCount-i : 0);
             WideBytes::Write(p+0xE2, i<seriesCount ? seriesCount-i : 0);
         }
+    }
+    if (first && startPosition.load() != 0 && seriesCount > 1) {
+        // Your start position (F10): you swap grid places with the racer there (racer i starts at
+        // seriesCount - i, so that is racer seriesCount - position).
+        uint32_t want = uint32_t(startPosition.load());
+        if (want == uint32_t(kRandomStart)) {
+            std::mt19937 random(uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()));
+            want = std::uniform_int_distribution<uint32_t>(1, seriesCount)(random);
+        }
+        want = std::min(want, seriesCount);
+        const uint32_t other = seriesCount - want;
+        if (other != 0) {
+            const uint32_t me = Player(menu, 0), them = Player(menu, other);
+            const uint32_t mine = WideBytes::Read(me + 0xE1), theirs = WideBytes::Read(them + 0xE1);
+            WideBytes::Write(me + 0xE1, theirs); WideBytes::Write(me + 0xE2, theirs);
+            WideBytes::Write(them + 0xE1, mine); WideBytes::Write(them + 0xE2, mine);
+        }
+        RT_LOGF("local-vs", "start position: you start %u of %u\n", want, seriesCount);
     }
     // The course preview (gameType 5) and the battle after it are both race 0: the preview's deal
     // stands, or karts (loaded with the preview's colours) and balloons (the battle's) disagreed.
@@ -1258,7 +1320,7 @@ namespace {
 // This game's kart position (Kart::Manager players[own racer] -> pointers -> body +0x90 holder -> physics,
 // position at +0x68; as auto_driver.cpp reads it).
 bool LocalVsKartPosition(float& x, float& y, float& z) {
-    const auto ram = [](uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < Memory::kMem2CachedEnd); };
+    const auto ram = [](uint32_t a) { return Memory::IsObjectRam(a); };
     const uint32_t manager = Memory::Read32(MKW_GADDR(809C18F8));
     if (!ram(manager)) return false;
     const uint32_t players = Memory::Read32(manager + 0x20);

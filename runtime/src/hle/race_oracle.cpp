@@ -120,7 +120,7 @@ void Fold(uint64_t& hash, uint32_t value) {
 // The trace's kart position bits (x, z): Kart::Manager (0x809C18F8) +0x20 karts, then as
 // auto_driver.cpp's KartPose. Battles have no completion, so their trace needs where the karts are.
 bool OracleKartXZ(uint32_t id, uint32_t& x, uint32_t& z) {
-    const auto ram = [](uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x98000000u); };
+    const auto ram = [](uint32_t a) { return Memory::IsObjectRam(a); };
     const uint32_t manager = Memory::Read32(0x809C18F8);
     const uint32_t karts = ram(manager) ? Memory::Read32(manager + 0x20) : 0;
     const uint32_t kart = ram(karts) ? Memory::Read32(karts + id * 4) : 0;
@@ -326,6 +326,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     ThunderCloud::RaceFrame(ctx, raceinfo);
     StartRoute::RaceFrame(ctx, raceinfo);  // past 255 racers only
     StartCheck::RaceFrame(raceinfo);  // past 12 racers: start respawns logged
+    FinishOrder::RaceFrame(raceinfo);  // past 255 racers: same-frame finishers by time
     WriteWatch::RaceFrame(raceinfo);  // MKW100_WATCH_WRITE only
     if (Memory::Read32(raceinfo + kRaceinfoFrames) % 30 == 0) RaceHeap_Check("race frame");  // MKW100_HEAP_CHECK only
     LocalVs::PollFinishNow(ctx);
@@ -467,7 +468,7 @@ namespace {
 // has its vtable there; leaving the overlay out blanked that screen, issue #17).
 bool GuestCode(uint32_t a) { return a >= 0x80000000 && a < 0x81A00000; }
 bool GuestData(uint32_t a) {
-    return (a >= 0x80000000 && a < 0x81A00000) || (a >= 0x90000000 && a < Memory::kMem2CachedEnd);
+    return (a >= 0x80000000 && a < 0x81A00000) || Memory::IsObjectRam(a);
 }
 // A page Activate can run: its vtable and its input manager's vtable (called at +0x28) are code.
 bool ActivatablePage(uint32_t page) {

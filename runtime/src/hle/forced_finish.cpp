@@ -56,7 +56,7 @@ constexpr uint32_t kMaxMs = 99u * 60000u + 59u * 1000u + 998u;
 constexpr uint32_t kRacedata = 0x809BD728;  // race scenario at +0x20, its settings at +0xB48
 constexpr uint32_t kLapCount = 0x20 + 0xB48 + 0x25;  // u8, what race_laps.cpp sets
 
-bool Ram(uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < Memory::kMem2CachedEnd); }
+bool Ram(uint32_t a) { return Memory::IsObjectRam(a); }
 
 uint32_t PlayerAt(uint32_t players, uint32_t id) { return Memory::Read32(players + 4 * id); }
 bool Finished(uint32_t p) { return (Memory::Read32(p + kFlags) & 2) != 0; }
@@ -132,6 +132,64 @@ void Retime(uint32_t racers, const std::vector<std::pair<uint32_t, float>>& befo
                 previous % 1000, pace);
 }
 }  // namespace forced_finish
+
+// Past 255 racers several karts cross the line in the same frame. The game gives them places in the
+// order it updates them but times them within the frame; its next ranking (race_positions.cpp) puts
+// them in order of time. The race's last frame may have no next ranking, so the racers that finished
+// in a frame get their places by time at its end (Raceinfo::Update, race_oracle.cpp).
+namespace FinishOrder {
+namespace {
+constexpr uint32_t kRacedataPlayers = 0x20 + 0x4;  // Racedata: race scenario's player count (wbyte)
+constexpr uint32_t kRanking = 0x18;               // Raceinfo: u8* racer by place - 1 (wbyte)
+std::vector<bool> g_seen;
+uint32_t g_raceinfo = 0;
+}  // namespace
+
+void RaceFrame(uint32_t raceinfo) {
+    namespace ff = forced_finish;
+    const uint32_t racedata = Memory::Read32(ff::kRacedata);
+    const uint32_t racers = ff::Ram(racedata) ? WideBytes::Read(racedata + kRacedataPlayers) : 0;
+    if (racers <= 255 || !ff::Ram(raceinfo)) return;
+    const uint32_t players = Memory::Read32(raceinfo + ff::kPlayers);
+    const uint32_t ranking = Memory::Read32(raceinfo + kRanking);
+    if (!ff::Ram(players) || !ff::Ram(ranking)) return;
+    if (g_raceinfo != raceinfo || g_seen.size() != racers) {
+        g_raceinfo = raceinfo;
+        g_seen.assign(racers, false);
+    }
+    struct Finisher { uint32_t id, place, ms; };
+    std::vector<Finisher> now;
+    uint32_t finished = 0;
+    for (uint32_t id = 0; id < racers; ++id) {
+        const uint32_t p = ff::PlayerAt(players, id);
+        if (!ff::Ram(p) || !ff::Finished(p)) continue;
+        ++finished;
+        if (g_seen[id]) continue;
+        g_seen[id] = true;
+        now.push_back({id, WideBytes::Read(p + ff::kPlace), ff::TimeMs(p)});
+    }
+    if (finished == 0) std::fill(g_seen.begin(), g_seen.end(), false);  // a new race in the same Raceinfo
+    if (now.size() < 2) return;
+    std::vector<uint32_t> places;
+    for (const Finisher& f : now) places.push_back(f.place);
+    std::sort(places.begin(), places.end());
+    std::stable_sort(now.begin(), now.end(), [](const Finisher& a, const Finisher& b) {
+        return a.ms != b.ms ? a.ms < b.ms : a.place < b.place;
+    });
+    uint32_t moved = 0;
+    for (size_t i = 0; i < now.size(); ++i) {
+        if (now[i].place == places[i] || places[i] == 0 || places[i] > racers) continue;
+        WideBytes::Write(ff::PlayerAt(players, now[i].id) + ff::kPlace, places[i]);
+        WideBytes::Write(ranking + places[i] - 1, now[i].id);
+        ++moved;
+    }
+    static uint32_t logged = 0;
+    if (moved != 0 && logged < 5) {
+        ++logged;
+        RT_LOGF("finish-order", "%zu racers finished in one frame: %u places given again by time\n", now.size(), moved);
+    }
+}
+}  // namespace FinishOrder
 
 extern "C" void GMData_EndRaceIfAllOut_80533c34(CpuContext* ctx) {
     namespace ff = forced_finish;

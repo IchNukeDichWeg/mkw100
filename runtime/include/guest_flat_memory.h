@@ -17,6 +17,7 @@ enum class Backing {
     Owned,
     Mem1,
     Mem2,
+    Extra,  // mkw100: Memory::kExtraRam*
 };
 
 struct RegionRequest {

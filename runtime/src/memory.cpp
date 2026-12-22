@@ -384,7 +384,7 @@ Region& ResolveRegion(uint32_t address, size_t length) {
     if (auto* cpu = TryGetCpuContext()) {
         for (const int reg : {4, 5, 6, 7, 8, 26, 27, 28, 29, 30, 31}) {
             const uint32_t base = cpu->gpr[reg];
-            if (base < 0x80000000u || base >= 0x94000000u)
+            if (!Memory::IsObjectRam(base))
                 continue;
             const uint32_t start = (base - 0x40u) & ~0xFu;
             RT_LOG(RT_TAG_MEMORY) << "hexdump around r" << reg << "=0x" << std::hex << base << ":" << std::endl;
@@ -461,6 +461,12 @@ GuestFlat::Backing ClassifyBacking(uint32_t baseAddress) {
         (baseAddress >= Memory::kMem2UncachedBase &&
          baseAddress < Memory::kMem2UncachedEnd)) {
         return GuestFlat::Backing::Mem2;
+    }
+
+    // mkw100: the race scene's extra RAM, physical (0x04000000) and cached (0x84000000).
+    if ((baseAddress >= Memory::kExtraRamPhysicalBase && baseAddress < Memory::kExtraRamPhysicalEnd) ||
+        (baseAddress >= Memory::kExtraRamCachedBase && baseAddress < Memory::kExtraRamCachedEnd)) {
+        return GuestFlat::Backing::Extra;
     }
 
     return GuestFlat::Backing::Owned;
@@ -563,6 +569,18 @@ Memory::Config Memory::Config::WiiDefaults() {
         .sizeBytes = 0x200000,
     });
 
+    // mkw100 extra RAM for the race scene (guest_abi/memory.h): two views of the same bytes.
+    config.regions.push_back(RegionConfig{
+        .name = "MKW100_EXTRA_RAM_PHYSICAL",
+        .baseAddress = Memory::kExtraRamPhysicalBase,
+        .sizeBytes = Memory::kExtraRamSize,
+    });
+    config.regions.push_back(RegionConfig{
+        .name = "MKW100_EXTRA_RAM",
+        .baseAddress = Memory::kExtraRamCachedBase,
+        .sizeBytes = Memory::kExtraRamSize,
+    });
+
     // mkw100 objadd tables of the base game (guest_abi/array_overflow.h), above the Kamek overlay.
     config.regions.push_back(RegionConfig{
         .name = "MKW100_OBJECT_SHADOW",
@@ -578,7 +596,8 @@ Memory::Config Memory::Config::WiiDefaults() {
         .sizeBytes = PlayerSlots::kOverflowSize,
     });
 
-    // mkw100 native tables and menu texts (guest_abi/array_overflow.h), above the player slots.
+    // mkw100 native tables, menu texts, the class windows past 1 MiB and the EntityManager's units
+    // (guest_abi/array_overflow.h), above the player slots.
     config.regions.push_back(RegionConfig{
         .name = "MKW100_NATIVE_TABLES",
         .baseAddress = ArrayOverflow::kNativeTables,
@@ -586,7 +605,7 @@ Memory::Config Memory::Config::WiiDefaults() {
     });
 
     // mkw100 shadow windows (guest_abi/array_overflow.h): elements 12+ of singleton per-player
-    // arrays, right above the player slot overflow.
+    // arrays, above the objadd tables.
     config.regions.push_back(RegionConfig{
         .name = "MKW100_ARRAY_SHADOW",
         .baseAddress = ArrayOverflow::kShadowBase,

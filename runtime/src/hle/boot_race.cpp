@@ -398,6 +398,8 @@ bool Requested() {
     return g_course.has_value();
 }
 
+uint32_t Players() { return Requested() ? g_players : 0; }
+
 bool BootMenu() {
     return g_bootMenuLicense.has_value();
 }

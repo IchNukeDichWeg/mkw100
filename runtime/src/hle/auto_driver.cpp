@@ -51,7 +51,7 @@ float g_stuckX = 0, g_stuckZ = 0;
 uint32_t g_reverseUntil = 0;
 
 bool InGuestRam(uint32_t address) {
-    return (address >= 0x80000000u && address < 0x81800000u) || (address >= 0x90000000u && address < Memory::kMem2CachedEnd);
+    return Memory::IsObjectRam(address);
 }
 
 // Kart::Link::GetKartPosition (0x8059020C) and GetMtx (0x80590264), read directly.

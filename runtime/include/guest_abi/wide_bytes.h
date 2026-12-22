@@ -17,7 +17,7 @@
 
 namespace WideBytes {
 
-inline constexpr uint32_t kLimit = 0x1000;
+inline constexpr uint32_t kLimit = 0x2000;  // above PlayerSlots::kMaxPlayers, which is a count too
 
 // Whether values past 255 are kept (a race of more than 255 racers was asked for).
 bool Enabled();

@@ -121,7 +121,7 @@ uint32_t Call(CpuContext* ctx, const CpuContext& saved, uint32_t fn, uint32_t r3
     return ctx->gpr[3];
 }
 
-bool InRam(uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < Memory::kMem2CachedEnd); }
+bool InRam(uint32_t a) { return Memory::IsObjectRam(a); }
 
 // The racer the hud slot belongs to: the local human whose local index is the slot.
 uint32_t RacerOfSlot(uint32_t slot) {

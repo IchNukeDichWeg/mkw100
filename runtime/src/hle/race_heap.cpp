@@ -25,16 +25,18 @@
 // from its MEM2 heap, 46 MB, each all of it), loads the scene's archives into them, shrinks them
 // to fit and only then creates the three struct heaps from what is left. Every racer's kart
 // archive is about 200 KB of the MEM2 one: 212 fit, and with 200 racers the course archive (4.9 MB)
-// did not load. What an archive heap, or structsDebug itself, cannot hold goes to an arena of
-// kArenaSize instead, and so does what the chain above cannot place.
+// did not load. What an archive heap, or structsDebug itself, cannot hold goes to an arena
+// instead, and so does what the chain above cannot place.
 //
 // The arena cannot live in a scene's debug heap: EGG::SceneManager::createScene gives every scene
 // new heaps made of all the free space of its parent's (the root scene's, or for the root scene
 // the system's), and destroys them with the scene, so nothing put there outlives the scene. It is
-// taken once from the end of the system's debug heap, before the root scene's heaps take all of
-// that, and never freed; every scene's debug heap is that much shorter and starts where it always
-// did. The Pulsar packs (Retro Rewind, Item Fever) have it too since they go past 128 racers: at
-// 255 their archive loader (Pulsar's ArchiveFile::Decompress) ran out of archive heap without it.
+// one heap over the extra RAM (Memory::kExtraRam*, 192 MiB below MEM2), made before the root
+// scene's heaps and never destroyed. (Until 2048 racers it was 40 MiB of the end of the system's
+// debug heap: a 2048-racer race from the menus left 13 MiB of all that free, and each 1024 racers
+// take about 80.) The Pulsar packs (Retro Rewind, Item Fever) have it too since they go past 128
+// racers: at 255 their archive loader (Pulsar's ArchiveFile::Decompress) ran out of archive heap
+// without it.
 //
 // A new scene object is built where the last one was, and its heap fields (+0xC80..+0xC90) still
 // hold the old scene's heaps until GameScene::enter stores the new ones, after the archives are
@@ -62,6 +64,7 @@
 #include <array>
 #include <chrono>
 #include <cstdint>
+#include <atomic>
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -71,6 +74,10 @@
 #include <vector>
 
 void KartShare_ForgetHeap(uint32_t start, uint32_t end);  // kart_archive_share.cpp
+
+void TestProfiler_StartLoad();  // test_profiler.cpp
+bool TestProfiler_LoadMode();
+void TestProfiler_Dump();
 
 namespace {
 
@@ -97,16 +104,14 @@ constexpr uint32_t kSceneParent = 0x20;
 constexpr uint32_t kSceneHeapDebug = 0x1C;
 constexpr uint32_t kRootHeapsSda = 0x5CA0;
 constexpr uint32_t kRootHeapDebug = 0x20;
-// The system's debug heap is the top 64 MB of MEM2 whatever its size (about 59 MB free; with
-// 256 MiB, racers-1024, at 0x9C270038), so the arena stays 40 MiB of it.
-constexpr uint32_t kArenaSize = 40u << 20;
-constexpr uint32_t kArenaFromEnd = 0xFFFFFFE0;     // alignment -32: MEMAllocFromExpHeapEx allocates from the end
+constexpr uint32_t kArenaStart = Memory::kExtraRamCachedBase;
+constexpr uint32_t kArenaSize = uint32_t(Memory::kExtraRamSize);
 constexpr uint32_t kCreateExpHeapEx = 0x80198CA8;  // MEMCreateExpHeapEx(start, size, flags)
 // Zeroed blocks, as the struct heaps give (GameScene creates those with flag 1 and its objects
 // count on it: unzeroed arena blocks left a G3D heap's objects with stale fields), and thread
 // safe, as archives are loaded on another thread.
 constexpr uint32_t kArenaFlags = 1 | 4;
-constexpr uint32_t kPeakStep = 4u << 20;
+constexpr uint32_t kPeakStep = 16u << 20;
 
 struct Overflow {
     uint32_t asked;  // MEMiHeapHead* the game allocated from
@@ -119,7 +124,7 @@ std::unordered_map<uint32_t, Overflow> g_blocks;  // block -> heaps
 std::unordered_set<uint32_t> g_destroyed;         // MEMiHeapHead* destroyed and not created again
 uint32_t g_enteringScene = 0;                     // game thread only
 uint32_t g_arena = 0;                             // MEMiHeapHead* of the arena, 0 if there is none
-uint32_t g_arenaParent = 0;                       // MEMiHeapHead* of the debug heap it was taken from
+uint32_t g_arenaParent = 0;                       // MEMiHeapHead* of the system's debug heap
 std::map<uint32_t, uint32_t> g_arenaSpans;        // arena block -> its end
 uint32_t g_arenaBytes = 0;                        // in use, and the next use worth a log line
 uint32_t g_arenaLogAt = kPeakStep;
@@ -184,7 +189,7 @@ void Count(uint32_t address, const Overflow& block, bool added) {
 // The heap that really holds `block`, for a call that named `heap`.
 uint32_t OwnerHeap(uint32_t heap, uint32_t block) {
     // Whatever heap the call names: EGG::Heap::free without a heap finds one by the block's
-    // address, which for the arena is the debug heap around it.
+    // address, and gets the one below (ArenaAskedHeap).
     if (g_arena != 0 && Inside(g_arena, block)) {
         return g_arena;
     }
@@ -205,7 +210,7 @@ void Forget(uint32_t block) {
     }
 }
 
-// The heap the game allocated the arena block around `address` from, or the heap around the arena.
+// The heap the game allocated the arena block around `address` from, else the system's debug heap.
 uint32_t ArenaAskedHeap(uint32_t address) {
     std::lock_guard<std::mutex> guard(g_lock);
     auto span = g_arenaSpans.upper_bound(address);
@@ -253,6 +258,12 @@ void ReleaseOverflow(CpuContext* ctx, uint32_t heap, bool destroyed) {
     if (release.empty()) {
         return;
     }
+    // From the highest address down: the heap's free list is sorted by address, and every free walks it
+    // from its lowest block up to the one being freed (RecycleRegion_ 0x80198B40). In the map's order the
+    // walks grew with the blocks already freed, and emptying the course intro's heaps took most of the
+    // 25 minutes a 2048-racer race took to load. The free list ends up the same either way.
+    std::sort(release.begin(), release.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    const auto start = std::chrono::steady_clock::now();
     const CpuContext saved = *ctx;
     for (const auto& [block, held] : release) {
         ctx->gpr[3] = held;
@@ -260,6 +271,11 @@ void ReleaseOverflow(CpuContext* ctx, uint32_t heap, bool destroyed) {
         MKW_GUEST_NEXT(80199038)(ctx);
     }
     *ctx = saved;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+    if (ms >= 1000) {
+        RT_LOGF("race-heap", "heap 0x%08X emptied: %zu blocks made elsewhere freed in %lld ms\n", heap, release.size(),
+                static_cast<long long>(ms));
+    }
 }
 
 // The debug heap that outlives every scene, as seen from a createScene call for a scene under
@@ -279,31 +295,45 @@ uint32_t PermanentDebugHeap(const CpuContext* ctx, uint32_t parent) {
     return egg == 0 ? 0 : Memory::Read32(egg + kRvlHeap);
 }
 
-// Takes the arena (see the header). Tried again at the next scene if the heap has no room now.
+// Makes the arena (see the header).
 void CreateArena(CpuContext* ctx, uint32_t parent) {
     const uint32_t debug = PermanentDebugHeap(ctx, parent);
     if (debug == 0) {
         return;
     }
     const CpuContext saved = *ctx;
-    Allocate(ctx, debug, kArenaSize, kArenaFromEnd);
-    const uint32_t start = ctx->gpr[3];
-    if (start != 0) {
-        ctx->gpr[3] = start;
-        ctx->gpr[4] = kArenaSize;
-        ctx->gpr[5] = kArenaFlags;
-        InvokeIndirectCpu(kCreateExpHeapEx, ctx);
-        g_arena = ctx->gpr[3];
-        g_arenaParent = debug;
-    }
+    ctx->gpr[3] = kArenaStart;
+    ctx->gpr[4] = kArenaSize;
+    ctx->gpr[5] = kArenaFlags;
+    InvokeIndirectCpu(kCreateExpHeapEx, ctx);
+    g_arena = ctx->gpr[3];
+    g_arenaParent = debug;
     static bool logged = false;
     if (g_arena != 0 || !logged) {
         logged = true;
-        RT_LOGF("race-heap", "arena: %u MiB of debug heap 0x%08X at 0x%08X%s\n", kArenaSize >> 20, debug, start,
-                g_arena != 0 ? "" : " (no room; races past about 200 racers will not load)");
+        RT_LOGF("race-heap", "arena: %u MiB at 0x%08X%s\n", kArenaSize >> 20, kArenaStart,
+                g_arena != 0 ? "" : " (not made; races past about 200 racers will not load)");
     }
     *ctx = saved;
 }
+
+// MKW100_HEAP_TIMING (tests): host time spent in MEMFreeToExpHeap and MEMAllocFromExpHeapEx, logged
+// and reset at every race start, to see what makes scene changes past 1024 racers take minutes.
+namespace race_heap_timing {
+std::atomic<uint64_t> g_freeNs{0}, g_allocNs{0}, g_frees{0}, g_allocs{0};
+bool On() {
+    static const bool on = std::getenv("MKW100_HEAP_TIMING") != nullptr;
+    return on;
+}
+uint64_t Now() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+void Report() {
+    RT_LOGF("race-heap", "timing: %llu frees %llu ms, %llu allocations %llu ms since the last race start\n",
+            (unsigned long long)g_frees.exchange(0), (unsigned long long)(g_freeNs.exchange(0) / 1000000),
+            (unsigned long long)g_allocs.exchange(0), (unsigned long long)(g_allocNs.exchange(0) / 1000000));
+}
+} // namespace race_heap_timing
 
 // MKW100_HEAP_CENSUS (tests): the bytes each call chain allocates from GameScene::enter to the first
 // race's start, the top chains logged then ([race-heap] census), to see what grows per racer.
@@ -500,7 +530,7 @@ void CheckAll(const char* when, const Chain& now) {
         // byte of 1 or of a racer number makes them point elsewhere.
         const auto linkOk = [](uint32_t old, uint32_t a) {
             if (a == old || a == 0) return true;
-            if ((a & 3) != 0 || !((a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < Memory::kMem2CachedEnd))) return false;
+            if ((a & 3) != 0 || !Memory::IsObjectRam(a)) return false;
             const uint32_t sig = Memory::Read32(a) >> 16;
             return sig == 0x5544 || sig == 0x4652;
         };
@@ -613,6 +643,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8023B0E4, RaceHeap_CreateScene_8023b0e4, "RaceHeap_
 
 // GameScene::enter(scene): the scene being entered owns the heaps until it becomes current.
 extern "C" void RaceHeap_GameSceneEnter_8051ab58(CpuContext* ctx) {
+    TestProfiler_StartLoad();  // MKW100_TEST_PROFILE_LOAD only
     const uint32_t previous = g_enteringScene;
     g_enteringScene = ctx->gpr[3];
     if (race_heap_census::Counting()) {
@@ -692,6 +723,8 @@ void RaceHeap_LogUse(CpuContext* ctx, const char* when) {
     }
     RT_LOGF("race-heap", "%s: free KB archives mem1 %u mem2 %u, structs mem1 %u mem2 %u debug %u; arena %u of %u KB in use\n",
             when, free[0] >> 10, free[1] >> 10, free[2] >> 10, free[3] >> 10, free[4] >> 10, arena >> 10, kArenaSize >> 10);
+    if (race_heap_timing::On() && std::string_view(when) == "race start") race_heap_timing::Report();
+    if (std::string_view(when) == "race start" && TestProfiler_LoadMode()) TestProfiler_Dump();
     if (race_heap_census::Counting() && std::string_view(when) == "race start") {
         race_heap_census::g_state = 0;
         race_heap_census::Report();
@@ -718,7 +751,12 @@ extern "C" void MEM_AllocFromExpHeapEx_80198d88(CpuContext* ctx) {
     const bool checking = race_heap_check::On();
     const bool guarding = race_heap_guard::On();
     const race_heap_census::Chain chain = counting || checking || guarding ? race_heap_census::Walk(ctx) : race_heap_census::Chain{};
+    const uint64_t allocStart = race_heap_timing::On() ? race_heap_timing::Now() : 0;
     MKW_GUEST_NEXT(80198D88)(ctx);
+    if (allocStart != 0) {
+        race_heap_timing::g_allocNs += race_heap_timing::Now() - allocStart;
+        ++race_heap_timing::g_allocs;
+    }
     if (counting && ctx->gpr[3] != 0) race_heap_census::Record(chain, size);
     if (checking && ctx->gpr[3] != 0) race_heap_check::Made(ctx->gpr[3], chain, size);
     if (guarding && ctx->gpr[3] != 0) race_heap_guard::Allocated(ctx->gpr[3], chain);
@@ -801,7 +839,12 @@ extern "C" void MEM_FreeToExpHeap_80199038(CpuContext* ctx) {
     ctx->gpr[3] = OwnerHeap(ctx->gpr[3], block);
     Forget(block);
     race_heap_guard::Freed(block);
+    const uint64_t freeStart = race_heap_timing::On() ? race_heap_timing::Now() : 0;
     MKW_GUEST_NEXT(80199038)(ctx);
+    if (freeStart != 0) {
+        race_heap_timing::g_freeNs += race_heap_timing::Now() - freeStart;
+        ++race_heap_timing::g_frees;
+    }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80199038, MEM_FreeToExpHeap_80199038, "MEM_FreeToExpHeap_80199038");
 
@@ -827,7 +870,7 @@ extern "C" void RaceHeap_TevColorCopyTo_80050570(CpuContext* ctx) {
             }
             RT_LOGF("heap-guard", "TEV colour copy over a sealed header: dst 0x%08X src res 0x%08X from %08X %08X %08X %08X %08X %08X\n",
                     dst, ctx->gpr[3], chain[0], chain[1], chain[2], chain[3], chain[4], chain[5]);
-            const auto ram = [](uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x9FFFFFF0u); };
+            const auto ram = [](uint32_t a) { return Memory::IsObjectRam(a) && Memory::IsObjectRam(a + 0xF); };
             for (int r = 24; r < 32; ++r) {
                 const uint32_t v = ctx->gpr[r];
                 RT_LOGF("heap-guard", "  r%d 0x%08X: +0 %08X, -0x10 %08X %08X %08X %08X\n", r, v, ram(v) ? Memory::Read32(v) : 0,

@@ -26,14 +26,15 @@ inline constexpr uint32_t kStride = 0xF0;
 // bytes are rewritten sites (array-sites.txt, kind sbyte; docs/mkw100/255-racers.md); past 255 the
 // byte loads and stores of racer values are (kind wbyte, guest_abi/wide_bytes.h,
 // docs/mkw100/past-255.md).
-inline constexpr uint32_t kMaxPlayers = 2048;
+inline constexpr uint32_t kMaxPlayers = 4096;
 // One window per overflow player; must cover Racedata's three scenarios (Racedata + 0x23F0; the
 // last player field ends at 0x18F8). 16 KiB windows leave room for every overflow player.
 inline constexpr uint32_t kWindow = 0x4000;
-// Above the array shadow windows (0x82000000..0x83000000), below MEM2; nothing on a Wii maps it.
-// 32 MiB: 2036 windows of 16 KiB.
-inline constexpr uint32_t kOverflowBase = 0x83000000;
-inline constexpr uint32_t kOverflowSize = 0x2000000;
+// Above MEM2 (0x90000000, 256 MiB); nothing on a Wii maps it, and the GPU never reads a slot (its
+// texture addresses keep 29 bits). 64 MiB: 4084 windows of 16 KiB. Up to 2048 racers they were at
+// 0x83000000, where the race scene's extra RAM (guest_abi/memory.h) now follows the array windows.
+inline constexpr uint32_t kOverflowBase = 0xA0000000;
+inline constexpr uint32_t kOverflowSize = 0x4000000;
 static_assert((kMaxPlayers - kInlineSlots) * kWindow <= kOverflowSize);
 static_assert(kWindow >= 0x23F0);
 

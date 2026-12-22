@@ -177,7 +177,7 @@ shows no difference.
 
 ## Far-pair kart collision skip at 512 and 1024 (22 Dec, branch `perf-1k-pairs`)
 
-Test switch `MKW100_TEST_FAR_PAIRS=<distance>` (off by default): kart-on-kart
+On by default in races of more than 255 (distance 3000), never online (lockstep peers have different cameras). `MKW100_TEST_FAR_PAIRS=0` turns it off; another value sets the distance and applies past 12. Kart-on-kart
 collision (`Kart::Collision::CheckKartCollision` 0x8056F7F0) is skipped when both
 karts are farther than the distance from every camera. Measured headless, profiled,
 1200 frames, real start grid (`MKW100_TEST_ROAD_GRID=1`), distance 3000. The 12-racer

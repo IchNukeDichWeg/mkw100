@@ -1,4 +1,4 @@
-// mkw100 EXPERIMENT: no kart-vs-kart collision between two karts both far from every camera.
+﻿// mkw100: no kart-vs-kart collision between two karts both far from every camera.
 //
 // MKW100_TEST_FAR_PAIRS=<distance>: Kart::Collision::CheckKartCollision (0x8056F7F0, through
 // teams.cpp's wrapper) is skipped for a pair when both karts are farther than <distance> from every
@@ -6,11 +6,17 @@
 // of more than 12. Everything else (driving, the course, items, AI) stays simulated, so far karts
 // only lose bumping each other. Kart-vs-kart is the one cost that grows with the square of the racer
 // count (fps-limits.md), and at large counts most pairs are far from the camera.
+//
+// On by default (distance 3000) in races of more than 255, where it saves about 9% of the game
+// thread at 1024. MKW100_TEST_FAR_PAIRS=0 turns it off; any other value sets the distance and
+// applies past 12. Never online: each PC's camera differs, so lockstep peers would skip
+// different pairs and desync.
 
 #include "abi_bridge.h"
 #include "guest_abi/wide_bytes.h"
 #include "local_vs.h"
 #include "memory.h"
+#include "netplay.h"
 #include "runtime_log.h"
 
 #include <algorithm>
@@ -22,12 +28,12 @@ namespace {
 
 bool Pair_InRam(uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x94000000u); }
 
-float Pair_Distance() {
-    static const float d = [] {
-        const char* v = std::getenv("MKW100_TEST_FAR_PAIRS");
-        return v ? float(std::atof(v)) : 0.0f;
-    }();
-    return d;
+// Distance for a race of `racers`; 0: off.
+float Pair_Distance(uint32_t racers) {
+    static const char* const v = std::getenv("MKW100_TEST_FAR_PAIRS");
+    if (Netplay::Active()) return 0.0f;
+    if (v) return racers > 12 ? float(std::atof(v)) : 0.0f;
+    return racers > 255 ? 3000.0f : 0.0f;
 }
 
 std::unordered_set<uint32_t> g_farPointers;  // Kart pointers (Player +0) of karts far from every camera
@@ -37,11 +43,12 @@ uint64_t g_pairCalls = 0, g_pairSkipped = 0;
 
 // From far_cpu.cpp's Kart::Manager::Update wrapper, before the karts update.
 void FarPairs_Frame(uint32_t mgr) {
-    const float D = Pair_Distance();
     g_farPointers.clear();
-    if (D <= 0 || !Pair_InRam(mgr)) return;
+    if (!Pair_InRam(mgr)) return;
     const uint32_t rd = Memory::Read32(0x809BD728);
-    if (!Pair_InRam(rd) || WideBytes::Read(rd + 0x24) <= 12) return;
+    if (!Pair_InRam(rd)) return;
+    const float D = Pair_Distance(WideBytes::Read(rd + 0x24));
+    if (D <= 0) return;
     const uint32_t players = Memory::Read32(mgr + 0x20);
     const uint32_t count = WideBytes::Read(mgr + 0x24);
     const uint32_t screens = std::clamp<uint32_t>(LocalVs::LocalPlayers(), 1, 4);

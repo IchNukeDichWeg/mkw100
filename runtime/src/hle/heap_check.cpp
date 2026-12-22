@@ -24,7 +24,9 @@ constexpr uint32_t kHeapEnd = 0x1C;
 constexpr struct {
     uint32_t base;
     uint32_t size;
-} kRanges[] = {{0x80000000, 0x01800000}, {0x90000000, 0x04000000}};
+} kRanges[] = {{0x80000000, 0x01800000},
+             {Memory::kMem2CachedBase, uint32_t(Memory::kMem2Size)},
+             {Memory::kExtraRamCachedBase, uint32_t(Memory::kExtraRamSize)}};
 
 uint32_t Read32(uint32_t address) {
     const uint8_t* p = MKW_FLAT_GUEST_BASE + address;

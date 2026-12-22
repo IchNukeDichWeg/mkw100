@@ -160,7 +160,7 @@ extern "C" uint32_t MKW100_ObjectArrayAdd(uint32_t object, uint32_t scaled, uint
         slot = base->next++ % 8;
         base->objects[slot] = object;
     }
-    const uint32_t spacing = shadow - kObjectShadowBase < kObjectShadowSize ? 0x4000 : 0x1000;
+    const uint32_t spacing = shadow - kObjectShadowBase < kObjectShadowSize ? kObjectTableSpacing : 0x1000;
     return shadow + slot * spacing + (scaled - kInlineSlots * stride) - offset;
 }
 

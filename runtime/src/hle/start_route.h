@@ -16,3 +16,8 @@ namespace StartCheck {
 // Every Raceinfo::Update (race_oracle.cpp).
 void RaceFrame(uint32_t raceinfo);
 } // namespace StartCheck
+
+// Past 255 racers: racers finishing in the same frame placed in order of time (forced_finish.cpp).
+namespace FinishOrder {
+void RaceFrame(uint32_t raceinfo);
+} // namespace FinishOrder

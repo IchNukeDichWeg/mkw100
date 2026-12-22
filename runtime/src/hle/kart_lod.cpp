@@ -11,12 +11,17 @@
 //  - DriverController::Load (0x807C8758) sets +0xA8, which CreateModelDirectors (0x807D21F8) reads
 //    to build "model_cpu" (falling back to "model").
 // All three read the screen count, so in a one-screen race nobody gets them. Past 12 racers the CPU
-// racers here get all three. Base game and Item Fever; Retro Rewind loads its own skin archives,
-// which have the full set only.
+// racers here get all three.
+//
+// Retro Rewind (alone, with a skin pack, or with Item Fever's items): its character skins
+// (Race/Kart/<kart>-<char>-<n>.szs) have the full set only, so a CPU wearing one keeps the full
+// models, and a CPU with the stock look, whose archives are the disc's, gets the low-detail set. At
+// most 100 CPUs wear a skin (rr_skins.cpp, kSkinnedRacers), so at 160 racers 60 or more are low detail.
 //
 // Windowed at 128 racers this took the frame rate from 30-36 to 48-49 fps. Video settings, "Low-detail
 // CPU racers" ([video] low_detail_cpus, default on), turns it off; MKW100_TEST_KART_LOD=0 / 1 forces
-// it off / on, at any racer count (for measuring).
+// it off / on, at any racer count (for measuring). 2 is 1 with Retro Rewind's skinned CPUs too: its
+// loader finds no "<char>-<n>_4" archive and loads the stock one, so they lose their skin's model.
 //
 // A race with it differs from one without (same seed, different result): the CPU drivers' models
 // are not animated, so the race takes another course from the start.
@@ -28,6 +33,7 @@
 #include "hle/mod_build.h"
 #include "guest_abi/wide_bytes.h"
 #include "hle/netplay.h"
+#include "hle/rr_skins.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -53,16 +59,17 @@ bool g_lowDetail[KartLod_Racers];  // racers whose archive was loaded at level 2
 int KartLod_ForcedMode() {
     static const int mode = [] {
         const char* v = std::getenv("MKW100_TEST_KART_LOD");
-        return v == nullptr ? -1 : (v[0] == '0' ? 0 : 1);
+        return v == nullptr ? -1 : (v[0] == '0' ? 0 : v[0] == '2' ? 2 : 1);
     }();
     return mode;
 }
 
-bool KartLod_UseLowDetail(uint32_t racer) {
+bool KartLod_UseLowDetail(uint32_t racer, uint32_t character) {
     const int forced = KartLod_ForcedMode();
     if (forced == 0) return false;
     const ModBuild::Kind kind = ModBuild::Current();
-    if (kind != ModBuild::Kind::None && kind != ModBuild::Kind::ItemFever && kind != ModBuild::Kind::FormulaKart &&
+    const bool retroRewind = ModBuild::HasKnownRetroRewindCode();
+    if (!retroRewind && kind != ModBuild::Kind::None && kind != ModBuild::Kind::ItemFever && kind != ModBuild::Kind::FormulaKart &&
         kind != ModBuild::Kind::SplitScreen8) return false;
     const uint32_t rd = Memory::Read32(KartLod_Racedata);
     if (rd < 0x80000000u || rd >= Memory::kMem2CachedEnd) return false;
@@ -73,6 +80,8 @@ bool KartLod_UseLowDetail(uint32_t racer) {
     // Humans keep the full models. The models change the race, so every client must choose the same
     // racers: netplay ignores this PC's setting ([video] low_detail_cpus) and always uses the default.
     const bool netplay = Netplay::Active();
+    // Retro Rewind's skins are dealt at random on each PC, so its clients would choose differently.
+    if (netplay && retroRewind) return false;
     if (netplay && Netplay::IsRemoteHuman(racer)) {
         static uint32_t logged = 0;
         if (logged++ < 4) RT_LOGF("kart-lod", "racer %u is a netplay human: full kart and driver models\n", racer);
@@ -82,7 +91,8 @@ bool KartLod_UseLowDetail(uint32_t racer) {
     if (forced < 0 && (!setting || WideBytes::Read(rd + KartLod_RacerCount) <= 12)) {
         return false;
     }
-    return Memory::Read32(rd + MKW100_PlayerSlotOffset(racer) + KartLod_PlayerType) == 1;  // CPU
+    if (Memory::Read32(rd + MKW100_PlayerSlotOffset(racer) + KartLod_PlayerType) != 1) return false;  // CPUs only
+    return !retroRewind || forced == 2 || RrSkins::CpuRaceSkin(racer, character) == 0;
 }
 
 } // namespace
@@ -93,11 +103,21 @@ void KartLod_OnLoadKartArchive(CpuContext* ctx) {
     const uint32_t racer = ctx->gpr[4];
     if (racer >= KartLod_Racers) return;
     g_lowDetail[racer] = false;
-    if (ctx->gpr[8] == 0 && KartLod_UseLowDetail(racer)) {
-        static uint32_t logged = 0;
-        if (logged++ == 0) RT_LOGF("kart-lod", "CPU racers use the low-detail kart and driver models\n");
+    if (ctx->gpr[8] == 0 && KartLod_UseLowDetail(racer, ctx->gpr[6])) {
         ctx->gpr[8] = KartLod_LowDetail;
         g_lowDetail[racer] = true;
+    }
+    // Once per process, when the first race's last racer has loaded.
+    static bool logged = false;
+    const uint32_t rd = Memory::Read32(KartLod_Racedata);
+    const uint32_t count = Memory::IsObjectRam(rd) ? WideBytes::Read(rd + KartLod_RacerCount) : 0;
+    if (!logged && racer + 1 == count) {
+        uint32_t low = 0;
+        for (uint32_t i = 0; i < count && i < KartLod_Racers; ++i) low += g_lowDetail[i];
+        if (low != 0) {
+            logged = true;
+            RT_LOGF("kart-lod", "%u of %u racers use the low-detail kart and driver models\n", low, count);
+        }
     }
 }
 

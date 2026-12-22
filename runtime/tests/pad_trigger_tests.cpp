@@ -39,9 +39,18 @@ namespace MotionTrick {
 void Apply(PADStatus*) noexcept {}
 }
 
-// mkw100 hooks in PADRead: the scripted racer (--race-auto) and the Wii Remote sampler.
+// mkw100 hooks in PADRead: the scripted racer (--race-auto), online play and the Wii Remote sampler.
 namespace AutoDriver {
-void FillPad(PADStatus&) {}
+void FillPad(PADStatus&, uint32_t) {}
+}
+
+namespace Netplay {
+bool Active() { return false; }
+uint32_t LocalSlot() { return 0; }
+void FilterPads(PADStatus*) {}
+int WfcTestPad() { return -1; }
+int WfcTestPadDirection() { return 0; }
+void NoteMenuShoulders(bool, bool) {}
 }
 
 namespace Wiimote {

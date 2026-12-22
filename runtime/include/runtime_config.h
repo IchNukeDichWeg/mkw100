@@ -44,7 +44,10 @@ struct RuntimeUserConfig {
     std::optional<std::string> localVsCpuSkins;          // base game: "off", "retro_rewind", "character_expansion"
     std::optional<std::string> skinsRetroRewind;         // [paths] a Retro Rewind Character (or RetroRewind6) folder
     std::optional<std::string> skinsCharacterExpansion;  // [paths] the same from Character Expansion
+    std::optional<bool> localVsMyStuff;                  // replacement files from the My Stuff folder (default true)
+    std::optional<std::string> myStuffFolder;            // [paths] my_stuff: the My Stuff folder (default <exe>/MyStuff)
     std::optional<uint32_t> localVsLaps;                 // 0: the game's 3, else 1..9
+    std::optional<uint32_t> localVsStartPosition;        // your grid position in race 1: 0 last, 65535 random
     std::optional<uint32_t> localVsCpuDifficulty;        // 0: the rules page, 1..5 Easy..Impossible
     std::optional<uint32_t> localVsVeryHardBoost;        // CPU speed added above Hard (40)
     std::optional<uint32_t> localVsImpossibleBoost;      // (80)
@@ -524,7 +527,10 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsCpuSkins = FindConfigValue<std::string>(document, "local_vs", "cpu_skins");
     config.skinsRetroRewind = FindConfigValue<std::string>(document, "paths", "skins_retro_rewind");
     config.skinsCharacterExpansion = FindConfigValue<std::string>(document, "paths", "skins_character_expansion");
+    config.localVsMyStuff = FindConfigValue<bool>(document, "local_vs", "my_stuff");
+    config.myStuffFolder = FindConfigValue<std::string>(document, "paths", "my_stuff");
     config.localVsLaps = FindConfigUint(document, "local_vs", "laps");
+    config.localVsStartPosition = FindConfigUint(document, "local_vs", "start_position");
     config.localVsCpuDifficulty = FindConfigUint(document, "local_vs", "cpu_difficulty");
     config.localVsVeryHardBoost = FindConfigUint(document, "local_vs", "very_hard_boost");
     config.localVsImpossibleBoost = FindConfigUint(document, "local_vs", "impossible_boost");

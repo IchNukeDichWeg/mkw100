@@ -56,7 +56,7 @@ bool Off() {
     return off;
 }
 
-bool Ram(uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < Memory::kMem2CachedEnd); }
+bool Ram(uint32_t a) { return Memory::IsObjectRam(a); }
 uint32_t Raw(uint32_t section, uint32_t index) { return Memory::Read32(Memory::Read32(Memory::Read32(section) + index * 4)); }
 
 bool KartPosition(uint32_t racer, float& x, float& y, float& z) {

@@ -47,7 +47,8 @@ the transport, room setup and test harness built here.
     low-detail models, whose driver ("model_cpu") has no animations. Remote humans had them too, so a
     joiner saw no trick animation (nor leaning) on its own racer. Humans now keep the full models, and
     netplay ignores the PC's "Low-detail CPU racers" setting: the models change the race, so every
-    client must pick the same racers.
+    client must pick the same racers. With Retro Rewind nobody gets them in netplay (22.12.2026): its
+    skins, which decide who does, are dealt at random on each PC.
   - Blooper ink (06.12.2026, `netplay.cpp`): `Effects::Player`'s constructor makes the ink effects
     (+0x2A0..+0x2BC, 8 objects) by the raw racer type, so a CPU-type racer has only some of them.
     When a remote human was inked, `UpdateItemEffect` (0x80694D0C) and

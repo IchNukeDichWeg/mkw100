@@ -37,7 +37,7 @@ constexpr KnownBuild kKnownBuilds[] = {
 
 // The combined Retro Rewind + Item Fever module carries this marker and its two source digests
 // (combine_pul.py writes them; its own digest changes with every change of the combining plan).
-constexpr uint32_t kCombinedMarker = 0x818AFF00;
+constexpr uint32_t kCombinedMarker = 0x818BFF00;  // below Item Fever's code (RR 6.14.3 runs past 0x818AFF00)
 constexpr char kCombinedMagic[16] = "MKW100 RR+IF v1";
 
 // Retro Rewind's builds are guest_abi/rr_versions.inc's. A build counts only when it is the one this
@@ -97,9 +97,17 @@ Kind Current() {
     }
     if (kind == Kind::Unknown && CombinedFromKnownBuilds()) {
         kind = Kind::RetroRewindItemFever;
-        name = RrVersions::Current() == RrVersions::Build::V6140
-            ? "Retro Rewind + Item Fever items (combined from Retro Rewind 6.14.0 and Item Fever 1.1.2)"
-            : "Retro Rewind + Item Fever items (combined from Retro Rewind 6.13.5 and Item Fever 1.1.2)";
+        switch (RrVersions::Current()) {
+        case RrVersions::Build::V6143:
+            name = "Retro Rewind + Item Fever items (combined from Retro Rewind 6.14.3 and Item Fever 1.1.2)";
+            break;
+        case RrVersions::Build::V6140:
+            name = "Retro Rewind + Item Fever items (combined from Retro Rewind 6.14.0 and Item Fever 1.1.2)";
+            break;
+        default:
+            name = "Retro Rewind + Item Fever items (combined from Retro Rewind 6.13.5 and Item Fever 1.1.2)";
+            break;
+        }
     }
     if (kind == Kind::Unknown) {
         RT_LOGF("mod-build", "WARNING: this Code.pul is not a build MKW100's pack fixes were measured on "

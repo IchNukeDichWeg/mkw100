@@ -224,7 +224,10 @@ bool RoadOk(CpuContext* ctx, uint32_t ckpt, float x, float y, float z, float* fl
     return true;
 }
 
-bool BuildRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t karts, std::vector<RoadSlot>& slots) {
+// `squeeze`: rows and lanes that much closer, for a field that needs more than the whole lap.
+// `lapFull`: false came from that, and a smaller squeeze may do.
+bool BuildRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t karts, std::vector<RoadSlot>& slots, float squeeze, bool& lapFull) {
+    lapFull = false;
     const uint32_t manager = Memory::Read32(kKmpManager);
     const uint32_t section = manager ? Memory::Read32(manager + 0x10) : 0;
     const uint32_t ckpt = manager ? Memory::Read32(manager + kKmpCkptSection) : 0;
@@ -252,12 +255,24 @@ bool BuildRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t karts, std::vector<R
     }
     if (startEnd==count) return false;
     slots.clear();
+    // The lap along the same links, 0 if they do not lead back to the start: past it the walk would
+    // put karts on the first rows again (4096 racers need 120,000 units at 12 lanes, Ghost Valley 2's
+    // lap is 140,013 and its road narrower).
+    float lap = 0;
+    for (uint32_t at = startEnd, guard = 0;; ++guard) {
+        const auto prev = previous(at);
+        if (prev >= count || guard >= count) { lap = 0; break; }
+        const auto a = pointAt(prev), b = pointAt(at);
+        lap += std::sqrt((b[0]-a[0])*(b[0]-a[0]) + (b[2]-a[2])*(b[2]-a[2]));
+        if ((at = prev) == startEnd) break;
+    }
     // Walk back along the route: the segment (prev -> end) and the fraction along it.
     uint32_t end = startEnd;
     float fraction = startFraction;
     float step = 700.0f;
     uint32_t row = 0, skipped = 0;
-    const float maxWalk = 400000.0f;
+    // Up to 700 units short of the start: the front row stays free of the last one.
+    const float maxWalk = lap > 0 ? lap - 700.0f : 400000.0f;
     float walked = 0;
     while (slots.size() < karts && walked < maxWalk) {
         // Move `step` units back.
@@ -315,7 +330,7 @@ bool BuildRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t karts, std::vector<R
             const char* v = std::getenv("MKW100_GRID_SPACING");
             return v ? std::max(150.0f, float(std::atof(v))) : kGridLaneSpacing;
         }();
-        uint32_t lanes = std::min(kGridMaxRoadLanes, uint32_t(width / laneSpacing) + 1);
+        uint32_t lanes = std::min(uint32_t(float(kGridMaxRoadLanes) / squeeze), uint32_t(width / (laneSpacing * squeeze)) + 1);
         const float spacing = lanes > 1 ? width / float(lanes - 1) : 0;
         const float first = lanes > 1 ? lo + kGridEdge : (lo + hi) / 2;
         const float shift = lanes > 1 ? (row % 2 ? 0.25f : -0.25f) * spacing : 0;
@@ -334,11 +349,12 @@ bool BuildRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t karts, std::vector<R
             }
         }
         ++row;
-        step = kGridRowDepth;
+        step = kGridRowDepth * squeeze;
     }
-    std::fprintf(stderr, "[start-grid] road grid: %zu slots in %u rows, %.0f units back, %u positions skipped (no road, steep)%s\n",
-                 slots.size(), row, walked, skipped, Memory::Read32(kGridCourseColl) ? "" : " (no course collision)");
-    return slots.size() >= karts;
+    std::fprintf(stderr, "[start-grid] road grid: %zu slots in %u rows, %.0f units back of a %.0f lap, %u positions skipped (no road, steep)%s\n",
+                 slots.size(), row, walked, lap, skipped, Memory::Read32(kGridCourseColl) ? "" : " (no course collision)");
+    lapFull = slots.size() < karts;
+    return !lapFull;
 }
 
 std::vector<RoadSlot> g_roadSlots;
@@ -351,7 +367,13 @@ bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t karts
     const uint32_t manager = Memory::Read32(kKmpManager);
     if (builtFor != ktpt || builtKarts != karts || builtManager != manager) {
         builtFor = ktpt; builtKarts = karts; builtManager = manager;
-        builtOk = BuildRoadGrid(ctx, ktpt, karts, slots);
+        // Too many karts for one lap: closer rows and lanes (a kart is about 150 wide and 200 long).
+        for (const float squeeze : {1.0f, 0.85f, 0.7f, 0.6f}) {
+            bool lapFull = false;
+            builtOk = BuildRoadGrid(ctx, ktpt, karts, slots, squeeze, lapFull);
+            if (builtOk || !lapFull) break;
+            std::fprintf(stderr, "[start-grid] %u karts do not fit one lap at %.2f of the usual distances\n", karts, squeeze);
+        }
     }
     if (!builtOk || rank == 0 || rank > slots.size()) return false;
     const RoadSlot& slot = slots[rank - 1];

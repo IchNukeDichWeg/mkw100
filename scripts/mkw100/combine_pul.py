@@ -9,7 +9,8 @@ The result is one raw Kamek v3 chunk (PAL) that translate-mod handles like any p
     0x000000  Retro Rewind's code, then room for its bss (zeros)
     ctor      one constructor table listing both packs' constructors
     tramps    PowerPC trampolines for the `chain` sites of the plan
-    +0xAFF00  marker: "MKW100 RR+IF v1", then both packs' Kamek code SHA-1 (runtime mod_build.cpp)
+    +0xBFF00  marker: "MKW100 RR+IF v1", then both packs' Kamek code SHA-1 (runtime mod_build.cpp);
+              just below IF_OFF, since Retro Rewind 6.14.3 runs past the old 0xAFF00
     IF_OFF    Item Fever's code; the chunk's bss is Item Fever's bss
 
 Every Retro Rewind command is kept. Item Fever's module-relative commands are moved by IF_OFF, so
@@ -179,7 +180,7 @@ def main():
     ctor_at = (rr_end + 0xFF) & ~0xFF
     tramp_at = (ctor_at + 4 * len(ctors) + 0xFF) & ~0xFF
 
-    marker_at = 0xAFF00
+    marker_at = 0xBFF00
     stub_at = tramp_at + 0x40 * len(plan['chain'])
     if stub_at + 0x10 * len(plan['nest-ctr']) > marker_at or marker_at + 56 > off:
         raise SystemExit('no room for the trampolines and the marker below if-offset')

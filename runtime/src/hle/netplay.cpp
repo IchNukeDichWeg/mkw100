@@ -343,7 +343,7 @@ uint32_t NetplayParseNumber(std::string_view text, uint32_t most, const char* op
 
 // MEM1 or MEM2: Input::Manager and the race's per-player objects live in MEM2 (0x90...).
 bool NetplayGuestRam(uint32_t address) {
-    return (address >= 0x80000000u && address < 0x81800000u) || (address >= 0x90000000u && address < 0x98000000u);
+    return Memory::IsObjectRam(address);
 }
 
 void NetplayCloseSocket() {
@@ -2174,7 +2174,7 @@ void NetplayKartDump(uint32_t raceinfo, uint32_t frame) {
         return true;
     }();
     if (!on || !raceinfo || frame < from || frame > to) return;
-    const auto pointerLike = [](uint32_t v) { return (v >= 0x80000000u && v < 0x81800000u) || (v >= 0x90000000u && v < 0x94000000u); };
+    const auto pointerLike = [](uint32_t v) { return Memory::IsObjectRam(v); };
     const uint32_t manager = Memory::Read32(0x809C18F8);
     const uint32_t karts = NetplayGuestRam(manager) ? Memory::Read32(manager + 0x20) : 0;
     if (!NetplayGuestRam(karts)) return;
@@ -3042,8 +3042,10 @@ extern "C" void Netplay_ResultFillName_807f52f4(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x807F52F4, Netplay_ResultFillName_807f52f4, "Netplay_ResultFillName_807f52f4");
 REGISTER_NATIVE_WRAPPER_AS(0x807F5FEC, Netplay_ResultFill_807f5fec, "Netplay_ResultFill_807f5fec");
 
-// The others are reached only through their vtables (a native hook on the function itself never
-// fires): NetplayPatchOwnViewVtables points those vtable slots at these free native addresses.
+// The others are reached only through their vtables: NetplayPatchOwnViewVtables points those vtable
+// slots at these free native addresses. They go on through the function's own address, so that
+// team_ui.cpp's wrappers there (one per address) run: calling the translation directly had skipped
+// them, and with them the team colours on the map.
 // CtrlRace2DMapCharacter::InitSelf: when the race's pages are built, each minimap marker takes the
 // "player" look by its racer's local player number (joiner-e, joiner-f: the joiner's marker was the
 // host's; a native wrapper on InitSelf never ran).
@@ -3054,21 +3056,21 @@ extern "C" void Netplay_MapUpdate(CpuContext* ctx) {
     NetplayOwnTypeSwap swap;
     static uint32_t viewLogCount = 0;
     NetplayViewLog("map-update", &viewLogCount, swap, ctx->gpr[3]);
-    MKW_GUEST_FUNC(807EB250)(ctx);
+    InvokeIndirectCpu(kNetplayMapUpdate, ctx);
 }
 REGISTER_NATIVE_FUNCTION_AS(0x819FF210, Netplay_MapUpdate, "Netplay_MapUpdate");
 extern "C" void Netplay_MapPosition(CpuContext* ctx) {
     NetplayOwnTypeSwap swap;
     static uint32_t viewLogCount = 0;
     NetplayViewLog("map-position", &viewLogCount, swap, ctx->gpr[3]);
-    MKW_GUEST_FUNC(807EB3CC)(ctx);
+    InvokeIndirectCpu(kNetplayMapPosition, ctx);
 }
 REGISTER_NATIVE_FUNCTION_AS(0x819FF214, Netplay_MapPosition, "Netplay_MapPosition");
 extern "C" void Netplay_MapInit(CpuContext* ctx) {
     NetplayOwnTypeSwap swap;
     static uint32_t viewLogCount = 0;
     NetplayViewLog("map-init", &viewLogCount, swap, ctx->gpr[3]);
-    MKW_GUEST_FUNC(807EAECC)(ctx);
+    InvokeIndirectCpu(kNetplayMapInit, ctx);
 }
 REGISTER_NATIVE_FUNCTION_AS(0x819FF218, Netplay_MapInit, "Netplay_MapInit");
 

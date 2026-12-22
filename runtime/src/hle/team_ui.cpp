@@ -26,6 +26,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -256,19 +257,62 @@ extern "C" void TeamUi_MapCharacterInit_807eaecc(CpuContext* ctx) {
     gInMapMarker = false;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807EAECC, TeamUi_MapCharacterInit_807eaecc, "TeamUi_MapCharacterInit_807eaecc");
+
+// A marker's depth on the map is "racers - 0.1 x place" (plus a little for a human), so the leader
+// lies over the others. The 2D screen cuts off what is closer than its near plane: at 1024 racers
+// every head still fits, at 2048 (depths 1843 to 2048) none did and the map stayed empty. Past 12
+// racers the places share the depths of a 12-racer race.
+void TeamUiMapDepth(uint32_t marker) {
+    const uint32_t scenario = Memory::Read32(0x809BD728), raceinfo = Memory::Read32(0x809BD730);
+    const uint32_t pane = Memory::Read32(marker + 0x198);
+    if (!TeamUiInRam(scenario) || !TeamUiInRam(raceinfo) || !TeamUiInRam(pane)) return;
+    const uint32_t racers = WideBytes::Read(scenario + 0x24);
+    if (racers <= 12) return;
+    const uint32_t players = Memory::Read32(raceinfo + 0xC);
+    if (!TeamUiInRam(players)) return;
+    const uint32_t player = Memory::Read32(players + 4 * WideBytes::Read(marker + kMapPlayer));
+    if (!TeamUiInRam(player)) return;
+    const float place = float(WideBytes::Read(player + 0x20)), count = float(racers);
+    const float shift = (12.0f - 1.2f * place / count) - (count - 0.1f * place);
+    Memory::WriteFloat32(pane + kPaneTransZ, Memory::ReadFloat32(pane + kPaneTransZ) + shift);
+    Memory::WriteFloat32(marker + 0x7C, Memory::ReadFloat32(marker + 0x7C) + shift);
+}
 extern "C" void TeamUi_MapCharacterPosition_807eb3cc(CpuContext* ctx) {
+    const uint32_t marker = ctx->gpr[3];
     gInMapMarker = Teams::Active();
     MKW_GUEST_NEXT(807EB3CC)(ctx);
     gInMapMarker = false;
+    TeamUiMapDepth(marker);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807EB3CC, TeamUi_MapCharacterPosition_807eb3cc, "TeamUi_MapCharacterPosition_807eb3cc");
+
+// MKW100_MAP_TRACE (tests): a few minimap markers' state every 600 updates (hidden flag +0x80, the
+// root and character panes' visibility and alpha), to see why markers do not show.
+void TeamUiMapTrace(uint32_t marker) {
+    static const bool on = std::getenv("MKW100_MAP_TRACE") != nullptr;
+    if (!on) return;
+    static uint32_t calls = 0, markers = 0;
+    const uint32_t player = WideBytes::Read(marker + kMapPlayer);
+    if (player == 0) ++calls;
+    if (calls % 600 != 1 || (player != 0 && player != 1 && player != 11 && player != 12 && player != 300 && player != 1500))
+        return;
+    if (player == 0) markers = 0;
+    ++markers;
+    const uint32_t root = Memory::Read32(marker + kRootPane);
+    const uint32_t chara = Memory::Read32(marker + kMapChara);
+    RT_LOGF("map-trace", "update %u: marker 0x%08X player %u hidden %u root 0x%08X flag 0x%02X alpha %u chara 0x%08X flag 0x%02X alpha %u\n",
+            calls, marker, player, Memory::Read8(marker + 0x80), root, TeamUiInRam(root) ? Memory::Read8(root + kPaneFlag) : 0,
+            TeamUiInRam(root) ? Memory::Read8(root + kPaneAlpha) : 0, chara, TeamUiInRam(chara) ? Memory::Read8(chara + kPaneFlag) : 0,
+            TeamUiInRam(chara) ? Memory::Read8(chara + kPaneAlpha) : 0);
+}
 
 // CtrlRace2DMapCharacter::OnUpdate(this)
 extern "C" void TeamUi_MapCharacterUpdate_807eb250(CpuContext* ctx) {
     const uint32_t marker = ctx->gpr[3];
     MKW_GUEST_NEXT(807EB250)(ctx);
+    TeamUiMapTrace(marker);
     if (!Teams::Active()) return;
-    const uint32_t player = Memory::Read8(marker + kMapPlayer);
+    const uint32_t player = WideBytes::Read(marker + kMapPlayer);
     const uint32_t team = Teams::TeamOf(player);
     if (team >= Teams::kMaxTeams) return;
     // The local players' teams only (every one of them in split screen), so they stand out.

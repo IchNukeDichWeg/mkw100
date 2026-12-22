@@ -33,6 +33,10 @@ int LapKoPerLap();  // --race-very-hard / --race-impossible, for this run only
 int DesiredCount();
 // The most racers any product runs (128).
 int MaxRacers();
+// How many times the renderer's frame buffers this start needs: 2 when it was started for more than
+// 2048 racers (the setting, or --race-players). Called once, before the renderer starts; without
+// it MaxRacers stays at 2048.
+uint32_t FrameBufferScale(uint32_t bootPlayers);
 // Local players in the menu scenario (slots 0-3 of type 0), for split screen.
 uint32_t LocalPlayers();
 // [local_vs] speedometer (F10): the race HUD speedometer (hud_speedometer.cpp; ImGui in mod products).

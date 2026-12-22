@@ -21,6 +21,7 @@ enum class Build : uint8_t {
     None = 0,
     V6135 = 1,  // Retro Rewind 6.13.5: the addresses MKW100's sources name
     V6140 = 2,  // Retro Rewind 6.14.0
+    V6143 = 3,  // Retro Rewind 6.14.3 (6.14.0's layouts, its code moved)
 };
 
 struct BuildInfo {
@@ -41,13 +42,13 @@ constexpr BuildInfo Make(Build id, const char (&hex)[41], uint32_t internalVersi
 }
 struct Pair {
     uint32_t v6135;
-    uint32_t v6140;
+    uint32_t moved[2];  // in 6.14.0, 6.14.3 (Build id 2, 3)
 };
 }  // namespace detail
 
 inline constexpr BuildInfo kBuilds[] = {
 #define MKW_RR_BUILD(id, sha1, internalVersion, name) detail::Make(Build(id), #sha1, internalVersion, name),
-#define MKW_RR_ADDR(a, b)
+#define MKW_RR_ADDR(a, b, c)
 #include "guest_abi/rr_versions.inc"
 #undef MKW_RR_ADDR
 #undef MKW_RR_BUILD
@@ -55,7 +56,7 @@ inline constexpr BuildInfo kBuilds[] = {
 
 inline constexpr detail::Pair kPairs[] = {
 #define MKW_RR_BUILD(id, sha1, internalVersion, name)
-#define MKW_RR_ADDR(a, b) {0x##a##u, 0x##b##u},
+#define MKW_RR_ADDR(a, b, c) {0x##a##u, {0x##b##u, 0x##c##u}},
 #include "guest_abi/rr_versions.inc"
 #undef MKW_RR_ADDR
 #undef MKW_RR_BUILD
@@ -71,7 +72,9 @@ constexpr bool PairsAreValid() {
     for (size_t i = 0; i < sizeof(kPairs) / sizeof(kPairs[0]); ++i) {
         if (!InModule(kPairs[i].v6135)) return false;
         for (size_t j = 0; j < i; ++j)
-            if (kPairs[j].v6135 == kPairs[i].v6135 || kPairs[j].v6140 == kPairs[i].v6140) return false;
+            if (kPairs[j].v6135 == kPairs[i].v6135 || kPairs[j].moved[0] == kPairs[i].moved[0] ||
+                kPairs[j].moved[1] == kPairs[i].moved[1])
+                return false;
     }
     return true;
 }
@@ -80,13 +83,16 @@ static_assert(PairsAreValid(), "rr_versions.inc: an address outside Retro Rewind
 inline Build Current() noexcept { return static_cast<Build>(kMkwRetroRewindBuild); }
 
 constexpr uint32_t MapTo(uint32_t a, Build build) {
-    if (build != Build::V6140 || !InModule(a)) return a;
+    if ((build != Build::V6140 && build != Build::V6143) || !InModule(a)) return a;
     for (const detail::Pair& p : kPairs)
-        if (p.v6135 == a) return p.v6140;
+        if (p.v6135 == a) return p.moved[static_cast<uint8_t>(build) - 2];
     return a;
 }
 
 inline uint32_t Map(uint32_t a) noexcept { return MapTo(a, Current()); }
+
+// 6.14.0 and later: the class layouts 6.14.0 changed (KO::Mgr, Pulsar::System, Outfit C), kept since.
+inline bool Is614Layout() noexcept { return Current() == Build::V6140 || Current() == Build::V6143; }
 
 // The build whose Kamek code digest this is, or None.
 inline Build FromDigest(const uint8_t* sha1) noexcept {

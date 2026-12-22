@@ -13,6 +13,7 @@
 // different pairs and desync.
 
 #include "abi_bridge.h"
+#include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
 #include "local_vs.h"
 #include "memory.h"
@@ -26,7 +27,7 @@
 
 namespace {
 
-bool Pair_InRam(uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0x94000000u); }
+bool Pair_InRam(uint32_t a) { return Memory::IsObjectRam(a); }
 
 // Distance for a race of `racers`; 0: off.
 float Pair_Distance(uint32_t racers) {
@@ -56,7 +57,7 @@ void FarPairs_Frame(uint32_t mgr) {
     static uint32_t frame = 0;
     uint32_t past[4] = {}, seen = 0;
     const float marks[4] = {3000, 6000, 10000, 20000};
-    for (uint32_t i = 0; i < std::min<uint32_t>(count, 4096); ++i) {
+    for (uint32_t i = 0; i < std::min<uint32_t>(count, PlayerSlots::kMaxPlayers); ++i) {
         const uint32_t player = Memory::Read32(players + 4 * i);
         if (!Pair_InRam(player)) continue;
         const uint32_t clip = Memory::Read32(player + 0x6C);

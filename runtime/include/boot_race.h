@@ -16,6 +16,8 @@ namespace BootRace {
 // False when `arg` is not a boot-race option; throws on a malformed one.
 bool ParseArgument(std::string_view arg);
 bool Requested();
+// The racers a requested boot race asks for (--race-players, 12 by default), 0 without one.
+uint32_t Players();
 // `--boot-menu[=LICENSE]`: the game starts in the main menu with that save license (default 0) and a
 // GameCube pad on port 1, as after the title screen, through the game's own developer boot arguments
 // (-s -l -p). No boot race; for the in-game room's tests (--netplay-auto-*).

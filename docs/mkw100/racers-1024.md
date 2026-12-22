@@ -243,9 +243,14 @@ showed:
   0x16F, 0x170), which drop. The grid takes the course's own floor now (`CourseFloorOnly`,
   `start_grid.cpp`) and the objects' floors only for a field that does not fit without them. Measured
   in the course file, the solid road has room for about 4200 karts at the usual distances, 5700 at 0.85.
+  Same start with it (r4k-gv2-w46, CPU racers, `MKW100_TEST_ROAD_GRID=1`, 20 s): 3720 fit at the usual
+  distances, so all 4096 at 0.85, and 1187 respawns. The first 40 (the log's limit) come from frame 421 on, from
+  karts that started on the solid road and fell 200 to 9300 units from there: driven or pushed off a
+  course without walls, no longer dropped at GO.
 - The results pages ended after 10 seconds, with about 800 of 4096 racers seen. Past 12 racers they
   stay 60 seconds, counted again from each scroll (A still ends them, online keeps the room's clock),
-  and a held stick crosses the whole field in about 20 seconds (`local_vs.cpp`).
+  and a held stick crosses the whole field in about 20 seconds (`local_vs.cpp`). Checked at 1024 racers
+  (r1k-hold-w45): last row after 9.4 s of holding, page ended 60 s after the last scroll.
 - 69 and 77 seconds to free the blocks a race leaves in other heaps (1.3 million and 300,000). They
   are freed in one pass down the free list now (`DescendingFree`, `race_heap.cpp`). `MKW100_HEAP_CHECK=1`
   works out before each clean-up what the heap's lists must be and compares every block after it: 0 wrong of

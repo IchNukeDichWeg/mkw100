@@ -399,6 +399,8 @@ uint64_t SectionOffsetFor(const RegionRequest& region) {
         return region.base & 0x0FFFFFFFu;  // 256 MiB MEM2 window
     case Backing::Extra:
         return (region.base & 0x0FFFFFFFu) - Memory::kExtraRamPhysicalBase;
+    case Backing::Extra2:
+        return region.base & 0x1FFFFFFFu;  // 512 MiB window
     case Backing::Owned:
     default:
         return 0;

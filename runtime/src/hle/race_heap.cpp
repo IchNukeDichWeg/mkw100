@@ -34,7 +34,9 @@
 // one heap over the extra RAM (Memory::kExtraRam*, 192 MiB below MEM2), made before the root
 // scene's heaps and never destroyed. (Until 2048 racers it was 40 MiB of the end of the system's
 // debug heap: a 2048-racer race from the menus left 13 MiB of all that free, and each 1024 racers
-// take about 80.) The Pulsar packs (Retro Rewind, Item Fever) have it too since they go past 128
+// take about 80.) A game started for more than 4096 racers has a second arena over the extra RAM
+// above MEM2 (512 MiB): objects go there first and archives to the first one first, each to the
+// other when its own is full. The Pulsar packs (Retro Rewind, Item Fever) have it too since they go past 128
 // racers: at 255 their archive loader (Pulsar's ArchiveFile::Decompress) ran out of archive heap
 // without it.
 //
@@ -104,8 +106,6 @@ constexpr uint32_t kSceneParent = 0x20;
 constexpr uint32_t kSceneHeapDebug = 0x1C;
 constexpr uint32_t kRootHeapsSda = 0x5CA0;
 constexpr uint32_t kRootHeapDebug = 0x20;
-constexpr uint32_t kArenaStart = Memory::kExtraRamCachedBase;
-constexpr uint32_t kArenaSize = uint32_t(Memory::kExtraRamSize);
 constexpr uint32_t kCreateExpHeapEx = 0x80198CA8;  // MEMCreateExpHeapEx(start, size, flags)
 // Zeroed blocks, as the struct heaps give (GameScene creates those with flag 1 and its objects
 // count on it: unzeroed arena blocks left a G3D heap's objects with stale fields), and thread
@@ -123,7 +123,12 @@ std::mutex g_lock;
 std::unordered_map<uint32_t, Overflow> g_blocks;  // block -> heaps
 std::unordered_set<uint32_t> g_destroyed;         // MEMiHeapHead* destroyed and not created again
 uint32_t g_enteringScene = 0;                     // game thread only
-uint32_t g_arena = 0;                             // MEMiHeapHead* of the arena, 0 if there is none
+struct Arena {
+    uint32_t start, size;
+    uint32_t heap = 0;  // MEMiHeapHead*, 0 if there is none
+};
+std::array<Arena, 2> g_arenas{{{Memory::kExtraRamCachedBase, uint32_t(Memory::kExtraRamSize)},
+                               {Memory::kExtraRam2CachedBase, uint32_t(Memory::kExtraRam2Size)}}};
 uint32_t g_arenaParent = 0;                       // MEMiHeapHead* of the system's debug heap
 std::map<uint32_t, uint32_t> g_arenaSpans;        // arena block -> its end
 uint32_t g_arenaBytes = 0;                        // in use, and the next use worth a log line
@@ -168,9 +173,25 @@ bool Inside(uint32_t heap, uint32_t address) {
     return address >= Memory::Read32(heap + kHeapStart) && address < Memory::Read32(heap + kHeapEnd);
 }
 
-// g_lock held. Keeps the arena's blocks and use, and logs each new 4 MiB of it.
+bool IsArena(uint32_t heap) { return heap != 0 && (heap == g_arenas[0].heap || heap == g_arenas[1].heap); }
+
+// The arena around `address`, or 0.
+uint32_t ArenaAt(uint32_t address) {
+    for (const Arena& arena : g_arenas) {
+        if (arena.heap != 0 && Inside(arena.heap, address)) return arena.heap;
+    }
+    return 0;
+}
+
+uint32_t ArenaSize() {
+    uint32_t size = 0;
+    for (const Arena& arena : g_arenas) size += arena.heap != 0 ? arena.size : 0;
+    return size;
+}
+
+// g_lock held. Keeps the arenas' blocks and use, and logs each new 4 MiB of it.
 void Count(uint32_t address, const Overflow& block, bool added) {
-    if (block.held != g_arena || g_arena == 0) {
+    if (!IsArena(block.held)) {
         return;
     }
     if (added) {
@@ -182,7 +203,7 @@ void Count(uint32_t address, const Overflow& block, bool added) {
     }
     if (g_arenaBytes >= g_arenaLogAt) {
         g_arenaLogAt = (g_arenaBytes / kPeakStep + 1) * kPeakStep;
-        RT_LOGF("race-heap", "arena: %u of %u MiB in use\n", g_arenaBytes >> 20, kArenaSize >> 20);
+        RT_LOGF("race-heap", "arena: %u of %u MiB in use\n", g_arenaBytes >> 20, ArenaSize() >> 20);
     }
 }
 
@@ -190,8 +211,8 @@ void Count(uint32_t address, const Overflow& block, bool added) {
 uint32_t OwnerHeap(uint32_t heap, uint32_t block) {
     // Whatever heap the call names: EGG::Heap::free without a heap finds one by the block's
     // address, and gets the one below (ArenaAskedHeap).
-    if (g_arena != 0 && Inside(g_arena, block)) {
-        return g_arena;
+    if (const uint32_t arena = ArenaAt(block)) {
+        return arena;
     }
     std::lock_guard<std::mutex> guard(g_lock);
     const auto it = g_blocks.find(block);
@@ -380,26 +401,29 @@ uint32_t PermanentDebugHeap(const CpuContext* ctx, uint32_t parent) {
     return egg == 0 ? 0 : Memory::Read32(egg + kRvlHeap);
 }
 
-// Makes the arena (see the header).
+// Makes the arenas (see the header).
 void CreateArena(CpuContext* ctx, uint32_t parent) {
     const uint32_t debug = PermanentDebugHeap(ctx, parent);
     if (debug == 0) {
         return;
     }
     const CpuContext saved = *ctx;
-    ctx->gpr[3] = kArenaStart;
-    ctx->gpr[4] = kArenaSize;
-    ctx->gpr[5] = kArenaFlags;
-    InvokeIndirectCpu(kCreateExpHeapEx, ctx);
-    g_arena = ctx->gpr[3];
-    g_arenaParent = debug;
     static bool logged = false;
-    if (g_arena != 0 || !logged) {
-        logged = true;
-        RT_LOGF("race-heap", "arena: %u MiB at 0x%08X%s\n", kArenaSize >> 20, kArenaStart,
-                g_arena != 0 ? "" : " (not made; races past about 200 racers will not load)");
+    for (Arena& arena : g_arenas) {
+        if (arena.start == Memory::kExtraRam2CachedBase && !Memory::HasExtraRam2()) continue;
+        ctx->gpr[3] = arena.start;
+        ctx->gpr[4] = arena.size;
+        ctx->gpr[5] = kArenaFlags;
+        InvokeIndirectCpu(kCreateExpHeapEx, ctx);
+        arena.heap = ctx->gpr[3];
+        if (arena.heap != 0 || !logged) {
+            RT_LOGF("race-heap", "arena: %u MiB at 0x%08X%s\n", arena.size >> 20, arena.start,
+                    arena.heap != 0 ? "" : " (not made; big races will not load)");
+        }
+        *ctx = saved;
     }
-    *ctx = saved;
+    logged = true;
+    g_arenaParent = debug;
 }
 
 // MKW100_HEAP_TIMING (tests): host time spent in MEMFreeToExpHeap and MEMAllocFromExpHeapEx, logged
@@ -719,7 +743,7 @@ void Frame() {
 
 // EGG::SceneManager::createScene(this, id, parent): before the first scene's heaps exist.
 extern "C" void RaceHeap_CreateScene_8023b0e4(CpuContext* ctx) {
-    if (g_arena == 0) {
+    if (g_arenas[0].heap == 0) {
         CreateArena(ctx, ctx->gpr[5]);
     }
     MKW_GUEST_NEXT(8023B0E4)(ctx);
@@ -807,7 +831,7 @@ void RaceHeap_LogUse(CpuContext* ctx, const char* when) {
         arena = g_arenaBytes;
     }
     RT_LOGF("race-heap", "%s: free KB archives mem1 %u mem2 %u, structs mem1 %u mem2 %u debug %u; arena %u of %u KB in use\n",
-            when, free[0] >> 10, free[1] >> 10, free[2] >> 10, free[3] >> 10, free[4] >> 10, arena >> 10, kArenaSize >> 10);
+            when, free[0] >> 10, free[1] >> 10, free[2] >> 10, free[3] >> 10, free[4] >> 10, arena >> 10, ArenaSize() >> 10);
     if (race_heap_timing::On() && std::string_view(when) == "race start") race_heap_timing::Report();
     if (std::string_view(when) == "race start" && TestProfiler_LoadMode()) TestProfiler_Dump();
     if (race_heap_census::Counting() && std::string_view(when) == "race start") {
@@ -824,7 +848,7 @@ void RaceHeap_Check(const char* when) {
     race_heap_check::Check(SceneRvlHeap(scene, kStructsMem1), "structs mem1", when);
     race_heap_check::Check(SceneRvlHeap(scene, kStructsMem2), "structs mem2", when);
     race_heap_check::Check(SceneRvlHeap(scene, kStructsDebug), "structs debug", when);
-    race_heap_check::Check(g_arena, "arena", when);
+    for (const Arena& arena : g_arenas) race_heap_check::Check(arena.heap, "arena", when);
 }
 
 // MEMAllocFromExpHeapEx(heap, size, alignment)
@@ -867,16 +891,23 @@ extern "C" void MEM_AllocFromExpHeapEx_80198d88(CpuContext* ctx) {
             held = ctx->gpr[3] != 0 ? target : 0;
         }
     };
+    const auto placeObject = [&] {
+        place(g_arenas[1].heap);
+        place(g_arenas[0].heap);
+    };
     if (heap != 0 && heap == mem1) {
         place(mem2);
         place(debug);
-        place(g_arena);
+        placeObject();
     } else if (heap != 0 && heap == mem2) {
         place(debug);
-        place(g_arena);
-    } else if (heap != 0 && (heap == debug || heap == SceneRvlHeap(scene, kArchivesMem1) ||
+        placeObject();
+    } else if (heap != 0 && heap == debug) {
+        placeObject();
+    } else if (heap != 0 && (heap == SceneRvlHeap(scene, kArchivesMem1) ||
                              heap == SceneRvlHeap(scene, kArchivesMem2))) {
-        place(g_arena);
+        place(g_arenas[0].heap);
+        place(g_arenas[1].heap);
     } else {
         // Another heap: the game gets null. Logged (first 20), since it usually crashes later.
         static uint32_t logged = 0;
@@ -889,8 +920,8 @@ extern "C" void MEM_AllocFromExpHeapEx_80198d88(CpuContext* ctx) {
     }
     if (held == 0) {
         ctx->gpr[3] = 0;
-        RT_LOGF("race-heap", "out of memory: size=%u asked=0x%08X (mem1=0x%08X mem2=0x%08X debug=0x%08X arena=0x%08X)\n",
-                size, heap, mem1, mem2, debug, g_arena);
+        RT_LOGF("race-heap", "out of memory: size=%u asked=0x%08X (mem1=0x%08X mem2=0x%08X debug=0x%08X), arenas %u of %u MiB in use\n",
+                size, heap, mem1, mem2, debug, g_arenaBytes >> 20, ArenaSize() >> 20);
         return;
     }
     const uint32_t block = ctx->gpr[3];
@@ -912,7 +943,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80198D88, MEM_AllocFromExpHeapEx_80198d88, "MEM_All
 extern "C" void MEM_FindContainHeap_80198658(CpuContext* ctx) {
     const uint32_t address = ctx->gpr[3];
     MKW_GUEST_NEXT(80198658)(ctx);
-    if (g_arena != 0 && ctx->gpr[3] == g_arena) {
+    if (IsArena(ctx->gpr[3])) {
         ctx->gpr[3] = ArenaAskedHeap(address);
     }
 }

@@ -3,6 +3,7 @@
 // Layout and rationale: runtime/include/guest_abi/array_overflow.h.
 
 #include "guest_abi/array_overflow.h"
+#include "guest_abi/player_slots.h"
 #include "guest_abi/rr_versions.h"
 #include "guest_abi/wide_bytes.h"
 
@@ -42,7 +43,7 @@ uint32_t Instance(const ArrayClass& c) {
 
 void InitWindows(const ArrayClass& c, CpuContext* ctx) {
     const uint32_t begin = ClassBase(c.id);
-    const uint32_t end = begin + kWindows * c.window();
+    const uint32_t end = begin + (PlayerSlots::Capacity() - kInlineSlots) * c.window();
     for (uint32_t address = begin; address < end; address += 4) {
         Memory::Write32(address, 0);
     }
@@ -53,7 +54,7 @@ void InitWindows(const ArrayClass& c, CpuContext* ctx) {
         if (array == kNoArray) {
             continue;
         }
-        for (uint32_t index = kInlineSlots; index < kMaxPlayers; ++index) {
+        for (uint32_t index = kInlineSlots; index < PlayerSlots::Capacity(); ++index) {
             ctx->gpr[3] = Window(c, index) + array;
             InvokeIndirectCpu(c.elementCtor, ctx);
         }
@@ -311,7 +312,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8053FC4C, ArchiveMgr_CreateInstance_8053fc4c, "Arch
 void BlooperInkMidPlaces(CpuContext* ctx, uint32_t mgr);
 extern "C" void GessoMgr_ApplyBlooper_807a972c(CpuContext* ctx) {
     const ArrayClass& c = Class(7);
-    for (uint32_t index = kInlineSlots; index < kMaxPlayers; ++index) {
+    for (uint32_t index = kInlineSlots; index < PlayerSlots::Capacity(); ++index) {
         Memory::Write32(Window(c, index) + c.arraysBegin, 0);
     }
     const uint32_t mgr = ctx->gpr[3];
@@ -329,7 +330,7 @@ constexpr uint32_t kActors = 0x3FEC;
 
 void ClearCharacterActors() {
     const ArrayClass& c = Class(12);
-    for (uint32_t index = kInlineSlots; index < kMaxPlayers; ++index) {
+    for (uint32_t index = kInlineSlots; index < PlayerSlots::Capacity(); ++index) {
         Memory::Write32(Window(c, index) + kActors, 0);
     }
 }
@@ -341,7 +342,7 @@ void ClearCharacterActors() {
 // -1 and clears actors[0..11] (through 0x808683E0); do the same for racers 12+.
 extern "C" void CharacterActors_Init_8086817c(CpuContext* ctx) {
     const ArrayClass& c = Class(12);
-    for (uint32_t index = kInlineSlots; index < kMaxPlayers; ++index) {
+    for (uint32_t index = kInlineSlots; index < PlayerSlots::Capacity(); ++index) {
         for (uint32_t word = 0; word < kActorTableWords; ++word) {
             Memory::Write32(Window(c, index) + kActorTable + word * 4, 0xFFFFFFFF);
         }

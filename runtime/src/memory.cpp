@@ -468,6 +468,10 @@ GuestFlat::Backing ClassifyBacking(uint32_t baseAddress) {
         (baseAddress >= Memory::kExtraRamCachedBase && baseAddress < Memory::kExtraRamCachedEnd)) {
         return GuestFlat::Backing::Extra;
     }
+    if ((baseAddress >= Memory::kExtraRam2PhysicalBase && baseAddress < Memory::kExtraRam2PhysicalEnd) ||
+        (baseAddress >= Memory::kExtraRam2CachedBase && baseAddress < Memory::kExtraRam2CachedEnd)) {
+        return GuestFlat::Backing::Extra2;
+    }
 
     return GuestFlat::Backing::Owned;
 }
@@ -580,6 +584,18 @@ Memory::Config Memory::Config::WiiDefaults() {
         .baseAddress = Memory::kExtraRamCachedBase,
         .sizeBytes = Memory::kExtraRamSize,
     });
+    if (Memory::HasExtraRam2()) {
+        config.regions.push_back(RegionConfig{
+            .name = "MKW100_EXTRA_RAM2_PHYSICAL",
+            .baseAddress = Memory::kExtraRam2PhysicalBase,
+            .sizeBytes = Memory::kExtraRam2Size,
+        });
+        config.regions.push_back(RegionConfig{
+            .name = "MKW100_EXTRA_RAM2",
+            .baseAddress = Memory::kExtraRam2CachedBase,
+            .sizeBytes = Memory::kExtraRam2Size,
+        });
+    }
 
     // mkw100 objadd tables of the base game (guest_abi/array_overflow.h), above the Kamek overlay.
     config.regions.push_back(RegionConfig{

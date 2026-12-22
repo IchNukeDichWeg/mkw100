@@ -39,12 +39,28 @@ public:
     static constexpr uint32_t kExtraRamCachedEnd =
         kExtraRamCachedBase + static_cast<uint32_t>(kExtraRamSize);
     static_assert(kExtraRamCachedEnd <= kMem2CachedBase && kExtraRamPhysicalEnd <= kMem2PhysicalBase);
+    // mkw100 past 4096 racers: a second area of it (a racer takes about 60 KB, so 10240 need about
+    // 600 MiB in all), above MEM2 and below MEM1's uncached mirror, where a Wii has nothing. Only in
+    // a game started for that many (UseExtraRam2, before Init): it is 512 MiB of the host's memory.
+    // Its physical alias has 30 bits, one more than a GXTexObj keeps (gx_texture.cpp has the 30th).
+    static constexpr size_t kExtraRam2Size = 512u * 1024u * 1024u;
+    static constexpr uint32_t kExtraRam2PhysicalBase = 0x20000000u;
+    static constexpr uint32_t kExtraRam2CachedBase = 0xA0000000u;
+    static constexpr uint32_t kExtraRam2PhysicalEnd =
+        kExtraRam2PhysicalBase + static_cast<uint32_t>(kExtraRam2Size);
+    static constexpr uint32_t kExtraRam2CachedEnd =
+        kExtraRam2CachedBase + static_cast<uint32_t>(kExtraRam2Size);
+    static_assert(kMem2CachedEnd <= kExtraRam2CachedBase && kExtraRam2CachedEnd <= kMem1UncachedBase &&
+                  kMem2PhysicalEnd <= kExtraRam2PhysicalBase);
+    static void UseExtraRam2() noexcept { extraRam2_ = true; }
+    static bool HasExtraRam2() noexcept { return extraRam2_; }
 
     // A cached address a game object can live at: MEM1, MEM2 or the extra RAM.
-    static constexpr bool IsObjectRam(uint32_t a) {
+    static bool IsObjectRam(uint32_t a) noexcept {
         return (a >= kMem1CachedBase && a < kMem1CachedBase + static_cast<uint32_t>(kMem1Size)) ||
                (a >= kMem2CachedBase && a < kMem2CachedEnd) ||
-               (a >= kExtraRamCachedBase && a < kExtraRamCachedEnd);
+               (a >= kExtraRamCachedBase && a < kExtraRamCachedEnd) ||
+               (extraRam2_ && a >= kExtraRam2CachedBase && a < kExtraRam2CachedEnd);
     }
 
     struct RegionConfig {
@@ -72,6 +88,10 @@ public:
         std::string reason_;
     };
 
+private:
+    static inline bool extraRam2_ = false;
+
+public:
     static void Init(const Config& config);
     // Single flat MEM1 region. Not used by the shipped runtime, but the
     // translator integration-test harnesses emit calls to it.

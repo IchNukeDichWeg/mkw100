@@ -10,7 +10,7 @@
 // texture data outside them (a fixed runtime span gave "GXLoadTexObj rejected data-out-of-range").
 // When the files are missing the HUD overlay's vector digits are used instead.
 //
-// Places without a file (256th and up; 4096 places would be 190 MB of pictures) are drawn from
+// Places without a file (256th and up; 10240 places would be 480 MB of pictures) are drawn from
 // rank_icons/rank_glyphs.bin by rank_compose.cpp, the way generate.py draws the files. That takes
 // about 0.1 s a place, so a worker thread does it: a place asked for is composed first, then the
 // places round it (the next ones a racer passes). Until a place is ready the counter keeps the icon

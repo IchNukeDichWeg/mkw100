@@ -26,7 +26,8 @@ constexpr struct {
     uint32_t size;
 } kRanges[] = {{0x80000000, 0x01800000},
              {Memory::kMem2CachedBase, uint32_t(Memory::kMem2Size)},
-             {Memory::kExtraRamCachedBase, uint32_t(Memory::kExtraRamSize)}};
+             {Memory::kExtraRamCachedBase, uint32_t(Memory::kExtraRamSize)},
+             {Memory::kExtraRam2CachedBase, uint32_t(Memory::kExtraRam2Size)}};
 
 uint32_t Read32(uint32_t address) {
     const uint8_t* p = MKW_FLAT_GUEST_BASE + address;
@@ -35,6 +36,7 @@ uint32_t Read32(uint32_t address) {
 
 bool InRam(uint32_t address) {
     for (const auto& range : kRanges) {
+        if (range.base == Memory::kExtraRam2CachedBase && !Memory::HasExtraRam2()) continue;
         if (address >= range.base && address - range.base < range.size - 0x10) {
             return true;
         }
@@ -64,6 +66,7 @@ uint32_t g_group = 0xFFFFFFFF;
 void CheckHeaps() {
     static const uint8_t signature[4] = {0x45, 0x58, 0x50, 0x48};
     for (const auto& range : kRanges) {
+        if (range.base == Memory::kExtraRam2CachedBase && !Memory::HasExtraRam2()) continue;
         const uint8_t* base = MKW_FLAT_GUEST_BASE + range.base;
         for (uint32_t offset = 0; offset + 0x50 < range.size; offset += 4) {
             if (std::memcmp(base + offset, signature, 4) != 0) {
@@ -97,6 +100,7 @@ void CheckHeaps() {
                         continue;
                     }
                     for (const auto& scan : kRanges) {
+                        if (scan.base == Memory::kExtraRam2CachedBase && !Memory::HasExtraRam2()) continue;
                         for (uint32_t at = scan.base; at + 4 < scan.base + scan.size; at += 4) {
                             if (Read32(at) != payload) {
                                 continue;

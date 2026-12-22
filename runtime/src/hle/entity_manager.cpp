@@ -44,8 +44,9 @@
 
 namespace {
 
-// The racers, their items and the course objects; a unit's point numbers are s16.
-constexpr uint32_t kMaxUnits = std::min<uint32_t>(8 * PlayerSlots::kMaxPlayers, 32000);
+// The racers (about 3 units each), their items and the course objects. A unit's point numbers are
+// s16 in the game; everything that reads them runs here, as u16.
+constexpr uint32_t kMaxUnits = std::min<uint32_t>(8 * PlayerSlots::kMaxPlayers, 65000);
 constexpr uint32_t kGameMaxUnits = 256;
 constexpr uint32_t kUnitSize = 0x20;
 constexpr uint32_t kPool = ArrayOverflow::kEntityUnits;      // kMaxUnits units
@@ -83,9 +84,9 @@ float RF(uint32_t a) { return Memory::ReadFloat32(a); }
 void WF(uint32_t a, float v) { Memory::WriteFloat32(a, v); }
 uint32_t R32(uint32_t a) { return Memory::Read32(a); }
 void W32(uint32_t a, uint32_t v) { Memory::Write32(a, v); }
-int RS16(uint32_t a) { return int(int16_t(Memory::Read16(a))); }
-void WS16(uint32_t a, int v) { Memory::Write16(a, uint16_t(int16_t(v))); }
-void AddS16(uint32_t a, int d) { WS16(a, RS16(a) + d); }
+int RPoint(uint32_t a) { return int(Memory::Read16(a)); }
+void WPoint(uint32_t a, int v) { Memory::Write16(a, uint16_t(v)); }
+void AddPoint(uint32_t a, int d) { WPoint(a, RPoint(a) + d); }
 
 void SetCount(int count) {
     g_mgr.count = count;
@@ -182,8 +183,8 @@ uint32_t Insert(float radius, float maxSpeed, uint32_t pos, uint32_t flag, uint3
     if (m.count == 0) {
         m.high[0] = {zHigh, 0, 0};
         m.low[0] = {zLow, 0, unitId};
-        WS16(Unit(0) + kUHigh, 0);  // as the game: unit 0, which is this one when the index is empty
-        WS16(Unit(0) + kULow, 0);
+        WPoint(Unit(0) + kUHigh, 0);  // as the game: unit 0, which is this one when the index is empty
+        WPoint(Unit(0) + kULow, 0);
         SetCount(1);
         return unit;
     }
@@ -196,15 +197,15 @@ uint32_t Insert(float radius, float maxSpeed, uint32_t pos, uint32_t flag, uint3
         if (i == 1) break;
         i = (i + 1) / 2;
     }
-    WS16(unit + kUHigh, highIdx);
-    WS16(unit + kULow, lowIdx);
+    WPoint(unit + kUHigh, highIdx);
+    WPoint(unit + kULow, lowIdx);
 
     for (int i = m.count; i > highIdx; --i) {
         m.high[i] = m.high[i - 1];
         HighPoint& h = m.high[i];
         LowPoint& l = m.low[h.lowPoint];
         ++l.highPoint;
-        AddS16(Unit(l.unitId) + kUHigh, 1);
+        AddPoint(Unit(l.unitId) + kUHigh, 1);
         if (h.minLowPoint >= lowIdx) ++h.minLowPoint;
     }
     m.high[highIdx].lowPoint = lowIdx;
@@ -220,7 +221,7 @@ uint32_t Insert(float radius, float maxSpeed, uint32_t pos, uint32_t flag, uint3
         m.low[i] = m.low[i - 1];
         LowPoint& l = m.low[i];
         ++m.high[l.highPoint].lowPoint;
-        AddS16(Unit(l.unitId) + kULow, 1);
+        AddPoint(Unit(l.unitId) + kULow, 1);
     }
     m.low[lowIdx] = {zLow, highIdx, unitId};
     SetCount(m.count + 1);
@@ -230,21 +231,21 @@ uint32_t Insert(float radius, float maxSpeed, uint32_t pos, uint32_t flag, uint3
 void Remove(uint32_t unit) {
     Manager& m = g_mgr;
     if (unit == 0 || (R32(unit + kUFlag) & kFlagActive) == 0) return;
-    const int highIdx = RS16(unit + kUHigh), lowIdx = RS16(unit + kULow);
+    const int highIdx = RPoint(unit + kUHigh), lowIdx = RPoint(unit + kULow);
 
     for (int i = highIdx; i < m.count - 1; ++i) {
         m.high[i] = m.high[i + 1];
         HighPoint& h = m.high[i];
         LowPoint& l = m.low[h.lowPoint];
         --l.highPoint;
-        AddS16(Unit(l.unitId) + kUHigh, -1);
+        AddPoint(Unit(l.unitId) + kUHigh, -1);
         if (h.minLowPoint > lowIdx) --h.minLowPoint;
     }
     for (int i = lowIdx; i < m.count - 1; ++i) {
         m.low[i] = m.low[i + 1];
         LowPoint& l = m.low[i];
         --m.high[l.highPoint].lowPoint;
-        AddS16(Unit(l.unitId) + kULow, -1);
+        AddPoint(Unit(l.unitId) + kULow, -1);
         if (l.highPoint >= highIdx) continue;
         int minLow = m.high[l.highPoint].minLowPoint;
         if (minLow != lowIdx) continue;
@@ -274,8 +275,8 @@ void Calc() {
             const float x = RF(pos), z = RF(pos + 8);
             WF(unit + kUXMax, x + range);
             WF(unit + kUXMin, x - range);
-            m.high[RS16(unit + kUHigh)].z = z + range;
-            m.low[RS16(unit + kULow)].z = z - range;
+            m.high[RPoint(unit + kUHigh)].z = z + range;
+            m.low[RPoint(unit + kULow)].z = z - range;
             W32(unit + kUFlag, flag & ~kFlagRecalcOnce);
         }
         if (++active >= m.count) break;
@@ -290,8 +291,8 @@ void Calc() {
             LowPoint& lowerLow = m.low[lower.lowPoint];
             ++upperLow.highPoint;
             --lowerLow.highPoint;
-            AddS16(Unit(upperLow.unitId) + kUHigh, 1);
-            AddS16(Unit(lowerLow.unitId) + kUHigh, -1);
+            AddPoint(Unit(upperLow.unitId) + kUHigh, 1);
+            AddPoint(Unit(lowerLow.unitId) + kUHigh, -1);
             int& nextMin = upper.minLowPoint;
             if (nextMin == lower.lowPoint) {
                 do { ++nextMin; } while (m.low[nextMin].highPoint < j);
@@ -307,8 +308,8 @@ void Calc() {
             LowPoint& lower = m.low[j - 1];
             ++m.high[upper.highPoint].lowPoint;
             --m.high[lower.highPoint].lowPoint;
-            AddS16(Unit(upper.unitId) + kULow, 1);
-            AddS16(Unit(lower.unitId) + kULow, -1);
+            AddPoint(Unit(upper.unitId) + kULow, 1);
+            AddPoint(Unit(lower.unitId) + kULow, -1);
             if (upper.highPoint > lower.highPoint) {
                 int k = upper.highPoint;
                 while (k > lower.highPoint && m.high[k].minLowPoint == j - 1) ++m.high[k--].minLowPoint;
@@ -328,7 +329,7 @@ void AddResult(uint32_t unit) {
 void SearchUnit(uint32_t unit, uint32_t flag) {
     Manager& m = g_mgr;
     if ((R32(unit + kUFlag) & kFlagActive) == 0) return;
-    int highIdx = RS16(unit + kUHigh), lowIdx = RS16(unit + kULow);
+    int highIdx = RPoint(unit + kUHigh), lowIdx = RPoint(unit + kULow);
     const int origLow = lowIdx;
     const float highZ = m.high[highIdx].z, lowZ = m.low[origLow].z;
     const float xMax = RF(unit + kUXMax), xMin = RF(unit + kUXMin);

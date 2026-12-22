@@ -30,7 +30,7 @@ struct CpuContext;
 namespace ArrayOverflow {
 
 inline constexpr uint32_t kInlineSlots = 12;
-inline constexpr uint32_t kMaxPlayers = 4096;  // PlayerSlots::kMaxPlayers
+inline constexpr uint32_t kMaxPlayers = 10240;  // PlayerSlots::kMaxPlayers
 inline constexpr uint32_t kWindows = kMaxPlayers - kInlineSlots;
 // Above the Kamek overlay (0x81800000, 2 MiB) and below the extra RAM (0x84000000, memory.h).
 inline constexpr uint32_t kShadowBase = 0x82000000;
@@ -39,17 +39,19 @@ inline constexpr uint32_t kMaxClasses = 16;
 inline constexpr uint32_t kShadowSize = kClassSpan * kMaxClasses;
 // Fixed-address tables the runtime gives the game in place of tables sized for 12 players that live
 // as long as the game (effect_groups.cpp), in a region of their own above the player slots (they
-// were the last class span; 4098 effect groups' activity lists alone take 1.8 MB). In 2 MiB parts:
-inline constexpr uint32_t kNativeTables = 0xA4000000;
-inline constexpr uint32_t kNativeTablesPart = 0x200000;
-inline constexpr uint32_t kNativeTablesSize = 6 * kNativeTablesPart;
+// were the last class span; 10242 effect groups' activity lists alone take 1.1 MB). In 4 MiB parts:
+inline constexpr uint32_t kNativeTables = 0xE8000000;
+inline constexpr uint32_t kNativeTablesPart = 0x400000;
+inline constexpr uint32_t kNativeTablesSize = 7 * kNativeTablesPart;
 // Runtime strings handed to the menu text lookup (vs_racers_option.cpp).
 inline constexpr uint32_t kMenuText = kNativeTables + kNativeTablesPart;
+// The widened PowMgr of a race past 4096 racers (pow_manager.cpp), behind the menu texts.
+inline constexpr uint32_t kPowView = kMenuText + 0x100000;
 // The EntityManager's units and search results (entity_manager.cpp).
 inline constexpr uint32_t kEntityUnits = kNativeTables + 2 * kNativeTablesPart;
-// The windows of the classes that outgrow kClassSpan at 4096 racers (ClassBase).
+// The windows of the classes that outgrow kClassSpan at 10240 racers (ClassBase).
 inline constexpr uint32_t kWideClasses = kNativeTables + 3 * kNativeTablesPart;
-inline constexpr uint32_t kWideClassIds[] = {5, 8, 9};  // input_manager, driver_manager, archive_manager
+inline constexpr uint32_t kWideClassIds[] = {5, 8, 9, 12};  // input_, driver_ and archive_manager, character_actors
 static_assert(3 + std::size(kWideClassIds) <= kNativeTablesSize / kNativeTablesPart);
 
 // objadd tables of the base game (array-sites.txt): 0x4000 bytes per object, room for 1012
@@ -58,8 +60,10 @@ static_assert(3 + std::size(kWideClassIds) <= kNativeTablesSize / kNativeTablesP
 inline constexpr uint32_t kObjectShadowBase = 0x81A00000;
 inline constexpr uint32_t kObjectShadowSize = 0x600000;
 // One object's table in kObjectShadowBase: elements 12+ of up to 12 bytes, 0x4000 at least.
+static_assert(kMaxPlayers < 0x4000);
 inline constexpr uint32_t kObjectTableSpacing = ((kMaxPlayers - kInlineSlots) * 12 + 0xFFF) / 0x1000 * 0x1000 > 0x4000
     ? ((kMaxPlayers - kInlineSlots) * 12 + 0xFFF) / 0x1000 * 0x1000 : 0x4000;
+static_assert(8 * kObjectTableSpacing <= kObjectShadowSize);  // MKW100_ObjectArrayAdd: 8 tables a base
 
 inline constexpr uint32_t kNoArray = 0xFFFFFFFF;
 // ArrayClass::member for a static object: instanceGlobal is the object itself, not a pointer to it.

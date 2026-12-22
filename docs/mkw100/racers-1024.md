@@ -167,6 +167,33 @@ Still open at 1024: 27 to 61 karts, all racers 256 and up, are put back on the c
 seconds by the course collision's fall floor (`Kart::Collision::CheckTriggersAndOOB`, logged by
 `[start-check] out of course`); their grid slots are on the road, so they drive off it first.
 
+## 2048 racers
+
+`kMaxPlayers` is 2048 (`player_slots.h`, `array_overflow.h`) and the wide-byte limit 0x1000. What
+moved or grew: the player slots (0x83000000, 32 MiB); the effect group tables and menu texts, now a
+region of their own at 0x88000000 (4 MiB; 2050 effect groups' activity lists take 900 KB, more than
+their half of the last class span); the base game's object tables at 0x81A00000 (one per object,
+`kObjectTableSpacing`, 0x6000 at 2048); EntityManager units (8 per racer); place texts up to 2048th
+(msg indices 0x7000 + place, racer names for the online results moved to 0x7900, first 1024 racers);
+the renderer's per-frame buffers (`patches/aurora/0001`: storage 96 MiB, vertex 64, index 32;
+48 MiB of storage overflowed at 2048), with `patches/aurora/0003` asking the GPU for buffers past
+WebGPU's 256 MiB default, since each of the 5 staging buffers holds them all (312 MiB). The array
+classes still fit their 1 MiB spans (the largest window, 384 bytes, times 2037).
+
+r2k-2048b (w41): Luigi Circuit, 1 lap, 2048 racers (one human on the scripted pad) to the end, every
+racer placed and timed, 10 start respawns. Memory is the limit now: at the race's start the race
+scene's MEM2 struct heap had 1 KB free (34 MB at 1024), and the index buffer reached 26.7 of
+32 MiB. Not run yet at 2048: a second race, other courses, the menus.
+
+## Start grid past 12 (22.12)
+
+The road grid (`start_grid.cpp`) lays rows back along the CPU route, measures each row's road with
+the checkpoint quads, the fall-boundary AREAs and the course collision (`CourseMgr::IsColliding`
+0x8078F500), and stands karts on the floor found. Past 255 racers each CPU takes its slot's route
+point and `ENPTController::Init` runs again (`start_route.cpp`). 1024 racers, Luigi Circuit: 0
+start respawns (52 before). Rainbow Road still loses most far-back karts over the edge after the
+start, at 200 racers too; not solved.
+
 ## Finding sites
 
 Two diagnostic site lines make a tracing build when added at the top of `array-sites.txt` (after

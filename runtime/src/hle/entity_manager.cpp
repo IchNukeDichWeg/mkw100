@@ -29,6 +29,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/player_slots.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -42,7 +43,7 @@
 
 namespace {
 
-constexpr uint32_t kMaxUnits = 8192;  // 1024 racers, their items and the course objects
+constexpr uint32_t kMaxUnits = 8 * PlayerSlots::kMaxPlayers;  // the racers, their items and the course objects
 constexpr uint32_t kGameMaxUnits = 256;
 constexpr uint32_t kUnitSize = 0x20;
 // Array shadow class span 12 (array_overflow.h), unused by any array class.

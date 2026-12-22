@@ -30,24 +30,29 @@ struct CpuContext;
 namespace ArrayOverflow {
 
 inline constexpr uint32_t kInlineSlots = 12;
-inline constexpr uint32_t kMaxPlayers = 1024;  // PlayerSlots::kMaxPlayers
+inline constexpr uint32_t kMaxPlayers = 2048;  // PlayerSlots::kMaxPlayers
 inline constexpr uint32_t kWindows = kMaxPlayers - kInlineSlots;
 // Above the Kamek overlay (0x81800000, 2 MiB) and below the player slot overflow (0x83000000).
 inline constexpr uint32_t kShadowBase = 0x82000000;
 inline constexpr uint32_t kClassSpan = 0x100000;
 inline constexpr uint32_t kMaxClasses = 16;
 inline constexpr uint32_t kShadowSize = kClassSpan * kMaxClasses;
-// The last class span is not a class's: it holds fixed-address tables the runtime gives the game in
-// place of tables sized for 12 players that live as long as the game (effect_groups.cpp).
-inline constexpr uint32_t kNativeTables = kShadowBase + (kMaxClasses - 1) * kClassSpan;
+// Fixed-address tables the runtime gives the game in place of tables sized for 12 players that live
+// as long as the game (effect_groups.cpp), in a region of their own above the player slots (they
+// were the last class span; 2050 effect groups' activity lists alone take 900 KB).
+inline constexpr uint32_t kNativeTables = 0x88000000;
+inline constexpr uint32_t kNativeTablesSize = 0x400000;
 // Its second half: runtime strings handed to the menu text lookup (vs_racers_option.cpp).
-inline constexpr uint32_t kMenuText = kNativeTables + kClassSpan / 2;
+inline constexpr uint32_t kMenuText = kNativeTables + kNativeTablesSize / 2;
 
 // objadd tables of the base game (array-sites.txt): 0x4000 bytes per object, room for 1012
 // elements of 12 bytes, where the player slots were up to 255 racers. Packs' objadd tables stay in
 // the class spans, 0x1000 per object.
 inline constexpr uint32_t kObjectShadowBase = 0x81A00000;
 inline constexpr uint32_t kObjectShadowSize = 0x600000;
+// One object's table in kObjectShadowBase: elements 12+ of up to 12 bytes, 0x4000 at least.
+inline constexpr uint32_t kObjectTableSpacing = ((kMaxPlayers - kInlineSlots) * 12 + 0xFFF) / 0x1000 * 0x1000 > 0x4000
+    ? ((kMaxPlayers - kInlineSlots) * 12 + 0xFFF) / 0x1000 * 0x1000 : 0x4000;
 
 inline constexpr uint32_t kNoArray = 0xFFFFFFFF;
 // ArrayClass::member for a static object: instanceGlobal is the object itself, not a pointer to it.
@@ -126,7 +131,7 @@ constexpr bool ValidTable() {
             return false;
         }
     }
-    return std::size(kClasses) < kMaxClasses;  // the last span is kNativeTables
+    return std::size(kClasses) < kMaxClasses;
 }
 static_assert(ValidTable(), "class ids must be 1..n in order, and the windows must fit the span");
 

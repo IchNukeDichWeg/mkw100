@@ -17,7 +17,7 @@
 
 namespace WideBytes {
 
-inline constexpr uint32_t kLimit = 0x800;
+inline constexpr uint32_t kLimit = 0x1000;
 
 // Whether values past 255 are kept (a race of more than 255 racers was asked for).
 bool Enabled();

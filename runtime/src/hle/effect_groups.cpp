@@ -53,7 +53,7 @@ constexpr uint32_t kActivityListOffset = 0x14;          // both lists link throu
 
 // Fixed tables in the native span.
 constexpr uint32_t kSlotTable = ArrayOverflow::kNativeTables;
-constexpr uint32_t kActivityTable = kSlotTable + 0x1800;  // room for 1536 group slots
+constexpr uint32_t kActivityTable = kSlotTable + 0x4000;  // room for 4096 group slots
 static_assert(kMaxGroups * 4 <= kActivityTable - kSlotTable);
 static_assert(kActivityTable + kMaxGroups * kNw4rPerGroup * kActivitySize <= ArrayOverflow::kMenuText);
 

@@ -578,6 +578,13 @@ Memory::Config Memory::Config::WiiDefaults() {
         .sizeBytes = PlayerSlots::kOverflowSize,
     });
 
+    // mkw100 native tables and menu texts (guest_abi/array_overflow.h), above the player slots.
+    config.regions.push_back(RegionConfig{
+        .name = "MKW100_NATIVE_TABLES",
+        .baseAddress = ArrayOverflow::kNativeTables,
+        .sizeBytes = ArrayOverflow::kNativeTablesSize,
+    });
+
     // mkw100 shadow windows (guest_abi/array_overflow.h): elements 12+ of singleton per-player
     // arrays, right above the player slot overflow.
     config.regions.push_back(RegionConfig{

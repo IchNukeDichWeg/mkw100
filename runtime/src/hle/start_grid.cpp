@@ -223,6 +223,33 @@ bool RoadOk(CpuContext* ctx, uint32_t ckpt, float x, float y, float z, float* fl
     return true;
 }
 
+// ObjectsKCLMgr (the floors that belong to objects), u16 count at +4: with 0 its IsColliding
+// (0x8081BE48), the second half of CourseMgr::IsColliding, finds nothing. Ghost Valley 2's road has
+// 602 loose blocks along its edges (obakeblockSFC) that drop once karts are on them: with the grid's
+// outer lanes on them most of a 4096-racer field fell at GO (3143 respawns in 20 s, the user's race,
+// 22.12.2026). The grid takes the course's own floor and uses the objects' only for a field that
+// does not fit on it.
+constexpr uint32_t kGridObjectFloors = 0x809C4310;
+constexpr uint32_t kGridObjectFloorCount = 0x4;
+
+class CourseFloorOnly {
+public:
+    explicit CourseFloorOnly(bool on) {
+        manager_ = on ? Memory::Read32(kGridObjectFloors) : 0;
+        if (manager_ == 0) return;
+        count_ = Memory::Read16(manager_ + kGridObjectFloorCount);
+        Memory::Write16(manager_ + kGridObjectFloorCount, 0);
+    }
+    ~CourseFloorOnly() {
+        if (manager_) Memory::Write16(manager_ + kGridObjectFloorCount, uint16_t(count_));
+    }
+    CourseFloorOnly(const CourseFloorOnly&) = delete;
+    CourseFloorOnly& operator=(const CourseFloorOnly&) = delete;
+
+private:
+    uint32_t manager_ = 0, count_ = 0;
+};
+
 // `squeeze`: rows and lanes that much closer, for a field that needs more than the whole lap.
 // `lapFull`: false came from that, and a smaller squeeze may do.
 bool BuildRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t karts, std::vector<RoadSlot>& slots, float squeeze, bool& lapFull) {
@@ -367,11 +394,16 @@ bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t karts
     if (builtFor != ktpt || builtKarts != karts || builtManager != manager) {
         builtFor = ktpt; builtKarts = karts; builtManager = manager;
         // Too many karts for one lap: closer rows and lanes (a kart is about 150 wide and 200 long).
-        for (const float squeeze : {1.0f, 0.85f, 0.7f, 0.6f}) {
+        for (const bool objectFloors : {false, true}) {
             bool lapFull = false;
-            builtOk = BuildRoadGrid(ctx, ktpt, karts, slots, squeeze, lapFull);
-            if (builtOk || !lapFull) break;
-            std::fprintf(stderr, "[start-grid] %u karts do not fit one lap at %.2f of the usual distances\n", karts, squeeze);
+            for (const float squeeze : {1.0f, 0.85f, 0.7f, 0.6f}) {
+                const CourseFloorOnly courseOnly(!objectFloors);
+                builtOk = BuildRoadGrid(ctx, ktpt, karts, slots, squeeze, lapFull);
+                if (builtOk || !lapFull) break;
+                std::fprintf(stderr, "[start-grid] %u karts do not fit one lap at %.2f of the usual distances%s\n", karts, squeeze,
+                             objectFloors ? ", object floors included" : "");
+            }
+            if (builtOk) break;
         }
     }
     if (!builtOk || rank == 0 || rank > slots.size()) return false;

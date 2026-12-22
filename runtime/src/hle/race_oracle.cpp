@@ -325,6 +325,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     RrItemFever::TestGiveItem(ctx, raceinfo);
     ThunderCloud::RaceFrame(ctx, raceinfo);
     StartRoute::RaceFrame(ctx, raceinfo);  // past 255 racers only
+    StarTrace::RaceFrame(ctx, raceinfo);   // tests (MKW100_TEST_STAR_TRACE)
     StartCheck::RaceFrame(raceinfo);  // past 12 racers: start respawns logged
     FinishOrder::RaceFrame(raceinfo);  // past 255 racers: same-frame finishers by time
     WriteWatch::RaceFrame(raceinfo);  // MKW100_WATCH_WRITE only

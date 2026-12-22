@@ -230,6 +230,69 @@ void Allocate(CpuContext* ctx, uint32_t heap, uint32_t size, uint32_t alignment)
     MKW_GUEST_NEXT(80198D88)(ctx);
 }
 
+// MEMFreeToExpHeap (0x80199038, RecycleRegion_ 0x80198B40) for many blocks of one ExpHeap, given from
+// the highest address down. The free list is sorted by address and the game walks it from its lowest
+// block for every free: 146 s for the 1.6 million blocks a 4096-racer race leaves, in one go now.
+// The walk goes down the list once instead: each block's place is at or below the last one's.
+// MEMiExpHeapHead at heap +0x3C: free list head and tail, used list head and tail. Block head
+// (0x10 bytes before the block): u16 signature, u16 attributes (bits 8-14: bytes skipped for the
+// alignment before it), +4 size, +8 previous, +0xC next.
+class DescendingFree {
+public:
+    DescendingFree(CpuContext* ctx, uint32_t heap) : ctx_(ctx), heap_(heap), lists_(heap + 0x3C), below_(Memory::Read32(heap + 0x40)) {
+        locked_ = (Memory::Read32(heap + 0x38) & 4) != 0;
+        if (locked_) Mutex(0x801A7EE4);  // OSLockMutex
+    }
+    ~DescendingFree() {
+        if (locked_) Mutex(0x801A7FC0);  // OSUnlockMutex
+    }
+    DescendingFree(const DescendingFree&) = delete;
+    DescendingFree& operator=(const DescendingFree&) = delete;
+
+    void Free(uint32_t block) {
+        const uint32_t head = block - 0x10;
+        uint32_t start = head - ((Memory::Read16(head + 2) >> 8) & 0x7F);
+        uint32_t end = head + Memory::Read32(head + 4) + 0x10;
+        Unlink(lists_ + 8, head);
+        while (below_ != 0 && below_ >= start) below_ = Memory::Read32(below_ + 8);
+        const uint32_t above = below_ != 0 ? Memory::Read32(below_ + 0xC) : Memory::Read32(lists_);
+        if (above != 0 && above == end) {
+            end = above + Memory::Read32(above + 4) + 0x10;
+            Unlink(lists_, above);
+        }
+        if (below_ != 0 && below_ + Memory::Read32(below_ + 4) + 0x10 == start) {
+            start = below_;
+            below_ = Memory::Read32(start + 8);
+            Unlink(lists_, start);
+        }
+        if (end - start < 0x10) return;
+        const uint32_t next = below_ != 0 ? Memory::Read32(below_ + 0xC) : Memory::Read32(lists_);
+        Memory::Write16(start, 0x4652);  // "FR"
+        Memory::Write16(start + 2, 0);
+        Memory::Write32(start + 4, end - start - 0x10);
+        Memory::Write32(start + 8, below_);
+        Memory::Write32(start + 0xC, next);
+        Memory::Write32(below_ != 0 ? below_ + 0xC : lists_, start);
+        Memory::Write32(next != 0 ? next + 8 : lists_ + 4, start);
+    }
+
+private:
+    static void Unlink(uint32_t list, uint32_t head) {
+        const uint32_t previous = Memory::Read32(head + 8), next = Memory::Read32(head + 0xC);
+        Memory::Write32(previous != 0 ? previous + 0xC : list, next);
+        Memory::Write32(next != 0 ? next + 8 : list + 4, previous);
+    }
+    void Mutex(uint32_t function) {
+        ctx_->gpr[3] = heap_ + 0x20;
+        InvokeIndirectCpu(function, ctx_);
+    }
+
+    CpuContext* ctx_;
+    uint32_t heap_, lists_;
+    uint32_t below_;  // the highest free block below the last one freed
+    bool locked_ = false;
+};
+
 // Before `heap` is emptied or destroyed: free its blocks that live in other heaps, and forget the
 // blocks that live in it (they go with it), and the shared kart archives in it.
 void ReleaseOverflow(CpuContext* ctx, uint32_t heap, bool destroyed) {
@@ -258,21 +321,43 @@ void ReleaseOverflow(CpuContext* ctx, uint32_t heap, bool destroyed) {
     if (release.empty()) {
         return;
     }
-    // From the highest address down: the heap's free list is sorted by address, and every free walks it
-    // from its lowest block up to the one being freed (RecycleRegion_ 0x80198B40). In the map's order the
-    // walks grew with the blocks already freed, and emptying the course intro's heaps took most of the
-    // 25 minutes a 2048-racer race took to load. The free list ends up the same either way.
-    std::sort(release.begin(), release.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    // Heap by heap, from the highest address down (DescendingFree). In the map's order, one game call
+    // each, emptying the course intro's heaps took most of the 25 minutes a 2048-racer race took to
+    // load. The free lists end up the same either way.
+    std::sort(release.begin(), release.end(), [](const auto& a, const auto& b) {
+        return a.second != b.second ? a.second > b.second : a.first > b.first;
+    });
     const auto start = std::chrono::steady_clock::now();
     const CpuContext saved = *ctx;
-    for (const auto& [block, held] : release) {
-        ctx->gpr[3] = held;
-        ctx->gpr[4] = block;
-        MKW_GUEST_NEXT(80199038)(ctx);
+    // MKW100_TEST_GAME_FREE (tests): the game's own free, block by block.
+    static const bool gameFree = std::getenv("MKW100_TEST_GAME_FREE") != nullptr;
+    for (size_t i = 0; i < release.size();) {
+        const uint32_t held = release[i].second;
+        if (gameFree) {
+            ctx->gpr[3] = held;
+            ctx->gpr[4] = release[i++].first;
+            MKW_GUEST_NEXT(80199038)(ctx);
+            continue;
+        }
+        DescendingFree free(ctx, held);
+        for (; i < release.size() && release[i].second == held; ++i) free.Free(release[i].first);
     }
     *ctx = saved;
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
-    if (ms >= 1000) {
+    // MKW100_HEAP_CHECK (tests): the free lists it left, to compare a run with MKW100_TEST_GAME_FREE.
+    static const bool check = std::getenv("MKW100_HEAP_CHECK") != nullptr;
+    for (size_t i = 0; check && i < release.size(); ++i) {
+        const uint32_t held = release[i].second;
+        if (i != 0 && release[i - 1].second == held) continue;
+        uint64_t hash = 0xCBF29CE484222325ull, bytes = 0, blocks = 0;
+        for (uint32_t b = Memory::Read32(held + 0x3C); b != 0 && blocks < 4000000; b = Memory::Read32(b + 0xC), ++blocks) {
+            bytes += Memory::Read32(b + 4);
+            for (const uint32_t v : {b, Memory::Read32(b + 4), Memory::Read32(b + 8)}) hash = (hash ^ v) * 0x100000001B3ull;
+        }
+        RT_LOGF("race-heap", "heap 0x%08X emptied (%zu blocks): free list of 0x%08X has %llu blocks, %llu bytes, hash %016llx\n", heap,
+                release.size(), held, (unsigned long long)blocks, (unsigned long long)bytes, (unsigned long long)hash);
+    }
+    if (ms >= 100) {
         RT_LOGF("race-heap", "heap 0x%08X emptied: %zu blocks made elsewhere freed in %lld ms\n", heap, release.size(),
                 static_cast<long long>(ms));
     }

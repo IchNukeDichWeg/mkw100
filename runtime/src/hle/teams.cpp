@@ -602,8 +602,15 @@ extern "C" void Teams_FibCollision_8057325c(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8057325C, Teams_FibCollision_8057325c, "Teams_FibCollision_8057325c");
 
+namespace StarTrace {  // star_trace.cpp (tests)
+void* PairBegin(uint32_t collision, uint32_t link);
+void PairEnd(void* pair);
+}
+
 extern "C" void Teams_KartCollision_8056f7f0(CpuContext* ctx) {
     TeamsHitScope scope;
+    void* const starTrace = StarTrace::PairBegin(ctx->gpr[3], ctx->gpr[4]);
     MKW_GUEST_NEXT(8056F7F0)(ctx);
+    if (starTrace) StarTrace::PairEnd(starTrace);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8056F7F0, Teams_KartCollision_8056f7f0, "Teams_KartCollision_8056f7f0");

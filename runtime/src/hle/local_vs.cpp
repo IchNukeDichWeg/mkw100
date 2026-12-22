@@ -1045,8 +1045,17 @@ REGISTER_NATIVE_WRAPPER_AS(0x8085C4F4, LocalVs_RowCount_8085c4f4, "LocalVs_RowCo
 // the row's message holder re-applies its message when drawn. The "+N" box (get_point) is set
 // with message 1315 and the racer's points on every fill: FillScoreDiff only runs on the first
 // fill, because re-arming its animation ends the page.
+//
+// How long a page stays: Leaderboard::AfterControlUpdate (0x8085C0C4) ends it on the frame its
+// state's frame counter (+0x1C) equals its duration (+0x44, 600 frames: 10 s); A ends it at once.
+// 10 s showed about 800 of 4096 racers (the user's race, 22.12.2026). Past 12 racers a page stays
+// kPageSeconds, counted again from each scroll, in real time: a big field runs at a few frames a
+// second. Online the room's results clock decides (netplay.cpp kNetplayResultsTime) and the pages
+// keep the game's time.
 namespace results_scroll {
 constexpr uint32_t kRows = 12;
+constexpr uint32_t kStateFrames = 0x1C, kDuration = 0x44;  // Page: frames in this state; Leaderboard: its length
+constexpr float kPageSeconds = 60.0f;
 constexpr uint32_t kPositionPane = 0x808AA470;  // "position", CtrlRaceResult's place text box
 constexpr uint32_t kGetPointPane = 0x808AF204;  // "get_point", hidden on the standings page
 constexpr uint32_t kNumberMessage = 1313;       // FillScore's style message ("pts")
@@ -1060,7 +1069,12 @@ uint32_t page = 0;       // the leaderboard page being scrolled, 0 when none
 bool standingsPage = false;
 uint32_t offset = 0;
 uint32_t count = 0;
-uint32_t repeat = 0;
+using Clock = std::chrono::steady_clock;
+Clock::time_point keptSince{};   // the page opened, or was scrolled last
+Clock::time_point heldSince{};   // the stick is held since then; none when it is let go
+Clock::time_point lastFrame{};
+float heldRows = 0;              // rows a held stick still has to move
+bool expired = false;            // the page's time is up
 std::array<uint32_t, 12> rowPlayer{};  // racer shown in each row, for the team tint re-applied each frame
 
 uint32_t Control(uint32_t pg, uint32_t row) { return Memory::Read32(Memory::Read32(pg + 0x1A0) + 4 * row); }
@@ -1175,6 +1189,39 @@ std::vector<local_vs_detail::Entry> StandingsByTotal() {
     return rows;
 }
 
+float Seconds(Clock::time_point from, Clock::time_point to) { return std::chrono::duration<float>(to - from).count(); }
+
+void ResetScroll() {
+    keptSince = lastFrame = Clock::now();
+    heldSince = Clock::time_point{};
+    heldRows = 0;
+    expired = false;
+}
+
+// Once a frame: the page's end (a test for equality) stays two frames ahead until its time is up.
+void KeepPageOpen(uint32_t pg, Clock::time_point now) {
+    if (count <= kRows || Netplay::MenuRace() || expired) return;
+    if (Seconds(keptSince, now) >= kPageSeconds) {
+        expired = true;
+        RT_LOGF("local-vs", "results page of %u rows ends: %.0f s without a scroll\n", count, kPageSeconds);
+        return;
+    }
+    Memory::Write32(pg + kDuration, Memory::Read32(pg + kStateFrames) + 2);
+}
+
+// The rows a held stick moves this frame: from 0.2 s on 15 a second, and after another second as
+// many as cross the whole field in 20 s (205 a second at 4096 racers, still 15 up to 300).
+int HeldRows(Clock::time_point now) {
+    if (heldSince == Clock::time_point{}) heldSince = now;
+    const float held = Seconds(heldSince, now);
+    if (held < 0.2f) return 0;
+    const float rate = held < 1.2f ? 15.0f : std::max(15.0f, float(count) / 20.0f);
+    heldRows += rate * std::min(Seconds(lastFrame, now), 0.5f);
+    const int rows = int(heldRows);
+    heldRows -= float(rows);
+    return rows;
+}
+
 // The window that shows place `place` (1-based) about mid-screen.
 uint32_t OffsetAround(uint32_t place, uint32_t total) {
     if (total <= kRows || place == 0) return 0;
@@ -1195,7 +1242,7 @@ extern "C" void LocalVs_UpdateRows_8085c858(CpuContext* ctx) {
     const auto byPlace = StandingsByPlace();
     uint32_t mine = 0;
     for (const auto& e : byPlace) if (e.id == local_vs_detail::OwnRacer()) mine = e.place;
-    page = pg; standingsPage = false; count = uint32_t(byPlace.size()); repeat = 0;
+    page = pg; standingsPage = false; count = uint32_t(byPlace.size()); ResetScroll();
     offset = OffsetAround(mine, count);
     for (uint32_t row = 0; row < kRows && row < count; ++row) FillRaceRow(ctx, saved, pg, row, true, byPlace);
     *ctx = saved;
@@ -1218,7 +1265,7 @@ extern "C" void LocalVs_TotalRows_8085cae8(CpuContext* ctx) {
     }
     uint32_t mine = 0;
     for (uint32_t i = 0; i < rows.size(); ++i) if (rows[i].id == local_vs_detail::OwnRacer()) mine = i + 1;
-    page = pg; standingsPage = true; repeat = 0;
+    page = pg; standingsPage = true; ResetScroll();
     count = uint32_t(rows.size() + (Teams::Active() ? Teams::LastStandings().size() : 0));
     {
         const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
@@ -1265,13 +1312,17 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
         *ctx = before;
     }
     if (count <= kRows) return;
+    const auto frameTime = Clock::now();
+    KeepPageOpen(pg, frameTime);
     const CpuContext saved = *ctx;
     Call(ctx, saved, 0x805EEE0C, 0);  // ManipulatorManager::GetControllerHolder(0)
     const uint32_t holder = ctx->gpr[3];
     *ctx = saved;
     if (holder < 0x80000000u) return;
     const uint32_t now = Memory::Read16(holder + 0x5C), before = Memory::Read16(holder + 0x90);  // UIState actions
-    const float stickY = Memory::ReadFloat32(holder + 0x64);
+    // MKW100_TEST_RESULTS_HOLD (tests): as if the stick was held down until the last row shows.
+    static const bool testHold = std::getenv("MKW100_TEST_RESULTS_HOLD") != nullptr;
+    const float stickY = testHold && offset + kRows < count ? -1.0f : Memory::ReadFloat32(holder + 0x64);
     const auto pressed = [&](uint32_t bit) { return (now & bit) != 0 && (before & bit) == 0; };
     if (pressed(0x1)) LocalVsFinishCounting(pg, true);  // A: skip the count-up
     int step = 0;
@@ -1283,15 +1334,20 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
     else if (dpad && pressed(0x20)) step = -int(kRows);
     else if (dpad && pressed(0x40)) step = int(kRows);
     else if (stickY > 0.6f || stickY < -0.6f) {
-        if (++repeat >= 12 && repeat % 4 == 0) step = stickY > 0 ? -1 : 1;  // hold to repeat after ~0.2 s
+        const int rows = HeldRows(frameTime);
+        step = stickY > 0 ? -rows : rows;
     } else {
-        repeat = 0;
+        heldSince = Clock::time_point{};
+        heldRows = 0;
     }
+    lastFrame = frameTime;
     if (step == 0) return;
+    keptSince = frameTime;
     const int last = int(count - kRows);
     const uint32_t moved = uint32_t(std::clamp(int(offset) + step, 0, last));
     if (moved == offset) return;
     offset = moved;
+    if (testHold && int(offset) == last) RT_LOGF("local-vs", "results: last row after %.1f s of holding\n", Seconds(heldSince, frameTime));
     if (standingsPage) FillStandingsRows(ctx, saved, pg, StandingsByTotal());
     else {
         const auto byPlace = StandingsByPlace();

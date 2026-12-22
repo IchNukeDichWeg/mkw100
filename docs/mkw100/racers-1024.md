@@ -234,6 +234,51 @@ What it took:
   lap now, and tries again with rows and lanes at 0.85, 0.7 and 0.6 of the distance. Not checked:
   DS Peach Gardens, whose last route points lead back to a group without a previous one.
 
+The user then raced it through the menus (22.12, w44): two full races of 4096 with the results pages
+between them (SNES Mario Circuit 3 and Ghost Valley 2) and back to the menu, no crash. What that
+showed:
+
+- Ghost Valley 2: 3143 respawns in the first 20 seconds. 3905 karts fit at the usual distances, so
+  the grid used 0.85 of them; its outer lanes stood on the course's 602 loose blocks (objects 0x13C,
+  0x16F, 0x170), which drop. The grid takes the course's own floor now (`CourseFloorOnly`,
+  `start_grid.cpp`) and the objects' floors only for a field that does not fit without them. Measured
+  in the course file, the solid road has room for about 4200 karts at the usual distances, 5700 at 0.85.
+- The results pages ended after 10 seconds, with about 800 of 4096 racers seen. Past 12 racers they
+  stay 60 seconds, counted again from each scroll (A still ends them, online keeps the room's clock),
+  and a held stick crosses the whole field in about 20 seconds (`local_vs.cpp`).
+- 69 and 77 seconds to free the blocks a race leaves in other heaps (1.3 million and 300,000). They
+  are freed in one pass down the free list now (`DescendingFree`, `race_heap.cpp`).
+- Stars that seemed not to hit: `MKW100_TEST_STAR_TRACE` (`star_trace.cpp`) counts touches and hits by
+  the star kart's number.
+
+## Past 4096: what 5120, 8192 and 10240 need (study, 22.12)
+
+| | 4096 | 5120 | 8192 | 10240 |
+|---|---|---|---|---|
+| Arena, MiB (76 KB per racer) | 144 | 220 | 447 | 599 |
+| Tracks (of 31) with room at the usual distances | 31 | 29 | 12 | 5 |
+| ... at 0.7 / 0.6 of them | 31 / 31 | 31 / 31 | 31 / 31 | 29 / 31 |
+| Vertex / index / storage used per frame, MiB | 65 / 39 / 95 | 81 / 49 / 119 | 130 / 78 / 190 | 163 / 98 / 238 |
+| Frame buffers against 2048's (now 2x) | 2x | 2x | 3x | 3x |
+
+- The arena's 192 MiB are full at about 4,750 racers and cannot grow in place (MEM2 follows), so even
+  5120 needs a second area. 0xA0000000 to 0xC0000000 has 512 MiB if the player slots (160 MiB at 10240)
+  and native tables move above 0xE0004000: enough for 10240. Texture addresses reach the GPU as 29 bits,
+  so textures stay in the first areas; display lists and arrays have more.
+- `kMaxPlayers` sizes the slots, class windows, objadd tables, place messages and rank tables; most only
+  need their room moved. `WideBytes::kLimit` (0x2000) has to pass the count: 0x4000.
+- EntityManager: point numbers are s16, so 32,000 units at most: 3 per racer at 10240. Read as u16 they
+  would give 65,000; the game's own code may not touch them for that.
+- Memory of the PC: 4096 took 5.3 GB and left 405 MB of 14.8 GB free. 8192 and more need smaller frame
+  buffers first (5 staging buffers of all kinds, about 3 GB now): fewer of them, or far karts not drawn.
+- Time: 13 minutes of loading and 43 of racing for one lap at 4096 (2.3 frames a second). In
+  proportion 10240 takes about 1.8 hours of racing.
+
+Track space needs no larger tracks or smaller karts up to 10240 by lap length; narrow roads can still
+make a course skip karts. The second area is the big step and serves every count alike, so the limits
+are best raised to 10240 once, then tested at 5120, 8192 and 10240 with short runs (load and the first
+20 seconds) before one full race.
+
 ## Minimap past 1500 racers (22.12)
 
 The map was empty at 2048. A marker's depth is `racers - 0.1 x place` (`CtrlRace2DMapCharacter::

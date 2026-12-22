@@ -3236,6 +3236,12 @@
 # Racer ids the w8 512-racer trace saw cut (gen_trunc_sites.py r1k-255t r1k-512b), less the
 # battle-only 0x8073B83C and 0x8073C610.
 0x8056906C  0  wtrunc  0  0x0  # racer rlwinm Kart::Damage::ApplyBulletDamage
+# Team flag (race scenario flags & 2, set for these checks with team hits off, teams.cpp): racer id ->
+# player slot (+0xF4, its team). Past 255 the hit of a teammate was decided by racer id & 0xFF's team.
+0x8056FD7C  0  wtrunc  0  0x0  # racer rlwinm Kart::Collision::CheckKartCollision (team)
+0x8056FD9C  0  wtrunc  0  0x0  # racer rlwinm Kart::Collision::CheckKartCollision (team)
+0x80572640  0  wtrunc  0  0x0  # racer rlwinm Kart::Collision::CheckItemCollision (team)
+0x805732B8  0  wtrunc  0  0x0  # racer rlwinm Kart::Collision::HandleFibCollision (team)
 0x8056FED0  0  wtrunc  0  0x0  # racer rlwinm Kart::Collision::CheckKartCollision
 0x8056FF5C  0  wtrunc  0  0x0  # racer rlwinm Kart::Collision::CheckKartCollision
 0x80570090  0  wtrunc  0  0x0  # racer rlwinm Kart::Collision::CheckKartCollision

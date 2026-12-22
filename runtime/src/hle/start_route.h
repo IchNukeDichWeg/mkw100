@@ -17,6 +17,10 @@ namespace StartCheck {
 void RaceFrame(uint32_t raceinfo);
 } // namespace StartCheck
 
+namespace StarTrace {  // star_trace.cpp
+void RaceFrame(CpuContext* ctx, uint32_t raceinfo);  // tests: MKW100_TEST_STAR_TRACE
+}
+
 // Past 255 racers: racers finishing in the same frame placed in order of time (forced_finish.cpp).
 namespace FinishOrder {
 void RaceFrame(uint32_t raceinfo);

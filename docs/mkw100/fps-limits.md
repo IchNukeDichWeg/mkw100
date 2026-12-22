@@ -175,6 +175,39 @@ Generous default: more strong items in a normal race (more item objects, effects
 about -5% at 128 and -12% at 255. The `MKW100_TEST_ITEMS` exercise forces items in both builds, so it
 shows no difference.
 
+## Far-pair kart collision skip at 512 and 1024 (22 Dec, merged into `racers-1024`)
+
+Kart-on-kart collision (`Kart::Collision::CheckKartCollision` 0x8056F7F0) is skipped for a pair when
+both karts are farther than 3000 from every camera. On by default in races of more than 255, never
+online (each PC's camera differs, so lockstep peers would skip different pairs).
+`MKW100_TEST_FAR_PAIRS=0` turns it off; another value sets the distance and applies past 12.
+
+Measured headless with the profiler, 1200 frames, course 0x08, `MKW100_TEST_ROAD_GRID=1`, one run per
+cell. "Old grid" is before cba3472, "new grid" after it (0 start respawns at both counts). The 12-racer
+oracle hash is unchanged (`fa906b50b69477e8`).
+
+| Racers, grid | Kart-kart share, off → on | Sim Hz, off → on | Busy ms/frame, off → on |
+|---|---|---|---|
+| 512, old | 3.9% → 0.2% | 9.97 → 11.81 | |
+| 512, new | 4.7% → 0.1% | 12.05 → 11.62 | 71 → 70 |
+| 1024, old | 10.1% → 1.0% | 5.40 → 6.20 | |
+| 1024, new | 7.7% → 0.1% | 5.81 → 6.83 | 143 → 130 |
+
+(Busy: mean of the last four 240-frame windows. The old-grid runs shared the machine with 1-2 cores of
+other load, the new-grid runs with about 0.5.)
+
+- **1024: about 8-10% less game-thread time.** Kart-kart was 7.7% of it and busy time fell 9%.
+- **512: no speed gain shown.** Kart-kart is only 4-5% there and the run with the skip was slightly
+  slower. The +18% of the old-grid pair was noise.
+- Kart-kart takes about 3.3 ms a frame at 512 and 11 ms at 1024, against about 0.13 ms per racer for
+  everything else. Extrapolated (not measured): about 15% of the frame at 2048, 25% at 4096.
+- Those runs left out karts in memory past 0x94000000 (7 of 1024); fixed in the merge, so all 1024 and
+  2048 karts are looked at now. The merged build's checks are in racers-1024.md.
+- Late in the new-grid 1024 run 1007 of 1017 karts were past 20000 from the camera, so this is close to
+  the best case. With the camera inside the pack fewer pairs are skipped.
+- Kart::Manager::Update is still 40-48% of the samples, ApplyPhysics 22-28%; both are mostly per kart.
+- Not checked on screen.
+
 ## Retro Rewind: low-detail CPUs (22.12.2026)
 
 Reported: at 160 racers the "Low-detail CPU racers" setting did nothing in Retro Rewind. It was off

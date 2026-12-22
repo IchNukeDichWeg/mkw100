@@ -17,7 +17,7 @@ public sealed partial class RetroRewindVersions
     public sealed record Build(int Id, string Sha1, int Version, string Name);
 
     /// <summary>The marker combine_pul.py writes into an RR + Item Fever module, then RR's digest.</summary>
-    public const int CombinedMarkerOffset = 0xAFF00;
+    public const int CombinedMarkerOffset = 0xBFF00;
     public static readonly byte[] CombinedMarker = Encoding.ASCII.GetBytes("MKW100 RR+IF v1\0");
 
     private readonly Dictionary<uint, uint>[] _maps;
@@ -40,7 +40,7 @@ public sealed partial class RetroRewindVersions
     public static RetroRewindVersions Load(string path)
     {
         var builds = new List<Build>();
-        var pairs = new List<(uint First, uint Second)>();
+        var rows = new List<uint[]>();
         foreach (var raw in File.ReadLines(path))
         {
             var line = raw.Split("//", 2)[0].Trim();
@@ -58,24 +58,27 @@ public sealed partial class RetroRewindVersions
             {
                 var match = AddrPattern().Match(line);
                 if (!match.Success)
-                    throw new InvalidDataException($"{path} has a malformed address pair: {raw.Trim()}");
-                pairs.Add((uint.Parse(match.Groups["a"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture),
-                    uint.Parse(match.Groups["b"].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
+                    throw new InvalidDataException($"{path} has a malformed address row: {raw.Trim()}");
+                rows.Add(match.Groups["cols"].Value.Split(',')
+                    .Select(c => uint.Parse(c.Trim().Replace("0x", "", StringComparison.OrdinalIgnoreCase),
+                        NumberStyles.HexNumber, CultureInfo.InvariantCulture))
+                    .ToArray());
             }
         }
         if (builds.Count == 0 || builds[0].Id != 1)
             throw new InvalidDataException($"{path} lists no first build (id 1).");
-        // Today two builds: the pairs move the first build's addresses to the second's.
-        if (builds.Count > 2)
-            throw new InvalidDataException($"{path}: RetroRewindVersions knows two builds; extend MKW_RR_ADDR for a third.");
+        // One column per build, in build order: column k moves the first build's address to build k's.
         var maps = new Dictionary<uint, uint>[builds.Max(b => b.Id) + 1];
         for (var i = 0; i < maps.Length; i++) maps[i] = new Dictionary<uint, uint>();
-        if (builds.Count == 2)
+        foreach (var row in rows)
         {
-            foreach (var (first, second) in pairs)
+            if (row.Length != builds.Count)
+                throw new InvalidDataException(
+                    $"{path}: an address row has {row.Length} columns for {builds.Count} builds (0x{row[0]:X8}).");
+            for (var k = 1; k < builds.Count; k++)
             {
-                if (!maps[builds[1].Id].TryAdd(first, second))
-                    throw new InvalidDataException($"{path} lists 0x{first:X8} twice.");
+                if (!maps[builds[k].Id].TryAdd(row[0], row[k]))
+                    throw new InvalidDataException($"{path} lists 0x{row[0]:X8} twice.");
             }
         }
         return new RetroRewindVersions(builds, maps);
@@ -134,6 +137,6 @@ public sealed partial class RetroRewindVersions
     [GeneratedRegex(@"^MKW_RR_BUILD\(\s*(?<id>\d+)\s*,\s*(?<sha1>[0-9a-fA-F]{40})\s*,\s*(?<version>\d+)\s*,\s*""(?<name>[^""]*)""\s*\)")]
     private static partial Regex BuildPattern();
 
-    [GeneratedRegex(@"^MKW_RR_ADDR\(\s*(?:0x)?(?<a>[0-9a-fA-F]{8})\s*,\s*(?:0x)?(?<b>[0-9a-fA-F]{8})\s*\)")]
+    [GeneratedRegex(@"^MKW_RR_ADDR\((?<cols>\s*(?:0x)?[0-9a-fA-F]{8}\s*(?:,\s*(?:0x)?[0-9a-fA-F]{8}\s*)*)\)")]
     private static partial Regex AddrPattern();
 }

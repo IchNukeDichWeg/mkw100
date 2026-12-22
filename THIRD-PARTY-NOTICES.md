@@ -97,7 +97,7 @@ Source: <https://github.com/ToruNiina/toml11/tree/v4.4.0>. Full license text:
 ### YamlDotNet - MIT
 
 Copyright (c) Antoine Aubry and contributors.
-Referenced by `translator/src/Translator.Core`. Source: <https://github.com/aaubry/YamlDotNet>
+Referenced by `translator/src/Translator.Cli`. Source: <https://github.com/aaubry/YamlDotNet>
 
 ### libco - ISC (valgrind.h: BSD-style)
 

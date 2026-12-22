@@ -2,7 +2,7 @@
 
 Measured 17.11.2026 on branch `perf-high-count` (from `8262bb3`): AMD Ryzen 7 PRO 6850U laptop
 (8 cores, Radeon 680M iGPU), windowed 1920x1111, course 0x08, CPU-only races, base game with
-low-detail CPUs on (`0939b73`), Retro Rewind with its skins (no low-detail models there). Every
+low-detail CPUs on (`0939b73`), Retro Rewind with its skins (no low-detail models there until 22.12.2026, see the last section). Every
 number is a 1,200-frame windowed run (`MKW100_TEST_PERF`), two runs per setting, only runs where the
 rest of the machine stayed near idle (the runner logs other processes' CPU).
 
@@ -174,3 +174,28 @@ the same speed, so the bigger scene groups cost nothing measurable. The loss com
 Generous default: more strong items in a normal race (more item objects, effects and their sounds),
 about -5% at 128 and -12% at 255. The `MKW100_TEST_ITEMS` exercise forces items in both builds, so it
 shows no difference.
+
+## Retro Rewind: low-detail CPUs (22.12.2026)
+
+Reported: at 160 racers the "Low-detail CPU racers" setting did nothing in Retro Rewind. It was off
+for every Retro Rewind build, because the skin archives (`Race/Kart/<kart>-<char>-<n>.szs`) have no
+`_4` (split-screen) files. But at most 100 CPUs wear a skin (`kSkinnedRacers`); the others load the
+disc's archives, which have them. Now a CPU with the stock look gets the low-detail models and a CPU
+with a skin keeps its full ones. Netplay races with Retro Rewind keep full models for everybody:
+skins are dealt at random on each PC, and the models change the race.
+
+Racers in low detail (headless, 6.14.3): 0 of 12, 15 of 100, 75 of 160; with Character Expansion 62
+of 160, with Item Fever's items 75 of 160.
+
+Windowed, 160 racers, course 0x08, Retro Rewind 6.14.3, 1,200 frames, runs alternating, rest of the
+PC near idle:
+
+| `MKW100_TEST_KART_LOD` | Low-detail racers | fps, run a | fps, run b | Mean | Gain |
+|---|---|---|---|---|---|
+| 0 (as before) | 0 | 36.6 | 37.6 | 37.1 | |
+| unset (the default) | 75 | 41.0 | 40.7 | 40.8 | +10% |
+| 2 (skinned CPUs too) | 159 | 46.8 | 46.4 | 46.6 | +26% |
+
+Setting 2 is for measuring only: the skinned CPUs then load the stock archives, so no CPU shows its
+skin. As in the base game, a race with low-detail CPUs differs from one without (their drivers are
+not animated); with 0, 100 racers give the result from before the change (`7eb53738510f0032`).

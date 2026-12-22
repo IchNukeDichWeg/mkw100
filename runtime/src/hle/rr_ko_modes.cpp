@@ -77,7 +77,8 @@ constexpr uint32_t kRpPosition = 0x20, kRpLap = 0x24, kRpFlags = 0x38, kRpFinish
 const uint32_t kRrSystem = RrVersions::Map(0x8189E6F8);  // System::sInstance
 // Pulsar::System fields. Retro Rewind 6.14.0 grew the class: every field from 0x80 on sits 0x5C
 // bytes later there (KO manager 0xF0 -> 0x14C, racer count 0x108 -> 0x164; context stays at 0x60).
-const uint32_t kSysShift = RrVersions::Current() == RrVersions::Build::V6140 ? 0x5C : 0;
+// 6.14.3 keeps 6.14.0's layout.
+const uint32_t kSysShift = RrVersions::Is614Layout() ? 0x5C : 0;
 constexpr uint32_t kSysContext = 0x60;
 const uint32_t kSysKoMgr = 0xF0 + kSysShift, kSysRacers = 0x108 + kSysShift;
 constexpr uint32_t kCtxKoFinal = 1u << 6, kCtxModeKo = 1u << 9, kCtxModeLapKo = 1u << 10;
@@ -437,7 +438,7 @@ constexpr uint32_t kComputePlayerCounts = 0x8052F788;
 // KO::Mgr fields. Retro Rewind 6.14.0 put u8 localOrder[4], u8 fieldSize and bool localsArranged
 // in front of status[12][2] (offline KO moves the surviving local players' pads down), so every
 // field from status on sits 6 bytes later there.
-const bool kKoLocalOrder = RrVersions::Current() == RrVersions::Build::V6140;
+const bool kKoLocalOrder = RrVersions::Is614Layout();  // 6.14.0 and 6.14.3
 const uint32_t kKoShift = kKoLocalOrder ? 6 : 0;
 constexpr uint32_t kFieldSize = 0x4;  // 6.14.0: racers the last knockout left, 0 for a new series
 const uint32_t kStatus = 0x0 + kKoShift, kWouldBeOut = 0x18 + kKoShift, kOffline = 0x26 + kKoShift;

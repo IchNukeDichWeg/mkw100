@@ -68,6 +68,10 @@ The first build takes a while: it translates the game, builds aurora (the graphi
 
 Your WiiCompiled installation is only read from: the game data and the clean DOL/REL stay there, so keep it where it is. Nothing in it is changed, and your original WiiCompiled saves are not copied.
 
+### My Stuff (replacement files)
+
+Each stage reads a `MyStuff\` folder next to its executable (`play\MyStuff\`, `play-rr\MyStuff\`, `play-if\MyStuff\`, ...), like Riivolution's My Stuff on a Wii. Drop custom tracks (`.szs` named after the course file they replace), texture and UI archives, music (`.brstm`) and character or kart archives there; the game loads them instead of the disc's or the mod's files, so My Stuff wins over the mod. A file is matched by name anywhere in the game, or by path when you mirror the disc's folders (`MyStuff\Race\Course\castle_course.szs`). The folder is read at start; each file it uses is logged as a `[my-stuff]` line. Switch it off in F10 → VS settings or with `[local_vs] my_stuff = false`. Code mods (Gecko, Kamek, Pulsar code), tracks that need new slots, and Dolphin PNG texture packs aren't file swaps and don't work this way. Details: `docs/mkw100/my-stuff.md`.
+
 ### Updating
 
 Run `git pull` and `git submodule update --init`, then run **Install-MKW100.cmd** again. It remembers your choices, rebuilds what changed and keeps your settings and saves. Once you add Retro Rewind, keep building it in that checkout (the installer does this for you). Switching it off and on again forces a full rebuild. `-NoRetroRewind` turns it off.
@@ -125,6 +129,12 @@ A checkout can also build **Insane Kart Wii 3.4.1** (offline, PAL): its tracks, 
 ```
 
 Play with **Play-InsaneKart.cmd**. It lives in `play-ikw\` with its own `UserData`; `IKWv3\` there links to your download, except `IKWv3\save\` (IKW's own save), which is a copy. It takes the checkout's one mod slot; `-NoInsaneKart` turns it off. The first start asks you to create a licence, as IKW does on a Wii (its save is `UserData\NAND\...\rksys.ikw`). MKW100 is measured on 3.4.1's code; another IKW version needs its addresses measured again (`docs/mkw100/insane-kart.md`) and won't start until then. IKW switches game code on and off while running (its menus, settings and modes); the build compiles every switch it can find in IKW's code with both states, and logs any it couldn't (`insane-kart` lines in `UserData\Logs`). Insane Kart Wii is all rights reserved: build it from your own download, and don't share a built copy. Details: `docs/mkw100/insane-kart.md`.
+
+## Roadmap
+
+- **More racers: 1024, then 2048, 4096 and 10,000.** Work past 255 is on the `racers-1024` branch, in a separate build that doesn't touch the 255 version. Counts, places and racer ids that the game keeps in one byte move to wider storage, and the per-racer tables and memory areas grow. 512 racers runs a Grand Prix from the menus, and 1024 races, but not yet reliably past the first race. 4096 needs smaller per-racer memory, such as capped item pools and Bullet Bill models loaded on demand. 10,000 needs memory beyond the game's own address space. Once stable, past 255 is meant to land in the main build as an opt-in experimental setting.
+- **Real online play.** Online works in tests on one PC and on a local network. Next are races between players on different internet connections, friend room modes, and fixes from those tests.
+- **Frame rate at big counts.** The game thread is the limit, at about 50–70 µs per racer per frame. Planned: skipping collision checks between karts far from every camera, whose cost grows fastest with the racer count, and an optional "ghost" mode where far-away CPUs follow the course route without full physics. Both are being tested and are not in a release yet.
 
 ## Development
 

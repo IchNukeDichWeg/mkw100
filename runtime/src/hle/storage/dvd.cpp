@@ -9,6 +9,7 @@
 // layer's caches must be notified explicitly that these bytes changed.
 extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include "hle/base_skins.h"
+#include "hle/my_stuff.h"
 #include "hle/storage/riivolution.h"
 #include "ppc_runtime.h"
 #include "recomp_mod_loader.h"
@@ -24,6 +25,7 @@ extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include <vector>
 #include <string>
 #include <map>
+#include <set>
 #include <unordered_set>
 #include <filesystem>
 #include <iostream>
@@ -72,7 +74,24 @@ struct DVDFileEntry {
     uint32_t size;
     uint32_t discOffsetWords = 0;
     bool isDirectory = false;
+    bool myStuff = false;  // from the My Stuff folder (ApplyMyStuff, kept by BuildAndPublishRuntimeFst)
 };
+
+// mkw100: host paths of the My Stuff files, to mark them again after the FST rebuild.
+static std::unordered_set<std::string> g_myStuffHostPaths;
+
+// mkw100: one log line the first time the game reads each My Stuff file.
+static void NoteMyStuffRead(const DVDFileEntry& entry) {
+    if (!entry.myStuff) {
+        return;
+    }
+    static std::mutex mutex;
+    static std::unordered_set<std::string> reported;
+    std::lock_guard<std::mutex> lock(mutex);
+    if (reported.insert(entry.dvdPath).second) {
+        RT_LOG("my-stuff") << "game read " << entry.dvdPath << " from My Stuff" << std::endl;
+    }
+}
 
 struct FstFileEntry {
     uint32_t start;
@@ -626,6 +645,137 @@ static void ScanOverlayRoot(const RuntimeRiivolution::Overlay& overlay) {
     }
 }
 
+// mkw100: the My Stuff folder (hle/my_stuff.cpp), applied after every overlay so it wins. A file
+// whose path under the folder is a disc path replaces that file; any other replaces every file of
+// its name. New files are added only in a folder the game already has (by path), and music
+// (.brstm) of no known name goes to /sound/strm.
+static void ApplyMyStuff(const fs::path& folder) {
+    // The current index, deduplicated: g_pathToEntry holds the winning entry per disc path.
+    std::map<std::string, std::vector<int32_t>> entriesByName;
+    std::set<std::string> directories;  // "/race/course/": folders that hold game files
+    for (const auto& [normalized, index] : g_pathToEntry) {
+        if (index < 0 || index >= static_cast<int32_t>(g_fileEntries.size())) {
+            continue;
+        }
+        const std::string& dvdPath = g_fileEntries[index].dvdPath;
+        const size_t lastSlash = dvdPath.rfind('/');
+        std::string name = lastSlash == std::string::npos ? dvdPath : dvdPath.substr(lastSlash + 1);
+        RuntimeHle::LowerInPlace(name);
+        if (!name.empty()) {
+            entriesByName[name].push_back(index);
+        }
+        if (lastSlash != std::string::npos) {
+            std::string directory = dvdPath.substr(0, lastSlash + 1);
+            RuntimeHle::LowerInPlace(directory);
+            directories.insert(std::move(directory));
+        }
+    }
+
+    const auto entryFor = [](const std::string& dvdPath) -> int32_t {
+        const auto it = g_pathToEntry.find(NormalizePath(DvdFstContract::CanonicalizePath(dvdPath)));
+        return it == g_pathToEntry.end() ? -1 : it->second;
+    };
+
+    struct Replacement {
+        std::string dvdPath;
+        fs::path hostPath;
+        uint32_t oldSize;  // 0: an added file
+        uint32_t newSize;
+    };
+    std::vector<Replacement> replacements;
+    unsigned unmatched = 0;
+
+    const auto visit = [&](const fs::directory_entry& entry) {
+        std::error_code ec;
+        if (!entry.is_regular_file(ec) || ec) {
+            return;
+        }
+        const fs::path relative = entry.path().lexically_relative(folder);
+        std::string relativeText = HostPathText(relative);
+        for (char& c : relativeText) {
+            if (c == '\\') c = '/';
+        }
+        if (relativeText.empty() || relativeText[0] == '.' ||
+            relativeText.find("/.") != std::string::npos) {
+            return;  // hidden files and folders
+        }
+        const std::uintmax_t size = entry.file_size(ec);
+        if (ec || size > 0xFFFFFFFFull) {
+            RT_LOG("my-stuff") << "skipping " << HostPathText(entry.path()) << std::endl;
+            return;
+        }
+
+        std::vector<int32_t> targets;
+        std::string added;  // a disc path to add: no game file has it
+        const auto inGameFolder = [&](const std::string& dvdPath) {
+            std::string directory = dvdPath.substr(0, dvdPath.rfind('/') + 1);
+            RuntimeHle::LowerInPlace(directory);
+            return directories.count(directory) != 0;
+        };
+        // By path: "Race/Course/x.szs", or the same under a copied "files" folder.
+        if (relativeText.find('/') != std::string::npos) {
+            int32_t index = entryFor("/" + relativeText);
+            static const std::string kFiles = "files/";
+            if (index < 0 && relativeText.compare(0, kFiles.size(), kFiles) == 0) {
+                index = entryFor("/" + relativeText.substr(kFiles.size()));
+            }
+            if (index >= 0) {
+                targets.push_back(index);
+            } else if (const std::string path = "/" + relativeText; inGameFolder(path)) {
+                // A new file in a folder the game reads, such as a mod's music by track slot.
+                added = path;
+            } else if (relativeText.compare(0, kFiles.size(), kFiles) == 0 &&
+                       inGameFolder("/" + relativeText.substr(kFiles.size()))) {
+                added = "/" + relativeText.substr(kFiles.size());
+            }
+        }
+        // By name, as Riivolution's My Stuff.
+        if (targets.empty() && added.empty()) {
+            std::string name = HostPathText(entry.path().filename());
+            RuntimeHle::LowerInPlace(name);
+            if (const auto found = entriesByName.find(name); found != entriesByName.end()) {
+                targets = found->second;
+            } else if (name.size() > 6 && name.compare(name.size() - 6, 6, ".brstm") == 0) {
+                // Music no game file has: Retro Rewind and other Pulsar packs look up music by
+                // track slot in /sound/strm, as their own My Stuff option maps it.
+                added = "/sound/strm/" + HostPathText(entry.path().filename());
+            }
+        }
+        if (!added.empty()) {
+            replacements.push_back({added, entry.path(), 0, static_cast<uint32_t>(size)});
+            return;
+        }
+        if (targets.empty()) {
+            ++unmatched;
+            RT_LOG("my-stuff") << "no game file is named " << relativeText << "; not used" << std::endl;
+            return;
+        }
+        for (const int32_t index : targets) {
+            replacements.push_back({g_fileEntries[index].dvdPath, entry.path(), g_fileEntries[index].size,
+                                    static_cast<uint32_t>(size)});
+        }
+    };
+    WalkDirectory(folder, /*recursive=*/true, /*announceErrors=*/true, visit);
+
+    // Register after the walk: entriesByName holds indices into the index as it was.
+    unsigned addedCount = 0;
+    for (const Replacement& r : replacements) {
+        if (r.oldSize == 0 && !DvdEntryExists(r.dvdPath)) {
+            ++addedCount;
+            RT_LOG("my-stuff") << r.dvdPath << " <- " << HostPathText(r.hostPath) << " (added, "
+                               << r.newSize << " bytes)" << std::endl;
+        } else {
+            RT_LOG("my-stuff") << r.dvdPath << " <- " << HostPathText(r.hostPath) << " (" << r.oldSize
+                               << " -> " << r.newSize << " bytes)" << std::endl;
+        }
+        RegisterFileEntry(r.dvdPath, r.hostPath, r.newSize);
+        g_myStuffHostPaths.insert(HostPathText(r.hostPath));
+    }
+    RT_LOG("my-stuff") << HostPathText(folder) << ": " << replacements.size() << " file(s) loaded ("
+                       << addedCount << " added); " << unmatched << " file(s) matched nothing" << std::endl;
+    MyStuff::SetReplacedCount(static_cast<unsigned>(replacements.size()), unmatched);
+}
+
 static fs::path ResolveDvdMappedHostPath(const std::string& dvdPath, const fs::path& fallbackHostPath) {
     const std::string normalized = NormalizePath(dvdPath);
     const auto it = g_pathToEntry.find(normalized);
@@ -756,6 +906,9 @@ static void BuildAndPublishRuntimeFst() {
     for (const DvdFstContract::IndexedEntry& entry : image.entries) {
         indexedEntries.push_back({entry.hostPath, entry.dvdPath, entry.size,
                                   entry.discOffsetWords, entry.isDirectory});
+        indexedEntries.back().myStuff =
+            !g_myStuffHostPaths.empty() && !entry.isDirectory &&
+            g_myStuffHostPaths.count(HostPathText(entry.hostPath)) != 0;
     }
     g_fileEntries = std::move(indexedEntries);
     g_pathToEntry = std::move(image.pathToEntry);
@@ -922,6 +1075,10 @@ extern "C" void DVDInit_8015EA1C()
     if (const auto skins = BaseSkins::ChosenDiscFolder()) {
         ScanDirectory(skins->host, skins->prefix, /*recursive=*/false, /*addNewFiles=*/true);
     }
+    // mkw100: the player's My Stuff folder outranks the mods and the disc (hle/my_stuff.cpp).
+    if (const auto myStuff = MyStuff::ActiveFolder()) {
+        ApplyMyStuff(*myStuff);
+    }
     RT_LOG(RT_TAG_DVD) << "disc index: " << vanillaEntryCount << " disc file(s), "
               << (g_fileEntries.size() - vanillaEntryCount) << " overlay registration(s) from "
               << overlays.size() << " root(s)" << std::endl;
@@ -995,6 +1152,7 @@ extern "C" int32_t DVDReadPrio_8015E834(uint32_t fileInfoPtr, uint32_t bufferPtr
 
     std::vector<uint8_t> tempBuf;
     DvdReadContract::HostReadFailure failure;
+    NoteMyStuffRead(entry);
     if (!DvdReadContract::ReadExact(entry.hostPath, uOffset, uLength, tempBuf, failure)) {
         return DvdReadFatal(fileInfoPtr, HostPathText(entry.hostPath), offset, uLength,
                             DvdReadContract::Describe(failure));
@@ -1062,6 +1220,7 @@ extern "C" int32_t DVD__ReadAbsAsyncPrio_HLE_801628cc(uint32_t cmdBlockPtr,
         } else {
             std::vector<uint8_t> tempBuf;
             DvdReadContract::HostReadFailure failure;
+            NoteMyStuffRead(*readInfo.entry);
             if (!DvdReadContract::ReadExact(readInfo.entry->hostPath,
                                             readInfo.fileOffset,
                                             readInfo.readLength,
@@ -1193,6 +1352,7 @@ extern "C" int32_t DVDLowRead_80166330(uint32_t buffer, uint32_t length, uint32_
 
     std::vector<uint8_t> tempBuf;
     DvdReadContract::HostReadFailure failure;
+    NoteMyStuffRead(*readInfo.entry);
     if (!DvdReadContract::ReadExact(readInfo.entry->hostPath,
                                     readInfo.fileOffset,
                                     readInfo.readLength,

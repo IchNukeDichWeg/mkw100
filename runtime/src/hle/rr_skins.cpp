@@ -29,7 +29,7 @@
 // written to Retro Rewind's own table); a CPU's pick is CpuSkin's, the same as the path builder's.
 //
 // The addresses here are Retro Rewind 6.13.5's (Code.pul SHA-256 d68778e9...). An exe built from
-// another build listed in guest_abi/rr_versions.inc (6.14.0, SHA-256 880e5286...) uses that
+// another build listed in guest_abi/rr_versions.inc (6.14.0 880e5286..., 6.14.3 3a0549dd...) uses that
 // build's: RrVersions::Map moves them. The loader writes the Kamek code SHA-1 to 0x800017B0; a
 // Code.pul that is not the build this exe was made from runs Retro Rewind's own code at every hook
 // here, and a warning is logged once (mod_build.cpp).
@@ -39,6 +39,7 @@
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "hle/mod_build.h"
+#include "hle/rr_skins.h"
 #include "guest_function_imports.h"
 #include "local_vs.h"
 #include "memory.h"
@@ -221,6 +222,10 @@ void ArchiveStub(CpuContext* ctx, uint32_t origin) {
 
 } // namespace
 
+uint8_t RrSkins::CpuRaceSkin(uint32_t racer, uint32_t character) {
+    return kCpuSkins && character < kSkinCharacters ? CpuSkin(racer, character) : 0;
+}
+
 extern "C" void RR_ArchiveModels_81832dfc(CpuContext* ctx) {
     if (!KnownRrBuild()) { MKW_GUEST_NEXT(81832DFC)(ctx); return; }
     ArchiveStub(ctx, kArchiveModels);
@@ -327,7 +332,7 @@ constexpr uint32_t kOutfitCVrPoints = 30000;
 extern "C" void RR_CharacterSelectActivate_8184fed8(CpuContext* ctx) {
     uint32_t vrAddress = 0;
     uint32_t savedVr = 0;
-    if (RrVersions::Current() == RrVersions::Build::V6140 && KnownRrBuild() && LocalVs::UnlocksEnabled()) {
+    if (RrVersions::Is614Layout() && KnownRrBuild() && LocalVs::UnlocksEnabled()) {
         const uint32_t rksys = Memory::Read32(kRksysMgr);
         if (rksys != 0) {
             const uint32_t license = Memory::Read16(rksys + kRksysCurrentLicense);

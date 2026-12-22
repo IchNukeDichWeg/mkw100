@@ -1486,7 +1486,7 @@ void DrawGraphicsSettings() {
     if (ImGui::Checkbox("Low-detail course", &g_lowDetailCourse)) {
         RuntimeConfigFile::SetLowDetailCourse(g_lowDetailCourse);
     }
-    ImGui::TextDisabled("Past 12 racers, use the split-screen models. CPUs: much faster. Applies from the next race.");
+    ImGui::TextDisabled("Past 12 racers, use the split-screen models. CPUs: much faster (Retro Rewind: CPUs without a skin). Applies from the next race.");
     ImGui::Separator();
     ImGui::Text("Graphics API: %s", GraphicsApiDisplayName());
 }

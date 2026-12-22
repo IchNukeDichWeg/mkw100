@@ -186,19 +186,21 @@ r2k-gp2048b: a Grand Prix race through the menus, every racer placed and timed. 
 start, all scene heaps and the arena together: 93 MiB free at 1024 through the menus, 13 MiB at 2048
 (27 of the arena's 40 MiB in use; a boot race of 2048 leaves 48 MiB), so about 80 MiB per 1024 racers.
 
-## Toward 4096 (22.12, written, not built or run)
+## Toward 4096 (22.12; built and used up to 2048, 4096 itself not run)
 
 - Load time first. The course intro (`prepare: type=5`) builds the whole field, `GameScene::reinit`
   empties its heaps and the race builds it again. `ReleaseOverflow` (`race_heap.cpp`) freed the
   blocks made in other heaps in hash-map order, and `RecycleRegion_` (0x80198B40) walks the sorted
   free list from its lowest block on each free, so the cost grew with the square of the block count:
   57.5% of a 14.6-minute load at 2048 (r2k-gp2048c's profile). They are freed from the highest
-  address down now (gain not measured yet).
+  address down now: 630,000 blocks in 30 s, and about 6 minutes from the start of the game to the
+  race through the menus (r2k-gp2048d).
 - Memory: 4096 need about 160 MiB more than 2048. MEM2 cannot grow (its uncached mirror ends at the
   locked cache, 0xE0000000), so the arena is a RAM of its own, `Memory::kExtraRam*`: 192 MiB at
   0x84000000 with a physical alias at 0x04000000 (textures and display lists reach the GPU by
   physical address; `CanonicalizeGxMainRamAddress` and `GuestFlat::Backing::Extra` know it). The
-  system's debug heap keeps the 40 MiB the arena took from it. The runtime's "is this guest RAM"
+  system's debug heap keeps the 40 MiB the arena took from it. At 2048 the whole arena is still free
+  at the race's start and end, with 7 to 9 MiB left in the debug heap. The runtime's "is this guest RAM"
   tests go through `Memory::IsObjectRam`.
 - Moved above MEM2, where the GPU never reads: the player slots (64 MiB at 0xA0000000) and, from
   0xA4000000 in 2 MiB parts, the native tables, the menu texts, the EntityManager's units and the
@@ -217,16 +219,17 @@ start, all scene heaps and the arena together: 93 MiB free at 1024 through the m
   lap now, and tries again with rows and lanes at 0.85, 0.7 and 0.6 of the distance. Not checked:
   DS Peach Gardens, whose last route points lead back to a group without a previous one.
 
-## Minimap past 1500 racers (22.12, written, not built)
+## Minimap past 1500 racers (22.12)
 
 The map was empty at 2048. A marker's depth is `racers - 0.1 x place` (`CtrlRace2DMapCharacter::
 CalculatePosition` 0x807EB3CC): 1843 to 2048 there, read from the running game, all in front of what
 the 2D screen shows, while 1024's still fit. Past 12 racers the places share a 12-racer race's
 depths (`TeamUiMapDepth`). The map's methods also skipped `team_ui.cpp`'s wrappers since online play
 (`Netplay_MapUpdate` and the two like it called the translations directly), so the team colours on
-the map were never applied; main has this too.
+the map were never applied; main has this too (fixed there by pull request 23). A picture of
+r2k-gp2048d's window shows the heads at 2048.
 
-## Finish order past 255 racers (22.12, last fix written, not built)
+## Finish order past 255 racers (22.12)
 
 At 2048 some places had a faster time than the place before: 296 neighbouring pairs in r2k-gp2048b,
 up to 15 ms. The game ranks finished racers by `0.01 x racer number + (6000099 - time in ms)` every
@@ -237,9 +240,18 @@ From 101 to 255 it is the game's, off by 2.5 ms at most, so the 255 hashes stay.
 that finish in one frame (`FinishOrder`, w42) was not enough: r2k-gp2048c still had 52 pairs, up to
 13 ms, because the next frame's ranking undid it.
 
-r2k-gp2048c (w42, Luigi Circuit, 1 lap, items): one race to the end, all 2048 places and times, no
-crash, result `e603b9ccafb87999`, trajectory `025cef1fbdc8d292`, 4437 frames, 32.5 minutes with the
-load. Not verified at 2048: the results pages, a second race, other courses.
+Since then no neighbouring pair is out of order: 1024 (r1k-gp1024-w43) and both 2048 races below.
+
+r2k-gp2048d (w44, items, 1 lap, menus): two races of a Grand Prix with the results pages between
+them, exit code 0, every racer placed and timed in both, 37.5 minutes in all, 7 start respawns each.
+
+| Race | Course | Frames | Result | Trajectory | Grid |
+|---|---|---|---|---|---|
+| 1 | Luigi Circuit | 3956 | `6807c6752039c79e` | `c33128c1202393f8` | 171 rows, 60,200 units |
+| 2 | Moo Moo Meadows | 2919 | `f8a18532e45821d2` | `36660a78e2be8793` | 196 rows, 68,950 units |
+
+12 and 255 racers keep main's hashes in the same build. Not verified at 2048: other courses, 3 laps,
+the award ceremony.
 
 ## Start grid past 12 (22.12)
 

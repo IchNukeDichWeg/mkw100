@@ -279,6 +279,30 @@ make a course skip karts. The second area is the big step and serves every count
 are best raised to 10240 once, then tested at 5120, 8192 and 10240 with short runs (load and the first
 20 seconds) before one full race.
 
+## 10240 racers: the code (branch racers-10k, 22.12, not built yet)
+
+What the study above asked for, in one change. Nothing here has been compiled or run yet.
+
+- **Limit:** `PlayerSlots::kMaxPlayers` is 10240, `WideBytes::kLimit` 0x4000. A start of the game is made for
+  the racers setting (or `--race-players`) rounded up to a multiple of 2048 (`LocalVs::PlanStart`);
+  F10 offers up to that many until the next start. Loops that set up every slot stop at
+  `PlayerSlots::Capacity()`, so small races do not pay for 10240.
+- **Memory map:** slots at 0xE1000000 (90 MiB, 9 KiB windows), native tables at 0xE8000000 (7 parts of
+  4 MiB). A start for more than 4096 racers gets a second extra RAM of 512 MiB at 0xA0000000 (physical
+  0x20000000). It is a second arena (`race_heap.cpp`): objects go there first, archives to the first
+  one first, each to the other when its own is full.
+- **Textures:** a GXTexObj keeps 29 address bits; the 30th is kept beside them (`gx_texture.cpp`).
+- **EntityManager:** point numbers are read as u16 in the native code, for up to 65,000 units.
+- **PowMgr:** past 4096 racers its widened copy is a fixed table, not on the game's stack.
+- **Frame buffers:** `aurora_set_frame_buffers` (`patches/aurora/0005`) replaces the scale of 1 or 2: 200 MiB of
+  vertices, 120 of indices, 300 of storage and 200 of uniforms at 10240.
+- **Graphics memory** (F10, `[local_vs] graphics_memory`): 5 staging buffers ("full") or 2 ("save", about
+  2.5 GB less at 10240; the game waits for the graphics card sooner). "auto", the default, saves only past
+  2048 racers on a PC with less than 24 GB.
+
+Checked by reading: the scene's groups and draw lists count in 32 bits; the start grid walks the lap
+with no limit on karts.
+
 ## Minimap past 1500 racers (22.12)
 
 The map was empty at 2048. A marker's depth is `racers - 0.1 x place` (`CtrlRace2DMapCharacter::

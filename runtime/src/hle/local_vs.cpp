@@ -667,7 +667,7 @@ void DrawHud() {
     const ImU32 outline = IM_COL32(15, 15, 30, 235);
     char total[8];
     std::snprintf(total, sizeof total, "%u", count);
-    const float width = big * 0.72f * float(rank >= 1000 ? 4 : rank >= 100 ? 3 : rank >= 10 ? 2 : 1) +
+    const float width = big * 0.72f * float(rank >= 10000 ? 5 : rank >= 1000 ? 4 : rank >= 100 ? 3 : rank >= 10 ? 2 : 1) +
                         small * 0.72f * float(std::strlen(total) + 1);
     ImVec2 at(vp->Pos.x + vp->Size.x * 0.96f - width, vp->Pos.y + vp->Size.y * 0.80f);
     const float end = DrawSegmentNumber(list, at, big, rank, fill, outline);

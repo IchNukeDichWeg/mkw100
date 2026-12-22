@@ -2,10 +2,12 @@
 
 #include <cstdint>
 
+struct CpuContext;
+
 // start_route.cpp: past 255 racers, each CPU starts towards the route point ahead of its grid slot.
 namespace StartRoute {
 // Every Raceinfo::Update (race_oracle.cpp), any race.
-void RaceFrame(uint32_t raceinfo);
+void RaceFrame(CpuContext* ctx, uint32_t raceinfo);
 } // namespace StartRoute
 
 // start_route.cpp: past 12 racers, karts that respawn in a race's first 20 seconds are logged

@@ -324,7 +324,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     InsaneKart::RaceFrame(raceinfo);
     RrItemFever::TestGiveItem(ctx, raceinfo);
     ThunderCloud::RaceFrame(ctx, raceinfo);
-    StartRoute::RaceFrame(raceinfo);  // past 255 racers only
+    StartRoute::RaceFrame(ctx, raceinfo);  // past 255 racers only
     StartCheck::RaceFrame(raceinfo);  // past 12 racers: start respawns logged
     WriteWatch::RaceFrame(raceinfo);  // MKW100_WATCH_WRITE only
     if (Memory::Read32(raceinfo + kRaceinfoFrames) % 30 == 0) RaceHeap_Check("race frame");  // MKW100_HEAP_CHECK only

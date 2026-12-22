@@ -492,7 +492,10 @@ extern "C" void KTPT_CalcCoordinates_80514b24(CpuContext* ctx) {
     ctx->gpr[7] = kGridKarts;
     const CpuContext entry = *ctx;
     MKW_GUEST_NEXT(80514B24)(ctx);
-    const bool road = !BootRace::CpuDriven();
+    // MKW100_TEST_ROAD_GRID: CPU-driven test races take the interactive (road) grid too, so a
+    // performance case starts like a real race.
+    static const bool roadInTests = std::getenv("MKW100_TEST_ROAD_GRID") != nullptr;
+    const bool road = !BootRace::CpuDriven() || roadInTests;
     if ((block == 0 && !road) || position == 0) {
         return;
     }

@@ -322,6 +322,29 @@ point and `ENPTController::Init` runs again (`start_route.cpp`). 1024 racers, Lu
 start respawns (52 before). Rainbow Road still loses most far-back karts over the edge after the
 start, at 200 racers too; not solved.
 
+## Far-pair kart collision skip, on past 255 (22.12)
+
+**Results past 255 racers change on purpose.** Two karts that are both more than 3000 units from
+every camera no longer test each other for kart-to-kart collision (`far_pairs.cpp`; how it works and
+what it saves: [fps-limits.md](fps-limits.md)). It is on by default past 255 racers and off online,
+where every PC must simulate the same race. Up to 255 racers nothing changes.
+
+The hashes recorded in this file past 255 racers were made without it. To compare with them, set
+`MKW100_TEST_FAR_PAIRS=0`.
+
+Checked on the merged build (bd5533d, course 0x08, headless, CPU racers):
+
+| Racers | Result |
+|---|---|
+| 12 | main's hashes |
+| 255 (items, cfg255) | main's hashes |
+| 512 (items, 1 lap, road grid) | races to the end, all 512 places: `5430436a683a6f6a`, trajectory `e8419da8bd8cdde1`, race frame 2227 (495 of the times given by the forced finish) |
+| 1024 (1200 frames, road grid) | no crash, 8.2 Hz; all 1024 karts looked at, 94% of the pair checks skipped |
+| 2048 (1200 frames, road grid) | no crash, 4.1 Hz; all 2048 karts looked at, 98% of the pair checks skipped |
+
+Not checked: the hashes past 255 with the skip set to 0 on this build, the gain at 2048 (no run
+without the skip to compare with), 4096 racers, and how far karts look on screen.
+
 ## Finding sites
 
 Two diagnostic site lines make a tracing build when added at the top of `array-sites.txt` (after

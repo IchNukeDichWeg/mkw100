@@ -606,8 +606,10 @@ namespace StarTrace {  // star_trace.cpp (tests)
 void* PairBegin(uint32_t collision, uint32_t link);
 void PairEnd(void* pair);
 }
+bool FarPairs_Skip(uint32_t collision, uint32_t other);  // far_pairs.cpp (MKW100_TEST_FAR_PAIRS)
 
 extern "C" void Teams_KartCollision_8056f7f0(CpuContext* ctx) {
+    if (FarPairs_Skip(ctx->gpr[3], ctx->gpr[4])) return;
     TeamsHitScope scope;
     void* const starTrace = StarTrace::PairBegin(ctx->gpr[3], ctx->gpr[4]);
     MKW_GUEST_NEXT(8056F7F0)(ctx);

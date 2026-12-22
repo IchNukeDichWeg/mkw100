@@ -74,10 +74,13 @@ uint32_t g_farCpuFrame = 0;
 
 // Kart::Manager::Update (0x8058FFE8), once a frame before the karts: which CPU racers keep their
 // sound logic, and the far distance of their clipping.
+void FarPairs_Frame(uint32_t mgr);  // far_pairs.cpp
+
 extern "C" void FarCpu_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
     const FarCpuConfig& c = FarCpu_Settings();
     const uint32_t mgr = ctx->gpr[3];
     const uint32_t rd = Memory::Read32(FarCpu_Racedata);
+    FarPairs_Frame(mgr);
     if ((c.distance > 0 || c.log) && FarCpu_InRam(mgr) && FarCpu_InRam(rd) && WideBytes::Read(rd + FarCpu_RacerCount) > 12) {
         const uint32_t players = Memory::Read32(mgr + 0x20);
         const uint32_t count = std::min<uint32_t>(WideBytes::Read(mgr + 0x24), FarCpu_Racers);

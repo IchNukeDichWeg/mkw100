@@ -4,7 +4,8 @@
 // teams.cpp's wrapper) is skipped for a pair when both karts are farther than <distance> from every
 // screen's camera (ClipInfo per-screen squared distance, Player +0x6C, +0xC + 4 * screen), in races
 // of more than 12. Everything else (driving, the course, items, AI) stays simulated, so far karts
-// only lose bumping each other. Kart-vs-kart is the one cost that grows with the square of the racer
+// only lose bumping each other. A kart in a star, a mega mushroom or a Bullet Bill never counts as
+// far: this check is also what makes those hit, and far CPUs' stars did not (r1k-star-w45). Kart-vs-kart is the one cost that grows with the square of the racer
 // count (fps-limits.md), and at large counts most pairs are far from the camera.
 //
 // On by default (distance 3000) in races of more than 255, where it saves 8-10% of the game
@@ -40,6 +41,14 @@ float Pair_Distance(uint32_t racers) {
 std::unordered_set<uint32_t> g_farPointers;  // Kart pointers (Player +0) of karts far from every camera
 uint64_t g_pairCalls = 0, g_pairSkipped = 0;
 
+// In a star (state +8), a mega mushroom or a Bullet Bill (+0xC), as CheckKartCollision reads them.
+bool Pair_Hits(uint32_t pointers) {
+    if (!Pair_InRam(pointers)) return false;
+    const uint32_t state = Memory::Read32(pointers + 4);
+    if (!Pair_InRam(state)) return false;
+    return (Memory::Read32(state + 8) & 0x80000000u) != 0 || (Memory::Read32(state + 0xC) & 0x08008000u) != 0;
+}
+
 }  // namespace
 
 // From far_cpu.cpp's Kart::Manager::Update wrapper, before the karts update.
@@ -66,7 +75,8 @@ void FarPairs_Frame(uint32_t mgr) {
         for (uint32_t s = 0; s < screens; ++s) d2 = std::min(d2, Memory::ReadFloat32(clip + 0xC + 4 * s));
         ++seen;
         for (int k = 0; k < 4; ++k) past[k] += d2 > marks[k] * marks[k];
-        if (d2 > D * D) g_farPointers.insert(Memory::Read32(player));
+        const uint32_t pointers = Memory::Read32(player);
+        if (d2 > D * D && !Pair_Hits(pointers)) g_farPointers.insert(pointers);
     }
     if (++frame % 600 == 0) {
         RT_LOGF("far-pairs", "karts %u, far %zu; past 3000/6000/10000/20000: %u/%u/%u/%u; pair checks %llu, skipped %llu (%.1f%%)\n",

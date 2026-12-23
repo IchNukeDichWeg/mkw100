@@ -353,8 +353,28 @@ Build x2 (the full-buffer handling and the HUD draw order added), all headless:
 | 12, 255 (items, cfg255) | main's hashes |
 | 255 (items, cfg255) with 5% of the frame buffers (`MKW100_TEST_FRAME_BUFFERS=5`) | main's hashes too, no crash: about 131,000 draws left out over the race, 230, 169 and then 125 karts drawn when a buffer filled, all of them again after |
 
-Not run yet: anything past race frame 300 at more than 4096, a race through the menus or in a window, the
-results pages, a second race, other courses, and "full" graphics memory past 4096.
+Later builds, 23.12:
+
+| | Result |
+|---|---|
+| x3: 12, 255 (items, cfg255) | main's hashes |
+| x3: 255 (items, cfg255), 5% of the frame buffers, CPU racers drawn up to 3000 units | main's hashes, no crash |
+| x3: 10240 through the menus, in a window, 1 lap | loading 22 minutes, then the course fly-by (about 800 updates at 1.25 a second), up to the countdown, where the user closed it. No errors; 4.9 to 5.0 GB private, 906 MB the lowest free memory of the PC, 592 of 704 MiB in the arenas, frame buffers at 67% with the whole field in view |
+| x4: 5120, in a window, to race frame 428 | all minimap heads and the place counter on screen, 1.6 to 2.5 updates a second, 3.25 GB private |
+| x5: 512, in a window, items, every 8th racer put in a star at frame 600, racer count on | only the karts in a star glow, the same vehicle and character beside them does not; normal colours after; "358th /512" on the counter; at most 256 models with their own colours logged, 80 KiB |
+| x5: 5120, in a window, the x4 race again | 16 to 31 models with a star's colours at frame 428, where most of the field glowed in x4; no errors. Read from the log: the window was minimized |
+| x5: 300 on N64 Sherbet Land, 1 lap, headless | the frost uses the copies too: 64 or more models had one at frame 600 with no kart in a star, and gave it back |
+| x5: 300 (items, 1 lap), two races in a row, headless | `8f2741aca02d3e11`, then `fa19c73bac3b4029`; stars in both, no colours left over |
+| x5: 12; 255 (items, cfg255); the same with 5% of the frame buffers and CPU racers drawn up to 3000 units | main's hashes, no crash |
+
+The 10240 window race had two faults on screen. Half the minimap's heads and the place counter were
+missing: `team_ui.cpp`, `rank_icons.cpp`, `kart_lod.cpp` and `blue_shell.cpp` took an address past 0xA0000000
+for no object, so nothing in the second extra RAM counted. They ask `Memory::IsObjectRam` now. The overlay
+(speed, game speed, the counter without icons) hid itself 250 ms after the last HUD update, less than one
+update takes there; it now allows for two updates more (`hudStep`, `local_vs.cpp`).
+
+Not run yet at 10240: anything past the countdown in a window (headless: race frame 300), the results
+pages, a second race. Past 4096 in general: other courses, and "full" graphics memory.
 
 ## Minimap past 1500 racers (22.12)
 
@@ -438,6 +458,22 @@ The scripts used here (`gen_trunc_sites.py`, `analyze1k.py`, `u8loops.py`, `gen_
 byte extracts into `wtrunc` lines, leaving out what the 255-racer trace also shows (cuts of values
 that are no racer ids).
 
+## A kart's paint past 255 racers (23.12)
+
+A star, and the frost after falling into N64 Sherbet Land's icy water, change a kart's colours:
+`Kart::StarAnmMgr::SetModelColorsImpl` (0x8056BE20) writes them as TEV colour register 1 of every material
+of the racer's kart and driver models, in the model file. Past 255 racers that file is shared
+(`kart_archive_share.cpp`), so one racer in a star painted everyone with the same vehicle and character.
+At 5120 racers most of the field glowed 3 seconds after the start. Only the look: who is in a star, and who
+gets hit, was right. racers-1024 has it from build w9 on.
+
+A painted racer's models now get a copy of the file's colours (`ScnMdl` +0x168, where the engine keeps the
+colours of a model with colour animations), and give it back when the paint comes off. The copies have
+2 MiB, about 1 KB for a racer with low-detail models; past that a racer in a star does not glow. Nothing
+else a racer changes on its models is in the shared file: size (mega, shock, crushed), pose and visibility
+are in the racer's own objects, a Bullet Bill is a model of its own, full driver models have their own copy
+of the face animations' textures, and low-detail drivers have no animations.
+
 ## Known limits and open points
 
 - Racer 255 is the game's "none" (0xFF) and stays a plain byte, so it can read as "no racer"
@@ -466,7 +502,9 @@ that are no racer ids).
   either side (about 0.1 s each), and the counter keeps its icon meanwhile. A file per place would
   be 47 KB each (37 MB for 256th-1024th, 190 MB for 4096). The overlay counter (used when an icon is missing) packed place and count
   into 8 + 24 bits: 1021st of 1024 showed as "253/1027"; it now uses 16 bits each and four-digit
-  widths (`local_vs.cpp`).
+  widths (`local_vs.cpp`). With `[local_vs] racer_total` (F10, "Show the racer count under your place",
+  off by default) the icon has the racer count under the place, from 13th place on. The 256 pictures
+  composed last are kept.
 - Playing it: `--race-auto` drives racer 0 with the scripted test pad (no controller); a plain
   `--race=<course> --race-players=N [--race-laps=N]` boot race, or the menus with Racers set past
   255 (F10 or the VS rules page, `[local_vs] players`), give a human racer 0.

@@ -188,6 +188,11 @@ both karts are farther than 3000 from every camera. On by default in races of mo
 online (each PC's camera differs, so lockstep peers would skip different pairs).
 `MKW100_TEST_FAR_PAIRS=0` turns it off; another value sets the distance and applies past 12.
 
+Since 23.12 (branch racers-10k) the search for the karts near a kart (`SearchUnit`, `entity_manager.cpp`) leaves these pairs out
+itself. Before, each pair was found, handed to the game's code and skipped there. That is nothing in normal driving (about
+107,000 pairs a frame at 10240 racers), but in the heap behind the finish line it was 14.7 million pairs, 98% of them far, and about 5
+of the 5.5 seconds of a frame.
+
 Measured headless with the profiler, 1200 frames, course 0x08, `MKW100_TEST_ROAD_GRID=1`, one run per
 cell. "Old grid" is before cba3472, "new grid" after it (0 start respawns at both counts). The 12-racer
 oracle hash is unchanged (`fa906b50b69477e8`).

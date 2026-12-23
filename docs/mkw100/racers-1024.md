@@ -461,9 +461,18 @@ grid past 255 racers only. `[start-check] before GO` logs how many karts moved a
 | Rows end at walls, no mushroom paths (x11) | 7 | 74 | 40 |
 
 On Yoshi Falls nobody falls in the first 200 frames after GO, and nobody starts more than 15 places off. What is left on
-Rainbow Road is no fault of the grid's places: 32 of the 74 leave the road at one bend, 9,000 units before the start line, all within
-8 seconds of GO; CPUs that come there later stay on it. For those 8 seconds the game gives every CPU the first speed of its
-table (0x80742C0C, the speed groups' start phase), which is meant for a start straight.
+Rainbow Road is no fault of the grid's places: CPUs fall off that course all through a race, with 12 racers as with 512 (about once a
+lap each, see "Rainbow Road" below).
+
+**Forks and jumps.** At a fork the rows go across all branches, but every CPU got the grid's own way as its first goal. On Rainbow Road
+9 of 512 stood on the other branch, drove into the wall between the two and stood there until the game put them back after 13
+seconds; a CPU takes the branch it stands on now. And no kart makes a jump from a standing start: 10 fell into the gap behind the
+ramp before the hairpin, from up to 2,500 units before its edge. No rows stand within 3000 units before a gap of 300 units or more now,
+unless a jump pad throws the karts over it.
+
+**Not it: the start phase.** For the first 8 seconds the game gives every CPU the first speed of its table (0x80742C0C, the speed
+groups' start phase), which is meant for a start straight, and the first run suggested that CPUs fall off Rainbow Road's last bend
+because of it. Leaving it out changed nothing: 139 falls in the first 1260 frames after GO without it, 132 with it (512 racers).
 
 **The scripted driver.** `--race-auto` steered at the middle of the checkpoint two ahead, which cuts across bends: on DS Yoshi
 Falls, from the last of 10240 places, it fell off once and finished last of 512 in 1:27.6. `MKW100_AUTO_ROUTE=1800` steers
@@ -510,6 +519,80 @@ from the start, logged as `out of step`.
 The sampler itself hung the game once: it stopped the game thread inside an allocation, with the process
 heap's lock held, and then grew its own list. It makes room before it stops a thread now (`test_profiler.cpp`).
 
+## The heap behind the finish line (23.12)
+
+The first full race of 10240 (Yoshi Falls, 1 lap, in a window, recorded) got to the line and no further.
+The player, last on the grid, came through at 1:22.6 as 10238th; by race frame 4600 all but 416 karts stood
+within 6000 units of him in one heap just past the line. That heap also stopped the clock: 14.7 million
+kart pairs to check a frame instead of about 107,000, 0.18 steps a second instead of 1.27.
+
+It was the lap count setting (`race_laps.cpp`), at any field size. With a set lap count (F10 "Laps",
+`--race-laps`) the game's end-of-lap code runs with the competition bit of the mode flags, the only way it
+reads another count than 3. The same code ends a racer's race (`RaceinfoPlayer::EndRace`, 0x805347F4), and two
+functions below it test that bit as well: 0x8058F04C, which in a Grand Prix gives a finished kart of a
+competition the state in which it ignores its buttons (Kart::State +0x14 bit 0x40000), and
+`GMDataVS::CanRaceEnd`, which ends a VS race by another rule. The CPU driver of a finished kart went on
+pressing the accelerator, at 80% speed as the game means it to, and the kart rolled to a stop within 5 seconds
+and 4000 units; the player's own kart did the same. With 12 racers that looks like parking; at 512 most
+of the finishers stood in two heaps, and past a few thousand no one gets through. `EndRace` now runs with
+the race's own flags (`RaceLaps_EndRace`).
+
+| Finished racers at race frame | 2100 | 2400 | 2700 | 3000 | 3300 |
+|---|---|---|---|---|---|
+| before: finished, of them standing | 85, 39 | 195, 148 | 272, 246 | 334, 304 | 427, 377 |
+| now | 87, 0 | 205, 0 | 271, 3 | 339, 9 | 431, 5 |
+
+(512 racers on the grid of 10240, Yoshi Falls, 1 lap, headless.) A race with the lap count left alone was
+never affected (12 and 255 racers: the same hashes as before), and neither was Retro Rewind, which leaves
+these hooks out.
+
+The place counter was right all along. Karts that have finished are ahead of everyone who has not, so
+driving past parked finishers gains no place: in the 512 race the player, last on the grid, reaches the line for
+the first time as 493rd with a lap still to go, while the leaders finish there, and stays between 441st and
+505th until his own finish. Nor were they karts that had fallen off before the start: before GO 4 of the 10240 moved
+more than 100 units, none was off the road, and of the 120 respawns logged in the first 20 seconds none came
+back near the line. (The 4096 build of 22.12 did not hold the karts in their places until GO yet; there karts
+did fall off during the countdown and were put back at the line's own respawn point.)
+
+`MKW100_TEST_POSITIONS=<every N race frames>` with `MKW100_TEST_POSITIONS_FILE=<path>` writes every kart's place,
+speed, driver state and target to a file, 40 bytes a kart (`position_trace.cpp`);
+`MKW100_TEST_FINISH_TRACE=<racer>` logs one racer's buttons on their way from its driver to its kart, 200 frames
+from its finish on.
+
+## Rainbow Road with a big field (23.12)
+
+The opposite of Yoshi Falls: a long lap, no walls. Tested headless with builds x20 and x21 as a Grand Prix of one lap,
+mixed roster, the road grid of 10240: 512 racers spread over it, and 2048 on its last 2048 places, which are as close together as a
+full field and have the player's kart among them, last.
+
+**The test driver.** `--race-auto` presses the pad for racer 0 and falls off this course again and again (54 falls in 11 laps
+of 12 racers). `--race-cpu` hands racer 0 to the game's own CPU driver, with the player's camera and race display; it needs
+`MKW100_TEST_ROAD_GRID=1`, or past 12 racers the grid is not the one on the road.
+
+**Falling is the game's own.** CPUs fall off about once a lap each, whatever the field:
+
+| Racers | 12 | 512, spread over the grid | 512, spread, to the end | 2048, packed |
+|---|---|---|---|---|
+| Falls per racer and lap | 0.82 | 0.93 | 0.98 | 1.36 |
+
+A fall takes about 370 frames in every field: 120 down, 150 until the kart drives again, 100 until it is back at speed. Nobody
+stands for longer than that anywhere on the lap, except on the banked outside of the narrow part after respawn point 7, where karts
+that run up the bank into its wall slide back down, 1 to 2 seconds.
+
+**Respawn places.** The game puts karts back on twelve places behind a respawn point (`respawn_point.cpp`: three rows 300 apart, four
+columns), chosen by racer number. In the packed field 721 of the first 954 (76%) would have come down where somebody had been put
+within the last 200 frames, up to 14 on one place; close to the camera they push each other off. Past 255 racers a respawn point has
+up to 96 places (`StartGrid::RespawnPlaces`): twelve rows and eight columns, only where the road goes on at its height
+without a gap or wall, 200 units from its edge, with free room above. A kart gets the nearest one nobody was put on in the last 200 frames:
+4% share one. `MKW100_TEST_RESPAWN12` keeps the twelve. Up to 255 racers nothing changes.
+
+**How long a full race takes.** Karts that are both far from the camera do not collide (see "Far-pair kart collision skip"), so a dense
+field makes no jam by itself: in the packed field a racer without a fall drove its first 0.85 laps in 2,700 frames (middle of 919),
+with one fall in 3,400, with two in 4,000. The last of 10240 starts 0.05 of a
+lap past the line, a lap down on the leaders, so it drives almost two laps (0.05 to 2.0).
+The run was ended by hand at race frame 6990: 218 racers had finished, none of them stood behind the line. 2048 racers ran at 4.1 steps a
+second from start to end. Not run: the same race with the game's twelve respawn places, to compare.
+
 ## Minimap past 1500 racers (22.12)
 
 The map was empty at 2048. A marker's depth is `racers - 0.1 x place` (`CtrlRace2DMapCharacter::
@@ -551,7 +634,7 @@ the checkpoint quads, the fall-boundary AREAs and the course collision (`CourseM
 0x8078F500), and stands karts on the floor found. Past 255 racers each CPU takes its slot's route
 point and `ENPTController::Init` runs again (`start_route.cpp`). 1024 racers, Luigi Circuit: 0
 start respawns (52 before). Rainbow Road still loses most far-back karts over the edge after the
-start, at 200 racers too; not solved.
+start, at 200 racers too; not solved. (Since 23.12 none is off the road before GO, see "Rainbow Road with a big field".)
 
 ## Far-pair kart collision skip, on past 255 (22.12)
 
@@ -562,6 +645,11 @@ where every PC must simulate the same race. Up to 255 racers nothing changes.
 
 The hashes recorded in this file past 255 racers were made without it. To compare with them, set
 `MKW100_TEST_FAR_PAIRS=0`.
+
+Since 23.12 the search for the karts near a kart (`SearchUnit`, `entity_manager.cpp`) leaves these pairs out itself
+(`FarPairs_Units`), with the same races as before: 512 racers on Rainbow Road's 10240 grid `458da039d663b4d3` /
+`3f930c157617fa3d` with builds x21 and x22, 12 and 255 main's hashes. `MKW100_TEST_FAR_PAIRS=0` turns that off too. `MKW100_TEST_PERF=<frames>` above 120
+sets how long a performance run is, for fields where 1200 frames take a quarter of an hour.
 
 Checked on the merged build (bd5533d, course 0x08, headless, CPU racers):
 

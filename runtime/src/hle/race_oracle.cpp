@@ -266,6 +266,14 @@ void RaceOracle::Reset() {
 // Raceinfo::Update
 extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     const uint32_t raceinfo = ctx->gpr[3];
+    // Tests: MKW100_TEST_LOAD_ONLY ends the run at the race scene's first update, to see whether a field loads on a course, and
+    // with how much memory ([race-heap] arena).
+    static const bool loadOnly = std::getenv("MKW100_TEST_LOAD_ONLY") != nullptr;
+    if (loadOnly) {
+        std::printf("[race-oracle] loaded, %u racers\n", PlayerCount());
+        std::fflush(stdout);
+        RuntimeFlushAndExit(EXIT_SUCCESS);
+    }
     MKW_GUEST_NEXT(805331B4)(ctx);
     // Tests: MKW100_TEST_HEARTBEAT=<n> logs the race stage and frame every n updates (to stderr,
     // flushed), so a stuck headless race shows where it stopped.
@@ -340,6 +348,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     StartRoute::RaceFrame(ctx, raceinfo);  // past 255 racers only
     StarTrace::RaceFrame(ctx, raceinfo);   // tests (MKW100_TEST_STAR_TRACE)
     StartCheck::RaceFrame(raceinfo);  // past 12 racers: start respawns logged
+    PositionTrace::RaceFrame(raceinfo);  // tests (MKW100_TEST_POSITIONS)
     FinishOrder::RaceFrame(raceinfo);  // past 255 racers: same-frame finishers by time
     WriteWatch::RaceFrame(raceinfo);  // MKW100_WATCH_WRITE only
     if (Memory::Read32(raceinfo + kRaceinfoFrames) % 30 == 0) RaceHeap_Check("race frame");  // MKW100_HEAP_CHECK only

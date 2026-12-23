@@ -17,6 +17,10 @@ namespace StartCheck {
 void RaceFrame(uint32_t raceinfo);
 } // namespace StartCheck
 
+namespace PositionTrace {  // position_trace.cpp
+void RaceFrame(uint32_t raceinfo);  // tests: MKW100_TEST_POSITIONS
+}
+
 namespace StarTrace {  // star_trace.cpp
 void RaceFrame(CpuContext* ctx, uint32_t raceinfo);  // tests: MKW100_TEST_STAR_TRACE
 }

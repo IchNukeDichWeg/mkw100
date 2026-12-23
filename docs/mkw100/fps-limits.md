@@ -232,3 +232,66 @@ PC near idle:
 Setting 2 is for measuring only: the skinned CPUs then load the stock archives, so no CPU shows its
 skin. As in the base game, a race with low-detail CPUs differs from one without (their drivers are
 not animated); with 0, 100 racers give the result from before the change (`7eb53738510f0032`).
+
+## HUD order and far karts at 1024 and 2048 (23.12.2026)
+
+Branch `perf-1k-pairs` (f6eeb3f, on `racers-1024` 882a42f). Headless, course 0x08,
+`MKW100_TEST_ROAD_GRID=1`, no items. Two identical runs differ by up to about 4%.
+
+### Not drawing far karts: the one large gain
+
+The game draws a kart up to 100,000 units away (`ClipInfo` +0x8 holds the square). It skips what is
+outside the view, but a player starts at the back, so nearly the whole field is ahead and in view, most
+of it a few pixels tall. `MKW100_TEST_FAR_CPU=<distance>` with `MKW100_TEST_FAR_PARTS=draw`, 1024 racers,
+60 seconds of racing (3600 frames) with adaptive 30 fps rendering on as in real play
+(`MKW100_TEST_ADAPTIVE=1`), one run each:
+
+| Not drawn past | Busy ms per rendered frame | First 32 s / next 24 s | Peak vertex / index / storage buffers, MiB |
+|---|---|---|---|
+| no limit | 196.8 | 192.7 / 202.1 | 20.6 / 12.5 / 32.0 |
+| 20,000 | 180.7 (-8%) | 172.5 (-11%) / 191.6 (-5%) | 16.8 / 10.2 / 26.3 |
+| 12,000 | 175.3 (-11%) | 169.8 (-12%) / 182.7 (-10%) | 9.9 / 6.1 / 15.5 |
+| 8,000 | 177.1 (-10%) | 172.8 (-10%) / 182.8 (-10%) | 6.2 / 3.8 / 9.6 |
+
+(Means of the 240-frame windows after the one with the loading in it: all seven, the first four, the
+last three.) 8,000 and 12,000 are the same
+within noise. All four runs have the same trajectory at every checkpoint.
+
+With every frame drawn (the first 20 seconds only) the same setting looks better than real play: at
+1024 116.9 to 98.7 ms and 7.9 to 9.9 Hz at 8,000; at 2048, with the sound part on, 224.2 to 184.3 ms,
+4.2 to 5.4 Hz, and vertex / index / storage peaks from 42.2 / 25.5 / 66.1 to 5.6 / 3.4 / 8.5 MiB (the
+index buffer was 80% full without a limit). Adaptive rendering was not measured at 2048.
+
+In a profile the difference is the drawing itself (materials, display lists, matrices) and 6.6 ms less
+waiting for the GX worker. Still off by default and not looked at on screen.
+
+### Sound
+
+- Muting all but the 12 nearest CPUs (`MKW100_TEST_FAR_PARTS=sound`) gains nothing at 1024: 7.97 against
+  7.92 Hz. `Audio::KartActor::Update` is 2.9 ms of a 135 ms frame there. (At 255 it gave 10%, see above.)
+- All sound is 11 ms (8%): 5.3 ms the sound thread, 4.9 ms the race's sound logic. That is the most that
+  removing sound altogether could give.
+- The sound part read the racer id as a byte, so past 255 racers it muted the wrong karts; fixed in f6eeb3f.
+
+### HUD draw order (`child_draw_order.cpp`)
+
+`ControlGroup::Draw` (0x805C2948) selection-sorts its children by z on every draw, and the minimap has a
+head per racer. The wrapper leaves the same order in O(n log n): 2.4 to 0.3 ms at 1024. The whole frame
+shows nothing at 1024; at 2048 it is 224.2 ms against 230.4 and 239.6 ms with the game's sort (-3% and
+-6%, close to the difference between two identical runs). It grows with the square of the racer count,
+so it matters more above that. `MKW100_TEST_OLD_LOOPS=1` keeps the game's sort,
+`MKW100_TEST_VERIFY_LOOPS=1` compares every order with a plain selection sort: 0 wrong at 255 and 1024.
+
+12 racers give `fa906b50b69477e8` and 255 with items `99dbedf912f09a68`, as before. Trajectories after 1200
+frames, old and new sort alike: 1024 `ffc87fdc42febb7f`, 2048 `7f9163db466d26ee`. Adaptive runs have
+their own at 1024 (`bcf9af4acc856121`), with and without the draw limit. Probably the far-pair skip, whose
+camera distances then change only on rendered frames; not checked.
+
+### Tried and dropped
+
+| Idea | At 1024 | Why it is not in |
+|---|---|---|
+| `gx_async_copy_tex` | 113.3 ms against 113.1 and 114.6 | no gain; still off by default |
+| Unit bounds copied next to the search points (`entity_manager.cpp`) | 1.8 to 1.7 ms | the search visits as many points as before |
+| Flat table for the far-pair lookup | 1.5 to 1.0 ms | half a millisecond, and it grows slowly with the racer count |
+| Prefetching the model list before `ScnMgr::UpdateScnRoot` walks it | 6.3 to 6.1 ms | the three walks seem to wait on the L3 cache and address lookups, not on memory |

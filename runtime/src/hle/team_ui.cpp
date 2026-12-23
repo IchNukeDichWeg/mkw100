@@ -68,7 +68,10 @@ uint32_t TeamUiCall(CpuContext* ctx, const CpuContext& saved, uint32_t fn, uint3
     return ctx->gpr[3];
 }
 
-bool TeamUiInRam(uint32_t address) { return address >= 0x80000000u && address < Memory::kMem2CachedEnd; }
+// Past 4096 racers many of the race's objects are above MEM2, in the second extra RAM (memory.h).
+bool TeamUiInRam(uint32_t address) {
+    return (address >= 0x80000000u && address < Memory::kMem2CachedEnd) || Memory::IsObjectRam(address);
+}
 
 void TeamUiTint(CpuContext* ctx, const CpuContext& saved, uint32_t pane, const Teams::Colour& c, uint32_t first,
                   uint32_t last, int alpha) {

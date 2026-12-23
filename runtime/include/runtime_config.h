@@ -49,6 +49,7 @@ struct RuntimeUserConfig {
     std::optional<std::string> myStuffFolder;            // [paths] my_stuff: the My Stuff folder (default <exe>/MyStuff)
     std::optional<uint32_t> localVsLaps;                 // 0: the game's 3, else 1..9
     std::optional<uint32_t> localVsStartPosition;        // your grid position in race 1: 0 last, 65535 random
+    std::optional<bool> localVsRacerTotal;               // past 255 racers: the count under your place (default false)
     std::optional<uint32_t> localVsCpuDifficulty;        // 0: the rules page, 1..5 Easy..Impossible
     std::optional<uint32_t> localVsVeryHardBoost;        // CPU speed added above Hard (40)
     std::optional<uint32_t> localVsImpossibleBoost;      // (80)
@@ -533,6 +534,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.myStuffFolder = FindConfigValue<std::string>(document, "paths", "my_stuff");
     config.localVsLaps = FindConfigUint(document, "local_vs", "laps");
     config.localVsStartPosition = FindConfigUint(document, "local_vs", "start_position");
+    config.localVsRacerTotal = FindConfigValue<bool>(document, "local_vs", "racer_total");
     config.localVsCpuDifficulty = FindConfigUint(document, "local_vs", "cpu_difficulty");
     config.localVsVeryHardBoost = FindConfigUint(document, "local_vs", "very_hard_boost");
     config.localVsImpossibleBoost = FindConfigUint(document, "local_vs", "impossible_boost");

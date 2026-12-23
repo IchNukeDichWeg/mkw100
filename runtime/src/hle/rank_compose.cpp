@@ -28,6 +28,8 @@ constexpr int kCw = kW * kS, kCh = kH * kS;
 constexpr int kDigitH = 104 * kS, kSuffixH = 40 * kS, kBaseline = 113 * kS;
 constexpr int kGap = 2 * kS, kAvail = 158 * kS;
 constexpr uint32_t kGreenUntil = 24;
+// With the racer count under the place: both rows' heights and baselines.
+constexpr int kPlaceH = 74 * kS, kPlaceBaseline = 79 * kS, kTotalH = 27 * kS, kTotalBaseline = 117 * kS;
 
 struct Rgb { float r, g, b; };
 struct Palette { Rgb top, mid, bottom, edge, rim; };
@@ -108,6 +110,19 @@ std::vector<Taps> Coefficients(int in, int out, double (*filter)(double), double
             for (double& w : taps[i].w) w /= total;
     }
     return taps;
+}
+
+Mask ResizeHeight(const Mask& m, int height) {
+    if (height == m.h) return m;
+    const auto taps = Coefficients(m.h, height, Bicubic, 2.0);
+    Mask out(m.w, height);
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < m.w; ++x) {
+            double s = 0;
+            for (size_t k = 0; k < taps[y].w.size(); ++k) s += taps[y].w[k] * m.at(x, taps[y].first + int(k));
+            out.at(x, y) = float(std::clamp(s, 0.0, 255.0));
+        }
+    return out;
 }
 
 Mask ResizeWidth(const Mask& m, int width) {
@@ -255,6 +270,48 @@ const Glyph& Suffix(uint32_t place) {
     return g_suffixes[3];
 }
 
+// One part of the picture: its ink on the 4x canvas and the rows its gradient runs over.
+struct Ink { Mask mask; int top, bottom; };
+
+void Paste(Mask& to, const Mask& from, int ox, int oy) {
+    for (int y = 0; y < from.h; ++y)
+        for (int x = 0; x < from.w; ++x)
+            if (ox + x >= 0 && ox + x < to.w && oy + y >= 0 && oy + y < to.h)
+                to.at(ox + x, oy + y) = std::max(to.at(ox + x, oy + y), from.at(x, y));
+}
+
+Canvas Paint(const Palette& p, const std::vector<Ink>& inks);
+
+// The place in a smaller row, with "/<total>" under it.
+Canvas RenderWithTotal(uint32_t place, uint32_t total) {
+    const Palette& p = place <= kGreenUntil ? kGreen : kBlue;
+    const auto scaled = [](const Mask& m, double sx, double sy) {
+        return ResizeWidth(ResizeHeight(m, std::max(1, int(std::lround(m.h * sy)))), std::max(1, int(std::lround(m.w * sx))));
+    };
+    const Mask num = NumberMask(place), suf = Suffix(place).ink, tot = NumberMask(total);
+    const double s = double(kPlaceH) / kDigitH, t = double(kTotalH) / kDigitH;
+    const double fit = std::min(1.0, (kAvail - kGap) / (s * (num.w + suf.w)));  // narrower when it is too wide
+    const Mask num1 = scaled(num, s * fit, s), suf1 = scaled(suf, s * fit, s), tot1 = scaled(tot, t, t);
+    // The slash: a bar leaning like the digits.
+    const int bar = 5 * kS, slashW = 13 * kS;
+    Mask slash(slashW, tot1.h);
+    for (int y = 0; y < slash.h; ++y) {
+        const double centre = slashW - bar / 2.0 - double(y) / std::max(1, slash.h - 1) * (slashW - bar);
+        for (int x = 0; x < slashW; ++x)
+            slash.at(x, y) = float(255.0 * std::clamp(bar / 2.0 + 0.5 - std::fabs(x + 0.5 - centre), 0.0, 1.0));
+    }
+    const int width = num1.w + kGap + suf1.w, totalWidth = slash.w + kGap + tot1.w;
+    const int left = (kCw - std::max(width, totalWidth)) / 2 - 3 * kS, right = left + std::max(width, totalWidth);
+    Mask mnum(kCw, kCh), msuf(kCw, kCh), mtot(kCw, kCh);
+    Paste(mnum, num1, right - width, kPlaceBaseline - num1.h);
+    Paste(msuf, suf1, right - suf1.w, kPlaceBaseline - suf1.h);
+    Paste(mtot, slash, right - totalWidth, kTotalBaseline - slash.h);
+    Paste(mtot, tot1, right - tot1.w, kTotalBaseline - tot1.h);
+    return Paint(p, {{mnum, kPlaceBaseline - kPlaceH, kPlaceBaseline},
+                     {msuf, kPlaceBaseline - int(kSuffixH * s), kPlaceBaseline},
+                     {mtot, kTotalBaseline - kTotalH, kTotalBaseline}});
+}
+
 // generate.py render(n, palette) at 1x, straight alpha.
 Canvas Render(uint32_t place) {
     const Palette& p = place <= kGreenUntil ? kGreen : kBlue;
@@ -269,14 +326,15 @@ Canvas Render(uint32_t place) {
     }
     const int x0 = (kCw - width) / 2 - 3 * kS;
     Mask mnum(kCw, kCh), msuf(kCw, kCh);
-    auto paste = [](Mask& to, const Mask& from, int ox, int oy) {
-        for (int y = 0; y < from.h; ++y)
-            for (int x = 0; x < from.w; ++x)
-                if (ox + x >= 0 && ox + x < to.w && oy + y >= 0 && oy + y < to.h) to.at(ox + x, oy + y) = from.at(x, y);
-    };
-    paste(mnum, num, x0, kBaseline - num.h);
-    paste(msuf, suf, x0 + num.w + kGap, kBaseline - suf.h);
-    const Mask full = Lighter(mnum, msuf);
+    Paste(mnum, num, x0, kBaseline - num.h);
+    Paste(msuf, suf, x0 + num.w + kGap, kBaseline - suf.h);
+    return Paint(p, {{mnum, kBaseline - kDigitH, kBaseline}, {msuf, kBaseline - kSuffixH, kBaseline}});
+}
+
+// Outline, 3D edge, rim and gradient fill round the ink, then down to 1x.
+Canvas Paint(const Palette& p, const std::vector<Ink>& inks) {
+    Mask full = inks[0].mask;
+    for (size_t i = 1; i < inks.size(); ++i) full = Lighter(full, inks[i].mask);
     const Mask outline = Grow(full, 13);  // round(3.2 * 4)
     Mask extrude = Lighter(Shift(outline, 2 * kS, 3 * kS), Shift(outline, 4 * kS, 6 * kS));
     extrude = Blur(Lighter(extrude, Shift(outline, 3 * kS, 4 * kS)), 0.4 * kS);
@@ -286,8 +344,7 @@ Canvas Render(uint32_t place) {
     c.Solid({0, 0, 0}, extrude, 0.85f);
     c.Solid(p.edge, outline);
     c.Solid(p.rim, rim);
-    c.Gradient(p, Blur(mnum, 0.25 * kS), kBaseline - kDigitH, kBaseline);
-    c.Gradient(p, Blur(msuf, 0.25 * kS), kBaseline - kSuffixH, kBaseline);
+    for (const Ink& ink : inks) c.Gradient(p, Blur(ink.mask, 0.25 * kS), ink.top, ink.bottom);
 
     // Premultiplied Lanczos down to 1x ("RGBa" resize), then straight alpha again.
     const auto tx = Coefficients(kCw, kW, Lanczos, 3.0);
@@ -379,10 +436,10 @@ bool LoadGlyphs(const std::vector<uint8_t>& file) {
 
 bool Loaded() { return rank_compose::g_loaded; }
 
-std::vector<uint8_t> Rgba(uint32_t place) {
+std::vector<uint8_t> Rgba(uint32_t place, uint32_t total) {
     namespace rc = rank_compose;
     if (!rc::g_loaded || place == 0) return {};
-    const rc::Canvas c = rc::Render(place);
+    const rc::Canvas c = total != 0 ? rc::RenderWithTotal(place, total) : rc::Render(place);
     std::vector<uint8_t> out(size_t(rc::kW) * rc::kH * 4);
     for (size_t i = 0; i < c.a.size(); ++i) {
         out[4 * i] = uint8_t(std::lround(c.r[i]));
@@ -393,9 +450,9 @@ std::vector<uint8_t> Rgba(uint32_t place) {
     return out;
 }
 
-std::vector<uint8_t> Tpl(uint32_t place) {
+std::vector<uint8_t> Tpl(uint32_t place, uint32_t total) {
     namespace rc = rank_compose;
-    const std::vector<uint8_t> px = Rgba(place);
+    const std::vector<uint8_t> px = Rgba(place, total);
     if (px.empty()) return {};
     // generate.py tpl_rgb5a3: the game's header layout, image data at 0x40 in 4x4 blocks.
     std::vector<uint8_t> tpl(0x40 + size_t(rc::kW) * rc::kH * 2, 0);
@@ -428,7 +485,8 @@ std::vector<uint8_t> Tpl(uint32_t place) {
 } // namespace RankCompose
 
 #ifdef RANK_COMPOSE_TEST
-// Standalone check: rank_compose_test <rank_glyphs.bin> <out dir> <place>... writes rankNNN.rgba and .tpl.
+// Standalone check: rank_compose_test <rank_glyphs.bin> <out dir> <place>[/<total>]... writes rankNNN.rgba
+// and .tpl (with a total: rankNNNof<total>).
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -439,12 +497,15 @@ int main(int argc, char** argv) {
     if (!RankCompose::LoadGlyphs(bytes)) { std::puts("bad glyph file"); return 1; }
     for (int i = 3; i < argc; ++i) {
         const uint32_t place = uint32_t(std::atoi(argv[i]));
+        const char* slash = std::strchr(argv[i], '/');
+        const uint32_t total = slash ? uint32_t(std::atoi(slash + 1)) : 0;
+        const std::string of = total ? "of" + std::to_string(total) : "";
         char name[512];
-        std::snprintf(name, sizeof name, "%s/rank%03u.rgba", argv[2], place);
-        const auto rgba = RankCompose::Rgba(place);
+        std::snprintf(name, sizeof name, "%s/rank%03u%s.rgba", argv[2], place, of.c_str());
+        const auto rgba = RankCompose::Rgba(place, total);
         std::ofstream(name, std::ios::binary).write(reinterpret_cast<const char*>(rgba.data()), std::streamsize(rgba.size()));
-        std::snprintf(name, sizeof name, "%s/rank%03u.tpl", argv[2], place);
-        const auto tpl = RankCompose::Tpl(place);
+        std::snprintf(name, sizeof name, "%s/rank%03u%s.tpl", argv[2], place, of.c_str());
+        const auto tpl = RankCompose::Tpl(place, total);
         std::ofstream(name, std::ios::binary).write(reinterpret_cast<const char*>(tpl.data()), std::streamsize(tpl.size()));
     }
     std::puts("ok");

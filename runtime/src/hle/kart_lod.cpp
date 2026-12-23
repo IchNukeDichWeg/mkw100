@@ -72,7 +72,7 @@ bool KartLod_UseLowDetail(uint32_t racer, uint32_t character) {
     if (!retroRewind && kind != ModBuild::Kind::None && kind != ModBuild::Kind::ItemFever && kind != ModBuild::Kind::FormulaKart &&
         kind != ModBuild::Kind::SplitScreen8) return false;
     const uint32_t rd = Memory::Read32(KartLod_Racedata);
-    if (rd < 0x80000000u || rd >= Memory::kMem2CachedEnd) return false;
+    if (!Memory::IsObjectRam(rd)) return false;
     // Netplay: every human but slot 0 is a CPU-type racer (netplay.md, "Racers"), and the
     // low-detail driver ("model_cpu", DriverController +0xA8) has no animations: the trick
     // (DriverController vtable +0x1C, 0x807D18EC, does nothing while +0xA8 is set), leaning and the
@@ -150,7 +150,7 @@ extern "C" void ArchiveMgr_LoadCourseArchive_80540760(CpuContext* ctx) {
         bool use = forced == 1;
         if (forced < 0 && RuntimeConfigFile::LowDetailCourse(false)) {
             const uint32_t rd = Memory::Read32(KartLod_Racedata);
-            use = rd >= 0x80000000u && rd < Memory::kMem2CachedEnd && WideBytes::Read(rd + KartLod_RacerCount) > 12;
+            use = Memory::IsObjectRam(rd) && WideBytes::Read(rd + KartLod_RacerCount) > 12;
         }
         if (use) {
             static uint32_t logged = 0;
@@ -166,7 +166,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80540760, ArchiveMgr_LoadCourseArchive_80540760, "A
 // low-detail racer.
 extern "C" void DriverController_CreateModelDirectors_807d21f8(CpuContext* ctx) {
     const uint32_t handle = ctx->gpr[6];
-    if (handle >= 0x80000000u && handle < Memory::kMem2CachedEnd) {
+    if (Memory::IsObjectRam(handle)) {
         const uint32_t racer = WideBytes::Read(handle + KartLod_HandleRacer);
         if (racer < KartLod_Racers && g_lowDetail[racer]) Memory::Write8(ctx->gpr[3] + KartLod_DriverCpuModel, 1);
     }

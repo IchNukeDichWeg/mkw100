@@ -10,11 +10,12 @@
 // texture data outside them (a fixed runtime span gave "GXLoadTexObj rejected data-out-of-range").
 // When the files are missing the HUD overlay's vector digits are used instead.
 //
-// Places without a file (256th and up; 10240 places would be 480 MB of pictures) are drawn from
+// Places without a file (256th and up; 10240 places would be 470 MB of pictures) are drawn from
 // rank_icons/rank_glyphs.bin by rank_compose.cpp, the way generate.py draws the files. That takes
 // about 0.1 s a place, so a worker thread does it: a place asked for is composed first, then the
 // places round it (the next ones a racer passes). Until a place is ready the counter keeps the icon
-// it shows (or, with none yet, the overlay digits), so the race never waits for it.
+// it shows (or, with none yet, the overlay digits), so the race never waits for it. The same way with
+// the racer count under the place (local_vs.cpp's setting, past 255 racers), from 13th on.
 
 #include "rank_icons.h"
 #include "rank_compose.h"
@@ -53,7 +54,9 @@ std::array<std::vector<uint8_t>, kLastPlace + 1> g_bytes;
 // This race's buffers: the bound copy of `place` at `tpl` (0: not allocated yet).
 constexpr uint32_t kSlots = 12;
 constexpr auto kReuseAfter = std::chrono::milliseconds(250);
-struct IconSlot { uint32_t tpl = 0, place = 0; std::chrono::steady_clock::time_point shown{}; };
+// An icon: the place, and in the upper half the racer count drawn under it (0: none).
+constexpr uint32_t IconId(uint32_t place, uint32_t total) { return total << 16 | place; }
+struct IconSlot { uint32_t tpl = 0, icon = 0; std::chrono::steady_clock::time_point shown{}; };
 std::array<IconSlot, kSlots> g_slots{};
 bool g_anyMissingLogged = false;
 
@@ -65,42 +68,45 @@ bool ValidTpl(const std::vector<uint8_t>& bytes) {
 // Composed places (rank_compose.cpp), filled by the worker thread.
 namespace composer {
 constexpr uint32_t kAround = 8;  // places either side composed ahead of time
+constexpr size_t kMostReady = 256;  // pictures kept (46 KB each; a 10240-racer race has 470 MB of them)
 std::mutex g_mutex;
 std::condition_variable g_wake;
 std::unordered_map<uint32_t, std::vector<uint8_t>> g_ready;
-uint32_t g_wanted = 0;  // the place the HUD last asked for, composed first
+uint32_t g_wanted = 0;  // the icon the HUD last asked for (IconId), composed first
 bool g_started = false, g_glyphs = false;
-
-bool Ready(uint32_t place) {
-    std::lock_guard lock(g_mutex);
-    return g_ready.count(place) != 0;
-}
 
 void Worker() {
     for (;;) {
-        uint32_t place = 0;
+        uint32_t icon = 0;
         {
             std::unique_lock lock(g_mutex);
             for (;;) {
-                const uint32_t wanted = g_wanted;
-                if (wanted && !g_ready.count(wanted)) { place = wanted; break; }
+                const uint32_t wanted = g_wanted, place = wanted & 0xFFFF;
+                if (wanted && !g_ready.count(wanted)) { icon = wanted; break; }
                 // Then the places round it, nearest first.
-                for (uint32_t d = 1; d <= kAround && !place; ++d) {
-                    if (wanted + d <= kLastPlace && !g_ready.count(wanted + d)) place = wanted + d;
-                    else if (wanted > kFirstPlace + d - 1 && !g_ready.count(wanted - d)) place = wanted - d;
+                for (uint32_t d = 1; d <= kAround && !icon; ++d) {
+                    if (place + d <= kLastPlace && !g_ready.count(wanted + d)) icon = wanted + d;
+                    else if (place > kFirstPlace + d - 1 && !g_ready.count(wanted - d)) icon = wanted - d;
                 }
-                if (place) break;
+                if (icon) break;
                 g_wake.wait(lock);
             }
         }
-        std::vector<uint8_t> tpl = RankCompose::Tpl(place);
+        std::vector<uint8_t> tpl = RankCompose::Tpl(icon & 0xFFFF, icon >> 16);
         std::lock_guard lock(g_mutex);
-        g_ready[place] = std::move(tpl);
+        g_ready[icon] = std::move(tpl);
+        // Never the wanted one: the game thread may be copying it.
+        if (g_ready.size() > kMostReady) {
+            std::erase_if(g_ready, [](const auto& e) {
+                const uint32_t wanted = g_wanted;
+                return (e.first > wanted ? e.first - wanted : wanted - e.first) > 4 * kAround;
+            });
+        }
     }
 }
 
-// Asks for `place`; true once it is composed. Loads the glyphs and starts the worker the first time.
-bool Want(uint32_t place) {
+// Asks for an icon; true once it is composed. Loads the glyphs and starts the worker the first time.
+bool Want(uint32_t icon) {
     if (!g_started) {
         g_started = true;
         const auto dir = RuntimeConfigFile::ExecutableDirectory();
@@ -116,16 +122,17 @@ bool Want(uint32_t place) {
     }
     if (!g_glyphs) return false;
     std::lock_guard lock(g_mutex);
-    if (g_wanted != place) {
-        g_wanted = place;
+    if (g_wanted != icon) {
+        g_wanted = icon;
         g_wake.notify_one();
     }
-    return g_ready.count(place) != 0;
+    return g_ready.count(icon) != 0;
 }
 
-const std::vector<uint8_t>& Bytes(uint32_t place) {
+// The picture of the icon asked for last.
+const std::vector<uint8_t>& Bytes(uint32_t icon) {
     std::lock_guard lock(g_mutex);
-    return g_ready.at(place);  // entries are never removed or replaced once ready
+    return g_ready.at(icon);
 }
 } // namespace composer
 
@@ -152,10 +159,10 @@ bool ReadFile(uint32_t place) {
 }
 
 // The icon's TPL bytes: the file, else the composed picture (nullptr while it is being composed).
-const std::vector<uint8_t>* IconBytes(uint32_t place) {
-    if (ReadFile(place)) return &g_bytes[place];
-    if (!composer::Want(place)) return nullptr;
-    return &composer::Bytes(place);
+const std::vector<uint8_t>* IconBytes(uint32_t icon) {
+    if (icon <= kLastPlace && ReadFile(icon)) return &g_bytes[icon];
+    if (!composer::Want(icon)) return nullptr;
+    return &composer::Bytes(icon);
 }
 
 uint32_t AllocBuffer(CpuContext* ctx) {
@@ -174,12 +181,12 @@ uint32_t AllocBuffer(CpuContext* ctx) {
     return tpl >= 0x80000000u ? tpl : 0;
 }
 
-// This race's bound copy of `place`'s TPL: a buffer that holds it already, else a free one, else
+// This race's bound copy of the icon's TPL: a buffer that holds it already, else a free one, else
 // the one shown longest ago that no counter shows (`shown`: the copies the counters hold now).
-uint32_t GuestCopy(CpuContext* ctx, uint32_t place, const std::array<uint32_t, 4>& shown) {
+uint32_t GuestCopy(CpuContext* ctx, uint32_t icon, const std::array<uint32_t, 4>& shown) {
     const auto now = std::chrono::steady_clock::now();
     for (IconSlot& s : g_slots) {
-        if (s.tpl != 0 && s.place == place) { s.shown = now; return s.tpl; }
+        if (s.tpl != 0 && s.icon == icon) { s.shown = now; return s.tpl; }
     }
     IconSlot* pick = nullptr;
     for (IconSlot& s : g_slots) {
@@ -192,9 +199,9 @@ uint32_t GuestCopy(CpuContext* ctx, uint32_t place, const std::array<uint32_t, 4
     if (!pick) return 0;  // every buffer just shown: the overlay digits this once
     if (pick->tpl == 0 && (pick->tpl = AllocBuffer(ctx)) == 0) return 0;
     const uint32_t tpl = pick->tpl;
-    const std::vector<uint8_t>* icon = IconBytes(place);
-    if (!icon) return 0;
-    const auto& bytes = *icon;
+    const std::vector<uint8_t>* picture = IconBytes(icon);
+    if (!picture) return 0;
+    const auto& bytes = *picture;
     for (uint32_t i = 0; i < bytes.size(); ++i) Memory::Write8(tpl + i, bytes[i]);
     // Bind as TPLBind does: the game's texture tables hold bound TPLs, whose offsets are pointers.
     // Header: version, image count, descriptor table offset; descriptor: image header, palette
@@ -207,7 +214,7 @@ uint32_t GuestCopy(CpuContext* ctx, uint32_t place, const std::array<uint32_t, 4
     Memory::Write32(header + 8, tpl + Memory::Read32(header + 8));
     Memory::Write8(header + 0x23, 1);
     GxGuestWrite::NotifyWrite(tpl, uint32_t(bytes.size()));  // a reused buffer: re-read the texture
-    pick->place = place;
+    pick->icon = icon;
     pick->shown = now;
     return tpl;
 }
@@ -216,8 +223,8 @@ uint32_t GuestCopy(CpuContext* ctx, uint32_t place, const std::array<uint32_t, 4
 
 namespace RankIcons {
 
-bool Available(uint32_t place) {
-    return place >= kFirstPlace && place <= kLastPlace && IconBytes(place) != nullptr;
+bool Available(uint32_t place, uint32_t total) {
+    return place >= kFirstPlace && place <= kLastPlace && IconBytes(IconId(place, total)) != nullptr;
 }
 
 namespace {
@@ -246,7 +253,8 @@ IconCounter& CounterFor(uint32_t control) {
     return g_counters[0];
 }
 
-bool RankInRam(uint32_t a) { return a >= 0x80000000u && a < Memory::kMem2CachedEnd; }
+// Past 4096 racers the counter's objects can be above MEM2, in the second extra RAM (memory.h).
+bool RankInRam(uint32_t a) { return (a >= 0x80000000u && a < Memory::kMem2CachedEnd) || Memory::IsObjectRam(a); }
 
 uint32_t TableEntry(uint32_t control) {
     const uint32_t groups = Memory::Read32(control + kAnimator);
@@ -287,7 +295,7 @@ bool Shown(IconCounter& counter, bool icon) {
 }
 } // namespace
 
-bool Show(CpuContext* ctx, uint32_t control, uint32_t place) {
+bool Show(CpuContext* ctx, uint32_t control, uint32_t place, uint32_t total) {
     IconCounter& counter = CounterFor(control);
     if (place < kFirstPlace) {
         if (counter.entry) Memory::Write32(counter.entry, counter.stock);
@@ -295,7 +303,7 @@ bool Show(CpuContext* ctx, uint32_t control, uint32_t place) {
         return Shown(counter, true);
     }
     if (place > kLastPlace) return Shown(counter, false);
-    if (!Available(place)) {
+    if (!Available(place, total)) {
         // Being composed: keep the icon this counter shows until it is ready.
         return Shown(counter, counter.entry != 0 && Memory::Read32(counter.entry) != counter.stock);
     }
@@ -311,7 +319,7 @@ bool Show(CpuContext* ctx, uint32_t control, uint32_t place) {
         const IconCounter& c = g_counters[i];
         if (&c != &counter && c.entry) shown[i] = Memory::Read32(c.entry);
     }
-    const uint32_t tpl = GuestCopy(ctx, place, shown);
+    const uint32_t tpl = GuestCopy(ctx, IconId(place, total), shown);
     if (!tpl) return Shown(counter, false);
     Memory::Write32(entry, tpl);
     return Shown(counter, true);

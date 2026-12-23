@@ -43,7 +43,7 @@ constexpr uint32_t kPlayerState = 0x38;            // RaceinfoPlayer: bit 0x2 fi
 constexpr uint32_t kShellFlags = 0x78;             // bit 0x8000: no owner
 constexpr uint32_t kShellRetargeted = 0x2ED;       // u8
 
-bool InRam(uint32_t a) { return a >= 0x80000000u && a < Memory::kMem2CachedEnd; }
+bool InRam(uint32_t a) { return Memory::IsObjectRam(a); }
 
 // The target of a blue shell nobody threw, in normal VS past 12 racers; false for every other case
 // (the game's code decides those).
@@ -57,10 +57,10 @@ bool UnownedTarget(uint32_t shell, uint32_t& target) {
     const uint32_t ranking = Memory::Read32(raceinfo + kRaceinfoRanking);
     if (!InRam(players) || !InRam(ranking)) return false;
     const bool retargeted = Memory::Read8(shell + kShellRetargeted) != 0;
-    target = Memory::Read8(ranking);  // the leader when nobody is left racing
+    target = WideBytes::Read(ranking);  // the leader when nobody is left racing
     uint32_t targetPlace = 1;
     for (uint32_t place = 1; place <= count; ++place) {
-        const uint32_t id = Memory::Read8(ranking + place - 1);
+        const uint32_t id = WideBytes::Read(ranking + place - 1);
         const uint32_t player = Memory::Read32(players + 4 * id);
         if (!InRam(player)) continue;
         if ((Memory::Read32(player + kPlayerState) & 0x2) != 0 && !retargeted) continue;

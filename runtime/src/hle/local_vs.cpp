@@ -52,6 +52,7 @@ std::atomic<int> laps{0};      // [local_vs] laps; 0: the game's count
 // way), kRandomStart: anywhere, else that position (past the field: last).
 constexpr int kRandomStart = 65535;
 std::atomic<int> startPosition{0};
+std::atomic<bool> racerTotal{false};  // [local_vs] racer_total: past 255 racers, the count under your place
 std::atomic<int> bootLaps{0};  // --race-laps
 // [local_vs] cpu_difficulty (F10): 0 the rules page's CPU row, 1 Easy, 2 Normal, 3 Hard, 4 Very Hard,
 // 5 Impossible.
@@ -94,6 +95,9 @@ std::atomic<bool> speedometer{true};
 std::atomic<float> hudSpeed{0.0f};
 std::atomic<int64_t> hudSpeedTime{0};
 std::atomic<bool> finishRaceNow{false};  // F10 debug button: finish everyone on the next race frame
+// How old the HUD values above may get before the overlay stops showing them (no race on screen): 250 ms,
+// more while the race's own frames take that long (past 4096 racers a second and more each).
+std::atomic<int64_t> hudStep{0};
 int64_t NowMs() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 uint32_t seriesCount = 0;
 struct Entry { uint32_t id, character, place, earned, total; };
@@ -156,6 +160,7 @@ void Initialize() {
     local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
     local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
     local_vs_detail::startPosition = std::clamp(int(c.localVsStartPosition.value_or(0)), 0, local_vs_detail::kRandomStart);
+    local_vs_detail::racerTotal = c.localVsRacerTotal.value_or(false);
     local_vs_detail::cpuDifficulty = std::clamp(int(c.localVsCpuDifficulty.value_or(0)), 0, 5);
     local_vs_detail::veryHardBoost = std::clamp(int(c.localVsVeryHardBoost.value_or(40)), 0, local_vs_detail::kMaxCpuBoost);
     local_vs_detail::impossibleBoost = std::clamp(int(c.localVsImpossibleBoost.value_or(80)), 0, local_vs_detail::kMaxCpuBoost);
@@ -420,6 +425,12 @@ void DrawSettings() {
         }
         ImGui::TextUnformatted("Offline GP and VS: the grid of a series' first race (later GP races go by the standings).");
     }
+    bool total = racerTotal.load();
+    if (ImGui::Checkbox("Show the racer count under your place", &total)) {
+        racerTotal = total;
+        RuntimeConfigFile::WriteSetting("local_vs", "racer_total", total ? "true" : "false");
+    }
+    ImGui::TextUnformatted("Past 255 racers, from 13th place on. Applies at once.");
     bool varied = diversity.load();
     if (ImGui::Checkbox("Varied CPU characters, karts and bikes", &varied)) {
         diversity = varied;
@@ -641,7 +652,7 @@ float DrawSegmentNumber(ImDrawList* list, ImVec2 origin, float height, uint32_t 
 void DrawSpeedometer() {
     using namespace local_vs_detail;
     if (::HudSpeedometerNative()) return;  // the base game draws it in its own HUD (hud_speedometer.cpp)
-    if (!speedometer.load() || NowMs() - hudSpeedTime.load() > 250) return;
+    if (!speedometer.load() || NowMs() - hudSpeedTime.load() > 250 + 2 * hudStep.load()) return;
     const auto* vp = ImGui::GetMainViewport();
     ImDrawList* list = ImGui::GetForegroundDrawList();
     char text[32];
@@ -661,7 +672,7 @@ void DrawHud() {
     using namespace local_vs_detail;
     DrawSpeedometer();
     const uint32_t packed=hudRank.load();
-    if (!packed || NowMs()-hudTime.load()>250) return;
+    if (!packed || NowMs()-hudTime.load()>250+2*hudStep.load()) return;
     const uint32_t rank = packed & 0xFFFF, count = packed >> 16;  // both up to 1024 (LocalVs_Rank_807f4a08)
     const auto* vp=ImGui::GetMainViewport();
     ImDrawList* list = ImGui::GetForegroundDrawList();
@@ -1585,14 +1596,16 @@ extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
     const uint32_t player=Memory::Read32(Memory::Read32(info+0xC)+4*id);
     const uint32_t rank=WideBytes::Read(player+0x20);
     if (!rank || rank>local_vs_detail::RaceCount()) return;
-    const bool icon=RankIcons::Show(ctx,self,rank);
+    const uint32_t count=local_vs_detail::RaceCount();
+    const bool icon=RankIcons::Show(ctx,self,rank,count>0xFF && local_vs_detail::racerTotal.load() ? count : 0);
     // No icon: Show hid the counter, and the overlay draws player 1's number.
     if (id!=local_vs_detail::OwnRacer()) return;  // other local players: the icon, or no counter
     local_vs_detail::hudIcons=icon;
     if (!icon) Memory::Write8(self+0x80,1);  // no icon: hide the counter, the overlay draws the number
     // 16 bits each: with 8 for the place, 1021st of 1024 showed as "253/1027".
     local_vs_detail::hudRank=rank | (local_vs_detail::RaceCount()<<16);
-    local_vs_detail::hudTime=local_vs_detail::NowMs();
+    const int64_t now=local_vs_detail::NowMs(), step=now-local_vs_detail::hudTime.exchange(now);
+    local_vs_detail::hudStep=step<10000 ? step : 0;  // longer: the first frame of a race
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807F4A08, LocalVs_Rank_807f4a08, "LocalVs_Rank_807f4a08");
 

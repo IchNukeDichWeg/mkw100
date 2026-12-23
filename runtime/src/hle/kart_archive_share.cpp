@@ -24,18 +24,33 @@
 // 1) broke heap headers and vtables of other objects, and race 2 of a 1024-racer Grand Prix crashed
 // (r1k-gp1024h, r1k-gp1024n).
 //
-// The archive is read only once loaded (G3D binds a model's textures in place, the same way for
-// every racer). Up to 255 racers nothing changes. ArchiveFile::Load has one native wrapper, in
+// Up to 255 racers nothing changes. ArchiveFile::Load has one native wrapper, in
 // hud_speedometer.cpp, which calls KartShare_ArchiveFileLoad first.
+//
+// A loaded archive is not only read. G3D binds a model's textures in place, the same way for every
+// racer, but the game also keeps a kart's paint in it: Kart::StarAnmMgr::SetModelColorsImpl
+// (0x8056BE20) writes a star's rainbow, or the frost of N64 Sherbet Land's icy water, as TEV colour
+// register 1 of every material of the racer's kart and driver models. From a shared archive one racer
+// in a star painted everyone with the same vehicle and character (the user, 5120 racers, 23.12.2026:
+// all Peaches in a star 0.7 s after the start; it was one). A model can have TEV colours of its own:
+// where ScnMdl +0x168 is set, G3D reads and writes them there, 0x80 bytes per material, as for a model
+// with colour animations. So a painted racer's models get a copy of the file's colours (GivePaint),
+// and lose it when the paint comes off (black, which StarAnmMgr::Reset writes). The rest a racer
+// changes on its models, size, pose and visibility, is in its own objects, as are the face
+// animations of the full driver models; the low-detail ones have none.
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/array_overflow.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
 #include "runtime_log.h"
 
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <deque>
+#include <iterator>
 #include <map>
 #include <mutex>
 #include <string>
@@ -65,6 +80,38 @@ std::map<std::pair<std::string, uint32_t>, uint32_t> g_loaded;  // (path, heap) 
 std::unordered_map<uint32_t, std::vector<uint32_t>> g_users;    // archive -> the files mounting it
 uint32_t g_shared = 0;
 uint64_t g_savedBytes = 0;
+
+// Paint.
+constexpr uint32_t kPaintColour = 0x14;                // StarAnmMgr: RGBA
+constexpr uint32_t kNoPaint = 0x000000FF;
+constexpr uint32_t kDirectorModels[] = {0x14, 0x18};  // ModelDirector: {object, type}* of its ScnMdls
+constexpr uint32_t kTypeScnMdl = 1;
+constexpr uint32_t kModelRes = 0xE8;                   // ScnMdl: its ResMdl
+constexpr uint32_t kModelTevColours = 0x168;           // ScnMdl: its own TEV colours, or 0
+constexpr uint32_t kResMaterials = 0x30;               // ResMdl: offset of the ResDic of its materials
+constexpr uint32_t kMaterialId = 0xC;                  // ResMat
+constexpr uint32_t kMaterialLists = 0x3C;              // ResMat: offset of its display lists
+constexpr uint32_t kListTevColours = 0x20;
+constexpr uint32_t kTevColoursSize = 0x80;
+constexpr uint32_t kMaxMaterials = 64;
+
+// The copies are where the windows of classes 8 and 9 were before they outgrew their spans
+// (array_overflow.h, kWideClassIds): 2 MiB, about 1 KB for a racer with low-detail models.
+constexpr uint32_t kPaintPool = ArrayOverflow::kShadowBase + 7 * ArrayOverflow::kClassSpan;
+constexpr uint32_t kPaintPoolSize = 2 * ArrayOverflow::kClassSpan;
+static_assert(ArrayOverflow::ClassBase(8) >= ArrayOverflow::kWideClasses &&
+              ArrayOverflow::ClassBase(9) >= ArrayOverflow::kWideClasses);
+
+struct Paint {
+    uint32_t colours;  // in the pool
+    uint32_t size;
+    uint32_t model;    // the ResMdl it was copied from
+};
+std::unordered_map<uint32_t, Paint> g_paint;                    // ScnMdl -> its copy
+std::unordered_map<uint32_t, std::deque<uint32_t>> g_paintFree;  // size -> copies given back, oldest first
+uint32_t g_paintUsed = 0;    // of the pool, handed out at least once
+uint32_t g_paintLogAt = 1;   // models with a copy at once worth a log line, doubled each time
+uint32_t g_paintMissed = 0;
 
 std::string GuestPath(uint32_t address) {
     std::string path;
@@ -145,7 +192,115 @@ void Release(uint32_t file) {
     Memory::Write32(file + kFileHeap, 0);
 }
 
+bool InPaintPool(uint32_t a) { return a >= kPaintPool && a < kPaintPool + kPaintPoolSize; }
+
+// g_lock held. Copies whose model went away without giving them back (its scene ended).
+void DropDeadPaint() {
+    for (auto it = g_paint.begin(); it != g_paint.end();) {
+        if (Memory::Read32(it->first + kModelTevColours) == it->second.colours) {
+            ++it;
+            continue;
+        }
+        g_paintFree[it->second.size].push_back(it->second.colours);
+        it = g_paint.erase(it);
+    }
+}
+
+// g_lock held. Room for `size` bytes of colours, 0 without any. A copy given back is used again as
+// late as possible: the graphics thread may still have the last frame's draws ahead of it.
+uint32_t TakePaint(uint32_t size) {
+    if (size <= kPaintPoolSize - g_paintUsed) {
+        g_paintUsed += size;
+        return kPaintPool + g_paintUsed - size;
+    }
+    std::deque<uint32_t>& free = g_paintFree[size];
+    if (free.empty() && g_paintMissed % 1024 == 0) DropDeadPaint();
+    if (free.empty()) {
+        if (g_paintMissed++ == 0) {
+            RT_LOGF("kart-share", "no room for more racers' own paint (%zu models have some): the next ones stay unpainted\n",
+                    g_paint.size());
+        }
+        return 0;
+    }
+    const uint32_t colours = free.front();
+    free.pop_front();
+    return colours;
+}
+
+// g_lock held. The model goes back to the colours in its file.
+void ReturnPaint(uint32_t model) {
+    const auto it = g_paint.find(model);
+    if (it == g_paint.end()) return;
+    if (Memory::Read32(model + kModelTevColours) == it->second.colours) Memory::Write32(model + kModelTevColours, 0);
+    g_paintFree[it->second.size].push_back(it->second.colours);
+    g_paint.erase(it);
+    static uint32_t logged = 0;
+    if (g_paint.empty() && logged++ < 4) RT_LOGF("kart-share", "no model has its own paint any more\n");
+}
+
+// g_lock held. Gives the ScnMdl a copy of its file's TEV colours; false without room for one.
+bool GivePaint(uint32_t model) {
+    if (Memory::Read32(model + kModelTevColours) != 0) return true;  // has its own, from here or the game
+    ReturnPaint(model);  // an old model's at this address
+    const uint32_t res = Memory::Read32(model + kModelRes);
+    const uint32_t offset = res != 0 ? Memory::Read32(res + kResMaterials) : 0;
+    if (offset == 0) return true;  // no materials, nothing to paint
+    const uint32_t dic = res + offset;
+    const uint32_t count = Memory::Read32(dic + 4);
+    if (count == 0) return true;
+    if (count > kMaxMaterials) return false;
+    const uint32_t size = count * kTevColoursSize;
+    const uint32_t colours = TakePaint(size);
+    if (colours == 0) return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t material = dic + Memory::Read32(dic + 8 + (i + 1) * 0x10 + 0xC);
+        const uint32_t id = Memory::Read32(material + kMaterialId);
+        if (id >= count) continue;
+        std::memcpy(Memory::GetPointer(colours + id * kTevColoursSize, kTevColoursSize),
+                    Memory::GetPointer(material + Memory::Read32(material + kMaterialLists) + kListTevColours, kTevColoursSize),
+                    kTevColoursSize);
+    }
+    Memory::Write32(model + kModelTevColours, colours);
+    g_paint[model] = {colours, size, res};
+    if (g_paint.size() >= g_paintLogAt) {
+        RT_LOGF("kart-share", "%zu kart or driver models with their own paint at once (%u of %u KiB handed out so far)\n",
+                g_paint.size(), g_paintUsed >> 10, kPaintPoolSize >> 10);
+        g_paintLogAt *= 2;
+    }
+    return true;
+}
+
 } // namespace
+
+// Kart::StarAnmMgr::SetModelColorsImpl(this, ModelDirector*): the racer's paint on one model.
+extern "C" void KartShare_SetModelColours_8056be20(CpuContext* ctx) {
+    if (WideBytes::Enabled()) {
+        const bool paint = Memory::Read32(ctx->gpr[3] + kPaintColour) != kNoPaint;
+        uint32_t models[std::size(kDirectorModels)] = {};
+        std::lock_guard<std::mutex> lock(g_lock);
+        bool room = true;
+        for (size_t i = 0; i < std::size(kDirectorModels); ++i) {
+            const uint32_t holder = Memory::Read32(ctx->gpr[4] + kDirectorModels[i]);
+            if (!Memory::IsObjectRam(holder) || Memory::Read32(holder + 4) != kTypeScnMdl) continue;
+            const uint32_t model = Memory::Read32(holder);
+            if (!Memory::IsObjectRam(model)) continue;
+            models[i] = model;
+            if (!paint) {
+                if (!InPaintPool(Memory::Read32(model + kModelTevColours))) continue;
+                ReturnPaint(model);
+                Memory::Write32(model + kModelTevColours, 0);
+            } else if (!GivePaint(model)) {
+                room = false;
+            }
+        }
+        if (!room) {  // would paint everyone with this archive
+            for (const uint32_t model : models) if (model != 0) ReturnPaint(model);
+            return;
+        }
+    }
+    MKW_GUEST_NEXT(8056BE20)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8056BE20, KartShare_SetModelColours_8056be20, "KartShare_SetModelColours_8056be20");
 
 // ArchiveFile::Load(this, path, heap, compressed, align, fileHeap, ...), from its one wrapper
 // (hud_speedometer.cpp). A kart archive past 255 racers is mounted from a loaded copy, or loaded
@@ -182,6 +337,18 @@ void KartShare_ForgetHeap(uint32_t start, uint32_t end) {
     if (start >= end) return;
     const auto in = [&](uint32_t a) { return a >= start && a < end; };
     std::lock_guard<std::mutex> lock(g_lock);
+    for (auto it = g_paint.begin(); it != g_paint.end();) {
+        if (!in(it->first) && !in(it->second.model)) {
+            ++it;
+            continue;
+        }
+        g_paintFree[it->second.size].push_back(it->second.colours);
+        it = g_paint.erase(it);
+    }
+    if (g_paint.empty()) {
+        g_paintFree.clear();
+        g_paintUsed = 0;
+    }
     if (g_users.empty() && g_loaded.empty()) return;
     size_t forgot = 0;
     std::unordered_set<uint32_t> kept;

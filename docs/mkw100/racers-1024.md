@@ -376,6 +376,140 @@ update takes there; it now allows for two updates more (`hudStep`, `local_vs.cpp
 Not run yet at 10240: anything past the countdown in a window (headless: race frame 300), the results
 pages, a second race. Past 4096 in general: other courses, and "full" graphics memory.
 
+## 260th from the very back (23.12)
+
+The second 10240 race in a window (x10240-gp2, build x5, menus) took 49 minutes to its countdown: loading
+20.5, the course fly-by 11 (794 updates), loading again for the race 14.5, the pan over the grid 2.7. The
+place counter then said 260th, with the player at the very back. Two faults:
+
+- **A lap ahead.** A racer that stands in the start line's own checkpoint on its first frame counts as
+  having crossed the line (`RaceinfoPlayer::UpdateCheckPoint` 0x80534DF8 calls `EndLap`: the lap progress
+  "fell" from the constructor's 0.999999). Nobody stands there on a 12-kart grid. The road grid of a big field
+  goes round almost the whole lap, and its last rows reach that checkpoint from behind: past about 4,900
+  racers on Luigi Circuit, 4096 on short courses. The last 260 of 10240 were 1st to 260th, with a lap less
+  to drive. Past 255 racers, a racer more than half a lap back on the grid now stays in lap 0 until GO
+  (`race_laps.cpp`).
+- **The start position setting did nothing.** The game deals the first race's start places after
+  `PrepareRace` had written the setting's (racer i starts in place count - i, so the player is last).
+  `LocalVs::AfterInitRace` swaps them now.
+
+`[start-check] places at the countdown` is logged once per race past 255 racers: how many racers are more than
+50 places off their start, and how many count as over the line. Racers in one row swap places, and so do
+neighbouring rows where they stand close together (0.6 of the usual spacing on DS Yoshi Falls), no more.
+
+| Build x6, Luigi Circuit (last line: x12) | Racer 0 starts / is | More than 50 places off | Over the line |
+|---|---|---|---|
+| 512, menus, start position 100, in a window | 100 / 105 | 0 (most 23) | 0 |
+| 5120, headless | 5120 / 5120 | 5 (most 76) | 0 |
+| 10240, headless | 10240 / 10240 | 173 (most 137) | 0 |
+| 10240, headless, DS Yoshi Falls, build x12 | 10240 / 10212 | 1457 (most 252) | 0 |
+
+**The last row's route point.** Past 255 racers every CPU gets the route point ahead of its slot
+(`start_route.cpp`). Racers 0 to 11 were left out as "the game's own 12 slots at the front", but they start
+last: the CPUs next to the player at the very back kept point 0. They get theirs now. This changes results
+past 255 racers; `MKW100_TEST_START_SKIP12=1` leaves them out again, to compare with older ones.
+
+## The start grid of 10240 on every course (23.12)
+
+A grid test: `MKW100_TEST_GRID_FOR=10240` lays out the grid of a 10240-racer field and puts a smaller field on
+every 20th place of it (512 racers), so one course takes a minute and a half. `[start-check]` then counts
+who respawns in the first 1200 frames (with the place they left the road at), who never leaves the grid, and whose
+place is not the one they start in.
+
+**One way round the lap.** At a fork the grid took the first path back, whatever it was. On Rainbow Road, Dry
+Dry Ruins, Koopa Cape, DS Delfino Square and DS Peach Gardens that was a shortcut CPUs only take with a mushroom (route
+point setting 1 = 1); on DS Peach Gardens it ended in a path of one point, so a field that needs closer rows got
+no road grid at all. Now it is the first path without an item that comes from the start line (`FindRouteWay`,
+`start_grid.cpp`).
+
+**Rows end at walls.** The rows went on as far as there was floor. On DS Yoshi Falls a third of the
+lap has grass outside the invisible walls, and the outer lanes stood there.
+
+**Two closer spacings**, 0.55 and 0.5 of the usual one, for courses where 10240 do not fit at 0.6: that is Wario's
+Gold Mine only (8,600 places at 0.6, 12,300 at 0.5). Worked out from the course files; the smallest others are
+Rainbow Road (10,270), SNES Ghost Valley 2 (10,830) and Koopa Cape (11,050) at 0.6.
+
+**Which way at GO.** A CPU drives straight at its route point, with a sideways offset that the game takes from
+the grid column (left, middle, right). In a grid as wide as the road every row crossed itself. The offset is the
+slot's own place across the road now. Where the straight way to the route point leaves the road (inside a bend), the CPU
+gets a first goal of its own on the route's line (`SetGoals`): looked for 1300 to 3500 units ahead, with 250, 180 or 100
+units of floor to spare on both sides for 4500 units.
+
+**The checkpoint of a row.** The game looks for a racer's first checkpoint outward from the start line, from
+above. On 17 of the 32 courses parts of the road pass over each other (26% of the lap on Maple Treeway, 24% on GCN DK
+Mountain, 9% on Rainbow Road), and a racer there could get the other road's checkpoint and a place far from its own. The
+grid follows the checkpoints back from row to row now and gives each racer its row's (`StartCheck_RacerSetup_80534194`).
+It also uses the checkpoints' real links: the records' own "next" is missing where paths split, which made quads
+across the course and left holes in the grid.
+
+**Held until GO.** A kart that is put down on a banked stretch of the road can get a push from the slope, and until GO a
+kart falls at only 1.3 units a frame. On DS Yoshi Falls four light bikes of 512 floated off the inner edge of the first bend at
+15 units a frame, up to 6,500 units away, and dropped at GO. The checks above missed them: their roster has other
+vehicles there. Until GO a kart stays within 60 units of its place now (`BeforeGo`, `start_route.cpp`), on the road
+grid past 255 racers only. `[start-check] before GO` logs how many karts moved and how many are off the road:
+
+| 512 racers on the grid of 10240, DS Yoshi Falls, mixed roster | Moved more than 100 units | Off the road at GO |
+|---|---|---|
+| Let go (`MKW100_TEST_START_SLIDE`) | 10 (farthest 6,500) | 4 |
+| Held | 0 (farthest 79) | 0 |
+
+| 512 racers on the grid of 10240, first 1200 frames | Yoshi Falls: respawned | Rainbow Road: respawned | Rainbow Road: more than 50 places off |
+|---|---|---|---|
+| The game's columns (build x9) | 7 | 80 | 33 |
+| Lanes (x9) | 12 | 77 | 33 |
+| Lanes and first goals (x10) | 4 | 83 | 33 |
+| Rows end at walls, no mushroom paths (x11) | 7 | 74 | 40 |
+
+On Yoshi Falls nobody falls in the first 200 frames after GO, and nobody starts more than 15 places off. What is left on
+Rainbow Road is no fault of the grid's places: 32 of the 74 leave the road at one bend, 9,000 units before the start line, all within
+8 seconds of GO; CPUs that come there later stay on it. For those 8 seconds the game gives every CPU the first speed of its
+table (0x80742C0C, the speed groups' start phase), which is meant for a start straight.
+
+**The scripted driver.** `--race-auto` steered at the middle of the checkpoint two ahead, which cuts across bends: on DS Yoshi
+Falls, from the last of 10240 places, it fell off once and finished last of 512 in 1:27.6. `MKW100_AUTO_ROUTE=1800` steers
+at the point 1800 units ahead on the CPU route: 505th in 0:57.8, no fall (2500 units: 1:01.6). Without the switch the driver is the old one, so
+older results stay comparable. `--race-gp` ran on Luigi Circuit whatever `--race` said (a Grand Prix takes its course from the
+cup); its first race keeps the course of `--race` now.
+
+**Checks of build x14.** 12 and 255 racers give the same results as main (`fa906b50b69477e8`, `99dbedf912f09a68`), 255 also with
+frame buffers of 5% of their size. A Grand Prix of 512 racers from the 10240 grid on DS Yoshi Falls: all placed and
+timed, the player from last to 456th in 0:53.551, 5 respawns in the first 1200 frames. 300 racers on Luigi Circuit with the switches
+below give one and the same race with builds x6 to x10 and another one from x11 on: the rows on the start straight end at
+the walls since then.
+
+Test switches: `MKW100_TEST_START_STRAIGHT` (no first goals), `MKW100_TEST_START_COLUMNS` (the start as before: the game's
+offsets, no first goals), `MKW100_TEST_GRID_SQUEEZE`, `MKW100_TEST_START_SLIDE`, `MKW100_START_TRACE=<racers>` (their
+positions from the pan on).
+
+## Loading a big field (23.12)
+
+`MKW100_TEST_PROFILE_LOAD=<file>` on build x6, 10240 racers, Luigi Circuit, headless: 690 s from the start of
+the race scene to its first update.
+
+| Part | Time | Why | Now |
+|---|---|---|---|
+| Kart files | 150 s | `ArchiveMgr::LoadKartArchive` 0x80540E3C hands each racer's file to the loading thread and waits for it frame by frame, at least 1/60 s per racer, though nearly all only mount a shared copy | a shared copy is mounted at once (`kart_archive_share.cpp`) |
+| Finding memory | about 470 s | `AllocFromHead_` 0x8019899C walks a heap's free list from its start for each of 4.3 million blocks, in up to four heaps; the list grows with every racer's gaps | an index of the free blocks, the same blocks given out (`heap_free_index.cpp`) |
+| Hiding models | 35 s | `ScnGroup::Remove` 0x8006ECF0 moves every model behind the one taken out, one at a time | one move of the rest (`scene_groups.cpp`) |
+| The rest | about 35 s | | |
+
+Build x8, 5120 racers: the race scene is built in about 10 s, its 2,227,529 allocations take 192 ms. At 1024
+racers the first heap's allocations went from 1002 to 85 ms, and the race is the same one: 1200 frames give
+result `1c1fea3aac81f90d` and trajectory `1eaa589a60d056a1` with x6 and with x7.
+
+Build x12, 10240 racers, DS Yoshi Falls, headless: loading takes under a minute, the pan over the grid 2.5
+minutes (171 updates) and the countdown 3.5; the whole run to 10 frames after GO, with every racer's
+result, 7.5 minutes. The game uses 4.7 GB, and 634 of the 704 MiB of extra guest memory (Luigi Circuit:
+573; the course decides, about 6 KB more per racer).
+
+`MKW100_TEST_HEAP_VERIFY=1` compares every search with the game's own walk and every change with its whole
+list, and logs the count (`[race-heap] free index`): 843,341 comparisons at 512 racers, none different. A list
+that changed outside the four wrapped calls (a heap of one block that the game writes itself) is read again
+from the start, logged as `out of step`.
+
+The sampler itself hung the game once: it stopped the game thread inside an allocation, with the process
+heap's lock held, and then grew its own list. It makes room before it stops a thread now (`test_profiler.cpp`).
+
 ## Minimap past 1500 racers (22.12)
 
 The map was empty at 2048. A marker's depth is `racers - 0.1 x place` (`CtrlRace2DMapCharacter::

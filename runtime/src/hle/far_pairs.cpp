@@ -19,10 +19,15 @@
 //
 // Near the camera, karts in a crowd pass through each other too. Far karts drive through each other, so they reach the camera in
 // any number and on top of each other. Solid at once there, they threw each other into the air and piled up round the player, who
-// stayed in it: 10240 racers on Rainbow Road, up to 950 karts within 3000 units, no way forward in 40 seconds (23.12.2026). So a
-// kart that comes near stays as it was until no other kart is within kRoom of it, and one that has stood for a second (the player's
-// too) passes through others until it has driven for two seconds and has room. Two karts pass through each other only if both are
-// like that; everybody else is solid. MKW100_TEST_CROWD=0 turns this off. Only where far pairs are skipped: past 255, offline.
+// stayed in it: 10240 racers on Rainbow Road, up to 950 karts within 3000 units, no way forward in 40 seconds (23.12.2026).
+//
+// A kart passes through others while it is in a crowd: kMany others are within kClose of it, or it is that close to a kart with so
+// many (so that the edge of a crowd is no wall either). In races of 512 a kart has 0 to 2 others that close, 6 or more in the thick of
+// a start; in the jam above 5 to 14 (Tests: MKW100_TEST_POSITIONS). It turns solid again once at most kFew are that close and none
+// is within kRoom, where karts would be inside each other. A kart that comes near the camera, or has stood for a second (the player's
+// too: then until it has driven for two seconds), is treated the same. Karts push each other from about 200 units on. Two karts pass
+// through each other only if both are like that; everybody else is solid. MKW100_TEST_CROWD=0 turns this off. Only where far pairs
+// are skipped: past 255, offline.
 
 #include "abi_bridge.h"
 #include "guest_abi/array_overflow.h"
@@ -61,6 +66,9 @@ constexpr float kStands = 5.0f;        // slower than this a kart stands
 constexpr uint8_t kStuckAfter = 60;    // frames it has stood
 constexpr uint8_t kFreeAfter = 120;    // frames it has to drive then
 constexpr float kRoom = 120.0f;        // karts on the start grid are 150 or more apart, karts inside each other less than 100
+constexpr float kClose = 250.0f;
+constexpr uint32_t kMany = 6;          // others within kClose: a crowd
+constexpr uint32_t kFew = 2;           // no crowd any more
 
 struct CrowdKart {
     uint8_t stood = 0;     // frames in a row, up to kStuckAfter
@@ -70,7 +78,10 @@ struct CrowdKart {
 struct NearKart {
     uint32_t kart, unit;
     float x, y, z;
-    bool hits;  // Pair_Hits
+    bool hits;             // Pair_Hits
+    uint32_t others = 0;   // within kClose
+    bool room = true;      // none within kRoom
+    bool edge = false;     // within kClose of a kart in a crowd
 };
 std::vector<CrowdKart> g_crowd;  // by kart
 std::vector<NearKart> g_near;    // this frame's karts near a camera
@@ -90,12 +101,27 @@ bool Crowd_Stuck(CrowdKart& c, uint32_t pointers) {
     return c.toDrive > 0;
 }
 
-bool Crowd_HasRoom(const NearKart& k) {
-    for (const NearKart& o : g_near) {
-        const float dx = o.x - k.x, dy = o.y - k.y, dz = o.z - k.z;
-        if (o.kart != k.kart && dx * dx + dy * dy + dz * dz < kRoom * kRoom) return false;
-    }
-    return true;
+// Counts the karts close to each kart in g_near (sorted by x for it).
+void Crowd_Count() {
+    std::sort(g_near.begin(), g_near.end(), [](const NearKart& a, const NearKart& b) { return a.x < b.x; });
+    const auto pairs = [](auto&& visit) {
+        for (size_t i = 0; i < g_near.size(); ++i) {
+            NearKart& a = g_near[i];
+            for (size_t k = i + 1; k < g_near.size() && g_near[k].x - a.x < kClose; ++k) {
+                NearKart& b = g_near[k];
+                const float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 < kClose * kClose) visit(a, b, d2);
+            }
+        }
+    };
+    pairs([](NearKart& a, NearKart& b, float d2) {
+        ++a.others; ++b.others;
+        if (d2 < kRoom * kRoom) a.room = b.room = false;
+    });
+    pairs([](NearKart& a, NearKart& b, float) {
+        if (a.others >= kMany) b.edge = true;
+        if (b.others >= kMany) a.edge = true;
+    });
 }
 
 uint32_t Pair_Unit(uint32_t pointers) {
@@ -173,10 +199,14 @@ void FarPairs_Frame(uint32_t mgr) {
         g_near.push_back({i, away ? 65535 : unit, Memory::ReadFloat32(position), Memory::ReadFloat32(position + 4),
                           Memory::ReadFloat32(position + 8), hits});
     }
+    if (crowd) Crowd_Count();
     for (const NearKart& k : g_near) {
         CrowdKart& c = g_crowd[k.kart];
-        if (k.unit == 65535 || !c.through) continue;  // away: done above
-        if (c.toDrive == 0 && Crowd_HasRoom(k)) { c.through = false; continue; }
+        if (k.unit == 65535) continue;  // away: done above
+        const bool packed = k.edge || k.others >= kMany;
+        if (racing && packed) c.through = true;
+        if (!c.through) continue;
+        if (c.toDrive == 0 && !packed && k.room && k.others <= kFew) { c.through = false; continue; }
         ++g_crowdNow;
         if (!k.hits) passThrough(k.unit);
     }

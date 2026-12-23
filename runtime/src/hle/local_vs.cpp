@@ -1079,7 +1079,9 @@ extern "C" void LocalVs_UpdatePoints_8052e950(CpuContext* ctx) {
     for (uint32_t i=0;i<count;++i) {
         const uint32_t p=Player(menu,i), raceP=Player(rd+0x20,i);
         const uint32_t place=WideBytes::Read(Memory::Read32(infos+4*i)+0x20);
-        const uint32_t earned=LocalVs::PointsFor(place,count);
+        // MKW100_TEST_POINTS=<n> (tests): n times the points, for the room of the results' numbers.
+        static const uint32_t testPoints=[] { const char* t=std::getenv("MKW100_TEST_POINTS"); return t ? uint32_t(std::max(1,std::atoi(t))) : 1u; }();
+        const uint32_t earned=LocalVs::PointsFor(place,count)*testPoints;
         const uint32_t previous=Memory::Read16(raceP+0xD8);
         const uint32_t total=std::min(65535u,previous+earned);
         Memory::Write16(p+0xD8,previous); Memory::Write16(p+0xDA,total);
@@ -1123,6 +1125,23 @@ extern "C" void LocalVs_RowCount_8085c4f4(CpuContext* ctx) {
     ctx->gpr[3]=std::min(ctx->gpr[3],12u);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8085C4F4, LocalVs_RowCount_8085c4f4, "LocalVs_RowCount_8085c4f4");
+
+// Text::PaneHandler::Init(handler, text box) makes room for as many characters as the text box's own buffer holds (its size in
+// bytes at +0xFC). The results rows' "+N" box ("get_point") holds five: the winner of 10240 racers gets 12800 points and showed
+// "+1280" (23.12.2026). Past 255 racers it gets room for eight.
+extern "C" void LocalVs_TextRoom_805cdbe4(CpuContext* ctx) {
+    constexpr uint32_t kPaneName = 0xBC, kBufferBytes = 0xFC;  // nw4r::lyt::Pane, TextBox
+    constexpr uint16_t kRoom = 2 * (8 + 1);                    // with the terminator
+    const uint32_t box = ctx->gpr[4];
+    const uint16_t bytes = Memory::Read16(box + kBufferBytes);
+    bool points = bytes != 0 && bytes < kRoom && local_vs_detail::ExpandedOffline() && local_vs_detail::RaceCount() > 255;
+    constexpr char kName[] = "get_point";
+    for (uint32_t i = 0; points && i < sizeof kName; ++i) points = Memory::Read8(box + kPaneName + i) == uint8_t(kName[i]);
+    if (points) Memory::Write16(box + kBufferBytes, kRoom);
+    MKW_GUEST_NEXT(805CDBE4)(ctx);
+    if (points) Memory::Write16(box + kBufferBytes, bytes);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x805CDBE4, LocalVs_TextRoom_805cdbe4, "LocalVs_TextRoom_805cdbe4");
 
 // Scrolling results. Both leaderboard pages (after each race: GPVSLeaderboardUpdate, by place;
 // series standings: GPVSLeaderboardTotal, by total) keep the game's 12 CtrlRaceResult rows and

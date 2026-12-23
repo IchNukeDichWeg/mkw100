@@ -1059,6 +1059,10 @@ LONG CALLBACK SehLogger(EXCEPTION_POINTERS* info) {
         (info->ExceptionRecord->ExceptionCode & 0x20000000u) != 0) {
         return EXCEPTION_CONTINUE_SEARCH;
     }
+    // Codes without the error bit are no crashes: Windows' own code raises plain error numbers and handles them itself (0x6BF, "the
+    // remote procedure call failed", as a recorded race closed: a fatal error window after the video was complete, 23.12.2026).
+    // What nobody handles still reaches UnhandledSehFilter.
+    if ((info->ExceptionRecord->ExceptionCode & 0x80000000u) == 0) return EXCEPTION_CONTINUE_SEARCH;
     if (g_suppressSehReporting && g_sehJumpTarget) {
         g_sehLastExceptionCode = info->ExceptionRecord->ExceptionCode;
         g_sehLastExceptionAddress = reinterpret_cast<uintptr_t>(info->ExceptionRecord->ExceptionAddress);

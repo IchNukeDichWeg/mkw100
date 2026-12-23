@@ -373,8 +373,7 @@ for no object, so nothing in the second extra RAM counted. They ask `Memory::IsO
 (speed, game speed, the counter without icons) hid itself 250 ms after the last HUD update, less than one
 update takes there; it now allows for two updates more (`hudStep`, `local_vs.cpp`).
 
-Not run yet at 10240: anything past the countdown in a window (headless: race frame 300), the results
-pages, a second race. Past 4096 in general: other courses, and "full" graphics memory.
+Not run yet at 10240: a second race (a whole race and its results: "The first whole race at 10240" below). Past 4096 in general: other courses, and "full" graphics memory.
 
 ## 260th from the very back (23.12)
 
@@ -590,11 +589,40 @@ without a gap or wall, 200 units from its edge, with free room above. A kart get
 player, last at the start, was 9,963rd at frame 908; from frame 2,160 on it stood in a crowd of 400 to 950 karts within 3000 units
 and got nowhere until the end, back in 10,237th place, while the rest of the field drove on (middle of the field: 1.16 laps). Far karts drive through
 each other (see "Far-pair kart collision skip"), so they came to the camera in any number and on top of each other, became solid there
-all at once, threw each other into the air and filled the road. The distance set to 800 in the running game thinned the crowd within
-200 frames, but the player slid back into it. Since build x23 a kart that comes near the camera stays as it was until no other kart is
-within 120 units, and a kart that has stood for a second passes through others like it until it has driven for two (`far_pairs.cpp`;
-`MKW100_TEST_CROWD=0` turns it off). 1536 racers on the grid places round the same spot are too few for a jam: with and without the rule
-the player got through there. 12 and 255 racers keep main's hashes with build x23.
+all at once, threw each other into the air and filled the road.
+
+Build x23 let a kart that comes near the camera, or has stood for a second, pass through others until none was within 120 units. Not
+enough: in the next race (rr10240-b) the player stood again from frame 4,100 to 5,400 (0.23 to 0.29 laps), in a pile up to 1,000 units
+high. Karts push each other from about 200 units on, so a crowd whose karts are more than 120 apart still packs solid. Now a crowd is
+told by its density: how many other karts are within 250 units of one (from the position traces):
+
+| | middle kart | 90% of the karts have at most | share with 5 or more |
+|---|---|---|---|
+| 512 racers, two laps on DS Yoshi Falls | 0 to 2 | 1 to 7 | 26% at the start, 0 to 11% after |
+| 10240, within 3000 units of the player, frames 2,400 to 4,200 | 2 to 4 | 5 to 10 | 16 to 47% |
+| 10240 with all bumping off, frames 5,400 to 9,900 | 4 to 14 | 8 to 22 | 32 to 89% |
+
+A kart with six or more others that close, and every kart that close to such a one, passes through others until at most two are left and
+none is within 120 units (`far_pairs.cpp`; `MKW100_TEST_CROWD=0` turns all of it off). Karts in a star, a mega mushroom or a Bullet Bill
+hit as always. Not run yet at 10240.
+
+1536 racers on the last grid places of 10240, Rainbow Road, the player in the middle of them (j0/j1), to race frame 1800:
+
+| | the player's lap count, 300 to 1800 | place at 1800 | near karts standing |
+|---|---|---|---|
+| no crowd rule | 0.157 to 0.178 | 1485 | 44% |
+| build x23 | 0.157 to 0.178 | 1467 | 42% |
+| build x24 | 0.158 to 0.299 | 882 | 24% |
+
+512 racers, two laps on DS Yoshi Falls: about the same share of near karts standing as before (12%). 12 and 255 racers keep main's hashes.
+
+**The first whole race at 10240** (rr10240-b, 23.12, build x23, Rainbow Road, one lap, recorded; Dry Bowser on the Piranha Prowler, driven by
+the CPU from the last place): 11,092 frames in 3 hours 24 minutes, 0.9 a second. All 10240 racers have a time and a place, none out of
+order: 1st 1:04.482, the player 10,051st in 3:05.040, last 3:58.520. The game used 5 GB. It is no test of the crowd rule: from frame 5,378 on
+kart-to-kart bumping was switched off from outside (`MKW100_TEST_FAR_PAIRS`' distance set to 100 in the running game), and the player was given
+stars, Bullet Bills, mega mushrooms and bob-ombs. Two faults at the end: the winner's "+12800" showed as "+1280" (the text box had room for
+five characters; `LocalVs_TextRoom_805cdbe4`), and a fatal error window as the recorded race closed, after the video was complete (0x6BF,
+an error number that Windows' own code raises and handles itself; `SehLogger` in `main.cpp` took it for a crash).
 
 **How long a full race takes.** Karts that are both far from the camera do not collide, so a dense
 field makes no jam by itself: in the packed field a racer without a fall drove its first 0.85 laps in 2,700 frames (middle of 919),

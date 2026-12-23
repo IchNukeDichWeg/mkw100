@@ -388,7 +388,12 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     }
     g_raceinfo = raceinfo;
     if (g_framesSeen == 0) RaceHeap_LogUse(ctx, "race start");
-    static const bool performanceTest = std::getenv("MKW100_TEST_PERF") != nullptr;
+    // MKW100_TEST_PERF=<frames>: the performance run ends there; any number up to 120: after 1200.
+    static const uint32_t performanceFrames = [] {
+        const char* v = std::getenv("MKW100_TEST_PERF");
+        const int n = v ? std::atoi(v) : 0;
+        return v == nullptr ? 0u : n > 120 ? uint32_t(n) : 1200u;
+    }();
     static const auto performanceStart = std::chrono::steady_clock::now();
     const uint32_t retrace = Memory::Read32(kRetraceCountAddr);
     if (g_framesSeen > 0 && retrace - g_lastRetrace != 1) {
@@ -432,8 +437,8 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
                     Memory::Read32(raceinfo + kRaceinfoFrames), stage);
     }
     ++g_framesSeen;
-    if (performanceTest && g_framesSeen == 120) TestProfiler_Start();  // past the race start
-    if (performanceTest && g_framesSeen==1200) {
+    if (performanceFrames != 0 && g_framesSeen == 120) TestProfiler_Start();  // past the race start
+    if (performanceFrames != 0 && g_framesSeen == performanceFrames) {
         TestProfiler_Dump();
         const double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-performanceStart).count();
         std::printf("[race-perf] frames=%u seconds=%.3f simulation_hz=%.2f trajectory=%016llx\n",

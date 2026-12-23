@@ -42,6 +42,11 @@
 #include <utility>
 #include <vector>
 
+// far_pairs.cpp, past 255 racers: 1 by unit number for the karts far from every camera, null if the kart `unit` is not one.
+const uint8_t* FarPairs_Units(uint32_t unit);
+void FarPairs_LeftOut(uint32_t pairs);
+void FarPairs_Reset();
+
 namespace {
 
 // The racers (about 3 units each), their items and the course objects. A unit's point numbers are
@@ -100,6 +105,7 @@ void SetMaxId(int maxId) {
 
 // Called on the first insert after the game's constructor (it inserts two bound units itself).
 void Adopt(uint32_t mgr) {
+    FarPairs_Reset();
     g_mgr = Manager{};
     g_mgr.guest = mgr;
     g_mgr.origPool = R32(mgr + kUnitPool);
@@ -347,9 +353,12 @@ void SearchUnit(uint32_t unit, uint32_t flag) {
     while (highIdx > 0 && m.high[highIdx - 1].z >= lowZ) --highIdx;
     while (lowIdx < maxIdx && m.low[lowIdx + 1].z <= highZ) ++lowIdx;
     const int minLow = m.high[highIdx].minLowPoint;
+    const uint8_t* const farKarts = FarPairs_Units(uint32_t(UnitId(unit)));  // not looked at from a far kart
+    uint32_t leftOut = 0;
     for (; lowIdx >= minLow; --lowIdx) {
         const LowPoint& l = m.low[lowIdx];
         if (l.highPoint >= highIdx && lowIdx != origLow) {
+            if (farKarts && farKarts[l.unitId]) { ++leftOut; continue; }
             const uint32_t other = Unit(l.unitId);
             if (RF(other + kUXMax) < xMin || RF(other + kUXMin) > xMax) continue;
             const uint32_t oflag = R32(other + kUFlag);
@@ -364,6 +373,7 @@ void SearchUnit(uint32_t unit, uint32_t flag) {
         }
         if (lowIdx == 0) break;
     }
+    if (leftOut) FarPairs_LeftOut(leftOut);
 }
 
 void SearchSphere(float radius, uint32_t posAddr, uint32_t flag) {

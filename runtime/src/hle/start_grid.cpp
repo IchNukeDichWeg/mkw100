@@ -1029,6 +1029,58 @@ float LapsBack(uint32_t place, uint32_t racers) {
     return g_roadSlots[slot - 1].back / g_roadLap;
 }
 
+// The game's twelve places are three rows of four, 300 units apart, the first across the point. Here the rows go on to
+// kRows and the columns out to 1050 units, each column as far back as the road goes on at its height, without a wall and
+// kSide units from its edges, so that a kart can drive straight on to the point. Above a place there must be room for the drop.
+std::vector<Place> RespawnPlaces(CpuContext* ctx, const Place& at, float backX, float backZ) {
+    constexpr int kRows = 12, kColumns = 4, kStep = 100;  // columns: on each side
+    constexpr float kApart = 300.0f, kSide = 200.0f, kDrop = 750.0f;
+    std::vector<Place> places;
+    const uint32_t manager = Memory::Read32(kKmpManager);
+    const float length = std::hypot(backX, backZ);
+    if (manager == 0 || length < 0.01f || Memory::Read32(kGridCourseColl) == 0) return places;
+    backX /= length;
+    backZ /= length;
+    const CourseFloorOnly floors(true);
+    const Checkpoints course(Memory::Read32(manager + kKmpCkptSection));
+    float middle = 0;
+    if (!RoadOk(ctx, course, at.x, at.y, at.z, &middle)) return places;
+    const auto road = [&](float back, float side, float& floor) {  // on from a floor next to it
+        const float x = at.x + back * backX + side * backZ, z = at.z + back * backZ - side * backX, last = floor;
+        return RoadOk(ctx, course, x, last, z, &floor, true) && !WallAt(ctx, x, floor, z);
+    };
+    struct Found { int row, column; Place place; };
+    std::vector<Found> found;
+    for (const int hand : {-1, 1}) {
+        float across = middle, out = 0;
+        for (int column = 0; column < kColumns; ++column) {
+            const float side = hand * (0.5f + column) * kApart;
+            bool ok = true;
+            for (; ok && out < std::fabs(side); out += 50.0f) ok = road(0, hand * (out + 50.0f), across);
+            if (!ok) break;
+            float floor = across, edge = across;
+            if (!road(0, side + hand * kSide, edge)) break;
+            for (int row = 0; row < kRows; ++row) {
+                for (int step = kStep; ok && row > 0 && step <= int(kApart); step += kStep) ok = road((row - 1) * kApart + step, side, floor);
+                for (const int to : {-1, 1}) {
+                    edge = floor;
+                    ok = ok && road(row * kApart, side + to * kSide, edge);
+                }
+                if (!ok) break;
+                if (row < 3 && column < 2) continue;  // the game's own
+                const float x = at.x + row * kApart * backX + side * backZ, z = at.z + row * kApart * backZ - side * backX;
+                bool room = true;
+                for (float above = 2 * kGridColumnStep; room && above <= kDrop; above += kGridColumnStep)
+                    room = !Touches(ctx, x, floor + above, z, kGridDrivable | kGridFallTypes | kGridWalls);
+                if (room) found.push_back({row, column, {x, floor - kGridColumnStep / 2, z}});
+            }
+        }
+    }
+    std::stable_sort(found.begin(), found.end(), [](const Found& a, const Found& b) { return a.row != b.row ? a.row < b.row : a.column < b.column; });
+    for (const Found& one : found) places.push_back(one.place);
+    return places;
+}
+
 float ClearAhead(uint32_t slot) { return g_roadOk && slot != 0 && slot <= g_roadSlots.size() ? g_roadSlots[slot - 1].way : -1; }
 
 uint32_t CheckpointAt(uint32_t slot, float x, float z) {

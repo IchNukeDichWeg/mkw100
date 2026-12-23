@@ -1,6 +1,9 @@
 #pragma once
 
 #include <cstdint>
+#include <vector>
+
+struct CpuContext;
 
 // start_grid.cpp: the start grid of a race past 12 karts (the road grid: rows back along the CPU route).
 namespace StartGrid {
@@ -30,4 +33,8 @@ bool OnRoad();
 // How far back that slot is, in laps: near 1 for the last rows of a grid that goes round the whole
 // lap and ends just past the start line. 0 without a road grid.
 float LapsBack(uint32_t place, uint32_t racers);
+// More places to put karts back at a respawn point (at) than the game's twelve, nearest first: rows further back and
+// columns further out, where the road goes on (respawn_point.cpp). back: the way the game's rows go.
+struct Place { float x, y, z; };
+std::vector<Place> RespawnPlaces(CpuContext* ctx, const Place& at, float backX, float backZ);
 } // namespace StartGrid

@@ -5,12 +5,16 @@
 // it: UI, objects, HUD); otherwise it uses a fixed 3. The places that pick between the two:
 //  - Raceinfo::__ct (0x805327A0) passes the count to RaceinfoPlayer's constructor (0x80533ED8, r5);
 //  - a getter (0x805336A4), used by the HUD, the AI and others;
-//  - four functions with the same choice inline (0x80532F88, 0x805342E8, 0x805349B8, 0x80534CCC),
-//    whose callees do not test the bit.
+//  - four functions with the same choice inline (0x80532F88, 0x805342E8, 0x805349B8, 0x80534CCC).
 // Here the constructor gets the count in r5, the getter returns it, and the four inline ones run
-// with the bit set and the count stored, the bit cleared again afterwards. The constructor takes
-// any count (it allocates a split time per lap), so the setting goes to 99. Base game only (see
-// RaceLaps_Wanted).
+// with the bit set and the count stored, the bit cleared again afterwards. Three of them end a
+// racer's race (RaceinfoPlayer::EndRace, 0x805347F4), and what that calls does test the bit: a
+// finished kart of a competition ignores its buttons (0x8058F04C), and the race ends by another rule
+// (GMDataVS::CanRaceEnd, 0x80536054). So EndRace runs with the race's own flags again
+// (RaceLaps_EndRace). Without that every finished kart, the player's too, rolled to a stop just past
+// the line in a GP with a changed lap count, in the way of the racers still coming (23.12.2026).
+// The constructor takes any count (it allocates a split time per lap), so the setting goes to 99.
+// Base game only (see RaceLaps_Wanted).
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
@@ -45,6 +49,9 @@ uint32_t RaceLaps_Wanted(uint32_t* race = nullptr) {
     return uint32_t(n);
 }
 
+uint32_t g_raceLapsReading = 0;   // the race scenario while an inline reader runs with the bit set
+uint32_t g_raceLapsOwnFlags = 0;  // its mode flags without the bit
+
 // Runs an inline reader with the competition bit set and the count stored.
 template <typename Next>
 void RaceLaps_WithCount(CpuContext* ctx, Next next) {
@@ -57,10 +64,30 @@ void RaceLaps_WithCount(CpuContext* ctx, Next next) {
     const uint32_t flags = Memory::Read32(race + kRaceLapsModeFlags);
     Memory::Write8(race + kRaceLapsCount, uint8_t(n));
     Memory::Write32(race + kRaceLapsModeFlags, flags | kRaceLapsCompetition);
+    const uint32_t outer = g_raceLapsReading, outerFlags = g_raceLapsOwnFlags;
+    g_raceLapsReading = race;
+    g_raceLapsOwnFlags = flags;
     next(ctx);
+    g_raceLapsReading = outer;
+    g_raceLapsOwnFlags = outerFlags;
     Memory::Write32(race + kRaceLapsModeFlags, flags);
 }
 }  // namespace
+
+// RaceinfoPlayer::EndRace, from its one wrapper (0x805347F4, netplay.cpp): with the race's own flags.
+void RaceLaps_EndRace(CpuContext* ctx, void (*next)(CpuContext*)) {
+    const uint32_t race = g_raceLapsReading, own = g_raceLapsOwnFlags;
+    if (race == 0) {
+        next(ctx);
+        return;
+    }
+    g_raceLapsReading = 0;
+    Memory::Write32(race + kRaceLapsModeFlags, own);
+    next(ctx);
+    Memory::Write32(race + kRaceLapsModeFlags, own | kRaceLapsCompetition);
+    g_raceLapsReading = race;
+    g_raceLapsOwnFlags = own;
+}
 
 extern "C" void RaceinfoPlayer_ct_80533ed8(CpuContext* ctx) {
     if (const uint32_t n = RaceLaps_Wanted()) {

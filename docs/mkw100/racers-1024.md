@@ -586,7 +586,17 @@ up to 96 places (`StartGrid::RespawnPlaces`): twelve rows and eight columns, onl
 without a gap or wall, 200 units from its edge, with free room above. A kart gets the nearest one nobody was put on in the last 200 frames:
 4% share one. `MKW100_TEST_RESPAWN12` keeps the twelve. Up to 255 racers nothing changes.
 
-**How long a full race takes.** Karts that are both far from the camera do not collide (see "Far-pair kart collision skip"), so a dense
+**The crowd round the player.** The first full race here (rr10240-full, build x22, 23.12) had to be stopped at race frame 4,513. The
+player, last at the start, was 9,963rd at frame 908; from frame 2,160 on it stood in a crowd of 400 to 950 karts within 3000 units
+and got nowhere until the end, back in 10,237th place, while the rest of the field drove on (middle of the field: 1.16 laps). Far karts drive through
+each other (see "Far-pair kart collision skip"), so they came to the camera in any number and on top of each other, became solid there
+all at once, threw each other into the air and filled the road. The distance set to 800 in the running game thinned the crowd within
+200 frames, but the player slid back into it. Since build x23 a kart that comes near the camera stays as it was until no other kart is
+within 120 units, and a kart that has stood for a second passes through others like it until it has driven for two (`far_pairs.cpp`;
+`MKW100_TEST_CROWD=0` turns it off). 1536 racers on the grid places round the same spot are too few for a jam: with and without the rule
+the player got through there. 12 and 255 racers keep main's hashes with build x23.
+
+**How long a full race takes.** Karts that are both far from the camera do not collide, so a dense
 field makes no jam by itself: in the packed field a racer without a fall drove its first 0.85 laps in 2,700 frames (middle of 919),
 with one fall in 3,400, with two in 4,000. The last of 10240 starts 0.05 of a
 lap past the line, a lap down on the leaders, so it drives almost two laps (0.05 to 2.0).

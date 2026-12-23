@@ -925,6 +925,11 @@ REGISTER_NATIVE_WRAPPER_AS(0x807BD5BC, DriverMgr_IsHuman_807bd5bc, "DriverMgr_Is
 extern "C" void RacedataScenario_InitRng_8052f924(CpuContext* ctx) {
     const uint32_t scenario = ctx->gpr[3];
     MKW_GUEST_FUNC(8052F924)(ctx);
+    // A Grand Prix takes its course from the cup and the race number (0x8052F1E0, earlier in the scenario's Init), so
+    // --race-gp ran on Luigi Circuit whatever --race said. A boot race's first race keeps --race's.
+    if (g_gp && g_course && !Netplay::Active() && Memory::Read8(scenario + 0xB6C) == 0) {
+        Memory::Write32(scenario + kSettingsOffset, *g_course);
+    }
     // Netplay clients must agree on every random draw, so they use the same fixed seeds.
     if (g_cpuDriven || g_autoDriven || Netplay::Active()) {
         Memory::Write32(scenario + kSettingsOffset + 0x2C, 0x74A1B095u);

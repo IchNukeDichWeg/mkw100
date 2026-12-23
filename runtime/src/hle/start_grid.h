@@ -1,0 +1,30 @@
+#pragma once
+
+#include <cstdint>
+
+// start_grid.cpp: the start grid of a race past 12 karts (the road grid: rows back along the CPU route).
+namespace StartGrid {
+// Where a CPU on the road grid drives first.
+struct FirstGoal {
+    uint32_t point = 0;     // the route point ahead; with a goal of its own, the one before that goal
+    float side = 0;         // units to the side of the route, signed as a CPU's own offset (ENPTController +0x28)
+    bool own = false;       // a goal of its own, on the way to the next route point: at x, y, z
+    float x = 0, y = 0, z = 0;
+};
+// That of the slot a kart stands on (within 400 units across and 600 up or down): false without one.
+// `slot`: its own grid slot (SlotOf), looked at first.
+bool FirstGoalAt(uint32_t slot, float x, float y, float z, FirstGoal& goal);
+// The checkpoint (CKPT index) of the grid slot a kart stands on (within 50 units), 0xFFFF for none.
+uint32_t CheckpointAt(uint32_t slot, float x, float z);
+// Where the racer set to start at `place` starts: there, but for MKW100_TEST_START_PLACE.
+uint32_t PlaceOf(uint32_t place, uint32_t racers);
+// Its grid slot (1 in front): that place, but for MKW100_TEST_GRID_FOR.
+uint32_t SlotOf(uint32_t place, uint32_t racers);
+// The slots the grid has: one per racer, but for MKW100_TEST_GRID_FOR.
+uint32_t SlotsFor(uint32_t racers);
+// Whether this race's grid is the road grid, not the block grid behind the line.
+bool OnRoad();
+// How far back that slot is, in laps: near 1 for the last rows of a grid that goes round the whole
+// lap and ends just past the start line. 0 without a road grid.
+float LapsBack(uint32_t place, uint32_t racers);
+} // namespace StartGrid

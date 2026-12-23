@@ -14,6 +14,9 @@ struct FirstGoal {
 // That of the slot a kart stands on (within 400 units across and 600 up or down): false without one.
 // `slot`: its own grid slot (SlotOf), looked at first.
 bool FirstGoalAt(uint32_t slot, float x, float y, float z, FirstGoal& goal);
+// How far a CPU on this slot gets on the road by its first goal and the route after it (4500 is all that is looked at), -1
+// if nobody looked.
+float ClearAhead(uint32_t slot);
 // The checkpoint (CKPT index) of the grid slot a kart stands on (within 50 units), 0xFFFF for none.
 uint32_t CheckpointAt(uint32_t slot, float x, float z);
 // Where the racer set to start at `place` starts: there, but for MKW100_TEST_START_PLACE.

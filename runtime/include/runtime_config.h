@@ -904,6 +904,11 @@ inline bool SetLowDetailCourse(bool value) {
     return WriteSetting("video", "low_detail_course", value ? "true" : "false");
 }
 
+inline bool SetFarCpuDistance(uint32_t value) {
+    Mutable().farCpuDistance = value;
+    return WriteSetting("video", "far_cpu_distance", std::to_string(value));
+}
+
 inline bool SetDisabledPostProcessingPaths(uint32_t value) {
     Mutable().disabledPostProcessingPaths = value;
     std::ostringstream formatted;

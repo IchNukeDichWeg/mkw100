@@ -8,6 +8,7 @@
 #include "aurora_events.h"
 #include "controller_button_names.h"
 #include "controller_mapping_wizard.h"
+#include "far_cpu.h"
 #include "input_bindings.h"
 #include "motion_trick.h"
 #include "game_graphics_options.h"
@@ -1487,6 +1488,19 @@ void DrawGraphicsSettings() {
         RuntimeConfigFile::SetLowDetailCourse(g_lowDetailCourse);
     }
     ImGui::TextDisabled("Past 12 racers, use the split-screen models. CPUs: much faster (Retro Rewind: CPUs without a skin). Applies from the next race.");
+    {
+        // The right end is no limit. Dragging goes in steps of 1000; a typed number is taken as it is, 0 for no limit.
+        constexpr int kLeast = 2000, kMost = 60000, kStep = 1000;
+        const int set = int(std::min<uint32_t>(FarCpu::DrawDistance(), 1000000));
+        int units = set == 0 ? kMost + kStep : set;
+        ImGui::SetNextItemWidth(240.0f);
+        if (ImGui::SliderInt("CPU racer draw distance", &units, kLeast, kMost + kStep, set == 0 ? "No limit" : "%d units")) {
+            if (ImGui::IsMouseDown(ImGuiMouseButton_Left)) units = (units + kStep / 2) / kStep * kStep;
+            FarCpu::SetDrawDistance(units <= 0 || units > kMost ? 0 : uint32_t(std::max(units, kLeast)));
+        }
+        ImGui::TextDisabled("Past 12 racers: CPU racers further away than this are not drawn. Applies at once; Ctrl+click types a number.");
+        ImGui::TextDisabled("Recommended if you use it: 20000, about 8%% faster at 1024 racers. The lower, the sooner karts vanish in the distance.");
+    }
     ImGui::Separator();
     ImGui::Text("Graphics API: %s", GraphicsApiDisplayName());
 }

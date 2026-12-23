@@ -106,6 +106,12 @@ field and the item-box / water reflections.
 
 ### 3. Far CPU racers — `[video] far_cpu_distance`, **default 0 (off)**
 
+Since 23.12.2026 the setting is "CPU racer draw distance" on F10's Graphics page: 2,000 to 60,000 units
+(Ctrl+click types a number) or no limit, drawing only, and it applies at once, also during a race. The
+sound part below is only left for tests: `MKW100_TEST_FAR_CPU=<distance>`, with
+`MKW100_TEST_FAR_PARTS=sound` for that part alone. The setting does not change a race: 255 racers with
+items and a distance of 3,000 give the reference hashes.
+
 From the camera distance the game already computes per kart each frame (ClipInfoMgr, the kart's
 ClipInfo at `Kart::Player +0x6C`), races of more than 12 (far_cpu.cpp):
 
@@ -278,8 +284,10 @@ place, where the CPU driver jams in Luigi Circuit's last bend and never has the 
 | 330th, start of the straight | not run | nothing missing, and next to no gain (5.2-5.8 against 5.1-5.6 FPS) |
 
 FPS counter from 600th place in the first 5 s: 4.2-4.9 without a limit, 4.6-4.9 at 20,000, 4.7-5.3 at
-12,000. The user found 12,000 "quite noticeable", so it is out as a default. They want the distance as a
-setting with off and a recommended value; 20,000 is the candidate.
+12,000. The user found 12,000 "quite noticeable" and saw the cut-off at 20,000 too, looking back from a
+ramp. Decision (23.12.2026): a setting with a distance of the player's choice, off by default, because
+seeing every kart is the point of these races and 8% does not make them playable. To be looked at again
+if other gains get them close.
 
 ### Sound
 

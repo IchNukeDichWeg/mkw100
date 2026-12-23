@@ -314,6 +314,17 @@ What the study above asked for, in one change.
 - **PowMgr:** past 4096 racers its widened copy is a fixed table, not on the game's stack.
 - **Frame buffers:** `aurora_set_frame_buffers` (`patches/aurora/0005`) replaces the scale of 1 or 2: 200 MiB of
   vertices, 120 of indices, 300 of storage and 200 of uniforms at 10240.
+- **Full frame buffers:** they are mapped memory of a fixed size, and one byte too many ended the program
+  ("ByteBuffer overflow"). On Ghost Valley 2, 4096 racers filled 80 / 48 / 125 / 76 MiB of 128 / 64 / 192 /
+  192, so a field of 10240 in one view needs more than there is. `patches/aurora/0006` now leaves out a draw
+  that no longer fits; 3D draws leave the last sixteenth to the HUD. Which draws those are depends on the
+  draw order, so `far_cpu.cpp` acts first: after a frame that filled a buffer to 85%, only the nearest CPU
+  karts are drawn, a tenth fewer each frame until it is back under, and a fiftieth more each frame below 70%.
+  Only drawing changes, never the race. Frame interpolation's copies stop at three quarters of the uniforms.
+- **HUD draw order** (`child_draw_order.cpp`, from branch perf-1k-pairs): the sort of a control's children
+  without the n^2 comparisons, 2.4 -> 0.3 ms a frame at 1024.
+- **Points:** a series total stops at 65,535. A win gives racers x 1.25 points, so the leader gets there in
+  the 6th race at 10240 and the 13th at 4096.
 - **Graphics memory** (F10, `[local_vs] graphics_memory`): 5 staging buffers ("full") or 2 ("save", about
   2.5 GB less at 10240; the game waits for the graphics card sooner). "auto", the default, saves only past
   2048 racers on a PC with less than 24 GB.
@@ -335,8 +346,15 @@ placed; "auto" graphics memory, so 2 staging buffers on this PC with 14.8 GB):
 Frame buffers at 10240 (vertex / index / storage / uniform): 86 / 52 / 134 / 90 of 200 / 120 / 300 / 200 MiB
 with most karts out of sight; more in view needs more. Lowest free memory of the PC during that run: 449 MB.
 
-Not run yet: anything past race frame 300, a race through the menus or in a window, the results pages, a
-second race, other courses, and "full" graphics memory past 4096.
+Build x2 (the full-buffer handling and the HUD draw order added), all headless:
+
+| | Result |
+|---|---|
+| 12, 255 (items, cfg255) | main's hashes |
+| 255 (items, cfg255) with 5% of the frame buffers (`MKW100_TEST_FRAME_BUFFERS=5`) | main's hashes too, no crash: about 131,000 draws left out over the race, 230, 169 and then 125 karts drawn when a buffer filled, all of them again after |
+
+Not run yet: anything past race frame 300 at more than 4096, a race through the menus or in a window, the
+results pages, a second race, other courses, and "full" graphics memory past 4096.
 
 ## Minimap past 1500 racers (22.12)
 

@@ -256,7 +256,9 @@ uint32_t PlanStart(uint32_t bootPlayers) {
 }
 FrameBuffers StartFrameBuffers() {
     // The renderer's own sizes hold 2048 racers (44, 27 and 64 of 64 vertex, 32 index and 96 storage
-    // MiB). 4096 filled 65, 39 and 95 MiB and 64 of uniforms; past that in proportion with a quarter to spare.
+    // MiB). 4096 filled 65, 39 and 95 MiB and 64 of uniforms on Luigi Circuit; past that in proportion with
+    // a quarter to spare. Ghost Valley 2 fills them (80, 48, 125 and 76 at 4096): far_cpu.cpp then draws
+    // fewer karts, and patches/aurora/0006 leaves out what does not fit.
     const uint64_t k = startRacers / kStartStep, mib = 1u << 20;
     FrameBuffers b{0, 0, 0, 0, SaveGraphicsMemory() ? 2u : 5u};
     if (k >= 2) {
@@ -264,6 +266,20 @@ FrameBuffers StartFrameBuffers() {
         b.uniform = std::max<uint64_t>(192, 40 * k) * mib;
         b.index = std::max<uint64_t>(64, 24 * k) * mib;
         b.storage = std::max<uint64_t>(192, 60 * k) * mib;
+    }
+    // Tests: MKW100_TEST_FRAME_BUFFERS=<percent> of these sizes, so that few racers fill them.
+    if (const char* percent = std::getenv("MKW100_TEST_FRAME_BUFFERS")) {
+        const uint64_t part = uint64_t(std::clamp(std::atoi(percent), 1, 100));
+        const auto shrink = [&](uint64_t& size, uint64_t own) {
+            size = std::max<uint64_t>((size != 0 ? size / mib : own) * part / 100, 2) * mib;
+        };
+        shrink(b.vertex, 64);
+        shrink(b.uniform, 96);
+        shrink(b.index, 32);
+        shrink(b.storage, 96);
+        RT_LOGF("local-vs", "test: frame buffers of %llu vertex, %llu uniform, %llu index and %llu storage MiB\n",
+                (unsigned long long)(b.vertex / mib), (unsigned long long)(b.uniform / mib),
+                (unsigned long long)(b.index / mib), (unsigned long long)(b.storage / mib));
     }
     if (k >= 2 || b.staging != 5) {
         RT_LOGF("local-vs", "started for %u racers: %llu MiB of frame buffers, %u staging buffers\n", startRacers,

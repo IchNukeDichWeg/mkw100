@@ -13,6 +13,7 @@
 #include "motion_trick.h"
 #include "game_graphics_options.h"
 #include "music_attenuation.h"
+#include "race_recorder.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "wiimote_host.h"
@@ -38,6 +39,7 @@
 #include <iostream>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 
 #if defined(_WIN32)
@@ -1340,6 +1342,38 @@ void DrawAudioSettings() {
     }
 }
 
+// On a thread of its own: the shell can take long, and more stack than a game thread has.
+void OpenRecordingsFolder() {
+#if defined(_WIN32)
+    std::thread([folder = RaceRecorder::Folder()] {
+        std::error_code ignored;
+        std::filesystem::create_directories(folder, ignored);
+        ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    }).detach();
+#endif
+}
+
+void DrawRecordingSettings() {
+    if (!RaceRecorder::Available()) return;
+    ImGui::Separator();
+    bool record = RaceRecorder::Enabled();
+    if (ImGui::Checkbox("Record races as video", &record)) RaceRecorder::SetEnabled(record);
+    ImGui::TextDisabled("Every race becomes an MP4 file until you turn this off. A minute takes up to about 100 MB.");
+    ImGui::TextDisabled("The video is smooth and at normal speed even when the game is slow. A very slow game is silent while it records.");
+    if (ImGui::Button("Open folder")) OpenRecordingsFolder();
+    const RaceRecorder::Status status = RaceRecorder::CurrentStatus();
+    ImGui::SameLine();
+    if (!status.notice.empty()) {
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "%s", status.notice.c_str());
+    } else if (status.recording) {
+        ImGui::Text("Recording: %u:%02u, %.0f MB", status.seconds / 60, status.seconds % 60, double(status.bytes) / 1e6);
+    } else if (status.finishing != 0) {
+        ImGui::TextUnformatted("Completing the last video...");
+    } else {
+        ImGui::NewLine();
+    }
+}
+
 void DrawGraphicsSettings() {
     g_displayMode = static_cast<int>(aurora_get_display_mode());
     if (ImGui::BeginCombo("Aspect ratio (restart required)", g_widescreen ? "16:9" : "4:3")) {
@@ -1501,6 +1535,7 @@ void DrawGraphicsSettings() {
         ImGui::TextDisabled("Past 12 racers: CPU racers further away than this are not drawn. Applies at once; Ctrl+click types a number.");
         ImGui::TextDisabled("Recommended if you use it: 20000, about 8%% faster at 1024 racers. The lower, the sooner karts vanish in the distance.");
     }
+    DrawRecordingSettings();
     ImGui::Separator();
     ImGui::Text("Graphics API: %s", GraphicsApiDisplayName());
 }
@@ -1555,6 +1590,26 @@ void DrawFpsOverlay() {
                                "%u FPS interpolation on a %.0f Hz display without VSync is not smooth.\n"
                                "Enable VSync for smooth motion.",
                                targetFps, refreshRate);
+        }
+    }
+    ImGui::End();
+}
+
+// At the top while a race is recorded: how long the video is, or why it ended early. Not part of the video.
+void DrawRecordingOverlay() {
+    const RaceRecorder::Status status = RaceRecorder::CurrentStatus();
+    if (g_topBarVisible || (!status.recording && status.notice.empty())) {
+        return;
+    }
+    ImGui::SetNextWindowPos(ImVec2(ImGui::GetIO().DisplaySize.x * 0.5f, 10.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.8f);
+    if (ImGui::Begin("Recording overlay", nullptr,
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs |
+                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoSavedSettings)) {
+        if (!status.notice.empty()) {
+            ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "%s", status.notice.c_str());
+        } else {
+            ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.35f, 1.0f), "REC %u:%02u", status.seconds / 60, status.seconds % 60);
         }
     }
     ImGui::End();
@@ -1953,6 +2008,7 @@ void Draw() noexcept {
         DrawShaderCompilationStatus();
     }
     DrawFpsOverlay();
+    DrawRecordingOverlay();
     LocalVs::DrawHud();
     NetplayPanel::Draw();
     DrawTopBar();

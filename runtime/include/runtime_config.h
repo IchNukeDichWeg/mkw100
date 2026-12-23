@@ -105,6 +105,7 @@ struct RuntimeUserConfig {
     std::optional<bool> textureReplacements;
     std::optional<bool> textureDumps;
     std::optional<bool> showFps;
+    std::optional<bool> recordRaces;
     std::optional<bool> lowDetailCpus;
     std::optional<uint32_t> farCpuDistance;
     std::optional<bool> lowDetailCourse;
@@ -625,6 +626,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.gxAsyncCopyTex = FindConfigValue<bool>(document, "video", "gx_async_copy_tex");
     config.disableCopyFilter = FindConfigValue<bool>(document, "video", "disable_copy_filter");
     config.showFps = FindConfigValue<bool>(document, "video", "show_fps");
+    config.recordRaces = FindConfigValue<bool>(document, "video", "record_races");
     config.lowDetailCpus = FindConfigValue<bool>(document, "video", "low_detail_cpus");
     config.farCpuDistance = FindConfigUint(document, "video", "far_cpu_distance");
     config.lowDetailCourse = FindConfigValue<bool>(document, "video", "low_detail_course");
@@ -894,6 +896,11 @@ inline bool SetDisableCopyFilter(bool value) {
 inline bool SetShowFps(bool value) {
     Mutable().showFps = value;
     return WriteSetting("video", "show_fps", value ? "true" : "false");
+}
+
+inline bool SetRecordRaces(bool value) {
+    Mutable().recordRaces = value;
+    return WriteSetting("video", "record_races", value ? "true" : "false");
 }
 
 inline bool SetLowDetailCpus(bool value) {
@@ -1275,6 +1282,11 @@ inline bool DisableCopyFilter(bool fallback = true) {
 
 inline bool ShowFps(bool fallback = true) {
     return Get().showFps.value_or(fallback);
+}
+
+// mkw100: every race becomes a video file (race_recorder.cpp).
+inline bool RecordRaces(bool fallback = false) {
+    return Get().recordRaces.value_or(fallback);
 }
 
 // mkw100: CPU racers past 12 use the game's split-screen low-detail models (hle/kart_lod.cpp).

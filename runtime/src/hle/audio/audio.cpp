@@ -5,6 +5,7 @@
 #include "audio_backend.h"
 #include "ax_dsp.h"
 #include "music_attenuation.h"
+#include "race_recorder.h"
 #include "runtime_log.h"
 
 #include <algorithm>
@@ -439,6 +440,7 @@ void Audio_HLE_Tick(CpuContext* ctx, uint32_t deltaMicros)
         // aux-out shadow.
         AxDspHle::JoinMixWorker();
 
+        RaceRecorder::Sound(startAddr, length);
         if (!EnsureAudioBackend(sampleRate)) {
             std::lock_guard<std::mutex> lock(g_ai.mutex);
             if (!g_ai.loggedBackendFailure) {
@@ -507,6 +509,7 @@ namespace {
 // Wall-clock delta since the previous poll, from whichever pump ran it. All
 // pumps live on the guest thread, so the one thread_local cursor is shared and
 // no interval is ever counted twice or dropped between them.
+// mkw100: while a race is recorded its own time decides (RaceRecorder::SoundMicros).
 int64_t ConsumeAudioPollDeltaMicros()
 {
     using Clock = std::chrono::steady_clock;
@@ -519,11 +522,11 @@ int64_t ConsumeAudioPollDeltaMicros()
     const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(now - lastPoll);
     if (elapsed.count() < 0 || elapsed > kMaxCatchUp) {
         lastPoll = now;
-        return elapsed.count() < 0 ? 0 : kMaxCatchUp.count();
+        return RaceRecorder::SoundMicros(elapsed.count() < 0 ? 0 : kMaxCatchUp.count());
     }
     // Keep the sub-microsecond remainder for the next poll.
     lastPoll += elapsed;
-    return elapsed.count();
+    return RaceRecorder::SoundMicros(elapsed.count());
 }
 
 } // namespace

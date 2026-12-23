@@ -21,6 +21,7 @@
 #include "hle_stubs.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
+#include "race_recorder.h"
 #include "recomp_mod_loader.h"
 #include "runtime_exit.h"
 #include "runtime_log.h"
@@ -86,10 +87,13 @@ const uint32_t kTraceEvery = [] {
     const char* text = std::getenv("MKW100_TEST_TRACE_EVERY");
     return text ? uint32_t(std::strtoul(text, nullptr, 0)) : 0u;
 }();
-// Diagnostic: sleep this long in every race frame to simulate a host too slow for 60 fps, the
-// situation 100 karts will create. At 40000 both hashes matched the baseline with and without
-// --lockstep (10.11.2026). 0 in normal use.
-constexpr uint32_t kHostDelayMicros = 0;
+// Diagnostic, MKW100_TEST_HOST_DELAY=<microseconds>: sleep this long in every race frame to simulate
+// a host too slow for 60 fps, the situation 100 karts will create. At 40000 both hashes matched the
+// baseline with and without --lockstep (10.11.2026). 0 in normal use.
+const uint32_t kHostDelayMicros = [] {
+    const char* v = std::getenv("MKW100_TEST_HOST_DELAY");
+    return v ? uint32_t(std::strtoul(v, nullptr, 0)) : 0u;
+}();
 
 // VI retrace counter (vi.cpp kViRetraceCountAddr). Without --lockstep guest time is wall-clock
 // driven, so a race frame the host produced late spans 2+ retraces: a lag frame, logged and
@@ -151,6 +155,11 @@ bool g_done = false;
 // race (--race-auto taps through them) and ends after <races> races, or when the series does.
 uint32_t g_seriesRaces = 0;
 bool g_seriesWait = false;
+// A recorded test race (race_recorder.cpp) goes on until its video has the seconds after the finish.
+bool g_exitAfterVideo = false;
+void ExitOnceRecorded() {
+    if (g_exitAfterVideo && !RaceRecorder::CurrentStatus().recording) RuntimeFlushAndExit(EXIT_SUCCESS);
+}
 uint32_t SeriesLimit() {
     static const uint32_t limit = [] {
         const char* value = std::getenv("MKW100_TEST_SERIES");
@@ -228,6 +237,10 @@ void Finish(uint32_t raceinfo, uint32_t playerCount) {
             std::printf("[race-oracle] results pages survived %d s\n", seconds);
             RuntimeFlushAndExit(EXIT_SUCCESS);
         }).detach();
+        return;
+    }
+    if (RaceRecorder::CurrentStatus().recording) {
+        g_exitAfterVideo = true;
         return;
     }
     // Skips teardown of the audio and GX worker threads, which the oracle does not need.
@@ -332,6 +345,8 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     if (Memory::Read32(raceinfo + kRaceinfoFrames) % 30 == 0) RaceHeap_Check("race frame");  // MKW100_HEAP_CHECK only
     LocalVs::PollFinishNow(ctx);
     LocalVs::AdaptiveFramerate(ctx);
+    RaceRecorder::RaceStep(raceinfo);
+    ExitOnceRecorded();
     if (g_done && g_seriesWait && Memory::Read32(raceinfo + kRaceinfoStage) < kStageRace) {
         // The series' next race: check it like the first.
         g_seriesWait = false;
@@ -509,6 +524,8 @@ REGISTER_NATIVE_WRAPPER_AS(0x80601AEC, RaceOracle_PageActivate_80601aec, "RaceOr
 
 // SectionMgr::SetNextSection(this, id, animDirection)
 extern "C" void RaceOracle_SetNextSection_80635a3c(CpuContext* ctx) {
+    RaceRecorder::RaceLeft();
+    ExitOnceRecorded();
     // Netplay: the online buttons open the in-game room's panel; after a race of the room, back to it.
     if (const uint32_t routed = Netplay::RouteSection(ctx->gpr[4]); routed != ctx->gpr[4]) {
         if (routed == Netplay::kRouteHold) return;

@@ -20,6 +20,7 @@ bool VI_HLE_LockstepEnabled();
 // Turbo (a netplay watcher catching up with a race, netplay.cpp): retraces every 1 ms instead of the
 // display's period, so the game runs its frames as fast as it can produce them; off: the period again.
 void VI_HLE_SetTurbo(bool on);
+bool VI_HLE_TurboEnabled();
 // The scheduler idle loop's retrace poll. Same as VI_HLE_PollRetrace unless lockstep is enabled.
 void VI_HLE_IdlePollRetrace(CpuContext* ctx);
 // Single owner of the Aurora frame presentation sequence (seal, optional pace

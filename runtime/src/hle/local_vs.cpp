@@ -1551,8 +1551,10 @@ void PollFinishNow(CpuContext* ctx) {
     // Tests: MKW100_TEST_FINISH=<race frame> finishes every race at that frame (scripted runs only).
     static const long testFinish = std::getenv("MKW100_TEST_FINISH") ? std::atol(std::getenv("MKW100_TEST_FINISH")) : 0;
     const uint32_t info = Memory::Read32(MKW_GADDR(809BD730));
-    if (testFinish > 0 && BootRace::Scripted() && info >= 0x80000000u && Memory::Read32(info + 0x20) == uint32_t(testFinish))
+    if (testFinish > 0 && (BootRace::Scripted() || AutoDriver::MenuAuto()) && info >= 0x80000000u &&
+        Memory::Read32(info + 0x20) == uint32_t(testFinish)) {
         local_vs_detail::finishRaceNow = true;
+    }
     // Netplay: the race ends as online races do: once every racer but one has finished (the last
     // place is decided), 30 s after the leader finished, or 5:00 after the start, so a frozen or lost
     // racer cannot hold up everyone. The rest finish in their places. Every client sees the same

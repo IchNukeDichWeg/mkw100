@@ -236,6 +236,18 @@ void AutoDriver::FillPad(PADStatus& status, uint32_t player) {
         status.button = (g_frame / 20) % 2 == 0 ? PAD_BUTTON_A : 0;
         return;
     }
+    // Tests: MKW100_TEST_PAUSE=<race frame> pauses the race there for about three seconds: Start, then A on the pause
+    // menu's first entry, which goes on.
+    static const uint32_t pauseAt = [] { const char* t = std::getenv("MKW100_TEST_PAUSE"); return t ? uint32_t(std::strtoul(t, nullptr, 0)) : 0u; }();
+    static uint32_t pausedAt = 0;
+    if (pauseAt != 0 && Memory::Read32(raceinfo + 0x20) >= pauseAt) {
+        if (pausedAt == 0) pausedAt = g_frame;
+        const uint32_t paused = g_frame - pausedAt;
+        if (paused < 200) {
+            status.button = paused < 5 ? PAD_BUTTON_START : paused >= 180 && paused < 185 ? PAD_BUTTON_A : 0;
+            return;
+        }
+    }
     const uint32_t players = Memory::Read32(raceinfo + 0xC);
     const uint32_t player0 = InGuestRam(players) ? Memory::Read32(players + player * 4) : 0;
     const uint32_t karts = Memory::Read32(kartManager + 0x20);

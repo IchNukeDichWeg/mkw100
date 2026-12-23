@@ -1594,6 +1594,7 @@ int RuntimeMain(int argc, char** argv) {
         // Shutdown fiber system
         Fiber::GuestFiberManager::Shutdown();
         WindowPlacementPersistence::Flush(true);
+        RaceRecorder::Finish();
         Wiimote::Shutdown();
         SteamInputLayout::Release();
         GxWorker::Stop();
@@ -1644,6 +1645,7 @@ int main(int argc, char** argv) {
 extern "C" bool g_dynamicAspectRatioEnabled = false;
 
 void RuntimeFlushAndExit(int code) {
+    RaceRecorder::Finish();
     AccessTrace::Dump();
     std::fflush(stdout);
     std::fflush(stderr);

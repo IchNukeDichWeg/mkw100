@@ -1970,10 +1970,12 @@ struct NetplayCanonicalScreen {
 };
 }  // namespace
 
+void RaceLaps_EndRace(CpuContext* ctx, void (*next)(CpuContext*));  // race_laps.cpp: with a set lap count
+
 // RaceinfoPlayer::EndRace(this, timer, ...): this +0x8 is the racer.
 extern "C" void Netplay_EndRace_805347f4(CpuContext* ctx) {
     NetplayCanonicalScreen screen(Memory::Read8(ctx->gpr[3] + 0x8));
-    MKW_GUEST_NEXT(805347F4)(ctx);
+    RaceLaps_EndRace(ctx, MKW_GUEST_NEXT(805347F4));
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805347F4, Netplay_EndRace_805347f4, "Netplay_EndRace_805347f4");
 

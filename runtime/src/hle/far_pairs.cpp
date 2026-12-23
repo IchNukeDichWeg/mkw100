@@ -16,6 +16,13 @@
 // The search for the karts near a kart (entity_manager.cpp, FarPairs_Units) leaves those pairs out itself. Skipping them one by
 // one in the wrapper cost more than everything else in a crowd: of the 14.7 million pairs a frame of 10240 racers in one heap, 98%
 // were far from the camera, and they took 5 of the 5.5 seconds of that frame (23.12.2026).
+//
+// Near the camera, karts in a crowd pass through each other too. Far karts drive through each other, so they reach the camera in
+// any number and on top of each other. Solid at once there, they threw each other into the air and piled up round the player, who
+// stayed in it: 10240 racers on Rainbow Road, up to 950 karts within 3000 units, no way forward in 40 seconds (23.12.2026). So a
+// kart that comes near stays as it was until no other kart is within kRoom of it, and one that has stood for a second (the player's
+// too) passes through others until it has driven for two seconds and has room. Two karts pass through each other only if both are
+// like that; everybody else is solid. MKW100_TEST_CROWD=0 turns this off. Only where far pairs are skipped: past 255, offline.
 
 #include "abi_bridge.h"
 #include "guest_abi/array_overflow.h"
@@ -27,6 +34,7 @@
 #include "runtime_log.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <vector>
@@ -43,10 +51,52 @@ float Pair_Distance(uint32_t racers) {
     return racers > 255 ? 3000.0f : 0.0f;
 }
 
-// 1 for a kart far from every camera, by its unit in the EntityManager's pool (entity_manager.cpp), which its pointers have at +0x4C.
+// 1 for a kart that passes through others (far from every camera, or in a crowd), by its unit in the EntityManager's pool
+// (entity_manager.cpp), which its pointers have at +0x4C.
 std::vector<uint8_t> g_farUnits(65536);
 std::vector<uint32_t> g_farSet;  // the units set in it
 uint64_t g_pairCalls = 0, g_pairSkipped = 0, g_pairLeftOut = 0;
+
+constexpr float kStands = 5.0f;        // slower than this a kart stands
+constexpr uint8_t kStuckAfter = 60;    // frames it has stood
+constexpr uint8_t kFreeAfter = 120;    // frames it has to drive then
+constexpr float kRoom = 120.0f;        // karts on the start grid are 150 or more apart, karts inside each other less than 100
+
+struct CrowdKart {
+    uint8_t stood = 0;     // frames in a row, up to kStuckAfter
+    uint8_t toDrive = 0;   // frames left to drive after having been stuck
+    bool through = false;  // passes through others like it
+};
+struct NearKart {
+    uint32_t kart, unit;
+    float x, y, z;
+    bool hits;  // Pair_Hits
+};
+std::vector<CrowdKart> g_crowd;  // by kart
+std::vector<NearKart> g_near;    // this frame's karts near a camera
+uint32_t g_crowdNow = 0;
+
+// From GO on (before it everybody stands), once a frame for a kart: true while it is stuck.
+bool Crowd_Stuck(CrowdKart& c, uint32_t pointers) {
+    const uint32_t movement = Memory::Read32(pointers + 0x28);
+    if (!Pair_InRam(movement)) return false;
+    if (std::abs(Memory::ReadFloat32(movement + 0x20)) < kStands) {
+        if (c.stood < kStuckAfter) ++c.stood;
+        if (c.stood == kStuckAfter) c.toDrive = kFreeAfter;
+    } else {
+        c.stood = 0;
+        if (c.toDrive > 0) --c.toDrive;
+    }
+    return c.toDrive > 0;
+}
+
+bool Crowd_HasRoom(const NearKart& k) {
+    for (const NearKart& o : g_near) {
+        const float dx = o.x - k.x, dy = o.y - k.y, dz = o.z - k.z;
+        if (o.kart != k.kart && dx * dx + dy * dy + dz * dz < kRoom * kRoom) return false;
+    }
+    return true;
+}
 
 uint32_t Pair_Unit(uint32_t pointers) {
     const uint32_t unit = (Memory::Read32(pointers + 0x4C) - ArrayOverflow::kEntityUnits) / 0x20;
@@ -63,10 +113,15 @@ bool Pair_Hits(uint32_t pointers) {
 
 }  // namespace
 
-// Also for a new EntityManager, whose units start over.
 void FarPairs_Reset() {
     for (const uint32_t unit : g_farSet) g_farUnits[unit] = 0;
     g_farSet.clear();
+}
+
+// For a new EntityManager, whose units start over.
+void FarPairs_NewRace() {
+    FarPairs_Reset();
+    g_crowd.assign(PlayerSlots::kMaxPlayers, CrowdKart{});
 }
 
 // From far_cpu.cpp's Kart::Manager::Update wrapper, before the karts update.
@@ -80,6 +135,16 @@ void FarPairs_Frame(uint32_t mgr) {
     const uint32_t players = Memory::Read32(mgr + 0x20);
     const uint32_t count = WideBytes::Read(mgr + 0x24);
     const uint32_t screens = std::clamp<uint32_t>(LocalVs::LocalPlayers(), 1, 4);
+    static const bool crowdOff = [] { const char* v = std::getenv("MKW100_TEST_CROWD"); return v && v[0] == '0'; }();
+    const bool crowd = !crowdOff && !g_crowd.empty();
+    const uint32_t raceinfo = Memory::Read32(0x809BD730);
+    const bool racing = Pair_InRam(raceinfo) && Memory::Read32(raceinfo + 0x28) >= 2;
+    const auto passThrough = [](uint32_t unit) {
+        g_farSet.push_back(unit);
+        g_farUnits[unit] = 1;
+    };
+    g_near.clear();
+    g_crowdNow = 0;
     // How far the karts are, for choosing <distance>: counts past 3000 / 6000 / 10000 / 20000.
     static uint32_t frame = 0;
     uint32_t past[4] = {}, seen = 0;
@@ -94,19 +159,37 @@ void FarPairs_Frame(uint32_t mgr) {
         ++seen;
         for (int k = 0; k < 4; ++k) past[k] += d2 > marks[k] * marks[k];
         const uint32_t pointers = Memory::Read32(player);
-        if (d2 > D * D && Pair_InRam(pointers) && !Pair_Hits(pointers) && Pair_Unit(pointers) < 65535) {
-            g_farSet.push_back(Pair_Unit(pointers));
-            g_farUnits[g_farSet.back()] = 1;
-        }
+        if (!Pair_InRam(pointers)) continue;
+        const uint32_t unit = Pair_Unit(pointers);
+        if (unit == 65535) continue;
+        const bool hits = Pair_Hits(pointers), away = d2 > D * D;
+        if (away && !hits) passThrough(unit);
+        if (!crowd) continue;
+        CrowdKart& c = g_crowd[i];
+        if ((racing && Crowd_Stuck(c, pointers)) || away) c.through = true;
+        if (d2 > (D + 200) * (D + 200)) continue;
+        const uint32_t position = Memory::Read32(Memory::Read32(pointers + 0x4C));
+        if (!Pair_InRam(position)) continue;
+        g_near.push_back({i, away ? 65535 : unit, Memory::ReadFloat32(position), Memory::ReadFloat32(position + 4),
+                          Memory::ReadFloat32(position + 8), hits});
+    }
+    for (const NearKart& k : g_near) {
+        CrowdKart& c = g_crowd[k.kart];
+        if (k.unit == 65535 || !c.through) continue;  // away: done above
+        if (c.toDrive == 0 && Crowd_HasRoom(k)) { c.through = false; continue; }
+        ++g_crowdNow;
+        if (!k.hits) passThrough(k.unit);
     }
     if (++frame % 600 == 0) {
-        RT_LOGF("far-pairs", "karts %u, far %zu; past 3000/6000/10000/20000: %u/%u/%u/%u; pair checks %llu, skipped %llu (%.1f%%); %llu left out of the search\n",
+        RT_LOGF("far-pairs", "karts %u, far %zu; past 3000/6000/10000/20000: %u/%u/%u/%u; pair checks %llu, skipped %llu (%.1f%%); %llu left out of the search; %u of %zu near ones in a crowd\n",
                 seen, g_farSet.size(), past[0], past[1], past[2], past[3], (unsigned long long)g_pairCalls,
-                (unsigned long long)g_pairSkipped, g_pairCalls ? 100.0 * double(g_pairSkipped) / double(g_pairCalls) : 0.0, (unsigned long long)g_pairLeftOut);
+                (unsigned long long)g_pairSkipped, g_pairCalls ? 100.0 * double(g_pairSkipped) / double(g_pairCalls) : 0.0,
+                (unsigned long long)g_pairLeftOut, g_crowdNow, g_near.size());
     }
 }
 
-// For the search from a kart's unit: 1 by unit number for the far karts, null if this kart is not one (it gets all of them then).
+// For the search from a kart's unit: 1 by unit number for the karts that pass through others, null if this kart is not one (it
+// gets all of them then).
 const uint8_t* FarPairs_Units(uint32_t unit) { return unit < g_farUnits.size() && g_farUnits[unit] ? g_farUnits.data() : nullptr; }
 
 void FarPairs_LeftOut(uint32_t pairs) { g_pairLeftOut += pairs; }

@@ -42,10 +42,10 @@
 #include <utility>
 #include <vector>
 
-// far_pairs.cpp, past 255 racers: 1 by unit number for the karts far from every camera, null if the kart `unit` is not one.
+// far_pairs.cpp, past 255 racers: 1 by unit number for the karts that pass through others, null if the kart `unit` is not one.
 const uint8_t* FarPairs_Units(uint32_t unit);
 void FarPairs_LeftOut(uint32_t pairs);
-void FarPairs_Reset();
+void FarPairs_NewRace();
 
 namespace {
 
@@ -105,7 +105,7 @@ void SetMaxId(int maxId) {
 
 // Called on the first insert after the game's constructor (it inserts two bound units itself).
 void Adopt(uint32_t mgr) {
-    FarPairs_Reset();
+    FarPairs_NewRace();
     g_mgr = Manager{};
     g_mgr.guest = mgr;
     g_mgr.origPool = R32(mgr + kUnitPool);
@@ -353,7 +353,7 @@ void SearchUnit(uint32_t unit, uint32_t flag) {
     while (highIdx > 0 && m.high[highIdx - 1].z >= lowZ) --highIdx;
     while (lowIdx < maxIdx && m.low[lowIdx + 1].z <= highZ) ++lowIdx;
     const int minLow = m.high[highIdx].minLowPoint;
-    const uint8_t* const farKarts = FarPairs_Units(uint32_t(UnitId(unit)));  // not looked at from a far kart
+    const uint8_t* const farKarts = FarPairs_Units(uint32_t(UnitId(unit)));  // not looked at from such a kart
     uint32_t leftOut = 0;
     for (; lowIdx >= minLow; --lowIdx) {
         const LowPoint& l = m.low[lowIdx];

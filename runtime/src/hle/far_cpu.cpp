@@ -121,7 +121,7 @@ extern "C" void FarCpu_KartActorUpdate_807076d0(CpuContext* ctx) {
         const uint32_t accessor = Memory::Read32(ctx->gpr[3] + FarCpu_ActorLink);
         const uint32_t settings = FarCpu_InRam(accessor) ? Memory::Read32(accessor) : 0;
         if (FarCpu_InRam(settings)) {
-            const uint32_t racer = Memory::Read8(settings + 0x10);
+            const uint32_t racer = WideBytes::Read(settings + 0x10);
             if (racer < FarCpu_Racers && !g_farCpuSoundOn[racer]) return;
         }
     }

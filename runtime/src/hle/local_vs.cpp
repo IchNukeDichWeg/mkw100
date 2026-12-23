@@ -30,6 +30,7 @@
 #include <array>
 #include <atomic>
 #include <mutex>
+#include <utility>
 #include <vector>
 #include <chrono>
 #include <cmath>
@@ -52,6 +53,9 @@ std::atomic<int> laps{0};      // [local_vs] laps; 0: the game's count
 // way), kRandomStart: anywhere, else that position (past the field: last).
 constexpr int kRandomStart = 65535;
 std::atomic<int> startPosition{0};
+// The place it gives you in the series' first race (PrepareRace; AfterInitRace puts you there), 0: the
+// game's own grid.
+uint32_t firstRaceStart = 0;
 std::atomic<bool> racerTotal{false};  // [local_vs] racer_total: past 255 racers, the count under your place
 std::atomic<int> bootLaps{0};  // --race-laps
 // [local_vs] cpu_difficulty (F10): 0 the rules page's CPU row, 1 Easy, 2 Normal, 3 Hard, 4 Very Hard,
@@ -749,6 +753,7 @@ void TestItems(CpuContext* ctx, uint32_t info) {
 
 void PrepareRace(uint32_t rd) {
     using namespace local_vs_detail;
+    const uint32_t lastFirstRaceStart = std::exchange(firstRaceStart, 0u);
     if (BootRace::Requested()) return; // keep the deterministic direct-boot instrument separate
     const uint32_t menu = rd + 0xC10;
     RT_LOGF("local-vs", "prepare: mode=%u type=%u flags=0x%X p0=%u p1=%u raceNumber=%u\n",
@@ -823,7 +828,10 @@ void PrepareRace(uint32_t rd) {
         seriesCount=0;
         return;
     }
-    if (restart) RT_LOGF("local-vs", "race restarted: series %u keeps its roster\n", seriesId.load());
+    if (restart) {
+        firstRaceStart = lastFirstRaceStart;
+        RT_LOGF("local-vs", "race restarted: series %u keeps its roster\n", seriesId.load());
+    }
     const bool first = !restart && (Memory::Read8(menu+0xB6C)==0 || seriesCount==0);
     if (first) {
         seriesCount=uint32_t(LocalVs::DesiredCount());
@@ -858,23 +866,12 @@ void PrepareRace(uint32_t rd) {
             WideBytes::Write(p+0xE2, i<seriesCount ? seriesCount-i : 0);
         }
     }
-    if (first && startPosition.load() != 0 && seriesCount > 1) {
-        // Your start position (F10): you swap grid places with the racer there (racer i starts at
-        // seriesCount - i, so that is racer seriesCount - position).
-        uint32_t want = uint32_t(startPosition.load());
-        if (want == uint32_t(kRandomStart)) {
+    if (first && startPosition.load() != 0) {
+        firstRaceStart = uint32_t(startPosition.load());
+        if (firstRaceStart == uint32_t(kRandomStart)) {
             std::mt19937 random(uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()));
-            want = std::uniform_int_distribution<uint32_t>(1, seriesCount)(random);
+            firstRaceStart = std::uniform_int_distribution<uint32_t>(1, seriesCount)(random);
         }
-        want = std::min(want, seriesCount);
-        const uint32_t other = seriesCount - want;
-        if (other != 0) {
-            const uint32_t me = Player(menu, 0), them = Player(menu, other);
-            const uint32_t mine = WideBytes::Read(me + 0xE1), theirs = WideBytes::Read(them + 0xE1);
-            WideBytes::Write(me + 0xE1, theirs); WideBytes::Write(me + 0xE2, theirs);
-            WideBytes::Write(them + 0xE1, mine); WideBytes::Write(them + 0xE2, mine);
-        }
-        RT_LOGF("local-vs", "start position: you start %u of %u\n", want, seriesCount);
     }
     // The course preview (gameType 5) and the battle after it are both race 0: the preview's deal
     // stands, or karts (loaded with the preview's colours) and balloons (the battle's) disagreed.
@@ -918,6 +915,28 @@ void PrepareRace(uint32_t rd) {
 }
 }
 
+namespace {
+// Your start position in the series' first race (F10): you swap grid places with the racer there. It
+// has to wait until the game has set the race up: Scenario::InitRace (0x8052FCD4) gives every racer of
+// race 1 its place itself, racer i the place count - i, so you started last whatever PrepareRace had
+// written before it (a 10240-racer GP set to 5120, 23.12.2026).
+void PlaceInFirstRace(uint32_t race) {
+    using namespace local_vs_detail;
+    const uint32_t count = RaceCount();
+    if (firstRaceStart == 0 || count < 2 || count > PlayerSlots::kMaxPlayers) return;
+    const uint32_t want = std::min(firstRaceStart, count);
+    const uint32_t me = Player(race, 0), mine = WideBytes::Read(me + 0xE1);
+    for (uint32_t i = 1; i < count && mine != want; ++i) {
+        const uint32_t them = Player(race, i);
+        if (WideBytes::Read(them + 0xE1) != want) continue;
+        WideBytes::Write(me + 0xE1, want);
+        WideBytes::Write(them + 0xE1, mine);
+        break;
+    }
+    RT_LOGF("local-vs", "start position: you start %u of %u\n", WideBytes::Read(me + 0xE1), count);
+}
+} // namespace
+
 // GP: between races the game recomputes each racer's start position (race scenario player +0xE1)
 // from the cup points, for racers 0-11 only; the rest kept their first-race value and collided
 // with those (race_positions.cpp: "racer 13 has rank 11 of 24"). Past 12 every racer's start
@@ -926,7 +945,12 @@ namespace LocalVs {
 void AfterInitRace(uint32_t rd) {
     using namespace local_vs_detail;
     const uint32_t race = rd + 0x20;
-    if (Memory::Read32(race + 0xB50) != 0 || Memory::Read8(race + 0xB6C) == 0) return;  // GP, after race 1
+    const uint32_t gameMode = Memory::Read32(race + 0xB50);  // 0 GP, 1 VS
+    if (Memory::Read8(race + 0xB6C) == 0) {
+        if (gameMode <= 1) PlaceInFirstRace(race);
+        return;
+    }
+    if (gameMode != 0) return;
     const uint32_t count = RaceCount();
     if (count <= 12 || count > PlayerSlots::kMaxPlayers) return;
     std::vector<uint32_t> order(count);

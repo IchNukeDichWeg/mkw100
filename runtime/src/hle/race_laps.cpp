@@ -13,17 +13,21 @@
 // RaceLaps_Wanted).
 
 #include "abi_bridge.h"
+#include "guest_abi/player_slots.h"
+#include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "local_vs.h"
 #include "rr_ko_modes.h"
 #include "memory.h"
 #include "runtime_product.h"
 #include "runtime_log.h"
+#include "start_grid.h"
 
 #include <cstdint>
 
 namespace {
 constexpr uint32_t kRaceLapsRacedata = 0x809BD728;
+constexpr uint32_t kRaceLapsRaceinfo = 0x809BD730;     // stage at +0x28: 2 from GO on
 constexpr uint32_t kRaceLapsScenario = 0x20;           // race scenario in Racedata
 constexpr uint32_t kRaceLapsGameMode = 0xB48 + 0x08;   // 0 GP, 1 VS
 constexpr uint32_t kRaceLapsGameType = 0xB48 + 0x0C;   // 0 a race (5: course intro)
@@ -96,7 +100,31 @@ extern "C" void RaceLaps_805342e8(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805342E8, RaceLaps_805342e8, "RaceLaps_805342e8");
 
+// RaceinfoPlayer::EndLap: a racer comes over the start line. Every racer starts in lap 0, and the game
+// runs this on a racer's first frame too when it stands in the start line's own checkpoint
+// (0x805350C0: its lap progress "fell" from the constructor's 0.999999 to under 0.05), so it is a lap
+// ahead of the racers behind the line. On the 12-kart grid nobody stands there. Past about 4900
+// racers the grid (start_grid.cpp) goes round the whole lap and its last rows do: at 10240 racers on
+// Luigi Circuit the last 260 were 1st to 260th before the countdown, the player at the very back 260th,
+// with a lap less to drive than the racers just ahead of them (the user's race, 23.12.2026). A racer
+// that far back on the grid stays in lap 0 until GO, last; its first lap starts when it comes round to
+// the line, as for the rest of the field.
+namespace {
+bool RaceLaps_EndOfLongGrid(uint32_t player) {
+    if (!WideBytes::Enabled()) return false;  // up to 255 racers the game decides
+    const uint32_t rd = Memory::Read32(kRaceLapsRacedata), info = Memory::Read32(kRaceLapsRaceinfo);
+    if (rd == 0 || info == 0 || Memory::Read32(info + 0x28) >= 2) return false;
+    const uint32_t race = rd + kRaceLapsScenario, id = WideBytes::Read(player + 8);
+    const uint32_t start = WideBytes::Read(PlayerSlots::PlayerAddress(rd, race, id) + 0xE1);
+    return StartGrid::LapsBack(start, WideBytes::Read(race + 4)) > 0.5f;
+}
+}  // namespace
+
 extern "C" void RaceLaps_805349b8(CpuContext* ctx) {
+    if (RaceLaps_EndOfLongGrid(ctx->gpr[3])) {
+        Memory::Write8(ctx->gpr[3] + 0x28, 0);  // its highest key checkpoint of the lap: the line's, as after a crossing
+        return;
+    }
     RaceLaps_WithCount(ctx, MKW_GUEST_NEXT(805349B8));
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805349B8, RaceLaps_805349b8, "RaceLaps_805349b8");

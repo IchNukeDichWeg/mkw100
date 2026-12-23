@@ -263,7 +263,23 @@ With every frame drawn (the first 20 seconds only) the same setting looks better
 index buffer was 80% full without a limit). Adaptive rendering was not measured at 2048.
 
 In a profile the difference is the drawing itself (materials, display lists, matrices) and 6.6 ms less
-waiting for the GX worker. Still off by default and not looked at on screen.
+waiting for the GX worker. Still off by default.
+
+#### How it looks (23.12.2026)
+
+The same race at the same frames, in a window, adaptive 30 fps on. A test race starts racer 0 in last
+place, where the CPU driver jams in Luigi Circuit's last bend and never has the pack in view. So
+`MKW100_TEST_START_PLACE=<place>` (start_grid.cpp) swaps the last racer's grid slot with that place.
+
+| Seen from | 20,000 | 12,000 |
+|---|---|---|
+| last place | same picture as without a limit (1 s and 5 s) | the far end of the field is missing at the start |
+| 600th, in the last bend | the leaders are missing from about 3 s on, hard to see | the front of the pack is missing on the straight for the first 5 s |
+| 330th, start of the straight | not run | nothing missing, and next to no gain (5.2-5.8 against 5.1-5.6 FPS) |
+
+FPS counter from 600th place in the first 5 s: 4.2-4.9 without a limit, 4.6-4.9 at 20,000, 4.7-5.3 at
+12,000. The user found 12,000 "quite noticeable", so it is out as a default. They want the distance as a
+setting with off and a recommended value; 20,000 is the candidate.
 
 ### Sound
 

@@ -477,7 +477,11 @@ extern "C" void KTPT_CalcCoordinates_80514b24(CpuContext* ctx) {
         return WideBytes::Enabled() && value < WideBytes::kLimit ? value : value & 0xFF;
     };
     const uint32_t count = racerValue(ctx->gpr[7]);
-    const uint32_t rank = racerValue(ctx->gpr[6]);
+    uint32_t rank = racerValue(ctx->gpr[6]);
+    // MKW100_TEST_START_PLACE=<place>: the racer in the last place (racer 0 in a boot race) swaps grid
+    // slots with that place, so a test's camera starts inside the field.
+    static const uint32_t testPlace = [] { const char* t = std::getenv("MKW100_TEST_START_PLACE"); return t ? uint32_t(std::atoi(t)) : 0u; }();
+    if (testPlace && testPlace < count) rank = rank == count ? testPlace : rank == testPlace ? count : rank;
     if (count <= kGridKarts || rank == 0) {
         MKW_GUEST_NEXT(80514B24)(ctx);
         return;

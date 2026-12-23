@@ -19,6 +19,7 @@
 #include "runtime_log.h"
 
 #include <cstdint>
+#include <cstring>
 
 namespace {
 
@@ -120,3 +121,29 @@ extern "C" void ScnGroup_Insert_8006eb60(CpuContext* ctx) {
     }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8006EB60, ScnGroup_Insert_8006eb60, "ScnGroup_Insert_8006eb60");
+
+// ScnGroup::Remove(group, index) (0x8006ECF0) moves every model behind the one taken out up by one place.
+// Loading a race hides each racer's unused models, one by one near the front of a group with several per
+// racer: half a minute at 10240 racers (23.12.2026). The same with one move of the whole rest.
+extern "C" void ScnGroup_Remove_8006ecf0(CpuContext* ctx) {
+    const uint32_t group = ctx->gpr[3], index = ctx->gpr[4];
+    if (index >= Memory::Read32(group + 0xE4) || !WideBytes::Enabled()) {
+        MKW_GUEST_NEXT(8006ECF0)(ctx);
+        return;
+    }
+    const uint32_t model = Memory::Read32(Memory::Read32(group + 0xDC) + 4 * index);
+    ctx->gpr[3] = model;  // its G3dProc: it leaves `group`
+    ctx->gpr[4] = 0x10003;
+    ctx->gpr[5] = 0;
+    ctx->gpr[6] = group;
+    InvokeIndirectCpu(Memory::Read32(Memory::Read32(model) + 0xC), ctx);
+    const uint32_t left = Memory::Read32(group + 0xE4) - 1;
+    if (left > index) {
+        const uint32_t place = Memory::Read32(group + 0xDC) + 4 * index, bytes = 4 * (left - index);
+        uint8_t* models = Memory::GetPointer(place, bytes + 4);
+        std::memmove(models, models + 4, bytes);
+    }
+    Memory::Write32(group + 0xE4, left);
+    ctx->gpr[3] = model;
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8006ECF0, ScnGroup_Remove_8006ecf0, "ScnGroup_Remove_8006ecf0");

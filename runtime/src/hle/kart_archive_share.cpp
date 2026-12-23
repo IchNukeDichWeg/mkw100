@@ -75,6 +75,14 @@ constexpr uint32_t kArchiveMounts = 0x14;  // EGG::Archive
 constexpr uint32_t kPathMax = 0x100;       // ArchivesHolder::LoadArchives builds it in 0x100 bytes
 constexpr uint32_t kLogStep = 256;
 
+// ArchiveMgr's request to its loading thread: the task (its argument is the kind of archive) reads what
+// to load from the manager.
+constexpr uint32_t kShareArchiveMgr = 0x809BD738;       // ArchiveMgr*
+constexpr uint32_t kLoadArchiveTask = 0x80540038;
+constexpr uint32_t kLoadKart = 5;
+constexpr uint32_t kLoadPath = 0x4E8;              // char[0x40], without ".szs"
+constexpr uint32_t kLoadHeap = 0x528;              // EGG::Heap* the archive goes to
+
 std::mutex g_lock;
 std::map<std::pair<std::string, uint32_t>, uint32_t> g_loaded;  // (path, heap) -> a file holding it
 std::unordered_map<uint32_t, std::vector<uint32_t>> g_users;    // archive -> the files mounting it
@@ -130,8 +138,8 @@ bool KartPath(const std::string& path) {
     return path.compare(start, 10, "Race/Kart/") == 0 || path.compare(start, 13, "mkw100/skins/") == 0;
 }
 
-// g_lock held. Mounts the archive `owner` holds in `file` too.
-bool Share(uint32_t file, uint32_t owner) {
+// g_lock held. Whether `owner` holds a mounted archive that another file can mount too.
+bool Shareable(uint32_t owner) {
     const uint32_t archive = Memory::Read32(owner + kFileArchive);
     const uint32_t buffer = Memory::Read32(owner + kFileBuffer);
     if (Memory::Read32(owner + kFileState) != kStateMounted || archive == 0 || buffer == 0) return false;
@@ -139,8 +147,16 @@ bool Share(uint32_t file, uint32_t owner) {
     if (users == g_users.end() || std::find(users->second.begin(), users->second.end(), owner) == users->second.end()) {
         return false;
     }
+    return Memory::Read32(archive + kArchiveMounts) != 0;
+}
+
+// g_lock held. Mounts the archive `owner` holds in `file` too.
+bool Share(uint32_t file, uint32_t owner) {
+    if (!Shareable(owner)) return false;
+    const uint32_t archive = Memory::Read32(owner + kFileArchive);
+    const uint32_t buffer = Memory::Read32(owner + kFileBuffer);
     const uint32_t mounts = Memory::Read32(archive + kArchiveMounts);
-    if (mounts == 0) return false;
+    const auto users = g_users.find(buffer);
     const uint32_t size = Memory::Read32(owner + kFileSize);
     Memory::Write32(archive + kArchiveMounts, mounts + 1);
     Memory::Write32(file + kFileArchive, archive);
@@ -330,6 +346,31 @@ bool KartShare_ArchiveFileLoad(CpuContext* ctx) {
     g_users[buffer] = {file};  // a new archive, whatever an old one at this address left behind
     return true;
 }
+
+// EGG::TaskThread::Request(this, function, argument, result). ArchiveMgr::LoadKartArchive (0x80540E3C)
+// hands every racer's archive to the loading thread and waits for it frame by frame (WaitForLoad,
+// 0x805400A0): at least one frame of 60 a second per racer, 2 min 45 s at 10240, and again for the race
+// after a course intro. An archive that only mounts a loaded copy is done right here instead.
+extern "C" void KartShare_TaskRequest_80242c18(CpuContext* ctx) {
+    if (ctx->gpr[4] == kLoadArchiveTask && ctx->gpr[5] == kLoadKart && WideBytes::Enabled()) {
+        const uint32_t manager = Memory::Read32(kShareArchiveMgr);
+        bool loaded = false;
+        if (manager != 0) {
+            const std::pair<std::string, uint32_t> key{GuestPath(manager + kLoadPath) + ".szs", Memory::Read32(manager + kLoadHeap)};
+            std::lock_guard<std::mutex> lock(g_lock);
+            const auto file = g_loaded.find(key);
+            loaded = file != g_loaded.end() && Shareable(file->second);
+        }
+        if (loaded) {
+            ctx->gpr[3] = kLoadKart;
+            InvokeIndirectCpu(kLoadArchiveTask, ctx);
+            ctx->gpr[3] = 1;  // requested, and done: nothing left to wait for
+            return;
+        }
+    }
+    MKW_GUEST_NEXT(80242C18)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80242C18, KartShare_TaskRequest_80242c18, "KartShare_TaskRequest_80242c18");
 
 // Before the heap spanning [start, end) is emptied or destroyed (race_heap.cpp): forget the files
 // and archives in it.

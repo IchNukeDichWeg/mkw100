@@ -156,6 +156,9 @@ void ProfilerStartSampling(const char* path, int intervalUs) {
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         while (g_running) {
             for (Target& t : g_targets) {
+                // No allocation while the thread is stopped: it may hold the process heap's lock, and both
+                // would wait for good (the 5120-racer load of 23.12.2026, once loading allocated all the time).
+                if (t.stacks.capacity() - t.stacks.size() < kMaxDepth + 1) t.stacks.reserve(2 * t.stacks.capacity() + 65536);
                 if (t.handle == nullptr || SuspendThread(t.handle) == DWORD(-1)) continue;
                 CONTEXT c{};
                 c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;

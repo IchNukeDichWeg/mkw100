@@ -55,6 +55,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "heap_free_index.h"
 #include "hle/mod_build.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
@@ -420,6 +421,7 @@ void ReleaseOverflow(CpuContext* ctx, uint32_t heap, bool destroyed) {
         }
         DescendingFree free(ctx, held);
         for (; i < release.size() && release[i].second == held; ++i) free.Free(release[i].first);
+        HeapFreeIndex::Forget(held);
     }
     *ctx = saved;
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
@@ -792,6 +794,7 @@ extern "C" void RaceHeap_CreateScene_8023b0e4(CpuContext* ctx) {
     if (g_arenas[0].heap == 0) {
         CreateArena(ctx, ctx->gpr[5]);
     }
+    HeapFreeIndex::ForgetAll();  // the old scene's heaps are gone
     MKW_GUEST_NEXT(8023B0E4)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8023B0E4, RaceHeap_CreateScene_8023b0e4, "RaceHeap_CreateScene_8023b0e4");
@@ -878,7 +881,10 @@ void RaceHeap_LogUse(CpuContext* ctx, const char* when) {
     }
     RT_LOGF("race-heap", "%s: free KB archives mem1 %u mem2 %u, structs mem1 %u mem2 %u debug %u; arena %u of %u KB in use\n",
             when, free[0] >> 10, free[1] >> 10, free[2] >> 10, free[3] >> 10, free[4] >> 10, arena >> 10, ArenaSize() >> 10);
-    if (race_heap_timing::On() && std::string_view(when) == "race start") race_heap_timing::Report();
+    if (race_heap_timing::On() && std::string_view(when) == "race start") {
+        race_heap_timing::Report();
+        HeapFreeIndex::Report();
+    }
     if (std::string_view(when) == "race start" && TestProfiler_LoadMode()) TestProfiler_Dump();
     if (race_heap_census::Counting() && std::string_view(when) == "race start") {
         race_heap_census::g_state = 0;
@@ -1061,8 +1067,10 @@ REGISTER_NATIVE_WRAPPER_AS(0x80074770, RaceHeap_ScnMdlG3dProc_80074770, "RaceHea
 
 // MEMResizeForMBlockExpHeap(heap, block, size)
 extern "C" void MEM_ResizeForMBlockExpHeap_80198e38(CpuContext* ctx) {
-    ctx->gpr[3] = OwnerHeap(ctx->gpr[3], ctx->gpr[4]);
+    const uint32_t heap = OwnerHeap(ctx->gpr[3], ctx->gpr[4]);
+    ctx->gpr[3] = heap;
     MKW_GUEST_NEXT(80198E38)(ctx);
+    HeapFreeIndex::Forget(heap);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80198E38, MEM_ResizeForMBlockExpHeap_80198e38, "MEM_ResizeForMBlockExpHeap_80198e38");
 
@@ -1073,6 +1081,7 @@ extern "C" void MEM_CreateExpHeapEx_80198ca8(CpuContext* ctx) {
         std::lock_guard<std::mutex> guard(g_lock);
         g_destroyed.erase(ctx->gpr[3]);
     }
+    HeapFreeIndex::Forget(ctx->gpr[3]);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80198CA8, MEM_CreateExpHeapEx_80198ca8, "MEM_CreateExpHeapEx_80198ca8");
 
@@ -1080,6 +1089,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80198CA8, MEM_CreateExpHeapEx_80198ca8, "MEM_Create
 extern "C" void MEM_DestroyExpHeap_80198d58(CpuContext* ctx) {
     ReleaseOverflow(ctx, ctx->gpr[3], true);
     race_heap_guard::FreedRange(ctx->gpr[3]);
+    HeapFreeIndex::Forget(ctx->gpr[3]);
     MKW_GUEST_NEXT(80198D58)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80198D58, MEM_DestroyExpHeap_80198d58, "MEM_DestroyExpHeap_80198d58");

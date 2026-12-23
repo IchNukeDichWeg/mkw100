@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <array>
+#include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "runtime_log.h"
 
@@ -76,11 +77,12 @@ extern "C" void PowMgr_CreateShockwave_807b20bc(CpuContext* ctx) {
         // This function reads only owner (+8) and hit flags (+9+i) from PowMgr.
         // A temporary widened view avoids overwriting its live state/screens.
         // Keep the caller linkage area separate from that view.
-        const uint32_t self=ctx->gpr[3], sp=ctx->gpr[1];
-        constexpr uint32_t reserve=((32+9+PlayerSlots::kMaxPlayers+15)/16)*16;
-        const uint32_t view=sp-reserve+32;
+        // Past 4096 racers it is a fixed table instead: 10 KB is too much of the game's stack.
+        const uint32_t self=ctx->gpr[3], sp=ctx->gpr[1], racers=WideBytes::Read(kItemPlayerCount);
+        const uint32_t reserve=racers>4096 ? 0 : ((32+9+4096+15)/16)*16;
+        const uint32_t view=racers>4096 ? ArrayOverflow::kPowView : sp-reserve+32;
         Memory::Write8(view+8,Memory::Read8(self+8));
-        for (uint32_t i=0;i<WideBytes::Read(kItemPlayerCount);++i) Memory::Write8(view+9+i,expandedHits[i]);
+        for (uint32_t i=0;i<racers;++i) Memory::Write8(view+9+i,expandedHits[i]);
         ctx->gpr[1]=sp-reserve; ctx->gpr[3]=view;
         try { MKW_GUEST_NEXT(807B20BC)(ctx); }
         catch (...) { ctx->gpr[1]=sp; throw; }

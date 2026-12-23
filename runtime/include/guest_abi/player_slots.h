@@ -26,21 +26,26 @@ inline constexpr uint32_t kStride = 0xF0;
 // bytes are rewritten sites (array-sites.txt, kind sbyte; docs/mkw100/255-racers.md); past 255 the
 // byte loads and stores of racer values are (kind wbyte, guest_abi/wide_bytes.h,
 // docs/mkw100/past-255.md).
-inline constexpr uint32_t kMaxPlayers = 4096;
+inline constexpr uint32_t kMaxPlayers = 10240;
 // One window per overflow player; must cover Racedata's three scenarios (Racedata + 0x23F0; the
-// last player field ends at 0x18F8). 16 KiB windows leave room for every overflow player.
-inline constexpr uint32_t kWindow = 0x4000;
-// Above MEM2 (0x90000000, 256 MiB); nothing on a Wii maps it, and the GPU never reads a slot (its
-// texture addresses keep 29 bits). 64 MiB: 4084 windows of 16 KiB. Up to 2048 racers they were at
-// 0x83000000, where the race scene's extra RAM (guest_abi/memory.h) now follows the array windows.
-inline constexpr uint32_t kOverflowBase = 0xA0000000;
-inline constexpr uint32_t kOverflowSize = 0x4000000;
+// last player field ends at 0x18F8).
+inline constexpr uint32_t kWindow = 0x2400;
+// Above the locked cache (0xE0000000, 1 MiB and a page); nothing on a Wii maps it, and the GPU never
+// reads a slot. 90 MiB: 10228 windows of 9 KiB. (Up to 4096 racers they were at 0xA0000000, where the
+// second extra RAM is now, guest_abi/memory.h.)
+inline constexpr uint32_t kOverflowBase = 0xE1000000;
+inline constexpr uint32_t kOverflowSize = 0x5A00000;
 static_assert((kMaxPlayers - kInlineSlots) * kWindow <= kOverflowSize);
 static_assert(kWindow >= 0x23F0);
 
 inline constexpr uint32_t kRacedataGlobal = 0x809BD728;  // System::RaceConfig::spInstance
 inline constexpr uint32_t kScenarioOffsets[3] = {0x20, 0xC10, 0x1800};  // race, menu, award
 inline constexpr uint32_t kPlayersOffset = 0x8;  // inside a scenario
+
+// The racers this game was started for (LocalVs::PlanStart), at least 4096: what sets up every slot or
+// array element stops there, so a start for few racers does not build 10240 of everything.
+inline uint32_t g_capacity = 4096;
+inline uint32_t Capacity() { return g_capacity; }
 
 // Guest address of scenario-relative player `index` (any index) of the scenario at `scenario`.
 uint32_t PlayerAddress(uint32_t racedata, uint32_t scenario, uint32_t index);

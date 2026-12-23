@@ -31,12 +31,18 @@ int CpuSpeedBoost(int tier);
 int LapKoPerLap();  // --race-very-hard / --race-impossible, for this run only
 // Racers for the next single-player VS series, 1..PlayerSlots::kMaxPlayers (F10 and the VS rules page).
 int DesiredCount();
-// The most racers any product runs (128).
+// The most racers this start of this product runs.
 int MaxRacers();
-// How many times the renderer's frame buffers this start needs: 2 when it was started for more than
-// 2048 racers (the setting, or --race-players). Called once, before the renderer starts; without
-// it MaxRacers stays at 2048.
-uint32_t FrameBufferScale(uint32_t bootPlayers);
+// What this start of the game is made for: the racers setting (or --race-players) rounded up to a
+// multiple of 2048. The renderer's frame buffers and the second extra RAM (guest_abi/memory.h) are
+// made once, so MaxRacers stays there until the next start. Called once, before the guest memory and
+// the renderer are made; without it MaxRacers stays at 2048.
+uint32_t PlanStart(uint32_t bootPlayers);
+// The renderer's frame buffers for that, in bytes (0: its own sizes), and how many staging buffers
+// hold all of them together. [local_vs] graphics_memory: "save" makes 2 of those instead of 5, "full"
+// never does, "auto" does past 2048 racers on a PC with less than 24 GB.
+struct FrameBuffers { uint64_t vertex, uniform, index, storage; uint32_t staging; };
+FrameBuffers StartFrameBuffers();
 // Local players in the menu scenario (slots 0-3 of type 0), for split screen.
 uint32_t LocalPlayers();
 // [local_vs] speedometer (F10): the race HUD speedometer (hud_speedometer.cpp; ImGui in mod products).

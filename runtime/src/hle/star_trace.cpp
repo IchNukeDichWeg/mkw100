@@ -39,7 +39,7 @@ constexpr uint32_t kStarDamage = 3;
 constexpr uint32_t kLogFrames = 600;
 
 struct Group { uint32_t first, last; uint64_t near = 0, tested = 0, immune = 0, hits = 0; };
-std::array<Group, 5> g_groups{{{0, 15}, {16, 255}, {256, 1023}, {1024, 2047}, {2048, 4095}}};
+std::array<Group, 6> g_groups{{{0, 15}, {16, 255}, {256, 1023}, {1024, 2047}, {2048, 4095}, {4096, 10239}}};
 std::unordered_set<uint64_t> g_tested;  // (star, other) looked at this frame
 uint32_t g_ownLogged = 0;
 

@@ -36,6 +36,7 @@
 
 struct RuntimeUserConfig {
     std::optional<uint32_t> localVsPlayers;
+    std::optional<std::string> localVsGraphicsMemory;    // "auto", "save" or "full" (LocalVs::PlanStart)
     std::optional<bool> localVsUnlocks;
     std::optional<bool> localVsDiversity;
     std::optional<bool> localVsThirtyFps;
@@ -519,6 +520,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     }
 
     config.localVsPlayers = FindConfigUint(document, "local_vs", "players");
+    config.localVsGraphicsMemory = FindConfigValue<std::string>(document, "local_vs", "graphics_memory");
     config.localVsUnlocks = FindConfigValue<bool>(document, "local_vs", "unlock_all");
     config.localVsDiversity = FindConfigValue<bool>(document, "local_vs", "diverse_roster");
     config.localVsThirtyFps = FindConfigValue<bool>(document, "local_vs", "render_30fps");

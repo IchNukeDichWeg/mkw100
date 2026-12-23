@@ -132,7 +132,7 @@ extern "C" void RaceConfig_CreateInstance_8052fe58(CpuContext* ctx) {
     }
     const SavedArgs saved(ctx);
     for (const uint32_t offset : kScenarioOffsets) {
-        for (uint32_t i = kInlineSlots; i < kMaxPlayers; ++i) {
+        for (uint32_t i = kInlineSlots; i < Capacity(); ++i) {
             const uint32_t player = PlayerAddress(racedata, racedata + offset, i);
             ctx->gpr[3] = player;
             MKW_GUEST_FUNC(8052D96C)(ctx);  // RaceConfig::Player::Player
@@ -151,7 +151,7 @@ extern "C" void RaceConfigScenario_Copy_805305ac(CpuContext* ctx) {
     const uint32_t from = ctx->gpr[4];
     MKW_GUEST_NEXT(805305AC)(ctx);
     const uint32_t racedata = ScenarioRacedata(to);
-    for (uint32_t i = kInlineSlots; i < kMaxPlayers; ++i) {
+    for (uint32_t i = kInlineSlots; i < Capacity(); ++i) {
         CopyPlayer(PlayerAddress(racedata, to, i), PlayerAddress(racedata, from, i));
     }
 }
@@ -168,7 +168,7 @@ extern "C" void RaceConfigScenario_ComputePlayerCounts_8052f788(CpuContext* ctx)
     }
     const uint32_t racedata = ScenarioRacedata(scenario);
     uint32_t count = WideBytes::Read(playerCountOut);
-    for (uint32_t i = kInlineSlots; i < kMaxPlayers; ++i) {
+    for (uint32_t i = kInlineSlots; i < Capacity(); ++i) {
         const uint32_t type = Memory::Read32(PlayerAddress(racedata, scenario, i) + kPlayerTypeOffset);
         if (type == kTypeNone) {
             continue;
@@ -188,7 +188,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8052F788, RaceConfigScenario_ComputePlayerCounts_80
 extern "C" void RaceConfigScenario_InitRace_8052fb90(CpuContext* ctx) {
     const uint32_t scenario = ctx->gpr[3];
     const uint32_t racedata = ScenarioRacedata(scenario);
-    for (uint32_t i = kInlineSlots; i < kMaxPlayers; ++i) {
+    for (uint32_t i = kInlineSlots; i < Capacity(); ++i) {
         const uint32_t player = PlayerAddress(racedata, scenario, i);
         Memory::Write8(player + kLocalPlayerNumOffset, 0xFF);
         Memory::Write8(player + kPlayerInputIdxOffset, 0xFF);
@@ -221,7 +221,7 @@ extern "C" void RaceConfig_InitRace_805302c4(CpuContext* ctx) {
     LocalVs::PrepareRace(racedata);
     MKW_GUEST_NEXT(805302C4)(ctx);
     Cc200::OnInitRace(racedata);
-    for (uint32_t i = kInlineSlots; i < kMaxPlayers; ++i) {
+    for (uint32_t i = kInlineSlots; i < Capacity(); ++i) {
         CopyPlayer(PlayerAddress(racedata, racedata + kScenarioOffsets[0], i),
                    PlayerAddress(racedata, racedata + kScenarioOffsets[1], i));
     }
@@ -363,7 +363,7 @@ extern "C" void Racedata_InitAwards_80530864(CpuContext* ctx) {
     const uint32_t race = racedata + kScenarioOffsets[0];
     const uint32_t count = WideBytes::Read(racedata + 0x24);
     if (count <= kInlineSlots) return;
-    for (uint32_t i = kInlineSlots; i < kMaxPlayers; ++i) Memory::Write32(PlayerAddress(racedata, race, i) + 0x10, 5);
+    for (uint32_t i = kInlineSlots; i < Capacity(); ++i) Memory::Write32(PlayerAddress(racedata, race, i) + 0x10, 5);
     WideBytes::Write(racedata + 0x24, kInlineSlots);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80530864, Racedata_InitAwards_80530864, "Racedata_InitAwards_80530864");

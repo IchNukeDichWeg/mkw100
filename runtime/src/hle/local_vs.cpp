@@ -21,6 +21,7 @@
 #include "runtime_product.h"
 #include "runtime_log.h"
 #include "rr_ko_modes.h"
+#include <SDL3/SDL_cpuinfo.h>
 #include <imgui.h>
 #include <algorithm>
 #include <cfloat>
@@ -235,17 +236,59 @@ constexpr int kSplitScreen8MaxRacers = 255;
 constexpr int kInsaneKartMaxRacers = 255;
 // A pack build MKW100's pack fixes were not measured on (mod_build.h) keeps the game's 12.
 constexpr int kUnknownModMaxRacers = 12;
-// The renderer's frame buffers hold 2048 racers' geometry (44, 27 and 64 of 64, 32 and 96 MiB). They
-// are made once, so more racers need a game started with that setting (FrameBufferScale).
-constexpr int kFrameRacers = 2048;
-static bool bigFrames = false;
-uint32_t FrameBufferScale(uint32_t bootPlayers) {
-    bigFrames = !RuntimeProduct::IsRetroRewind() &&
-                std::max(int(bootPlayers), int(RuntimeConfigFile::Get().localVsPlayers.value_or(100))) > kFrameRacers;
-    return bigFrames ? 2 : 1;
+// A start is made for a multiple of this many racers (local_vs.h).
+constexpr uint32_t kStartStep = 2048;
+static uint32_t startRacers = kStartStep;
+// [local_vs] graphics_memory.
+static bool SaveGraphicsMemory() {
+    const std::string mode = RuntimeConfigFile::Get().localVsGraphicsMemory.value_or("auto");
+    if (mode == "save") return true;
+    return mode != "full" && startRacers > kStartStep && SDL_GetSystemRAM() < 24 * 1024;
+}
+uint32_t PlanStart(uint32_t bootPlayers) {
+    if (!RuntimeProduct::IsRetroRewind()) {
+        const uint32_t wanted = std::clamp(std::max(bootPlayers, RuntimeConfigFile::Get().localVsPlayers.value_or(100)),
+                                           1u, PlayerSlots::kMaxPlayers);
+        startRacers = std::min((wanted + kStartStep - 1) / kStartStep * kStartStep, PlayerSlots::kMaxPlayers);
+    }
+    PlayerSlots::g_capacity = std::max(PlayerSlots::g_capacity, startRacers);
+    return startRacers;
+}
+FrameBuffers StartFrameBuffers() {
+    // The renderer's own sizes hold 2048 racers (44, 27 and 64 of 64 vertex, 32 index and 96 storage
+    // MiB). 4096 filled 65, 39 and 95 MiB and 64 of uniforms on Luigi Circuit; past that in proportion with
+    // a quarter to spare. Ghost Valley 2 fills them (80, 48, 125 and 76 at 4096): far_cpu.cpp then draws
+    // fewer karts, and patches/aurora/0006 leaves out what does not fit.
+    const uint64_t k = startRacers / kStartStep, mib = 1u << 20;
+    FrameBuffers b{0, 0, 0, 0, SaveGraphicsMemory() ? 2u : 5u};
+    if (k >= 2) {
+        b.vertex = std::max<uint64_t>(128, 40 * k) * mib;
+        b.uniform = std::max<uint64_t>(192, 40 * k) * mib;
+        b.index = std::max<uint64_t>(64, 24 * k) * mib;
+        b.storage = std::max<uint64_t>(192, 60 * k) * mib;
+    }
+    // Tests: MKW100_TEST_FRAME_BUFFERS=<percent> of these sizes, so that few racers fill them.
+    if (const char* percent = std::getenv("MKW100_TEST_FRAME_BUFFERS")) {
+        const uint64_t part = uint64_t(std::clamp(std::atoi(percent), 1, 100));
+        const auto shrink = [&](uint64_t& size, uint64_t own) {
+            size = std::max<uint64_t>((size != 0 ? size / mib : own) * part / 100, 2) * mib;
+        };
+        shrink(b.vertex, 64);
+        shrink(b.uniform, 96);
+        shrink(b.index, 32);
+        shrink(b.storage, 96);
+        RT_LOGF("local-vs", "test: frame buffers of %llu vertex, %llu uniform, %llu index and %llu storage MiB\n",
+                (unsigned long long)(b.vertex / mib), (unsigned long long)(b.uniform / mib),
+                (unsigned long long)(b.index / mib), (unsigned long long)(b.storage / mib));
+    }
+    if (k >= 2 || b.staging != 5) {
+        RT_LOGF("local-vs", "started for %u racers: %llu MiB of frame buffers, %u staging buffers\n", startRacers,
+                (unsigned long long)((b.vertex + b.uniform + b.index + b.storage) / mib), b.staging);
+    }
+    return b;
 }
 int MaxRacers() {
-    if (!RuntimeProduct::IsRetroRewind()) return bigFrames ? int(PlayerSlots::kMaxPlayers) : kFrameRacers;
+    if (!RuntimeProduct::IsRetroRewind()) return int(startRacers);
     switch (ModBuild::Current()) {
     case ModBuild::Kind::ItemFever: return kItemFeverMaxRacers;
     case ModBuild::Kind::FormulaKart: return kFormulaKartMaxRacers;
@@ -302,6 +345,19 @@ void DrawSettings() {
         SetDesiredCount(count);
     }
     if (count > MaxRacers()) ImGui::Text("More than %d racers: from the next start of the game.", MaxRacers());
+    if (!RuntimeProduct::IsRetroRewind()) ImGui::TextUnformatted("Ctrl+click types a number.");
+    {
+        static const char* const modes[] = {"auto", "save", "full"};
+        static const char* const names[] = {"Automatic", "Save memory", "Full"};
+        static int mode = [] {
+            const std::string set = RuntimeConfigFile::Get().localVsGraphicsMemory.value_or("auto");
+            return set == "save" ? 1 : set == "full" ? 2 : 0;
+        }();
+        ImGui::SetNextItemWidth(160);
+        if (ImGui::Combo("Graphics memory", &mode, names, 3)) RuntimeConfigFile::WriteSetting("local_vs", "graphics_memory", RuntimeConfigFile::FormatString(modes[mode]));
+        ImGui::TextUnformatted("Save: up to 2.5 GB less in the biggest races, less smooth in small ones. Automatic: only\n"
+                               "past 2048 racers on a PC with less than 24 GB. From the next start of the game.");
+    }
     ImGui::TextUnformatted("Applies when starting a new single-player VS series.");
     int gpRaces = int(Netplay::GpRacesSetting());
     ImGui::SetNextItemWidth(240);
@@ -627,7 +683,7 @@ void DrawHud() {
     const ImU32 outline = IM_COL32(15, 15, 30, 235);
     char total[8];
     std::snprintf(total, sizeof total, "%u", count);
-    const float width = big * 0.72f * float(rank >= 1000 ? 4 : rank >= 100 ? 3 : rank >= 10 ? 2 : 1) +
+    const float width = big * 0.72f * float(rank >= 10000 ? 5 : rank >= 1000 ? 4 : rank >= 100 ? 3 : rank >= 10 ? 2 : 1) +
                         small * 0.72f * float(std::strlen(total) + 1);
     ImVec2 at(vp->Pos.x + vp->Size.x * 0.96f - width, vp->Pos.y + vp->Size.y * 0.80f);
     const float end = DrawSegmentNumber(list, at, big, rank, fill, outline);
@@ -752,7 +808,7 @@ void PrepareRace(uint32_t rd) {
     const bool restart = lastWasFirstRace && !preview && Memory::Read8(menu+0xB6C)==0 && seriesCount!=0;
     lastWasFirstRace = eligible && !preview && Memory::Read8(menu+0xB6C)==0;
     if (!eligible) {
-        for (uint32_t i=12;i<PlayerSlots::kMaxPlayers;++i) Memory::Write32(Player(menu,i)+0x10,5);
+        for (uint32_t i=12;i<PlayerSlots::Capacity();++i) Memory::Write32(Player(menu,i)+0x10,5);
         seriesCount=0;
         return;
     }
@@ -774,7 +830,7 @@ void PrepareRace(uint32_t rd) {
         if (!rosterDealtInPreview || preview) DealSeriesRoster();
         rosterDealtInPreview = preview;
     }
-    for (uint32_t i=0;i<PlayerSlots::kMaxPlayers;++i) {
+    for (uint32_t i=0;i<PlayerSlots::Capacity();++i) {
         const uint32_t p=Player(menu,i);
         Memory::Write32(p+0x10, i>=seriesCount ? 5 : i==0 ? firstType : i<locals ? Memory::Read32(p+0x10) : 1);
         if (i>=locals && i<seriesCount && (diversity.load() || i>=12)) {
@@ -898,7 +954,7 @@ extern "C" void LocalVs_AdvanceRace_8052e770(CpuContext* ctx) {
     const uint32_t scenario = ctx->gpr[3];
     MKW_GUEST_NEXT(8052E770)(ctx);
     if (Memory::Read32(MKW_GADDR(809BD728)) == 0) return;
-    for (uint32_t i = 12; i < PlayerSlots::kMaxPlayers; ++i) {
+    for (uint32_t i = 12; i < PlayerSlots::Capacity(); ++i) {
         const uint32_t p = local_vs_detail::Player(scenario, i);
         WideBytes::Write(p + 0xE1, WideBytes::Read(p + 0xE2));  // places past 255 (racers-1024)
         Memory::Write16(p + 0xD8, Memory::Read16(p + 0xDA));

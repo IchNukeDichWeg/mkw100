@@ -297,6 +297,65 @@ make a course skip karts. The second area is the big step and serves every count
 are best raised to 10240 once, then tested at 5120, 8192 and 10240 with short runs (load and the first
 20 seconds) before one full race.
 
+## 10240 racers: the code (branch racers-10k, 22.12)
+
+What the study above asked for, in one change.
+
+- **Limit:** `PlayerSlots::kMaxPlayers` is 10240, `WideBytes::kLimit` 0x4000. A start of the game is made for
+  the racers setting (or `--race-players`) rounded up to a multiple of 2048 (`LocalVs::PlanStart`);
+  F10 offers up to that many until the next start. Loops that set up every slot stop at
+  `PlayerSlots::Capacity()`, so small races do not pay for 10240.
+- **Memory map:** slots at 0xE1000000 (90 MiB, 9 KiB windows), native tables at 0xE8000000 (7 parts of
+  4 MiB). A start for more than 4096 racers gets a second extra RAM of 512 MiB at 0xA0000000 (physical
+  0x20000000). It is a second arena (`race_heap.cpp`): objects go there first, archives to the first
+  one first, each to the other when its own is full.
+- **Textures:** a GXTexObj keeps 29 address bits; the 30th is kept beside them (`gx_texture.cpp`).
+- **EntityManager:** point numbers are read as u16 in the native code, for up to 65,000 units.
+- **PowMgr:** past 4096 racers its widened copy is a fixed table, not on the game's stack.
+- **Frame buffers:** `aurora_set_frame_buffers` (`patches/aurora/0005`) replaces the scale of 1 or 2: 200 MiB of
+  vertices, 120 of indices, 300 of storage and 200 of uniforms at 10240.
+- **Full frame buffers:** they are mapped memory of a fixed size, and one byte too many ended the program
+  ("ByteBuffer overflow"). On Ghost Valley 2, 4096 racers filled 80 / 48 / 125 / 76 MiB of 128 / 64 / 192 /
+  192, so a field of 10240 in one view needs more than there is. `patches/aurora/0006` now leaves out a draw
+  that no longer fits; 3D draws leave the last sixteenth to the HUD. Which draws those are depends on the
+  draw order, so `far_cpu.cpp` acts first: after a frame that filled a buffer to 85%, only the nearest CPU
+  karts are drawn, a tenth fewer each frame until it is back under, and a fiftieth more each frame below 70%.
+  Only drawing changes, never the race. Frame interpolation's copies stop at three quarters of the uniforms.
+- **HUD draw order** (`child_draw_order.cpp`, from branch perf-1k-pairs): the sort of a control's children
+  without the n^2 comparisons, 2.4 -> 0.3 ms a frame at 1024.
+- **Points:** a series total stops at 65,535. A win gives racers x 1.25 points, so the leader gets there in
+  the 6th race at 10240 and the 13th at 4096.
+- **Graphics memory** (F10, `[local_vs] graphics_memory`): 5 staging buffers ("full") or 2 ("save", about
+  2.5 GB less at 10240; the game waits for the graphics card sooner). "auto", the default, saves only past
+  2048 racers on a PC with less than 24 GB.
+
+Checked by reading: the scene's groups and draw lists count in 32 bits; the start grid walks the lap
+with no limit on karts.
+
+First runs (build x1, Luigi Circuit, headless, CPU racers, road grid, race frame 300 and then every racer
+placed; "auto" graphics memory, so 2 staging buffers on this PC with 14.8 GB):
+
+| | 12 | 255 (items, cfg255) | 5120 | 8192 | 10240 |
+|---|---|---|---|---|---|
+| Result | main's hashes | main's hashes | `9f3084af615d052d` | `7dd09cfa65a13d05` | `6f33d4153a97b799` |
+| Loading and race together, minutes | | | 7 | 14 | 20 |
+| Start grid spacing | | | 1.0 | 0.7 | 0.7 (603 rows) |
+| Arenas in use, MiB of 704 | | | 188 | 419 | 573 |
+| Game's private memory, GB | | | 3.2 | 4.0 | 4.6 |
+
+Frame buffers at 10240 (vertex / index / storage / uniform): 86 / 52 / 134 / 90 of 200 / 120 / 300 / 200 MiB
+with most karts out of sight; more in view needs more. Lowest free memory of the PC during that run: 449 MB.
+
+Build x2 (the full-buffer handling and the HUD draw order added), all headless:
+
+| | Result |
+|---|---|
+| 12, 255 (items, cfg255) | main's hashes |
+| 255 (items, cfg255) with 5% of the frame buffers (`MKW100_TEST_FRAME_BUFFERS=5`) | main's hashes too, no crash: about 131,000 draws left out over the race, 230, 169 and then 125 karts drawn when a buffer filled, all of them again after |
+
+Not run yet: anything past race frame 300 at more than 4096, a race through the menus or in a window, the
+results pages, a second race, other courses, and "full" graphics memory past 4096.
+
 ## Minimap past 1500 racers (22.12)
 
 The map was empty at 2048. A marker's depth is `racers - 0.1 x place` (`CtrlRace2DMapCharacter::

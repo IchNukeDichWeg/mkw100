@@ -44,6 +44,7 @@ uint64_t Offset(const RegionRequest& r) {
     if (r.backing == Backing::Mem1) return r.base & 0x1fffffffu;
     if (r.backing == Backing::Mem2) return (r.base & 0x1fffffffu) - 0x10000000u;
     if (r.backing == Backing::Extra) return (r.base & 0x0fffffffu) - Memory::kExtraRamPhysicalBase;
+    if (r.backing == Backing::Extra2) return r.base & 0x1fffffffu;
     return 0;
 }
 

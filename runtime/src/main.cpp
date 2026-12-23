@@ -1417,6 +1417,8 @@ int RuntimeMain(int argc, char** argv) {
         if (!g_headless && RuntimeConfigFile::DiscordPresenceEnabled()) {
             DiscordPresence::Initialize(RuntimeConfigFile::DiscordClientId(), "Mario Kart Wii");
         }
+        // mkw100: past 4096 racers the race scene needs the second extra RAM (guest_abi/memory.h).
+        if (LocalVs::PlanStart(BootRace::Players()) > 4096) Memory::UseExtraRam2();
         SystemBridge::Initialize();
         TranslatedFunctionRegistry::Finalize();
 
@@ -1516,9 +1518,9 @@ int RuntimeMain(int argc, char** argv) {
         Wiimote::ConfigureSdlHints(RuntimeConfigFile::WiiRemotesEnabled());
 
         // mkw100: more than 2048 racers need larger frame buffers, made once here.
-        if (const uint32_t frameScale = LocalVs::FrameBufferScale(BootRace::Players()); frameScale > 1) {
-            aurora_set_frame_buffer_scale(frameScale);
-        }
+        const LocalVs::FrameBuffers frameBuffers = LocalVs::StartFrameBuffers();
+        aurora_set_frame_buffers(frameBuffers.vertex, frameBuffers.uniform, frameBuffers.index, frameBuffers.storage,
+                                 frameBuffers.staging);
 
         const AuroraInfo auroraInfo = aurora_initialize(0, nullptr, &auroraConfig);
         if (auroraInfo.initializationStatus != AURORA_INITIALIZATION_SUCCESS) {

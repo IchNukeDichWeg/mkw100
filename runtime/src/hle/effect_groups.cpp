@@ -125,3 +125,20 @@ extern "C" void EffectManager_Init_8067b580(CpuContext* ctx) {
     *ctx = saved;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8067B580, EffectManager_Init_8067b580, "EffectManager_Init_8067b580");
+
+// Past 4096 racers: only the first 4096 have the splash models. On courses with water, lava or quicksand each racer gets two
+// models of its own for them (5.6 KB and their block headers), which at 10240 racers did not fit into the memory
+// any more: half of the courses did not load. The game keeps a flag for each of the three kinds (+0x14C, +0x14D, +0x151 of the racer's effects, from the
+// course's effect file) and asks it before it touches a model, as on courses without them.
+// Kart::Link::GetExhaustParticleSet2(this), called by Effects::Player's constructor between the flags and the models
+extern "C" void EffectPlayer_FewerSplashes_8059092c(CpuContext* ctx) {
+    constexpr uint32_t kSplashRacers = 4096;
+    if (ctx->lr == 0x8068E40C && WideBytes::Read(Memory::Read32(kEffectRacedataGlobal) + kEffectRaceCount) > kSplashRacers) {
+        const uint32_t link = ctx->gpr[3], effects = ctx->gpr[28];
+        if (WideBytes::Read(Memory::Read32(Memory::Read32(link)) + 0x10) >= kSplashRacers) {
+            for (const uint32_t flag : {0x14Cu, 0x14Du, 0x151u}) Memory::Write8(effects + flag, 0);
+        }
+    }
+    MKW_GUEST_NEXT(8059092C)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8059092C, EffectPlayer_FewerSplashes_8059092c, "EffectPlayer_FewerSplashes_8059092c");

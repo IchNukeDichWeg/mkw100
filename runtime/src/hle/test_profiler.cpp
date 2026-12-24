@@ -9,6 +9,9 @@
 //   s <thread> <pc0> <pc1> ...         one line per sample, leaf first, absolute addresses
 // Exe addresses resolve against `llvm-nm -n WiiCompiled.exe` once rebased (the exe's preferred base
 // is 0x140000000; the module line gives the real one). scripts/mkw100/profile_report.py does that.
+//
+// Windows and Apple silicon Macs; elsewhere the variables do nothing. On a Mac the stack is walked by
+// frame pointers, which the arm64 ABI keeps in every function that calls another one.
 
 #include <cstdint>
 #include <cstdio>
@@ -24,6 +27,15 @@
 #include <windows.h>
 #include <tlhelp32.h>
 #include <psapi.h>
+#define MKW_TEST_PROFILER 1
+#elif defined(__APPLE__) && defined(__aarch64__)
+#include <cstring>
+#include <mach-o/dyld.h>
+#include <mach-o/getsect.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <pthread.h>
+#define MKW_TEST_PROFILER 1
 #endif
 
 namespace GxWorker { void* NativeThreadHandle(); }
@@ -31,28 +43,38 @@ void GxVertexStats(uint64_t out[12]);
 void GxFifoParserStats();  // gx_vertex.cpp  // gx_vertex.cpp
 
 namespace {
+std::atomic<bool> g_running{false};
+int g_profileIntervalUs = 500;
+
+#ifdef MKW_TEST_PROFILER
 #ifdef _WIN32
+using ThreadHandle = HANDLE;
+constexpr ThreadHandle kNoThread = nullptr;
+#else
+using ThreadHandle = thread_act_t;
+constexpr ThreadHandle kNoThread = MACH_PORT_NULL;
+#endif
+
 struct Target {
     const char* name;
-    HANDLE handle = nullptr;
+    ThreadHandle handle = kNoThread;
     std::vector<uint64_t> stacks;  // per sample: depth, then depth pcs
     uint64_t samples = 0;
 };
 struct ThreadTimes {
-    DWORD id;
+    uint64_t id;
     std::string name;
     uint64_t cpuStart;
 };
 
 constexpr int kMaxDepth = 64;
-std::atomic<bool> g_running{false};
 const char* g_profilePath = nullptr;  // the file the dump goes to
-int g_profileIntervalUs = 500;
 std::thread g_sampler;
 Target g_targets[2] = {{"game"}, {"gx"}};
 std::vector<ThreadTimes> g_threads;
 std::chrono::steady_clock::time_point g_wallStart;
 
+#ifdef _WIN32
 uint64_t CpuNanos(HANDLE h) {
     FILETIME c, e, k, u;
     if (!GetThreadTimes(h, &c, &e, &k, &u)) return 0;
@@ -114,6 +136,140 @@ void Walk(const CONTEXT& start, Target& t) {
     }
     t.stacks[at] = depth;
 }
+
+bool OpenTargets() {
+    constexpr DWORD kAccess = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION;
+    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_targets[0].handle, kAccess,
+                         FALSE, 0))
+        return false;
+    if (HANDLE gx = static_cast<HANDLE>(GxWorker::NativeThreadHandle())) {
+        DuplicateHandle(GetCurrentProcess(), gx, GetCurrentProcess(), &g_targets[1].handle, kAccess, FALSE, 0);
+    }
+    return true;
+}
+
+void RaiseSamplerPriority() { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST); }
+
+void Sample(Target& t) {
+    if (SuspendThread(t.handle) == DWORD(-1)) return;
+    CONTEXT c{};
+    c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
+    if (GetThreadContext(t.handle, &c)) {
+        Walk(c, t);
+        ++t.samples;
+    }
+    ResumeThread(t.handle);
+}
+
+void WriteModules(FILE* f) {
+    HMODULE mods[1024];
+    DWORD needed = 0;
+    if (!K32EnumProcessModules(GetCurrentProcess(), mods, sizeof(mods), &needed)) return;
+    for (DWORD i = 0; i < needed / sizeof(HMODULE) && i < 1024; ++i) {
+        MODULEINFO mi{};
+        char name[MAX_PATH] = {};
+        K32GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof(mi));
+        GetModuleFileNameA(mods[i], name, MAX_PATH);
+        for (char* p = name; *p; ++p) if (*p == ' ') *p = '_';
+        std::fprintf(f, "module %llx %lx %s\n", (unsigned long long)(uintptr_t)mi.lpBaseOfDll, (unsigned long)mi.SizeOfImage, name);
+    }
+}
+#else  // Apple silicon
+uint64_t CpuNanos(thread_act_t h) {
+    thread_basic_info_data_t info{};
+    mach_msg_type_number_t count = THREAD_BASIC_INFO_COUNT;
+    if (thread_info(h, THREAD_BASIC_INFO, reinterpret_cast<thread_info_t>(&info), &count) != KERN_SUCCESS) return 0;
+    const auto nanos = [](const time_value_t& t) { return uint64_t(t.seconds) * 1000000000u + uint64_t(t.microseconds) * 1000u; };
+    return nanos(info.user_time) + nanos(info.system_time);
+}
+
+std::string Describe(thread_act_t h) {
+    thread_extended_info_data_t info{};
+    mach_msg_type_number_t count = THREAD_EXTENDED_INFO_COUNT;
+    if (thread_info(h, THREAD_EXTENDED_INFO, reinterpret_cast<thread_info_t>(&info), &count) != KERN_SUCCESS) return {};
+    std::string out;
+    for (const char* p = info.pth_name; p != info.pth_name + sizeof(info.pth_name) && *p; ++p)
+        out.push_back(*p > 32 ? *p : '_');
+    return out;
+}
+
+template <typename F> void ForEachThread(F&& f) {
+    thread_act_array_t threads = nullptr;
+    mach_msg_type_number_t threadCount = 0;
+    if (task_threads(mach_task_self(), &threads, &threadCount) != KERN_SUCCESS) return;
+    for (mach_msg_type_number_t i = 0; i < threadCount; ++i) {
+        thread_identifier_info_data_t info{};
+        mach_msg_type_number_t count = THREAD_IDENTIFIER_INFO_COUNT;
+        if (thread_info(threads[i], THREAD_IDENTIFIER_INFO, reinterpret_cast<thread_info_t>(&info), &count) == KERN_SUCCESS)
+            f(info.thread_id, threads[i]);
+        mach_port_deallocate(mach_task_self(), threads[i]);
+    }
+    mach_vm_deallocate(mach_task_self(), reinterpret_cast<mach_vm_address_t>(threads), threadCount * sizeof(*threads));
+}
+
+bool OpenTargets() {
+    g_targets[0].handle = mach_thread_self();
+    g_targets[1].handle = static_cast<thread_act_t>(reinterpret_cast<uintptr_t>(GxWorker::NativeThreadHandle()));
+    return g_targets[0].handle != kNoThread;
+}
+
+void RaiseSamplerPriority() { pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0); }
+
+// Two words of the stopped thread's stack. Through the kernel, because the game thread runs guest fibers on
+// stacks of their own and a frame pointer can be anything in the middle of a switch.
+bool ReadFrame(uint64_t fp, uint64_t (&frame)[2]) {
+    mach_vm_size_t got = 0;
+    return mach_vm_read_overwrite(mach_task_self(), fp, sizeof(frame), reinterpret_cast<mach_vm_address_t>(frame), &got) ==
+               KERN_SUCCESS && got == sizeof(frame);
+}
+
+void Sample(Target& t) {
+    constexpr uint64_t kAddress = 0x00007FFFFFFFFFFFull;  // without a signed return address' upper bits
+    if (thread_suspend(t.handle) != KERN_SUCCESS) return;
+    arm_thread_state64_t state{};
+    mach_msg_type_number_t count = ARM_THREAD_STATE64_COUNT;
+    if (thread_get_state(t.handle, ARM_THREAD_STATE64, reinterpret_cast<thread_state_t>(&state), &count) == KERN_SUCCESS) {
+        const size_t at = t.stacks.size();
+        t.stacks.push_back(0);
+        t.stacks.push_back(arm_thread_state64_get_pc(state) & kAddress);
+        uint64_t depth = 1, fp = arm_thread_state64_get_fp(state), frame[2];
+        const uint64_t lr = arm_thread_state64_get_lr(state) & kAddress;
+        bool ok = fp != 0 && fp % 8 == 0 && ReadFrame(fp, frame);
+        // A leaf function has no frame: its caller is only in lr. In any other function lr can still hold the
+        // return address of its last call, which then names that function a second time.
+        if (lr > 0x10000 && (!ok || lr != (frame[1] & kAddress))) {
+            t.stacks.push_back(lr);
+            ++depth;
+        }
+        while (ok && depth < kMaxDepth && (frame[1] & kAddress) > 0x10000) {
+            t.stacks.push_back(frame[1] & kAddress);
+            ++depth;
+            if (frame[0] <= fp || frame[0] % 8 != 0) break;  // the stack's end; callers are higher up
+            fp = frame[0];
+            ok = ReadFrame(fp, frame);
+        }
+        t.stacks[at] = depth;
+        ++t.samples;
+    }
+    thread_resume(t.handle);
+}
+
+// The game first: profile_report.py takes the first module for the executable.
+void WriteModules(FILE* f) {
+    for (const bool wantExe : {true, false}) {
+        for (uint32_t i = 0; i < _dyld_image_count(); ++i) {
+            const auto* header = reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(i));
+            const char* path = _dyld_get_image_name(i);
+            if (header == nullptr || path == nullptr || (header->filetype == MH_EXECUTE) != wantExe) continue;
+            unsigned long size = 0;
+            if (getsegmentdata(header, "__TEXT", &size) == nullptr) continue;
+            std::string name = path;
+            for (char& c : name) if (c == ' ') c = '_';
+            std::fprintf(f, "module %llx %lx %s\n", (unsigned long long)reinterpret_cast<uintptr_t>(header), size, name.c_str());
+        }
+    }
+}
+#endif
 #endif
 } // namespace
 
@@ -137,36 +293,23 @@ void TestProfiler_StartLoad() {
 bool TestProfiler_LoadMode() { return g_running && g_profileIntervalUs == 10000; }
 
 namespace {
-void ProfilerStartSampling(const char* path, int intervalUs) {
-#ifdef _WIN32
+void ProfilerStartSampling([[maybe_unused]] const char* path, [[maybe_unused]] int intervalUs) {
+#ifdef MKW_TEST_PROFILER
     g_profilePath = path;
     g_profileIntervalUs = intervalUs;
-    constexpr DWORD kAccess = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION;
-    if (!DuplicateHandle(GetCurrentProcess(), GetCurrentThread(), GetCurrentProcess(), &g_targets[0].handle, kAccess,
-                         FALSE, 0))
-        return;
-    if (HANDLE gx = static_cast<HANDLE>(GxWorker::NativeThreadHandle())) {
-        DuplicateHandle(GetCurrentProcess(), gx, GetCurrentProcess(), &g_targets[1].handle, kAccess, FALSE, 0);
-    }
+    if (!OpenTargets()) return;
     g_threads.clear();
-    ForEachThread([](DWORD id, HANDLE h) { g_threads.push_back({id, Describe(h), CpuNanos(h)}); });
+    ForEachThread([](uint64_t id, ThreadHandle h) { g_threads.push_back({id, Describe(h), CpuNanos(h)}); });
     g_wallStart = std::chrono::steady_clock::now();
     g_running = true;
     g_sampler = std::thread([] {
-        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        RaiseSamplerPriority();
         while (g_running) {
             for (Target& t : g_targets) {
                 // No allocation while the thread is stopped: it may hold the process heap's lock, and both
                 // would wait for good (the 5120-racer load of 23.12.2026, once loading allocated all the time).
                 if (t.stacks.capacity() - t.stacks.size() < kMaxDepth + 1) t.stacks.reserve(2 * t.stacks.capacity() + 65536);
-                if (t.handle == nullptr || SuspendThread(t.handle) == DWORD(-1)) continue;
-                CONTEXT c{};
-                c.ContextFlags = CONTEXT_CONTROL | CONTEXT_INTEGER;
-                if (GetThreadContext(t.handle, &c)) {
-                    Walk(c, t);
-                    ++t.samples;
-                }
-                ResumeThread(t.handle);
+                if (t.handle != kNoThread) Sample(t);
             }
             if (g_profileIntervalUs >= 1000) {  // the load mode: no core spinning for half an hour
                 std::this_thread::sleep_for(std::chrono::microseconds(g_profileIntervalUs));
@@ -181,7 +324,7 @@ void ProfilerStartSampling(const char* path, int intervalUs) {
 } // namespace
 
 void TestProfiler_Dump() {
-#ifdef _WIN32
+#ifdef MKW_TEST_PROFILER
     if (!g_running) return;
     g_running = false;
     g_sampler.join();
@@ -189,19 +332,8 @@ void TestProfiler_Dump() {
     const char* path = g_profilePath;
     FILE* f = path == nullptr ? nullptr : std::fopen(path, "w");
     if (f == nullptr) return;
-    HMODULE mods[1024];
-    DWORD needed = 0;
-    if (K32EnumProcessModules(GetCurrentProcess(), mods, sizeof(mods), &needed)) {
-        for (DWORD i = 0; i < needed / sizeof(HMODULE) && i < 1024; ++i) {
-            MODULEINFO mi{};
-            char name[MAX_PATH] = {};
-            K32GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof(mi));
-            GetModuleFileNameA(mods[i], name, MAX_PATH);
-            for (char* p = name; *p; ++p) if (*p == ' ') *p = '_';
-            std::fprintf(f, "module %llx %lx %s\n", (unsigned long long)(uintptr_t)mi.lpBaseOfDll, (unsigned long)mi.SizeOfImage, name);
-        }
-    }
-    ForEachThread([&](DWORD id, HANDLE h) {
+    WriteModules(f);
+    ForEachThread([&](uint64_t id, ThreadHandle h) {
         uint64_t start = 0;
         std::string name = Describe(h);
         for (const auto& t : g_threads) if (t.id == id) start = t.cpuStart;

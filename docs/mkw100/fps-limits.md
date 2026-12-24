@@ -160,6 +160,7 @@ it proportionally; more cores do not, apart from the worker threads that already
   stack walks (Dawn / driver / ntdll frames keep their caller), and lists every thread's CPU time.
   `scripts/mkw100/profile_report.py PROFILE EXE` (exclusive, inclusive, `--callers`, `--filter`) and
   `profile_buckets.py PROFILE EXE` resolve it; use the exact exe that produced the profile.
+  It also works on Apple silicon Macs, where the report scripts use `nm` if there is no `llvm-nm`.
 - Overrides: `MKW100_TEST_GX_FOLLOW=0/1`, `MKW100_TEST_ASYNC_COPYTEX=0/1`, `MKW100_TEST_FAR_CPU=<d>`,
   `MKW100_TEST_FAR_PARTS`, `MKW100_TEST_VTX_VERIFY=1`.
 

@@ -1,3 +1,6 @@
+#if defined(__APPLE__)
+#include <pthread.h>
+#endif
 #include "gx_worker.h"
 
 #include "perf_stats.h"
@@ -367,6 +370,11 @@ void SetWaitCallback(void (*callback)()) { g_waitCallback = callback; }
 void* NativeThreadHandle() {
 #if defined(_WIN32)
     return g_thread != nullptr && Active() ? g_thread->native_handle() : nullptr;
+#elif defined(__APPLE__)
+    // A Mach port name, not a pthread_t: what thread_suspend and thread_get_state take.
+    return g_thread != nullptr && Active()
+        ? reinterpret_cast<void*>(static_cast<uintptr_t>(pthread_mach_thread_np(g_thread->native_handle())))
+        : nullptr;
 #else
     return nullptr;
 #endif

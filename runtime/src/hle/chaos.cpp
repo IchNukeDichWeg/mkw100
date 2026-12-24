@@ -41,7 +41,7 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"acceleration", 5, 1000, 100, "Acceleration %", ""},
     {"grip", 5, 200, 100, "Grip in turns %", "Low: like on ice."},
     {"off_road", 0, 1, 1, "Off-road slows karts down", ""},
-    {"item", -2, 0x13, -1, "Items from item boxes", ""},
+    {"item", -2, 0x12, -1, "Items from item boxes", ""},
     {"everyone", 0, 3, 0, "Everybody starts with", ""},
     {"everyone_again", 0, 120, 0, "And again every, seconds", "0: only at the start."},
     {"random_hits", 0, 1, 0, "Every hit does something else", "A banana can squash you, a shell can send you flying."},

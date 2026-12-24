@@ -215,10 +215,9 @@ extern "C" void Cc200_StatusUpdateFromInput_8059487c(CpuContext* ctx) {
         const uint32_t airtime = Memory::Read32(status + 0x1C);
         const bool flag96 = Memory::Read8(status + 0x96) != 0;
         if (airtime >= 2 && (!flag96 || airtime > 19)) {
-            const uint32_t lr = ctx->lr;
+            const CpuContext saved = *ctx;  // the call overwrites r4 as well, which the gravity below is found by
             const uint32_t holder = Cc200ControllerHolderOf(ctx, status);
-            ctx->gpr[3] = status;
-            ctx->lr = lr;
+            *ctx = saved;
             if (holder != 0) {
                 const float up = Memory::ReadFloat32(holder + 0x28 + 0xC);  // inputStates[0].stick y
                 if (up > 0.0f) {

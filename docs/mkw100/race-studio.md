@@ -63,7 +63,8 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `go` | 0, 1 | 0 | you never stop accelerating |
 
 The ranges are wide on purpose. Extreme values and mixes can break a race: karts go through walls at a few times the normal speed, giant karts do not
-fit on a small track. Each option was tried on its own in a short race, not in combination.
+fit on a small track. Each option was tried on its own in a short race, and six mixes of three to eight options for 1200 frames (build x33). They found one fault: from 200cc on,
+`gravity` scaled an entry of the race's racer table instead of an airborne kart's gravity (a guest call in `cc200.cpp` overwrites r4), which ended the race before GO.
 
 **Where the ideas are from.** Mario Kart Wii modders did most of this first; their work is described on the Custom Mario Kart Wiiki (mkwiiki.org),
 among others 200cc in Pulsar and the 400cc and 999,999cc modes, Item Rain, No Friction, and Melg's Randomized Item & Object Collision. The code here is our own.
@@ -73,4 +74,5 @@ globals. Gravity: the value the game sets each frame before `Kart::Status::Updat
 while `Kart::Movement::UpdateScale` (0x8058160C) runs, which makes both the drawn scale and the hit size from it. Items: the result of the item box's decision; the limit of
 a single chosen item goes up (`item_limits.cpp`), or most boxes would give a mushroom. Camera: `EGG::LookAtCamera::DoUpdateMatrix` (0x80214770). Hits: the kind passed to `Kart::Damage::SetDamage`.
 
-`MKW100_TEST_STUDIO=<race frame>:<command>,...` works the panel in tests (commands in `race_studio.cpp`).
+`MKW100_TEST_STUDIO=<race frame>:<command>,...` works the panel in tests (commands in `race_studio.cpp`). `MKW100_TEST_SHOW=panel` or `=chaos` starts with the
+panel or the Chaos page open, for pictures of them.

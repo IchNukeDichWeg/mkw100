@@ -40,6 +40,7 @@
 #include <limits>
 #include <iostream>
 #include <string>
+#include <cstdlib>
 #include <string_view>
 #include <thread>
 #include <utility>
@@ -1732,6 +1733,9 @@ void DrawRestartPrompt() {
 }
 
 void DrawTopBar() {
+    // MKW100_TEST_SHOW=chaos: the settings open at the Chaos page, for a picture of it (=panel: race_studio.cpp).
+    static bool showChaos = [] { const char* v = std::getenv("MKW100_TEST_SHOW"); return v != nullptr && std::string_view(v) == "chaos"; }();
+    if (showChaos) SetTopBarVisible(true);
     if (!g_topBarVisible) {
         return;
     }
@@ -1764,6 +1768,7 @@ void DrawTopBar() {
         LocalVs::DrawSettings();
         ImGui::EndMenu();
     }
+    if (showChaos && !ImGui::IsPopupOpen("Chaos")) ImGui::OpenPopup("Chaos");
     if (ImGui::BeginMenu("Chaos")) {
         Chaos::DrawSettings();
         ImGui::EndMenu();

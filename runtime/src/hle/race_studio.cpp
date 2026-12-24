@@ -263,6 +263,12 @@ void RaceStudio::HandleKey(uint32_t scancode, bool down) {
 }
 
 void RaceStudio::DrawPanel() {
+    // MKW100_TEST_SHOW=panel: open from the start, for a picture of it (=chaos: settings_overlay.cpp).
+    [[maybe_unused]] static const bool shown = [] {
+        const char* const v = std::getenv("MKW100_TEST_SHOW");
+        if (v != nullptr && std::string_view(v) == "panel") g_panel = true;
+        return true;
+    }();
     if (!g_panel) return;
     bool open = true;
     ImGui::SetNextWindowPos(ImVec2(20, 60), ImGuiCond_FirstUseEver);

@@ -515,6 +515,11 @@ only racers with a screen use their effects, and 10240 for each of 67 objects wo
 Summit, GCN DK Mountain and N64 Sherbet Land, whose objects changed as well. 12 and 255 racers give the same results as main. Four races of 512 and 1536
 racers give the same as before the change, and with `[local_vs] crowd_through` off the race is the one of `MKW100_TEST_CROWD=0`.
 
+**The whole field loads on all 32 courses (24.12., build x31).** With 10240 real racers instead of 512 on their places, 11 courses had run out of
+memory while loading (build x25: "out of memory: size=124" with the arenas full, on courses 03, 04, 0a, 0b, 0c, 0e, 0f, 10, 13, 14 and 15). The splash models
+(5.56 KB a racer, 54 MB together, on courses with water, lava or quicksand) were a large part that hardly anybody misses: past 4096 racers only the
+first 4096 have them (`EffectPlayer_FewerSplashes_8059092c`, `effect_groups.cpp`). Now all 32 load, in 30 to 54 s, with 4.6 GB at most for the whole game. Checked up to the race scene's first update (`MKW100_TEST_LOAD_ONLY`), not raced.
+
 Test switches: `MKW100_TEST_START_STRAIGHT` (no first goals), `MKW100_TEST_START_COLUMNS` (the start as before: the game's
 offsets, no first goals), `MKW100_TEST_GRID_SQUEEZE`, `MKW100_TEST_START_SLIDE`, `MKW100_START_TRACE=<racers>` (their
 positions from the pan on).
@@ -703,6 +708,16 @@ the checkpoint quads, the fall-boundary AREAs and the course collision (`CourseM
 point and `ENPTController::Init` runs again (`start_route.cpp`). 1024 racers, Luigi Circuit: 0
 start respawns (52 before). Rainbow Road still loses most far-back karts over the edge after the
 start, at 200 racers too; not solved. (Since 23.12 none is off the road before GO, see "Rainbow Road with a big field".)
+
+**On the road while there is room (24.12., build x32).** The rows went out to the walls whatever the field, so 100 racers had karts on the grass
+on 10 of the 32 courses (31 on GCN Mario Circuit, 30 on Bowser's Castle, 23 on N64 DK's Jungle Parkway, 22 on GCN Peach Beach, 20 on Mario Circuit, 18 on Dry
+Dry Ruins, 14 on Luigi Circuit, and 7, 4 and 1). Now the grid is first laid without the off-road kinds (KCL 0x02 to 0x04), and kept if it
+takes no more than half of the lap (`kGridRoadPart`). 100 to 1024 racers fit that way on every course, with nobody on the off-road: 100 in 9 to 17 rows, 1024
+in 86 to 191 rows, 11 to 30% of the lap. So do 2048 on 26 courses, 3072 on 15, and 4096 on GCN DK Mountain only. A field that needs more gets the
+grid it had, off-road included; 10240 always does. In races of 100 on six courses no more karts fell than before, and the three courses that had nobody on the
+grass (DK Summit, DS Peach Gardens, Rainbow Road) give the same race to the bit. Results of races on this grid change wherever the field now stands elsewhere; `MKW100_TEST_GRID_OFF_ROAD=1` lays the old one, to compare.
+`MKW100_TEST_GRID_COUNTS=<racers>,...` lays the grids of these fields too and logs them. Races of the CPU-driven tests stand on the block grid and are
+the same as before.
 
 ## Far-pair kart collision skip, on past 255 (22.12)
 

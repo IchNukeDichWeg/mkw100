@@ -1,5 +1,9 @@
 #include "boot_race.h"
+#include "hle/base_skins.h"
 #include "hle/chaos.h"
+#include "hle/race_studio.h"
+#include "hle/rivals.h"
+#include "hle/tv_camera.h"
 #include "hle/netplay.h"
 
 #include "abi_bridge.h"
@@ -224,6 +228,8 @@ void SetUpMenuScenario(uint32_t course) {
         if (varied.empty()) varied.assign(kDiverseCharacters.begin(), kDiverseCharacters.end());
     }
     uint32_t cpu = 0;  // the varied roster's CPUs so far
+    std::vector<Rivals::Pick> rivals;  // --race-rivals
+    if (!Netplay::Active() && g_players > g_locals) rivals = Rivals::DealForStartedRace(g_players - g_locals);
     for (uint32_t i = 0; i < std::max(g_players, kPlayerCount); ++i) {
         const uint32_t player = PlayerSlots::PlayerAddress(racedata, scenario, i);
         Racer racer = g_diverseRoster ? SelectDiverseRacer(i) : kRacers[i % kRacers.size()];
@@ -233,6 +239,7 @@ void SetUpMenuScenario(uint32_t course) {
             racer = Racer{pick.character, kDiverseVehicles[pick.weight][(cpu * 5u + cpu / varied.size()) % 12u]};
             ++cpu;
         }
+        if (i >= g_locals && i - g_locals < rivals.size()) racer = Racer{rivals[i - g_locals].character, rivals[i - g_locals].vehicle};
         if (i < g_racerOverrides.size() && g_racerOverrides[i]) racer = *g_racerOverrides[i];
         Memory::Write32(player + kPlayerKartOffset, racer.kart);
         Memory::Write32(player + kPlayerCharacterOffset, racer.character);
@@ -302,7 +309,7 @@ bool ParseArgument(std::string_view arg) {
         }
         return true;
     }
-    if (Chaos::ParseArgument(arg)) return true;
+    if (Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
     if (arg == "--race-record") {
         RaceRecorder::RecordThisRun();
         return true;

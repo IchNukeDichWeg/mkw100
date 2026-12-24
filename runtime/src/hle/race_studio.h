@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 
 struct CpuContext;
 
@@ -9,6 +10,9 @@ struct CpuContext;
 // while it runs: give any item, keep a star going, look back, let the computer drive, no bumping. Offline races only,
 // nothing of it is on by itself, and a race with its help is not a clean result (docs/mkw100/race-studio.md).
 namespace RaceStudio {
+
+// --race-help=<lap>:<item or repeat=...>,...: help for the player's racer from a lap on (boot_race.cpp).
+bool ParseArgument(std::string_view arg);
 
 // The window and the keys (settings_overlay.cpp).
 void DrawPanel();

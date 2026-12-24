@@ -100,6 +100,11 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
             RT_LOGF("item-limits", "only item %d: item object %u limit %u\n", only, object, wanted);
         }
     }
+    // Many blue shells (chaos option): room for those on their way.
+    if (const uint32_t shells = Chaos::BlueShellsAtOnce(); shells != 0) {
+        const uint32_t address = kItemObjProperties + 5 * kItemObjStride + kItemObjLimit;
+        if (Memory::Read32(address) < shells) Memory::Write32(address, shells);
+    }
     MKW_GUEST_NEXT(80790FB8)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80790FB8, ItemObjProperties_ComputeCapacities_80790fb8, "ItemObjProperties_ComputeCapacities_80790fb8");

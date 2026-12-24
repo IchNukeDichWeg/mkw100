@@ -3418,3 +3418,6 @@
 0x806DF928  0  loadhook  2  0x0  # count lbz 0x24 Objects::TruckChimSmkW::__ct
 0x806C063C  0  wtrunc  0  0x0  # racer rlwinm Objects::EffectSpawner::OnCollision (Racedata::GetHudSlotId)
 0x806C0A6C  0  wtrunc  0  0x0  # racer rlwinm Objects::LeafEffect::OnCollision (Racedata::GetHudSlotId)
+# A knockout (runtime/src/hle/knockout.cpp) lets karts vanish as the game does with a racer who left an online race, which then
+# empties the item slot of that racer: racer 256's cut to a byte is yours.
+0x805814C0  0  wtrunc  0  0x0  # racer scale2 0x805813e8 (Item::Manager players[racer])

@@ -27,6 +27,7 @@
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
+#include "hle/extra_boxes.h"
 #include "hle/rank_icons.h"
 #include "rr_ko_modes.h"
 
@@ -394,10 +395,10 @@ extern "C" void ObjectsMgr_ct_8082a38c(CpuContext* ctx) {
     MKW_GUEST_NEXT(8082A38C)(ctx);
     const uint32_t racedata = Memory::Read32(kBalloonRacedata);
     const uint32_t players = racedata == 0 ? 0 : WideBytes::Read(racedata + 0x24);
-    if (players <= kBalloonInline) return;
+    if (players <= kBalloonInline && ExtraBoxes::Added() == 0) return;
     Saved s(ctx);
     const uint32_t mgr = s.r3;
-    const uint32_t bytes = 4 * (kObjListBase + kObjListPerPlayer * players);
+    const uint32_t bytes = 4 * (kObjListBase + kObjListPerPlayer * players + ExtraBoxes::Added());
     for (uint32_t off : kObjListOffsets) {
         const uint32_t list = Guest(ctx, kOperatorNewArray, {bytes});
         if (list != 0) Memory::Write32(mgr + off, list);

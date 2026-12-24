@@ -37,4 +37,9 @@ float LapsBack(uint32_t place, uint32_t racers);
 // columns further out, where the road goes on (respawn_point.cpp). back: the way the game's rows go.
 struct Place { float x, y, z; };
 std::vector<Place> RespawnPlaces(CpuContext* ctx, const Place& at, float backX, float backZ);
+// The floor under (x, z), looked for from y down to y - depth, to 20 units.
+bool FloorBelow(CpuContext* ctx, float x, float y, float z, float depth, float& floor);
+// Places on the road: `rows` rows round the lap, evenly but not within 1500 units of `taken`, with up to `across` places each,
+// from one side of the road to the other. y is the floor there. Fewer where there is no room (extra_boxes.cpp).
+std::vector<Place> AcrossRoad(CpuContext* ctx, uint32_t rows, uint32_t across, std::vector<Place> taken);
 } // namespace StartGrid

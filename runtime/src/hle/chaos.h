@@ -12,8 +12,8 @@ struct CpuContext;
 namespace Chaos {
 
 enum Option : uint32_t {
-    kCc, kGravity, kSize, kMySize, kSizeMix, kSizeWave, kWeight, kHandling, kAcceleration, kGrip, kOffRoad, kItem, kEveryone,
-    kEveryoneAgain, kRandomHits, kGo, kRain, kOptions
+    kCc, kGravity, kSize, kMySize, kSizeMix, kSizeWave, kWeight, kMyWeight, kHandling, kAcceleration, kGrip, kOffRoad, kItem,
+    kEveryone, kEveryoneAgain, kRandomHits, kGo, kRain, kLightning, kExplosions, kBlueShells, kExtraBoxes, kKnockout, kKnockoutRacers, kKnockoutMe, kOptions
 };
 struct Entry {
     const char* key;     // in Config.toml and --chaos
@@ -28,11 +28,16 @@ bool ParseArgument(std::string_view arg);  // --chaos=
 
 // Game thread.
 void OnInitRace(uint32_t racedata);        // a race is set up: takes the settings for it (cc200.cpp)
+int Value(Option option);                  // of the race that runs
 int Cc();                                  // the engine class of this race, 0 for the game's own
 float SpeedFactor(int cc);                 // against 150cc
 float Gravity();                           // 1.0 normal
-void Stats(uint32_t stats);                // a kart's stats, just made
+void Stats(uint32_t stats, uint32_t racer);  // the stats of this racer's kart, just made
 uint32_t ItemFor(uint32_t item);           // the item a box gives
+float FieldSize();                         // the biggest kart on the start grid but yours, 1.0 the usual size (start_grid.cpp)
+float OwnSize();                           // yours there
+float RacerSize(uint32_t racer);           // now, 1.0 the usual size (tv_camera.cpp)
+uint32_t BlueShellsAtOnce();  // room for so many (item_limits.cpp), 0 without that option
 int OnlyItem();  // the one item of every box, -1 without that option
 bool AlwaysAccelerate();
 void RacerFrame(CpuContext* ctx, uint32_t itemPlayer);  // each racer's items, once a frame (item_cycler.cpp)

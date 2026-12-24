@@ -13,11 +13,13 @@
 //       racers; at 2048 it reached 20 ms and put racers ahead of faster ones (22.12.2026), so past
 //       255 racers it is scaled to stay below 1 ms (up to 255 it is the game's, at most 2.5 ms);
 //   racing: key = the float at GM player +0xC (race progress).
+// Out of a knockout (knockout.cpp, with any number of racers): below everybody still in.
 
 #include "abi_bridge.h"
 #include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
+#include "hle/knockout.h"
 #include "memory.h"
 
 #include <array>
@@ -53,7 +55,7 @@ double FromUnsigned(uint32_t value, double bias) {
 extern "C" void GMData_HandlePositionTracking_805336d8(CpuContext* ctx) {
     // Racer counts, ranks and ids past 255 (guest_abi/wide_bytes.h): WideBytes, else the plain byte.
     const uint32_t count = WideBytes::Read(Memory::Read32(kPositionsRacedataGlobal) + kRacePlayerCount);
-    if (count <= kPositionsStackSlots) {
+    if (count <= kPositionsStackSlots && !Knockout::Any()) {
         MKW_GUEST_NEXT(805336D8)(ctx);
         return;
     }
@@ -86,7 +88,9 @@ extern "C" void GMData_HandlePositionTracking_805336d8(CpuContext* ctx) {
             throw std::runtime_error(message);
         }
         placed[slot] = true;
-        if (Memory::Read32(player + 0x38) & 2) {
+        if (Knockout::Out(i)) {
+            keys[slot] = Knockout::PlaceKey(i);
+        } else if (Memory::Read32(player + 0x38) & 2) {
             const uint32_t timer = Memory::Read32(player + 0x40);
             const uint32_t minutes = Memory::Read16(timer + 4);
             const bool over = minutes > 99;

@@ -42,6 +42,7 @@ struct RuntimeUserConfig {
     std::optional<bool> localVsThirtyFps;
     std::optional<bool> localVsAdaptiveFps;
     std::optional<bool> localVsInstantBoxes;
+    std::optional<std::string> localVsRivals;            // who the computer racers are (hle/rivals.h)
     std::optional<std::string> localVsCpuSkins;          // base game: "off", "retro_rewind", "character_expansion"
     std::optional<std::string> skinsRetroRewind;         // [paths] a Retro Rewind Character (or RetroRewind6) folder
     std::optional<std::string> skinsCharacterExpansion;  // [paths] the same from Character Expansion
@@ -530,6 +531,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsThirtyFps = FindConfigValue<bool>(document, "local_vs", "render_30fps");
     config.localVsAdaptiveFps = FindConfigValue<bool>(document, "local_vs", "adaptive_30fps");
     config.localVsInstantBoxes = FindConfigValue<bool>(document, "local_vs", "instant_boxes");
+    config.localVsRivals = FindConfigValue<std::string>(document, "local_vs", "rivals");
     config.localVsCpuSkins = FindConfigValue<std::string>(document, "local_vs", "cpu_skins");
     config.skinsRetroRewind = FindConfigValue<std::string>(document, "paths", "skins_retro_rewind");
     config.skinsCharacterExpansion = FindConfigValue<std::string>(document, "paths", "skins_character_expansion");

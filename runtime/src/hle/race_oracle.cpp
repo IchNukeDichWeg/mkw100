@@ -28,6 +28,9 @@
 #include "local_vs.h"
 #include "hle/teams.h"
 #include "hle/item_fever.h"
+#include "hle/knockout.h"
+#include "hle/race_moments.h"
+#include "hle/tv_camera.h"
 #include "hle/insane_kart.h"
 #include "hle/rr_item_fever.h"
 #include "hle/thunder_cloud.h"
@@ -352,9 +355,12 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     FinishOrder::RaceFrame(raceinfo);  // past 255 racers: same-frame finishers by time
     WriteWatch::RaceFrame(raceinfo);  // MKW100_WATCH_WRITE only
     if (Memory::Read32(raceinfo + kRaceinfoFrames) % 30 == 0) RaceHeap_Check("race frame");  // MKW100_HEAP_CHECK only
+    Knockout::RaceFrame(ctx, raceinfo);  // chaos option
+    TvCamera::RaceFrame(raceinfo);
     LocalVs::PollFinishNow(ctx);
     LocalVs::AdaptiveFramerate(ctx);
     RaceRecorder::RaceStep(raceinfo);
+    RaceMoments::RaceFrame(raceinfo);
     ExitOnceRecorded();
     if (g_done && g_seriesWait && Memory::Read32(raceinfo + kRaceinfoStage) < kStageRace) {
         // The series' next race: check it like the first.

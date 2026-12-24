@@ -33,6 +33,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
+#include "hle/knockout.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -94,11 +95,11 @@ void Retime(uint32_t racers, const std::vector<std::pair<uint32_t, float>>& befo
     if (!Ram(players) || before.empty()) return;
     std::vector<bool> forced(racers, false);
     for (const auto& [id, completion] : before) forced[id] = true;
-    // Racers that finished by themselves: the last finish time and the winner's time.
+    // Racers that finished by themselves (not those a knockout sent out): the last finish time and the winner's time.
     uint32_t last = 0, best = 0;
     for (uint32_t id = 0; id < racers; ++id) {
         const uint32_t p = PlayerAt(players, id);
-        if (!Ram(p) || forced[id] || !Finished(p)) continue;
+        if (!Ram(p) || forced[id] || !Finished(p) || Knockout::Out(id)) continue;
         const uint32_t ms = TimeMs(p);
         if (ms == 0) continue;
         last = std::max(last, ms);
@@ -166,6 +167,7 @@ void RaceFrame(uint32_t raceinfo) {
         ++finished;
         if (g_seen[id]) continue;
         g_seen[id] = true;
+        if (Knockout::Out(id)) continue;  // its place is set
         now.push_back({id, WideBytes::Read(p + ff::kPlace), ff::TimeMs(p)});
     }
     if (finished == 0) std::fill(g_seen.begin(), g_seen.end(), false);  // a new race in the same Raceinfo

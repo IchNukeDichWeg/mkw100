@@ -27,6 +27,7 @@
 #include "abi_bridge.h"
 #include "far_cpu.h"
 #include "guest_function_imports.h"
+#include "hle/knockout.h"
 #include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
@@ -206,6 +207,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8058FFE8, FarCpu_KartManagerUpdate_8058ffe8, "FarCp
 
 // Audio::KartActor::Update (this): the racer is Link accessor -> settings +0x10.
 extern "C" void FarCpu_KartActorUpdate_807076d0(CpuContext* ctx) {
+    if (Knockout::GoneKart(ctx->gpr[3] + FarCpu_ActorLink)) return;
     if (FarCpu_Settings().sound) {
         const uint32_t accessor = Memory::Read32(ctx->gpr[3] + FarCpu_ActorLink);
         const uint32_t settings = FarCpu_InRam(accessor) ? Memory::Read32(accessor) : 0;

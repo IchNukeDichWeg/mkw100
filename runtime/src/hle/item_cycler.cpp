@@ -18,6 +18,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "hle/chaos.h"
+#include "hle/knockout.h"
 #include "local_vs.h"
 #include "hle/mod_build.h"
 #include "memory.h"
@@ -74,7 +75,7 @@ void SetSlot(CpuContext* ctx, const CpuContext& saved, uint32_t player, uint32_t
 extern "C" void ItemCycler_PlayerUpdate_80797928(CpuContext* ctx) {
     const uint32_t player = ctx->gpr[3];
     RaceStudio::BeforeItems(ctx, player);
-    MKW_GUEST_NEXT(80797928)(ctx);
+    if (!Knockout::GoneKart(player)) MKW_GUEST_NEXT(80797928)(ctx);  // an Item::Player starts with the kart's pointers too
     RaceStudio::AfterItems(ctx, player);
     Chaos::RacerFrame(ctx, player);
     const LocalVs::ItemCycler mode = LocalVs::CurrentItemCycler();

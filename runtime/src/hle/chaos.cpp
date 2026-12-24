@@ -7,6 +7,9 @@
 //    wheels; both are wrapped in cc200.cpp.
 //  - Size: Kart::Movement::UpdateScale (0x8058160C) makes a kart's scale and the size it is hit with from +0x160 (1.0) and the
 //    scale of its animation (lightning, mega). Here +0x160 has another value while it runs.
+//  - Explosions of Bob-ombs and blue shells: the item object grows to its full size (and with it what it hits), its fireball is a model
+//    with a scale of its own, and a third size tells the game which karts to look at. All three are changed.
+//  - Blue shells: racers behind the leaders get one, and use it like any other.
 //  - Weight and the rest: the kart's stats after Kart::ComputeStats (cc200.cpp).
 
 #include "hle/chaos.h"
@@ -14,7 +17,10 @@
 #include "abi_bridge.h"
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
+#include "hle/knockout.h"
 #include "hle/netplay.h"
+#include "hle/race_moments.h"
+#include "hle/tv_camera.h"
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -37,6 +43,7 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"size_mix", 0, 1, 0, "Every kart another size", "From half to twice the size above."},
     {"size_wave", 0, 60, 0, "Karts grow and shrink, seconds", "0: they do not."},
     {"weight", 1, 1000, 100, "Weight %", "How hard karts push each other. Everybody gets it, so the light ones stay the light ones."},
+    {"my_weight", 0, 1000, 0, "Weight of your kart %", "0: like the others. Low: everybody pushes you around."},
     {"handling", 10, 500, 100, "Handling %", ""},
     {"acceleration", 5, 1000, 100, "Acceleration %", ""},
     {"grip", 5, 200, 100, "Grip in turns %", "Low: like on ice."},
@@ -47,6 +54,13 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"random_hits", 0, 1, 0, "Every hit does something else", "A banana can squash you, a shell can send you flying."},
     {"go", 0, 1, 0, "You never stop accelerating", ""},
     {"item_rain", 0, 60, 0, "Item rain, items a second", "They fall around you."},
+    {"lightning", 0, 600, 0, "Lightning for everybody, every, seconds", "The racer in last place sends it, or the one before you if that is you. 0: only from item boxes."},
+    {"explosions", 10, 2000, 100, "Size of explosions %", "Bob-ombs and blue shells: the fireball and what it hits."},
+    {"blue_shells", 0, 300, 0, "Blue shells a minute", "Racers further back get them, on top of what the item boxes give."},
+    {"extra_boxes", 0, 20, 0, "Extra rows of item boxes a lap", "Five boxes across the road each."},
+    {"knockout", 0, 600, 0, "Knockout every, seconds", "The racers at the back go out until one is left. Set enough laps: whoever finishes them ends the race. 0: no knockout."},
+    {"knockout_racers", 0, 5000, 0, "Racers out at a time", "0: a tenth of the field, which makes ten rounds."},
+    {"knockout_me", 0, 1, 1, "You can be knocked out", "Off: you stay in until the last knockout, which ends the race."},
 }};
 
 namespace {
@@ -59,6 +73,10 @@ constexpr uint32_t kChaosKartManager = 0x809C18F8;    // Kart::Manager*: array o
 constexpr uint32_t kChaosCameraManager = 0x809C19B8;  // RaceCameraMgr*: array of cameras +0x14, one for each local player
 constexpr uint32_t kChaosItemPlayerSize = 0x248;
 constexpr uint32_t kChaosCreateItem = 0x80799FBC;   // Item::Manager::CreateItemDirect(object, position, direction, racer)
+constexpr uint32_t kChaosRacedata = 0x809BD728;
+constexpr uint32_t kChaosThunder = 0x807B7C20;      // Item::ObjThunder::ApplyToPlayers(racer who used it)
+constexpr uint32_t kChaosSetItem = 0x807BC940;      // Item::PlayerInventory::SetItem(inventory, item, 0)
+constexpr uint32_t kChaosBlueShell = 7, kChaosNoItem = 0x14;  // by item, not by object
 constexpr uint32_t kChaosStar = 0x80798684, kChaosMega = 0x807986B4, kChaosBullet = 0x807986E4;
 
 constexpr std::array<const char*, 19> kChaosItems{{"Green Shell", "Red Shell", "Banana", "Fake Item Box", "Mushroom", "Triple Mushrooms",
@@ -85,9 +103,9 @@ std::array<bool, Chaos::kOptions> g_chaosRunSet{};
 
 std::array<int, Chaos::kOptions> g_chaos{};  // of the race that runs
 bool g_chaosOn = false;                      // one of them is not normal
-uint32_t g_chaosFrame = 0, g_chaosEffect = 0;
+uint32_t g_chaosFrame = 0, g_chaosEffect = 0, g_chaosStrike = 0;
 uint32_t g_chaosRandom = 0x2545F491;
-double g_chaosRainDue = 0;
+double g_chaosRainDue = 0, g_chaosShellsDue = 0;
 
 uint32_t ChaosRandom() {
     g_chaosRandom ^= g_chaosRandom << 13;
@@ -115,6 +133,44 @@ float ChaosSize(uint32_t racer) {
 void ChaosCall(CpuContext* ctx, uint32_t function, uint32_t r3, uint32_t r4 = 0, uint32_t r5 = 0, uint32_t r6 = 0, uint32_t r7 = 0) {
     ctx->gpr[3] = r3; ctx->gpr[4] = r4; ctx->gpr[5] = r5; ctx->gpr[6] = r6; ctx->gpr[7] = r7;
     InvokeIndirectCpu(function, ctx);
+}
+
+// Lightning, as from the item: everybody but the racer who sends it, with the flash and the sound. The game keeps stars and the
+// like out of it, and those in front stay small for longer.
+void ChaosStrike(CpuContext* ctx, uint32_t raceinfo) {
+    const uint32_t racedata = Memory::Read32(kChaosRacedata), players = Memory::Read32(raceinfo + 0xC);
+    if (!Memory::IsObjectRam(racedata) || !Memory::IsObjectRam(players)) return;
+    const uint32_t count = WideBytes::Read(racedata + 0x24);
+    uint32_t sender = 0, last = 0;
+    for (uint32_t i = 1; i < count; ++i) {
+        const uint32_t player = Memory::Read32(players + 4 * i);
+        const uint32_t place = Memory::IsObjectRam(player) ? WideBytes::Read(player + 0x20) : 0;
+        if (place > last && !Knockout::Out(i)) { last = place; sender = i; }
+    }
+    if (sender == 0) return;
+    RT_LOGF("chaos", "race frame %u: lightning from racer %u in place %u\n", g_chaosFrame, sender, last);
+    const CpuContext saved = *ctx;
+    ChaosCall(ctx, kChaosThunder, sender);
+    *ctx = saved;
+    RaceMoments::Lightning();
+}
+
+// A blue shell for a computer racer with empty hands who is not among the first quarter. False: found nobody this time.
+bool ChaosBlueShell(CpuContext* ctx, uint32_t manager, uint32_t raceinfo) {
+    const uint32_t racedata = Memory::Read32(kChaosRacedata), players = Memory::Read32(raceinfo + 0xC), items = Memory::Read32(manager + 0x14);
+    if (!Memory::IsObjectRam(racedata) || !Memory::IsObjectRam(players) || !Memory::IsObjectRam(items)) return false;
+    const uint32_t count = WideBytes::Read(racedata + 0x24);
+    for (uint32_t tries = 0; count > 1 && tries < 24; ++tries) {
+        const uint32_t racer = 1 + ChaosRandom() % (count - 1), player = Memory::Read32(players + 4 * racer), item = items + racer * kChaosItemPlayerSize;
+        if (!Memory::IsObjectRam(player) || Knockout::Out(racer) || (Memory::Read32(player + 0x38) & 2) != 0) continue;  // out, or over the line
+        if (WideBytes::Read(player + 0x20) <= std::max<uint32_t>(count / 4, 1)) continue;
+        if (Memory::Read32(item + 0x58) != 0 || Memory::Read32(item + 0x8C) != kChaosNoItem) continue;  // the slot spins, or holds something
+        const CpuContext saved = *ctx;
+        ChaosCall(ctx, kChaosSetItem, item + 0x88, kChaosBlueShell);
+        *ctx = saved;
+        return true;
+    }
+    return false;
 }
 
 // One item over the kart of the player, to fall down in front of it or beside it.
@@ -149,9 +205,10 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
 } // namespace
 
 void Chaos::OnInitRace(uint32_t racedata) {
+    Knockout::NewRace();
     g_chaosOn = false;
-    g_chaosFrame = g_chaosEffect = 0;
-    g_chaosRainDue = 0;
+    g_chaosFrame = g_chaosEffect = g_chaosStrike = 0;
+    g_chaosRainDue = g_chaosShellsDue = 0;
     g_chaosRandom = 0x2545F491;
     if (racedata == 0 || Netplay::Active()) return;
     const uint32_t net = Memory::Read32(kChaosNet);
@@ -168,6 +225,8 @@ void Chaos::OnInitRace(uint32_t racedata) {
     if (g_chaosOn) RT_LOGF("chaos", "this race: %s\n", text.c_str());
 }
 
+int Chaos::Value(Option option) { return g_chaosOn ? g_chaos[option] : kEntries[option].normal; }
+
 int Chaos::Cc() { return ChaosIs(kCc) ? g_chaos[kCc] : 0; }
 
 float Chaos::SpeedFactor(int cc) {
@@ -176,14 +235,20 @@ float Chaos::SpeedFactor(int cc) {
     return std::max(0.7f + 0.1f * float(cc) / 50.0f, 0.05f);  // 50: 0.8, 100: 0.9
 }
 
+float Chaos::FieldSize() { return g_chaosOn ? float(g_chaos[kSize]) / 100.0f * (g_chaos[kSizeMix] != 0 ? 2.0f : 1.0f) : 1.0f; }
+
+float Chaos::RacerSize(uint32_t racer) { return g_chaosOn ? ChaosSize(racer) : 1.0f; }
+float Chaos::OwnSize() { return g_chaosOn ? ChaosSize(0) : 1.0f; }  // the size wave is at its middle until GO
+
 float Chaos::Gravity() { return ChaosIs(kGravity) ? float(g_chaos[kGravity]) / 100.0f : 1.0f; }
 
-void Chaos::Stats(uint32_t stats) {
+void Chaos::Stats(uint32_t stats, uint32_t racer) {
     if (!g_chaosOn) return;
     const auto scale = [&](uint32_t offset, Option option) {
         if (ChaosIs(option)) Memory::WriteFloat32(stats + offset, Memory::ReadFloat32(stats + offset) * float(g_chaos[option]) / 100.0f);
     };
-    scale(0x10, kWeight);
+    if (racer != 0 || !ChaosIs(kMyWeight)) scale(0x10, kWeight);
+    else Memory::WriteFloat32(stats + 0x10, Memory::ReadFloat32(stats + 0x10) * float(g_chaos[kMyWeight]) / 100.0f);
     scale(0x1C, kHandling);
     for (uint32_t i = 0; i < 4; ++i) scale(0x24 + 4 * i, kAcceleration);
     for (uint32_t i = 0; i < 32; ++i) {  // by the kind of road: speed at +0x70, turning at +0xF0
@@ -203,6 +268,9 @@ int Chaos::OnlyItem() {
     return ChaosIs(kItem) && g_chaos[kItem] >= 0 && g_chaos[kItem] < int(kChaosItems.size()) ? g_chaos[kItem] : -1;
 }
 
+// Each is on its way for up to about 20 seconds. With more than there is room for, the oldest one goes.
+uint32_t Chaos::BlueShellsAtOnce() { return ChaosIs(kBlueShells) ? 4 + uint32_t(g_chaos[kBlueShells]) / 3 : 0; }
+
 bool Chaos::AlwaysAccelerate() { return ChaosIs(kGo); }
 
 void Chaos::RacerFrame(CpuContext* ctx, uint32_t player) {
@@ -217,8 +285,19 @@ void Chaos::RacerFrame(CpuContext* ctx, uint32_t player) {
         const bool first = g_chaosFrame == 0;
         g_chaosFrame = frame;
         const uint32_t again = uint32_t(g_chaos[kEveryoneAgain]) * 60;
-        if (first) g_chaosEffect = frame;
+        if (first) g_chaosEffect = g_chaosStrike = frame;
         else if (again != 0 && frame >= g_chaosEffect + again) g_chaosEffect = frame;
+        if (ChaosIs(kLightning) && frame >= g_chaosStrike + uint32_t(g_chaos[kLightning]) * 60) {
+            g_chaosStrike = frame;
+            ChaosStrike(ctx, raceinfo);
+        }
+        if (ChaosIs(kBlueShells)) {
+            g_chaosShellsDue += double(g_chaos[kBlueShells]) / 3600.0;
+            while (g_chaosShellsDue >= 1) {
+                g_chaosShellsDue -= 1;
+                if (!ChaosBlueShell(ctx, manager, raceinfo)) break;
+            }
+        }
         if (ChaosIs(kRain)) {
             g_chaosRainDue += double(g_chaos[kRain]) / 60.0;
             for (; g_chaosRainDue >= 1; g_chaosRainDue -= 1) ChaosRain(ctx, manager, player);
@@ -251,6 +330,10 @@ REGISTER_NATIVE_WRAPPER_AS(0x8058160C, Chaos_UpdateScale_8058160c, "Chaos_Update
 // them in the next frame.
 extern "C" void Chaos_CameraMatrix_80214770(CpuContext* ctx) {
     const uint32_t camera = ctx->gpr[3];
+    if (TvCamera::Place(camera)) {  // behind another kart: tv_camera.cpp knows the size of that one
+        MKW_GUEST_NEXT(80214770)(ctx);
+        return;
+    }
     const bool sized = g_chaosOn && (ChaosIs(Chaos::kSize) || ChaosIs(Chaos::kMySize) || ChaosIs(Chaos::kSizeMix) || ChaosIs(Chaos::kSizeWave));
     const uint32_t manager = sized ? Memory::Read32(kChaosCameraManager) : 0;
     const uint32_t raceinfo = manager != 0 ? Memory::Read32(kChaosRaceinfo) : 0;
@@ -279,6 +362,57 @@ extern "C" void Chaos_CameraMatrix_80214770(CpuContext* ctx) {
     for (uint32_t i = 0; i < 6; ++i) Memory::WriteFloat32(camera + 0x64 + 4 * i, usual[i]);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80214770, Chaos_CameraMatrix_80214770, "Chaos_CameraMatrix_80214770");
+
+// Explosions. Item::ObjBomb (object 9) explodes in its state 2, Item::ObjKouraTogezo (5, the blue shell) in its state 6. Each frame of it
+// calls 0x8079ED1C(object, full size f1, a frame's growth f2), and the radius the object hits with follows from its size (0x8079ED4C).
+extern "C" void Chaos_ItemGrow_8079ed1c(CpuContext* ctx) {
+    if (ChaosIs(Chaos::kExplosions)) {
+        const uint32_t object = ctx->gpr[3], kind = Memory::Read32(object + 0x4);
+        if ((kind == 9 && Memory::Read16(object + 0x1A8) == 2) || (kind == 5 && Memory::Read16(object + 0x2C0) == 6)) {
+            const double factor = double(g_chaos[Chaos::kExplosions]) / 100.0;
+            ctx->fpr[1].d *= factor;
+            ctx->fpr[2].d *= factor;
+        }
+    }
+    MKW_GUEST_NEXT(8079ED1C)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8079ED1C, Chaos_ItemGrow_8079ed1c, "Chaos_ItemGrow_8079ed1c");
+
+namespace {
+// The start of that state has set the size of the fireball's model (EGG vector of three times `usual`) and how far to look for karts
+// (Entity::Resize: +4 the radius, +8 with a margin).
+void ChaosExplosion(CpuContext* ctx, uint32_t object, uint32_t fireball, uint32_t usual) {
+    if (!ChaosIs(Chaos::kExplosions) || !Memory::IsObjectRam(object)) return;
+    const float factor = float(g_chaos[Chaos::kExplosions]) / 100.0f;
+    if (const uint32_t entity = Memory::Read32(object + 0xB0); Memory::IsObjectRam(entity)) {
+        const float radius = Memory::ReadFloat32(entity + 0x4), margin = Memory::ReadFloat32(entity + 0x8) - radius;
+        Memory::WriteFloat32(entity + 0x4, radius * factor);
+        Memory::WriteFloat32(entity + 0x8, radius * factor + margin);
+    }
+    const uint32_t model = Memory::Read32(object + fireball);
+    if (!Memory::IsObjectRam(model)) return;
+    const CpuContext saved = *ctx;
+    ctx->gpr[1] -= 0x30;
+    const uint32_t scale = ctx->gpr[1] + 0x10;
+    for (uint32_t i = 0; i < 3; ++i) Memory::WriteFloat32(scale + 4 * i, Memory::ReadFloat32(usual) * factor);
+    ChaosCall(ctx, Memory::Read32(Memory::Read32(model) + 0x14), model, scale);  // ModelDirector::SetScale
+    *ctx = saved;
+}
+} // namespace
+
+extern "C" void Chaos_BombExplodes_807a45e0(CpuContext* ctx) {
+    const uint32_t object = ctx->gpr[3];
+    MKW_GUEST_NEXT(807A45E0)(ctx);
+    ChaosExplosion(ctx, object, 0x1D4, 0x808A5500);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807A45E0, Chaos_BombExplodes_807a45e0, "Chaos_BombExplodes_807a45e0");
+
+extern "C" void Chaos_BlueShellExplodes_807ae180(CpuContext* ctx) {
+    const uint32_t object = ctx->gpr[3];
+    MKW_GUEST_NEXT(807AE180)(ctx);
+    ChaosExplosion(ctx, object, 0x330, 0x808A5C90);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807AE180, Chaos_BlueShellExplodes_807ae180, "Chaos_BlueShellExplodes_807ae180");
 
 // Kart::Damage::SetDamage(this, kind, ...)
 extern "C" void Chaos_SetDamage_805675dc(CpuContext* ctx) {

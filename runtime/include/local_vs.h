@@ -9,6 +9,8 @@ void DrawHud();
 void TestItems(CpuContext* ctx, uint32_t raceinfo);
 // F10 "Finish race / battle now" and MKW100_TEST_FINISH, polled every race frame.
 void PollFinishNow(CpuContext* ctx);
+// Everybody still racing finishes now, in the order they are in, from this race time on (knockout.cpp).
+void FinishRace(CpuContext* ctx, uint32_t ms);
 // Adaptive frame skip past 12 racers: 30 FPS rendering while the race cannot keep 60, every race frame.
 void AdaptiveFramerate(CpuContext* ctx);
 // The running race at half rendering rate (on) or as AdaptiveFramerate has it (off), for a netplay

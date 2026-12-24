@@ -10,7 +10,9 @@
 #include "hle/rank_icons.h"
 #include "hle/auto_driver.h"
 #include "hle/base_skins.h"
+#include "hle/knockout.h"
 #include "hle/my_stuff.h"
+#include "hle/rivals.h"
 #include "hle/mod_build.h"
 #include "hle/netplay.h"
 #include "hle/netplay_vr.h"
@@ -117,7 +119,9 @@ constexpr std::array<uint32_t,24> weights{{1,0,2,2,0,0,0,1,0,2,1,2,0,0,0,1,1,1,1
 std::array<uint8_t, PlayerSlots::kMaxPlayers> seriesCharacter{};
 std::array<uint8_t, PlayerSlots::kMaxPlayers> seriesVehicle{};
 std::atomic<uint32_t> seriesId{0};
-void DealSeriesRoster() {
+bool seriesRivals = false;  // the player chose who they are (rivals.h): counts for racers 2-12 too
+// firstCpu, racers: the slots of the series' computer racers.
+void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
     std::mt19937 random(uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) ^ (seriesId.load() * 0x9E3779B9u));
     std::array<uint8_t, 24> bag{};
     uint32_t left = 0;
@@ -129,6 +133,12 @@ void DealSeriesRoster() {
         }
         seriesCharacter[i] = bag[--left];
         seriesVehicle[i] = uint8_t(random() % 12);
+    }
+    const std::vector<Rivals::Pick> rivals = Rivals::DealForMenuRace(racers > firstCpu ? racers - firstCpu : 0, uint32_t(random()));
+    seriesRivals = !rivals.empty();
+    for (uint32_t i = 0; i < rivals.size() && firstCpu + i < seriesCharacter.size(); ++i) {
+        seriesCharacter[firstCpu + i] = uint8_t(rivals[i].character);
+        seriesVehicle[firstCpu + i] = uint8_t(rivals[i].vehicle / 3);  // which one of its weight class
     }
     seriesId.fetch_add(1);
 }
@@ -450,6 +460,7 @@ void DrawSettings() {
         diversity = varied;
         RuntimeConfigFile::WriteSetting("local_vs", "diverse_roster", varied ? "true" : "false");
     }
+    Rivals::DrawSetting();
     BaseSkins::DrawSetting();
     MyStuff::DrawSetting();
     bool all = unlocks.load();
@@ -856,13 +867,13 @@ void PrepareRace(uint32_t rd) {
         // the karts: the race keeps the intro's deal, or it waited for karts never loaded (black
         // screen after the intro).
         static bool rosterDealtInPreview = false;
-        if (!rosterDealtInPreview || preview) DealSeriesRoster();
+        if (!rosterDealtInPreview || preview) DealSeriesRoster(locals, seriesCount);
         rosterDealtInPreview = preview;
     }
     for (uint32_t i=0;i<PlayerSlots::Capacity();++i) {
         const uint32_t p=Player(menu,i);
         Memory::Write32(p+0x10, i>=seriesCount ? 5 : i==0 ? firstType : i<locals ? Memory::Read32(p+0x10) : 1);
-        if (i>=locals && i<seriesCount && (diversity.load() || i>=12)) {
+        if (i>=locals && i<seriesCount && (diversity.load() || seriesRivals || i>=12)) {
             // The series' deal (DealSeriesRoster); any vehicle of the character's weight, battles
             // too: a vehicle without team-coloured archives loads its normal one there
             // (LocalVs_BattleKartArchive below).
@@ -1522,7 +1533,7 @@ bool LocalVsKartPosition(float& x, float& y, float& z) {
 // Debug: every racer still racing finishes now, in its current place (RaceinfoPlayer::EndRace
 // 0x805347F4 with a Timer: minutes u16 +4, seconds u8 +6, ms u16 +8, valid +0xA). Times step up a
 // millisecond a place from the current race time, so the results keep that order.
-void LocalVsFinishRaceNow(CpuContext* ctx) {
+void LocalVsFinishRaceNow(CpuContext* ctx, uint64_t from = 0) {
     const uint32_t info = Memory::Read32(MKW_GADDR(809BD730));
     if (info < 0x80000000u || Memory::Read32(info + 0x28) != 2) return;  // racing
     const uint32_t count = local_vs_detail::RaceCount();
@@ -1535,7 +1546,7 @@ void LocalVsFinishRaceNow(CpuContext* ctx) {
     }
     std::sort(racing.begin(), racing.end());
     const uint32_t timer = ArrayOverflow::kMenuText + 0x2100;
-    const uint64_t base = uint64_t(Memory::Read32(info + 0x20)) * 1000 / 60;
+    const uint64_t base = from != 0 ? from : uint64_t(Memory::Read32(info + 0x20)) * 1000 / 60;
     const CpuContext saved = *ctx;
     uint32_t k = 0;
     for (const auto& [place, racer] : racing) {
@@ -1575,6 +1586,8 @@ void LocalVsSampleSpeed() {
 } // namespace
 
 namespace LocalVs {
+void FinishRace(CpuContext* ctx, uint32_t ms) { LocalVsFinishRaceNow(ctx, ms); }
+
 // Every race frame (Raceinfo::Update, race_oracle.cpp), any mode: battles have no position counter.
 void PollFinishNow(CpuContext* ctx) {
     // Tests: MKW100_TEST_FINISH=<race frame> finishes every race at that frame (scripted runs only).
@@ -1683,8 +1696,9 @@ REGISTER_NATIVE_WRAPPER_AS(0x80828CB8, LocalVs_ItemBox_80828cb8, "LocalVs_ItemBo
 // The normal effect function retains star/bullet/other immunity handling.
 // Only replace the rank-to-duration lookup, whose stock guard rejects rank >12.
 extern "C" void LocalVs_Lightning_80580438(CpuContext* ctx) {
-    if (!local_vs_detail::ExpandedOffline()) { MKW_GUEST_NEXT(80580438)(ctx); return; }
     const uint32_t self=ctx->gpr[3];
+    if (Knockout::GoneKart(self)) { ctx->gpr[3]=0; return; }  // chaos option
+    if (!local_vs_detail::ExpandedOffline()) { MKW_GUEST_NEXT(80580438)(ctx); return; }
     const uint32_t id=WideBytes::Read(Memory::Read32(Memory::Read32(self))+0x10);
     const uint32_t count=local_vs_detail::RaceCount();
     if (id>=count) { ctx->gpr[3]=0; return; }
@@ -1695,7 +1709,8 @@ extern "C" void LocalVs_Lightning_80580438(CpuContext* ctx) {
     const uint32_t frames=Memory::Read16(0x80891A20u+2*row)+72; // PAL duration table
     ctx->gpr[4]=frames; ctx->gpr[5]=0; ctx->gpr[6]=0;
     MKW_GUEST_FUNC(80580778)(ctx);
-    RT_LOGF("local-vs", "lightning: slot=%u place=%u duration=%u applied=%u\n",id,place,frames,ctx->gpr[3]);
+    static const bool logAll=std::getenv("MKW100_TEST_ITEMS")!=nullptr; // run-hash.ps1 reads them
+    if (count<=255 || logAll || id<4) RT_LOGF("local-vs", "lightning: slot=%u place=%u duration=%u applied=%u\n",id,place,frames,ctx->gpr[3]);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80580438, LocalVs_Lightning_80580438, "LocalVs_Lightning_80580438");
 

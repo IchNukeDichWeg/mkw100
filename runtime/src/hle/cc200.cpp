@@ -181,10 +181,11 @@ bool ReplacesMirror() { return kMirrorIs200cc; }
 
 extern "C" void Cc200_ComputeStats_80591fa4(CpuContext* ctx) {
     const bool site = ctx->lr == 0x8058F674;
+    const uint32_t racer = ctx->gpr[28];  // of Kart::Manager::SetupPlayer, the caller
     MKW_GUEST_NEXT(80591FA4)(ctx);
     const uint32_t stats = ctx->gpr[3];
     if (!site || stats == 0) return;
-    Chaos::Stats(stats);
+    Chaos::Stats(stats, racer);
     if (g_ccStat == 1.0f) return;
     for (uint32_t off = 0x18; off <= 0x30; off += 4) {  // baseSpeed, then as[0..3] from 0x24
         if (off == 0x1C || off == 0x20) continue;       // handling multiplier, tilt

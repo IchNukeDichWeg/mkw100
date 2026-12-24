@@ -37,6 +37,7 @@
 #include "local_vs.h"
 #include "memory.h"
 #include "netplay.h"
+#include "hle/knockout.h"
 #include "hle/race_studio.h"
 #include "runtime_log.h"
 
@@ -191,6 +192,7 @@ void FarPairs_Frame(uint32_t mgr) {
         if (!Pair_InRam(pointers)) continue;
         const uint32_t unit = Pair_Unit(pointers);
         if (unit == 65535) continue;
+        if (Knockout::Gone(i)) { passThrough(unit); continue; }
         const bool hits = Pair_Hits(pointers), away = d2 > D * D;
         if (away && !hits) passThrough(unit);
         if (!crowd) continue;
@@ -230,6 +232,7 @@ void FarPairs_LeftOut(uint32_t pairs) { g_pairLeftOut += pairs; }
 // From teams.cpp's CheckKartCollision wrapper: r3 Kart::Collision (own kart pointers +4), r4 the
 // other kart (its pointers +0). True: skip the check.
 bool FarPairs_Skip(uint32_t collision, uint32_t other) {
+    if (Pair_InRam(other) && Knockout::GoneKart(other)) return true;
     if (g_farSet.empty()) return false;
     ++g_pairCalls;
     if (!Pair_InRam(collision) || !Pair_InRam(other)) return false;

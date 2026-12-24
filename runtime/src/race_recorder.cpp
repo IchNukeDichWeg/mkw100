@@ -35,6 +35,7 @@
 #include <cstring>
 #include <ctime>
 #include <deque>
+#include <fstream>
 #include <mutex>
 #include <optional>
 #include <system_error>
@@ -511,6 +512,23 @@ void RaceStep(uint32_t raceinfo) {
         g_sceneDone = true;
         End();
     }
+}
+
+bool Recording() {
+    const Video* const video = g_video;
+    return video != nullptr && !video->givenUp;
+}
+
+// Written line by line: a race that is broken off keeps its list.
+void Moment(std::string_view text) {
+    const Video* const video = g_video;
+    if (video == nullptr || video->givenUp) return;
+    const uint64_t seconds = g_step / kStepsPerSecond;
+    char time[32];
+    if (seconds >= 3600) std::snprintf(time, sizeof time, "%u:%02u:%02u", uint32_t(seconds / 3600), uint32_t(seconds / 60 % 60), uint32_t(seconds % 60));
+    else std::snprintf(time, sizeof time, "%u:%02u", uint32_t(seconds / 60), uint32_t(seconds % 60));
+    std::ofstream list(std::filesystem::path(video->path).replace_extension(".txt"), std::ios::app);
+    list << time << ' ' << text << '\n';
 }
 
 void RaceLeft() {

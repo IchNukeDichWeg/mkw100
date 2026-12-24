@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <string>
+#include <string_view>
 
 // mkw100: records races as video files ([video] record_races, F10, Graphics; off by default).
 //
@@ -34,6 +35,10 @@ Status CurrentStatus();
 
 // After every step of a race.
 void RaceStep(uint32_t raceinfo);
+bool Recording();
+// A line for the list of moments, a text file with the name of the video next to it: the time in the video and this
+// (hle/race_moments.cpp).
+void Moment(std::string_view text);
 // The game leaves the race for another part of the game.
 void RaceLeft();
 // A frame ends now; gamePicture: with a new picture of the game in it.

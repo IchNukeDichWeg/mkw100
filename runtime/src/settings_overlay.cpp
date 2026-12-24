@@ -15,6 +15,7 @@
 #include "music_attenuation.h"
 #include "race_recorder.h"
 #include "hle/chaos.h"
+#include "hle/knockout.h"
 #include "hle/race_studio.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -2024,6 +2025,7 @@ void Draw() noexcept {
     DrawFpsOverlay();
     DrawRecordingOverlay();
     LocalVs::DrawHud();
+    Knockout::DrawHud();
     RaceStudio::DrawPanel();
     NetplayPanel::Draw();
     DrawTopBar();

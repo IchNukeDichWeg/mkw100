@@ -448,6 +448,8 @@ bool Available() { return RaceVideoFile::Available(); }
 
 bool Enabled() { return g_on; }
 
+void RecordThisRun() { g_on = true; }
+
 void SetEnabled(bool on) {
     if (g_on.exchange(on) != on) RuntimeConfigFile::SetRecordRaces(on);
 }

@@ -19,10 +19,12 @@
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
 #include "guest_abi/wide_bytes.h"
+#include "hle/chaos.h"
 #include "memory.h"
 #include "recomp_mod_loader.h"
 #include "runtime_log.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -42,6 +44,7 @@ constexpr uint32_t kItemObjProperties = 0x809C2F48; // Item::ObjProperties[15]
 constexpr uint32_t kItemObjStride = 0x74;
 constexpr uint32_t kItemObjLimit = 0x4;
 constexpr uint32_t kItemObjKinds = 15;
+constexpr uint32_t kItemTable = 0x809C36A0;         // by ItemId, stride 0x1C: ItemObjId +0x4, how many +0x8
 constexpr uint32_t kItemCooldownFrames = 300;       // the game's own constant in 0x807BB380
 
 // ItemObjId: 5 blue shell, 6 lightning, 10 blooper, 11 POW. Their cooldown timers are
@@ -87,6 +90,16 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
             RT_LOGF("item-limits", "%u players: item object %u limit %u -> %u\n", players, i, stock, Memory::Read32(address));
         }
     }
+    // Only one item in every box (chaos option): enough of it for everybody, or most pulls would come out as mushrooms.
+    if (const int only = Chaos::OnlyItem(); only >= 0) {
+        const uint32_t entry = kItemTable + uint32_t(only) * 0x1C;
+        const uint32_t object = Memory::Read32(entry + 0x4), wanted = std::min<uint32_t>(players, 255) * Memory::Read32(entry + 0x8);
+        const uint32_t address = kItemObjProperties + object * kItemObjStride + kItemObjLimit;
+        if (object < kItemObjKinds && !(object == 14 && ItemFeverPack()) && Memory::Read32(address) < wanted) {
+            Memory::Write32(address, wanted);
+            RT_LOGF("item-limits", "only item %d: item object %u limit %u\n", only, object, wanted);
+        }
+    }
     MKW_GUEST_NEXT(80790FB8)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80790FB8, ItemObjProperties_ComputeCapacities_80790fb8, "ItemObjProperties_ComputeCapacities_80790fb8");
@@ -123,6 +136,7 @@ extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
     const uint32_t players = ItemPlayerCount();
     const CpuContext entry = *ctx;
     MKW_GUEST_NEXT(807BB42C)(ctx);
+    if (const uint32_t item = Chaos::ItemFor(ctx->gpr[3]); item != ctx->gpr[3] || Chaos::OnlyItem() >= 0) { ctx->gpr[3] = item; return; }
     if (!kRarerFieldItems || players <= kItemStockPlayers) return;
     const double keep = std::sqrt(double(kItemStockPlayers) / double(players));
     for (int retry = 0; retry < 4 && IsFieldItemId(ctx->gpr[3]); ++retry) {

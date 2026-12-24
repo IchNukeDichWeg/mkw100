@@ -18,6 +18,7 @@
 
 #include "boot_race.h"
 #include "memory.h"
+#include "hle/race_studio.h"
 #include "runtime_log.h"
 
 #include <algorithm>
@@ -173,6 +174,17 @@ float SteerSign() {
     return sign;
 }
 
+// The race runs and is not paused: its frame count goes on.
+bool StudioRaceRuns() {
+    static uint32_t last = 0, still = 0;
+    const uint32_t raceinfo = Memory::Read32(kRaceinfoGlobal);
+    if (!InGuestRam(raceinfo) || Memory::Read32(raceinfo + kRaceinfoStage) != 2) return false;
+    const uint32_t frames = Memory::Read32(raceinfo + 0x20);
+    still = frames == last ? still + 1 : 0;
+    last = frames;
+    return still < 3;
+}
+
 } // namespace
 
 bool AutoDriver::MenuAuto() {
@@ -184,7 +196,15 @@ void AutoDriver::FillPad(PADStatus& status, uint32_t player) {
     // Tests: MKW100_TEST_MENU_AUTO drives the same way without a boot race: it taps A through the
     // title screen and menus (their default choices: Grand Prix, 50cc, the first cup), drives the
     // races and taps through the results, so a series started from the menus runs to its end.
-    if (!BootRace::AutoDriven() && !MenuAuto()) {
+    // Race studio (hle/race_studio.cpp): it drives for the player while the race runs, on the CPUs' route, and only as long
+    // as they want; the menus, the start, a pause and the results are the player's.
+    const bool studio = RaceStudio::ComputerDrives();
+    if (studio ? !StudioRaceRuns() : (!BootRace::AutoDriven() || BootRace::Studio()) && !MenuAuto()) {
+        // A race to watch needs no controller: without one the game would stop at its "controller disconnected" screen.
+        if (BootRace::Studio() && player == 0 && status.err != PAD_ERR_NONE) {
+            status = PADStatus{};
+            status.err = PAD_ERR_NONE;
+        }
         return;
     }
     ++g_frame;
@@ -281,7 +301,8 @@ void AutoDriver::FillPad(PADStatus& status, uint32_t player) {
         g_stuckX = x; g_stuckZ = z; g_lastProgressFrame = clock;
     }
     static const float routeAhead = [] { const char* t = std::getenv("MKW100_AUTO_ROUTE"); return t ? std::strtof(t, nullptr) : 0.0f; }();
-    if (posed && ((routeAhead > 0 && RouteTarget(x, y, z, routeAhead, tx, tz)) || CheckpointTarget(checkpoint, kLookAhead, tx, tz) ||
+    const float onRoute = studio && routeAhead <= 0 ? 1800.0f : routeAhead;
+    if (posed && ((onRoute > 0 && RouteTarget(x, y, z, onRoute, tx, tz)) || CheckpointTarget(checkpoint, kLookAhead, tx, tz) ||
                   RouteTarget(x, y, z, kRouteAhead, tx, tz))) {
         const float dx = tx - x, dz = tz - z;
         const float length = std::sqrt(dx * dx + dz * dz);
@@ -303,6 +324,10 @@ void AutoDriver::FillPad(PADStatus& status, uint32_t player) {
     if (!reversing && clock % kItemPeriod < 2) {
         status.button |= PAD_TRIGGER_L;
         status.triggerL = 255;
+    }
+    if (studio && own.err == PAD_ERR_NONE) {  // still the player's: pause, look back, use an item
+        status.button |= own.button & (PAD_BUTTON_START | PAD_BUTTON_X | PAD_TRIGGER_L | PAD_TRIGGER_R | PAD_TRIGGER_Z);
+        status.triggerL = std::max(status.triggerL, own.triggerL);
     }
     if (g_frame % 600 == 0) {
         RT_LOGF("race-auto", "frame %u (race frame %u) checkpoint %u pos (%.0f, %.0f) target (%.0f, %.0f) steer %d%s\n", g_frame,

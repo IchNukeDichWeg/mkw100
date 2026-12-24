@@ -37,6 +37,7 @@
 #include "local_vs.h"
 #include "memory.h"
 #include "netplay.h"
+#include "hle/race_studio.h"
 #include "runtime_log.h"
 
 #include <algorithm>
@@ -53,6 +54,7 @@ bool Pair_InRam(uint32_t a) { return Memory::IsObjectRam(a); }
 float Pair_Distance(uint32_t racers) {
     static const char* const v = std::getenv("MKW100_TEST_FAR_PAIRS");
     if (Netplay::Active()) return 0.0f;
+    if (RaceStudio::NoBumps()) return 1.0f;  // everybody is farther away than that
     if (v) return racers > 12 ? float(std::atof(v)) : 0.0f;
     return racers > 255 ? 3000.0f : 0.0f;
 }

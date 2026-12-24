@@ -16,6 +16,8 @@ namespace RaceRecorder {
 bool Available();
 bool Enabled();
 void SetEnabled(bool on);
+// --race-record: as if the setting were on, for this run of the game only.
+void RecordThisRun();
 // Where the videos go: Recordings in the user data folder.
 std::filesystem::path Folder();
 

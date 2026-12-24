@@ -1,4 +1,5 @@
 #include "boot_race.h"
+#include "hle/chaos.h"
 #include "hle/netplay.h"
 
 #include "abi_bridge.h"
@@ -9,6 +10,7 @@
 #include "guest_function_imports.h"
 #include "local_vs.h"
 #include "memory.h"
+#include "race_recorder.h"
 #include "runtime_log.h"
 #include <dolphin/pad.h> // R25_GAMEPAD_AUTOBIND
 
@@ -135,6 +137,8 @@ constexpr uint32_t kBlockPlaza = 0x21;
 constexpr uint32_t kLastArena = 0x29;
 constexpr uint32_t kGameModeBattle = 3;
 bool g_autoDriven = false;
+bool g_studio = false;      // --race-studio
+uint32_t g_startPlace = 0;  // --race-start
 // --race-locals=N: players 1..N are local (split screen), the rest CPUs. The game's own sections go to 4
 // players (P1VS + 0..3); MKWii 8P Splitscreen races 5-8 locals in the 4-player section on 6 or 8 screens.
 uint32_t g_locals = 1;
@@ -286,6 +290,23 @@ bool ParseArgument(std::string_view arg) {
         LocalVs::SetBootLaps(laps);
         return true;
     }
+    if (arg == "--race-studio") {
+        g_studio = true;
+        return true;
+    }
+    if (arg.starts_with("--race-start=")) {
+        const std::string_view text = arg.substr(sizeof("--race-start=") - 1);
+        const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), g_startPlace);
+        if (text.empty() || ec != std::errc{} || end != text.data() + text.size() || g_startPlace < 1 || g_startPlace > PlayerSlots::kMaxPlayers) {
+            throw std::invalid_argument("--race-start expects a place from 1 to " + std::to_string(PlayerSlots::kMaxPlayers));
+        }
+        return true;
+    }
+    if (Chaos::ParseArgument(arg)) return true;
+    if (arg == "--race-record") {
+        RaceRecorder::RecordThisRun();
+        return true;
+    }
     if (arg == "--lockstep") {
         g_lockstep = true;
         return true;
@@ -361,7 +382,7 @@ bool ParseArgument(std::string_view arg) {
             rest = colon == std::string_view::npos ? std::string_view{} : rest.substr(colon + 1);
         }
         if (values[0] >= PlayerSlots::kMaxPlayers || values[1] > 0x2F || values[2] > 0x23) {
-            throw std::invalid_argument("--race-player: racer 0-254, character 0-0x2F, vehicle 0-0x23");
+            throw std::invalid_argument("--race-player: racer 0-" + std::to_string(PlayerSlots::kMaxPlayers - 1) + ", character 0-0x2F, vehicle 0-0x23");
         }
         g_racerOverrides[values[0]] = Racer{values[1], values[2]};
         return true;
@@ -461,8 +482,12 @@ bool AutoDriven() {
 bool Scripted() {
     // Netplay clients run the same instrumented paths (race oracle, test options) whether a human
     // or the scripted driver plays, so every client takes the same branches.
-    return g_cpuDriven || g_autoDriven || Netplay::Active();
+    return ((g_cpuDriven || g_autoDriven) && !g_studio) || Netplay::Active();
 }
+
+bool Studio() { return g_studio; }
+
+uint32_t StartPlace() { return g_startPlace; }
 
 bool Lockstep() {
     return g_lockstep;

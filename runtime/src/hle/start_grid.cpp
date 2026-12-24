@@ -934,7 +934,7 @@ extern "C" void KTPT_CalcCoordinates_80514b24(CpuContext* ctx) {
     // MKW100_TEST_ROAD_GRID: CPU-driven test races take the interactive (road) grid too, so a
     // performance case starts like a real race.
     static const bool roadInTests = std::getenv("MKW100_TEST_ROAD_GRID") != nullptr;
-    const bool road = !BootRace::CpuDriven() || roadInTests;
+    const bool road = !BootRace::CpuDriven() || BootRace::Studio() || roadInTests;
     if ((block == 0 && !road) || position == 0) {
         return;
     }
@@ -995,9 +995,9 @@ REGISTER_NATIVE_WRAPPER_AS(0x80514B24, KTPT_CalcCoordinates_80514b24, "KTPT_Calc
 
 namespace StartGrid {
 // MKW100_TEST_START_PLACE=<place>: the racer in the last place (racer 0 in a boot race) swaps grid
-// slots with that place, so a test's camera starts inside the field.
+// slots with that place, so a test's camera starts inside the field. --race-start=<place> does the same.
 uint32_t PlaceOf(uint32_t place, uint32_t racers) {
-    static const uint32_t testPlace = [] { const char* t = std::getenv("MKW100_TEST_START_PLACE"); return t ? uint32_t(std::atoi(t)) : 0u; }();
+    static const uint32_t testPlace = [] { const char* t = std::getenv("MKW100_TEST_START_PLACE"); return t ? uint32_t(std::atoi(t)) : BootRace::StartPlace(); }();
     if (testPlace == 0 || testPlace >= racers) return place;
     return place == racers ? testPlace : place == testPlace ? racers : place;
 }

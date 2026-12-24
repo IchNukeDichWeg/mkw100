@@ -14,6 +14,8 @@
 #include "game_graphics_options.h"
 #include "music_attenuation.h"
 #include "race_recorder.h"
+#include "hle/chaos.h"
+#include "hle/race_studio.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "wiimote_host.h"
@@ -1762,6 +1764,10 @@ void DrawTopBar() {
         LocalVs::DrawSettings();
         ImGui::EndMenu();
     }
+    if (ImGui::BeginMenu("Chaos")) {
+        Chaos::DrawSettings();
+        ImGui::EndMenu();
+    }
     if (ImGui::MenuItem("Online")) {
         NetplayPanel::Open();
         SetTopBarVisible(false);
@@ -1943,6 +1949,9 @@ void HandleEvents(const AuroraEvent* events) noexcept {
             continue;
         }
         controller_mapping_wizard::HandleSdlEvent(ev->sdl);
+        if (!g_rebind.active && !g_topBarVisible && (ev->sdl.type == SDL_EVENT_KEY_UP || (ev->sdl.type == SDL_EVENT_KEY_DOWN && !ev->sdl.key.repeat))) {
+            RaceStudio::HandleKey(uint32_t(ev->sdl.key.scancode), ev->sdl.type == SDL_EVENT_KEY_DOWN);
+        }
         if (g_rebind.active && (IsToggleKey(ev->sdl, SDL_SCANCODE_BACKSPACE) ||
                                 IsToggleKey(ev->sdl, SDL_SCANCODE_DELETE))) {
             CompleteRebind(g_rebind.kind == RebindKind::Controller ? PAD_NATIVE_BUTTON_DISABLED
@@ -2010,6 +2019,7 @@ void Draw() noexcept {
     DrawFpsOverlay();
     DrawRecordingOverlay();
     LocalVs::DrawHud();
+    RaceStudio::DrawPanel();
     NetplayPanel::Draw();
     DrawTopBar();
     DrawExitPrompt();

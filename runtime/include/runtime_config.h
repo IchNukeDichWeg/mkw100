@@ -49,6 +49,7 @@ struct RuntimeUserConfig {
     std::optional<std::string> myStuffFolder;            // [paths] my_stuff: the My Stuff folder (default <exe>/MyStuff)
     std::optional<uint32_t> localVsLaps;                 // 0: the game's 3, else 1..9
     std::optional<uint32_t> localVsStartPosition;        // your grid position in race 1: 0 last, 65535 random
+    std::map<std::string, int> chaos;                   // [chaos]: the chaos options by name (hle/chaos.h)
     std::optional<bool> localVsCrowdThrough;             // past 255 racers: karts in a jam pass through each other (default true)
     std::optional<bool> localVsRacerTotal;               // past 255 racers: the count under your place (default false)
     std::optional<uint32_t> localVsCpuDifficulty;        // 0: the rules page, 1..5 Easy..Impossible
@@ -537,6 +538,11 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsLaps = FindConfigUint(document, "local_vs", "laps");
     config.localVsStartPosition = FindConfigUint(document, "local_vs", "start_position");
     config.localVsCrowdThrough = FindConfigValue<bool>(document, "local_vs", "crowd_through");
+    if (document.contains("chaos") && document.at("chaos").is_table()) {
+        for (const auto& [name, value] : document.at("chaos").as_table()) {
+            if (const auto number = FindConfigInt(document, "chaos", name)) config.chaos[name] = *number;
+        }
+    }
     config.localVsRacerTotal = FindConfigValue<bool>(document, "local_vs", "racer_total");
     config.localVsCpuDifficulty = FindConfigUint(document, "local_vs", "cpu_difficulty");
     config.localVsVeryHardBoost = FindConfigUint(document, "local_vs", "very_hard_boost");

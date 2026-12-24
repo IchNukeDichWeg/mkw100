@@ -485,6 +485,36 @@ timed, the player from last to 456th in 0:53.551, 5 respawns in the first 1200 f
 below give one and the same race with builds x6 to x10 and another one from x11 on: the rows on the start straight end at
 the walls since then.
 
+**All 32 courses (24.12., builds x24 and x25).** The same test, 512 racers spread over the 10240 places, on every course: all 10240 places fit
+everywhere, nobody stays on the grid, nobody starts over the line, and nobody is more than 50 places off, except one on DK Summit. The grid
+takes 55% of the lap on DK Summit and practically all of it on Coconut Mall. Who respawned in the first 1200 frames, of 512:
+
+| Course | Respawned | Grid, of the lap | Course | Respawned | Grid, of the lap |
+|---|---|---|---|---|---|
+| Rainbow Road | 78 | 89% | Koopa Cape | 22 | 97% |
+| SNES Ghost Valley 2 | 75 | 86% | N64 DK's Jungle Parkway | 21 | 95% |
+| Wario's Gold Mine | 74 | 97% | N64 Sherbet Land | 12 | 72% |
+| GBA Bowser Castle 3 | 50 | 70% | Toad's Factory | 10 | 82% |
+| Maple Treeway | 43 | 93% | Dry Dry Ruins | 10 | 69% |
+| Mushroom Gorge | 37 | 83% | DK Summit | 7 | 55% |
+| Bowser's Castle | 33 | 74% | GCN DK Mountain | 4 | 91% |
+| N64 Bowser's Castle | 30 | 93% | the other 16 | 0 to 3 | 67 to 100% |
+| Grumble Volcano | 25 | 95% | | | |
+
+They fall in the bends and at the gaps where CPUs fall in any race, not at the start. One small thing is left: on Koopa Cape the rows on the
+grass near (-10500, 25400, -55500) lead 8 of the 512 against a wall, and the game puts them back after 14 seconds.
+
+**What the test found.** Three courses failed for one reason: course objects that read the racer count as a byte, which is 0 at 512, 1024 and
+10240 racers. The Chain Chomps of Mario Circuit and GCN Mario Circuit look at one racer a frame, (i + 1) % count, and ran past the last kart
+(unmapped reads, on GCN Mario Circuit a crash). The leaves of Maple Treeway make an effect for each racer, made none, and crashed at the first kart that
+touched them. A scan for loads of the count that are not in `array-sites.txt` found about 30 more that did less harm (touch flags that were never
+cleared, cannons, Cataquacks, the thunder cloud's next holder); all are sites now. The leaves and the chimney smoke read at most 256 (`loadhook 2`):
+only racers with a screen use their effects, and 10240 for each of 67 objects would take 170 MB.
+
+**Checks of build x25.** The three courses that failed run through the test without an unmapped read, and so do Moonview Highway, GCN Peach Beach, DK
+Summit, GCN DK Mountain and N64 Sherbet Land, whose objects changed as well. 12 and 255 racers give the same results as main. Four races of 512 and 1536
+racers give the same as before the change, and with `[local_vs] crowd_through` off the race is the one of `MKW100_TEST_CROWD=0`.
+
 Test switches: `MKW100_TEST_START_STRAIGHT` (no first goals), `MKW100_TEST_START_COLUMNS` (the start as before: the game's
 offsets, no first goals), `MKW100_TEST_GRID_SQUEEZE`, `MKW100_TEST_START_SLIDE`, `MKW100_START_TRACE=<racers>` (their
 positions from the pan on).
@@ -603,7 +633,7 @@ told by its density: how many other karts are within 250 units of one (from the 
 | 10240 with all bumping off, frames 5,400 to 9,900 | 4 to 14 | 8 to 22 | 32 to 89% |
 
 A kart with six or more others that close, and every kart that close to such a one, passes through others until at most two are left and
-none is within 120 units (`far_pairs.cpp`; `MKW100_TEST_CROWD=0` turns all of it off). Karts in a star, a mega mushroom or a Bullet Bill
+none is within 120 units (`far_pairs.cpp`; F10, "Karts in a jam drive through each other", `[local_vs] crowd_through`, on by default; `MKW100_TEST_CROWD=0` turns it off in tests). Karts in a star, a mega mushroom or a Bullet Bill
 hit as always. Not run yet at 10240.
 
 1536 racers on the last grid places of 10240, Rainbow Road, the player in the middle of them (j0/j1), to race frame 1800:

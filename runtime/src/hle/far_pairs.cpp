@@ -26,7 +26,8 @@
 // a start; in the jam above 5 to 14 (Tests: MKW100_TEST_POSITIONS). It turns solid again once at most kFew are that close and none
 // is within kRoom, where karts would be inside each other. A kart that comes near the camera, or has stood for a second (the player's
 // too: then until it has driven for two seconds), is treated the same. Karts push each other from about 200 units on. Two karts pass
-// through each other only if both are like that; everybody else is solid. MKW100_TEST_CROWD=0 turns this off. Only where far pairs
+// through each other only if both are like that; everybody else is solid. The F10 setting "Karts in a jam drive through each other" ([local_vs] crowd_through, on by
+// default) and MKW100_TEST_CROWD=0 turn this off. Only where far pairs
 // are skipped: past 255, offline.
 
 #include "abi_bridge.h"
@@ -162,7 +163,7 @@ void FarPairs_Frame(uint32_t mgr) {
     const uint32_t count = WideBytes::Read(mgr + 0x24);
     const uint32_t screens = std::clamp<uint32_t>(LocalVs::LocalPlayers(), 1, 4);
     static const bool crowdOff = [] { const char* v = std::getenv("MKW100_TEST_CROWD"); return v && v[0] == '0'; }();
-    const bool crowd = !crowdOff && !g_crowd.empty();
+    const bool crowd = !crowdOff && LocalVs::CrowdThrough() && !g_crowd.empty();
     const uint32_t raceinfo = Memory::Read32(0x809BD730);
     const bool racing = Pair_InRam(raceinfo) && Memory::Read32(raceinfo + 0x28) >= 2;
     const auto passThrough = [](uint32_t unit) {

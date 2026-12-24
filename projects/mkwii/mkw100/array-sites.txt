@@ -3375,3 +3375,46 @@
 0x806D2D20  0  wbyte  0  0x0  # count lbz 0x24 Objects::HighwayManager::__ct (new[](count * 4))
 0x806D5CA8  0  wbyte  0  0x0  # count lbz 0x24 0x806d5c74 (new[](count * 4); its u8 loops are listed above)
 0x806DEC64  0  wbyte  0  0x0  # count lbz 0x24 Objects::TruckChimSmk::__ct (new[](count * 4))
+# Start grid check of all 32 courses (g00-x24b, 24.12.2026): the Chain Chomp of Mario Circuit looks at one racer a frame,
+# (i + 1) % count, with the count read as a byte: 0 at 512, 1024 and 10240 racers, so i ran past the last kart. Cataquacks hold
+# the same. The other loops below went over count & 0xFF racers: objects that look for the nearest kart, touch flags that were
+# never cleared, cannons, the thunder cloud's next holder. Found with a scan for loads of Racedata / Kart::Manager +0x24 that
+# were not listed. Left out on purpose: the battle and online modes.
+0x80747968  0  wbyte  0  0x0  # count lbz 0x24 UnkCollidableSub::__ct (Chain Chomp)
+0x80747C84  0  wbyte  0  0x0  # count lbz 0x24 Objects::PoihanaBase::SubChild::__ct (Cataquack)
+0x806D2970  0  wbyte  0  0x0  # count lbz 0x24 Objects::HighwayManager::__ct (+0x100: racers the cars wait for)
+0x806E8940  0  wbyte  0  0x0  # count lbz 0x24 0x806e87c8 (Chain Chomp: a kart near its post)
+0x806B90D4  0  wbyte  0  0x0  # count lbz 0x24 0x806b90b4 (touch flags, clear)
+0x806B9144  0  wbyte  0  0x0  # count lbz 0x24 0x806b90e4 (touch flags, each frame)
+0x806B94F4  0  wbyte  0  0x0  # count lbz 0x24 0x806b94a0 (touch flags, clear)
+0x806B9574  0  wbyte  0  0x0  # count lbz 0x24 0x806b9514 (touch flags, each frame)
+0x806C001C  0  wbyte  0  0x0  # count lbz 0x24 Objects::Cannon::Update
+0x806C4CF8  0  wbyte  0  0x0  # count lbz 0x24 0x806c4c38
+0x80753E0C  0  wbyte  0  0x0  # count lbz 0x24 0x80753b34 (local racers)
+0x8075A530  0  wbyte  0  0x0  # count lbz 0x24 0x8075a4b8 (nearest kart)
+0x8075C4CC  0  wbyte  0  0x0  # count lbz 0x24 0x8075c454 (nearest kart)
+0x80768BEC  0  wbyte  0  0x0  # count lbz 0x24 Objects::Hanabi::Update
+0x80768CDC  0  wbyte  0  0x0  # count lbz 0x24 0x80768c18
+0x807727D8  0  wbyte  0  0x0  # count lbz 0x24 0x8077275c (local racers)
+0x80772D78  0  wbyte  0  0x0  # count lbz 0x24 0x80772cfc (local racers)
+0x80782AD4  0  wbyte  0  0x0  # count lbz 0x24 0x80782a2c (a kart within reach)
+0x80782BDC  0  wbyte  0  0x0  # count lbz 0x24 0x80782b08 (nearest kart)
+0x80782CA4  0  wbyte  0  0x0  # count lbz 0x24 0x80782c14 (a kart within reach)
+0x807AF638  0  wbyte  0  0x0  # count lbz 0x24 0x807af5a0 (thunder cloud holder)
+0x807AFC88  0  wbyte  0  0x0  # count lbz 0x24 Item::ObjKumo::Update
+0x807AFE2C  0  wbyte  0  0x0  # count lbz 0x24 Item::ObjKumo::Update
+0x806B9120  0  wtrunc  0  0x0  # racer scale2 0x806b90e4 (Effects::Mgr players[racer])
+0x806B9550  0  wtrunc  0  0x0  # racer scale2 0x806b9514 (Effects::Mgr players[racer])
+# Maple Treeway (g0b-x24b) crashed in the leaves: these make one or two effects for every racer, and with a count of 0 the local
+# racer's was missing. 10240 for each of its 67 leaf objects would take about 170 MB, and only racers with a screen use theirs
+# (the chimney smoke goes by the id's low byte), so they read at most 256 (loadhook 2, cc200.cpp). The two cuts took racer 256
+# for racer 0.
+0x806C07B4  0  loadhook  2  0x0  # count lbz 0x24 Objects::EffectSpawner::Update
+0x806C0978  0  loadhook  2  0x0  # count lbz 0x24 Objects::LeafEffect::__ct
+0x806C0CA8  0  loadhook  2  0x0  # count lbz 0x24 Objects::LeafEffect::Update
+0x806DED10  0  loadhook  2  0x0  # count lbz 0x24 Objects::TruckChimSmk::__ct
+0x806DF3C0  0  loadhook  2  0x0  # count lbz 0x24 Objects::TruckChimSmk::Update
+0x806DF89C  0  loadhook  2  0x0  # count lbz 0x24 Objects::TruckChimSmkW::__ct
+0x806DF928  0  loadhook  2  0x0  # count lbz 0x24 Objects::TruckChimSmkW::__ct
+0x806C063C  0  wtrunc  0  0x0  # racer rlwinm Objects::EffectSpawner::OnCollision (Racedata::GetHudSlotId)
+0x806C0A6C  0  wtrunc  0  0x0  # racer rlwinm Objects::LeafEffect::OnCollision (Racedata::GetHudSlotId)

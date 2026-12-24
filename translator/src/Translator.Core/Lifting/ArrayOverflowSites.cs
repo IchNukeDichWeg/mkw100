@@ -340,19 +340,19 @@ public sealed class ArrayOverflowSites
     }
 
     /// <summary>
-    /// loadhook: `lwz rD, d(rA)` reads through a native hook instead: rD = MKW100_LoadHook(rA, d, id)
+    /// loadhook: `lwz rD, d(rA)` (or `lbz`) reads through a native hook instead: rD = MKW100_LoadHook(rA, d, id)
     /// (the site's stride field is the hook id; runtime picks what the load returns, normally the
     /// word itself). For a value read once into a register that a mod changes on the way.
     /// </summary>
     private static IReadOnlyList<IrInstruction> RewriteLoadHook(PpcInstruction ins, Site site, Func<string, string> fail)
     {
         var word = ins.Word;
-        if (word >> 26 != 32)
-            fail("not lwz");
+        if (word >> 26 is not (32 or 34))
+            fail("not lwz or lbz");
         var rd = (int)((word >> 21) & 31);
         var ra = (int)((word >> 16) & 31);
         if (ra == 0)
-            fail("lwz from an absolute address");
+            fail("load from an absolute address");
         return new IrInstruction[]
         {
             new IrCall($"r{rd}", LoadHookHelper, new[]

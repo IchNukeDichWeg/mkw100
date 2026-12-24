@@ -199,7 +199,7 @@ extern "C" uint32_t MKW100_IndexedAdd(uint32_t a, uint32_t b, uint32_t table, ui
 // or for element 12+ that object's shadow table (one of 8 per site shadow base, 0x1000 apart, 0x4000
 // in kObjectShadowBase, given out per object on first use) minus offset.
 // loadhook sites: the word at base + disp, or what hook `id` returns instead (cc200.cpp: 1, the
-// engine sound's status flags while brake drifting in 200cc).
+// engine sound's status flags while brake drifting in 200cc; 2, at `lbz`, a racer count of at most 256).
 extern "C" uint32_t MKW100_LoadHook(uint32_t base, int32_t disp, uint32_t id);
 extern "C" uint32_t MKW100_ObjectArrayAdd(uint32_t object, uint32_t scaled, uint32_t stride, uint32_t offset,
                                           uint32_t shadow);

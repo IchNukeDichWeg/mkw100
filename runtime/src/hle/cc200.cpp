@@ -39,10 +39,12 @@
 
 #include "abi_bridge.h"
 #include "hle/cc200.h"
+#include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "memory.h"
 #include "runtime_log.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <unordered_map>
 
@@ -275,8 +277,10 @@ extern "C" void Cc200_GetDriftState_805911d8(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x805911D8, Cc200_GetDriftState_805911d8, "Cc200_GetDriftState_805911d8");
 
 // loadhook sites (array-sites.txt). 1: Audio::EngineMgr::Update's status flags read as 2 while that
-// kart brake drifts in 200cc, as Pulsar's BrakeDriftingSoundWrapper.
+// kart brake drifts in 200cc, as Pulsar's BrakeDriftingSoundWrapper. 2 (a byte): a racer count of at most 256, for
+// course objects that make an effect for every racer and only play it for those with a screen or by the id's low byte.
 extern "C" uint32_t MKW100_LoadHook(uint32_t base, int32_t disp, uint32_t id) {
+    if (id == 2) return std::min<uint32_t>(WideBytes::Read(base + uint32_t(disp)), 0x100);
     const uint32_t word = Memory::Read32(base + uint32_t(disp));
     if (id == 1 && g_ccis200 && disp == 0x4 && BrakeDriftingNow(base)) return 2;
     return word;

@@ -27,10 +27,13 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
+
+bool FarPairs_ParseArgument(std::string_view arg);  // far_pairs.cpp: --race-same-in-every-view
 
 namespace {
 
@@ -144,6 +147,7 @@ constexpr uint32_t kGameModeBattle = 3;
 bool g_autoDriven = false;
 bool g_studio = false;      // --race-studio
 uint32_t g_startPlace = 0;  // --race-start
+uint32_t g_raceNumber = 0;  // --race-number
 // --race-locals=N: players 1..N are local (split screen), the rest CPUs. The game's own sections go to 4
 // players (P1VS + 0..3); MKWii 8P Splitscreen races 5-8 locals in the 4-player section on 6 or 8 screens.
 uint32_t g_locals = 1;
@@ -310,7 +314,19 @@ bool ParseArgument(std::string_view arg) {
         }
         return true;
     }
-    if (Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || RaceDisplay::ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
+    if (constexpr std::string_view kNumber = "--race-number="; arg.starts_with(kNumber)) {
+        const std::string_view text = arg.substr(kNumber.size());
+        if (text == "random") {
+            g_raceNumber = 1 + std::random_device{}() % 999999;
+        } else {
+            const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), g_raceNumber);
+            if (text.empty() || ec != std::errc{} || end != text.data() + text.size() || g_raceNumber < 1 || g_raceNumber > 999999) {
+                throw std::invalid_argument("--race-number expects random or a number from 1 to 999999");
+            }
+        }
+        return true;
+    }
+    if (Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || RaceDisplay::ParseArgument(arg) || FarPairs_ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
     if (arg == "--race-results=scroll") {
         LocalVs::ScrollResultsThisRun();
         return true;
@@ -500,6 +516,8 @@ bool Scripted() {
 bool Studio() { return g_studio; }
 
 uint32_t StartPlace() { return g_startPlace; }
+uint32_t RaceNumber() { return g_raceNumber; }
+uint32_t RaceNumberMix() { return Netplay::Active() ? 0 : g_raceNumber * 0x9E3779B9u; }
 
 bool Lockstep() {
     return g_lockstep;
@@ -968,9 +986,11 @@ extern "C" void RacedataScenario_InitRng_8052f924(CpuContext* ctx) {
         Memory::Write32(scenario + kSettingsOffset, *g_course);
     }
     // Netplay clients must agree on every random draw, so they use the same fixed seeds.
-    if (g_cpuDriven || g_autoDriven || Netplay::Active()) {
-        Memory::Write32(scenario + kSettingsOffset + 0x2C, 0x74A1B095u);
-        Memory::Write32(scenario + kSettingsOffset + 0x30, 0x1234567u);
+    const uint32_t mix = BootRace::RaceNumberMix();
+    if (g_cpuDriven || g_autoDriven || Netplay::Active() || mix != 0) {
+        Memory::Write32(scenario + kSettingsOffset + 0x2C, 0x74A1B095u ^ mix);
+        Memory::Write32(scenario + kSettingsOffset + 0x30, 0x1234567u ^ mix);
+        if (static bool told = false; mix != 0 && !std::exchange(told, true)) RT_LOGF("boot-race", "race number %u\n", g_raceNumber);
     }
 }
 REGISTER_NATIVE_FUNCTION_AS(0x8052F924, RacedataScenario_InitRng_8052f924, "RacedataScenario_InitRng_8052f924");

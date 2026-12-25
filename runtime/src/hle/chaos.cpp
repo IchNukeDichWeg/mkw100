@@ -15,6 +15,7 @@
 #include "hle/chaos.h"
 
 #include "abi_bridge.h"
+#include "boot_race.h"
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "hle/knockout.h"
@@ -225,7 +226,8 @@ void Chaos::OnInitRace(uint32_t racedata) {
     g_chaosOn = false;
     g_chaosFrame = g_chaosEffect = g_chaosStrike = g_chaosFirst = g_chaosCount = 0;
     g_chaosRainDue = g_chaosShellsDue = 0;
-    g_chaosRandom = 0x2545F491;
+    g_chaosRandom = 0x2545F491 ^ BootRace::RaceNumberMix();
+    if (g_chaosRandom == 0) g_chaosRandom = 1;  // it would stay 0
     g_chaosBombs = 0;
     if (racedata == 0 || Netplay::Active()) return;
     const uint32_t net = Memory::Read32(kChaosNet);

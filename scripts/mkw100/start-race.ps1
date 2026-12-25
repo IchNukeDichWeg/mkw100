@@ -22,6 +22,7 @@ param(
     [ValidateSet('', 'you', 'leader', 'crowd', 'tv')][string]$Camera = '',   # whom it follows; tv: a new view every few seconds
     [ValidateSet('', 'usual', 'rr', 'cx')][string]$Looks = '',        # the other racers' looks: Retro Rewind's or Character Expansion's
     [string]$Setup = '', [string]$Save = '', [switch]$Surprise,
+    [string]$RaceNumber = '',                                         # random: another race every time, also when the computer drives you; or the number of one to see again
     [switch]$Record, [switch]$ScrollResults, [switch]$List, [switch]$ShowCommand, [string]$Game = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -150,7 +151,7 @@ $memory = Join-Path $stage 'UserData\race-studio.json'
 $setupFile = Join-Path $stage 'UserData\race-setups.json'
 
 # What to start with: the last choices, then what the command line names.
-$c = @{ track = 8; character = 22; vehicle = 23; racers = 100; laps = 3; start = 'last'; driver = 'you'; rivals = 'varied'; record = $false; scroll = $false; chaos = ''; giveme = 'none'; fromlap = 0; camera = 'you'; looks = 'usual' }
+$c = @{ track = 8; character = 22; vehicle = 23; racers = 100; laps = 3; start = 'last'; driver = 'you'; rivals = 'varied'; record = $false; scroll = $false; chaos = ''; giveme = 'none'; fromlap = 0; camera = 'you'; looks = 'usual'; number = '' }
 $usual = $c.Clone()
 function Use-Choices($from) { foreach ($k in @($c.Keys)) { $c[$k] = if ($null -ne $from.$k) { $from.$k } else { $usual[$k] } } }
 function Read-Setups {
@@ -190,7 +191,7 @@ if ($Racers) { $c.racers = $Racers }; if ($Laps) { $c.laps = $Laps }; if ($Start
 if ($Driver) { $c.driver = $Driver }; if ($Rivals) { $c.rivals = if ($Rivals -in 'varied', 'standard') { $Rivals } else { Write-Rivals (Read-Rivals $Rivals) } }
 if ($GiveMe) { $c.giveme = $GiveMe }; if ($FromLap -ge 0) { $c.fromlap = $FromLap }
 if ($Record) { $c.record = $true }; if ($ScrollResults) { $c.scroll = $true }; if ($Chaos) { $c.chaos = $Chaos }
-if ($Camera) { $c.camera = $Camera }; if ($Looks) { $c.looks = $Looks }
+if ($RaceNumber) { $c.number = $RaceNumber }; if ($Camera) { $c.camera = $Camera }; if ($Looks) { $c.looks = $Looks }
 
 # 'size:50,cc:400' as a table; only what is not normal.
 function Read-Chaos([string]$text) {
@@ -226,6 +227,8 @@ function Get-Options {
     if ($gift.Count -gt 2) { $o += '--race-help=' + (($gift[2..($gift.Count - 1)] | ForEach-Object { "$($c.fromlap):$_" }) -join ',') }
     [void](Read-Chaos $c.chaos)
     if ($c.chaos) { $o += "--chaos=$($c.chaos -replace '\s')" }
+    if ($c.number -and "$($c.number)" -ne 'random' -and ("$($c.number)" -notmatch '^\d{1,6}$' -or [int]$c.number -lt 1)) { throw 'Race number: random, or 1 to 999999.' }
+    if ($c.number) { $o += "--race-number=$($c.number)" }
     if ($c.record) { $o += '--race-record' }
     if ($c.scroll) { $o += '--race-results=scroll' }
     if ($c.camera -ne 'you') { $o += "--race-camera=$($c.camera)" }
@@ -235,7 +238,7 @@ function Get-Options {
 function Get-Command-Line {
     $t = "Start-Race.cmd -Track `"$($tracks[$c.track])`" -Character `"$($characters[$c.character])`" -Vehicle `"$($vehicles[$c.vehicle])`" -Racers $($c.racers) -Laps $($c.laps) -Start $($c.start) -Driver $($c.driver) -Rivals `"$($c.rivals)`""
     if ($c.giveme -ne 'none') { $t += " -GiveMe $($c.giveme) -FromLap $($c.fromlap)" }
-    if ($c.chaos) { $t += " -Chaos `"$($c.chaos)`"" }; if ($c.record) { $t += ' -Record' }; if ($c.scroll) { $t += ' -ScrollResults' }
+    if ($c.chaos) { $t += " -Chaos `"$($c.chaos)`"" }; if ($c.number) { $t += " -RaceNumber $($c.number)" }; if ($c.record) { $t += ' -Record' }; if ($c.scroll) { $t += ' -ScrollResults' }
     if ($c.camera -ne 'you') { $t += " -Camera $($c.camera)" }; if ($c.looks -ne 'usual') { $t += " -Looks $($c.looks)" }; $t
 }
 # What the game file does not know of these options: it is older than this window (files updated, not built again). It would end with
@@ -303,7 +306,8 @@ $bLooks = Add-Row 'Their looks' (New-List ($looksOf | ForEach-Object { $_[1] }))
 $bCamera = Add-Row 'Camera' (New-List ($cameras | ForEach-Object { $_[1] }))
 $bGift = Add-Row 'Give me' (New-List ($gifts | ForEach-Object { $_[1] }))
 $bFromLap = Add-Row '... from lap' (New-Object Windows.Forms.NumericUpDown -Property @{ Minimum = 0; Maximum = 99 })
-$bRecord = Add-Row '' (New-Object Windows.Forms.CheckBox -Property @{ Text = 'Record the race as a video' })
+$bRandom = Add-Row '' (New-Object Windows.Forms.CheckBox -Property @{ Text = 'A different race every time, also when the computer drives' })
+$script:y -= 8; $bRecord = Add-Row '' (New-Object Windows.Forms.CheckBox -Property @{ Text = 'Record the race as a video' })
 $script:y -= 8; $bScroll = Add-Row '' (New-Object Windows.Forms.CheckBox -Property @{ Text = 'Results roll up to the winner' })
 $note = New-Object Windows.Forms.Label -Property @{ Location = "16,$script:y"; Size = '438,110'; ForeColor = 'DimGray'; Font = (New-Object Drawing.Font 'Segoe UI', 9) }
 $body.Controls.Add($note)
@@ -366,7 +370,7 @@ function Read-Window {
     $c.track = $bTrack.SelectedIndex; $c.character = $bCharacter.SelectedIndex; $c.vehicle = $script:shown[$bVehicle.SelectedIndex]
     $c.racers = [int]$bRacers.Value; $c.laps = [int]$bLaps.Value; $c.start = $bStart.Text.Trim().ToLowerInvariant()
     $c.driver = ('you', 'computer')[$bDriver.SelectedIndex]; $c.rivals = ('varied', 'standard', $script:mix)[$bRivals.SelectedIndex]
-    $c.record = $bRecord.Checked; $c.scroll = $bScroll.Checked; $c.giveme = $gifts[$bGift.SelectedIndex][0]; $c.fromlap = [int]$bFromLap.Value
+    if ($bRandom.Checked) { if (!$c.number) { $c.number = 'random' } } else { $c.number = '' }; $c.record = $bRecord.Checked; $c.scroll = $bScroll.Checked; $c.giveme = $gifts[$bGift.SelectedIndex][0]; $c.fromlap = [int]$bFromLap.Value
     $c.camera = $cameras[$bCamera.SelectedIndex][0]; $c.looks = $looksOf[$bLooks.SelectedIndex][0]
     $c.chaos = ($options | ForEach-Object {
         $b = $bChaos[$_[0]]; $n = if ($b -is [Windows.Forms.ComboBox]) { $b.SelectedIndex + $_[1] } elseif ($b -is [Windows.Forms.CheckBox]) { [int]$b.Checked } else { [int]$b.Value }
@@ -377,7 +381,7 @@ function Show-Choices {
     $at = { param($list, $value) [Math]::Max([array]::IndexOf(@($list | ForEach-Object { $_[0] }), "$value"), 0) }
     $bTrack.SelectedIndex = $c.track; $bCharacter.SelectedIndex = $c.character; Set-Vehicles $c.vehicle
     $bRacers.Value = [Math]::Min([Math]::Max([int]$c.racers, 1), 10240); $bLaps.Value = [Math]::Min([Math]::Max([int]$c.laps, 1), 99); $bStart.Text = "$($c.start)"
-    $bDriver.SelectedIndex = [int]($c.driver -eq 'computer'); if ($c.rivals -in 'varied', 'standard') { $bRivals.SelectedIndex = [int]($c.rivals -eq 'standard') } else { $script:mix = "$($c.rivals)"; $bRivals.SelectedIndex = 2 }; $bRecord.Checked = $c.record; $bScroll.Checked = $c.scroll
+    $bDriver.SelectedIndex = [int]($c.driver -eq 'computer'); if ($c.rivals -in 'varied', 'standard') { $bRivals.SelectedIndex = [int]($c.rivals -eq 'standard') } else { $script:mix = "$($c.rivals)"; $bRivals.SelectedIndex = 2 }; $bRandom.Checked = [bool]$c.number; $bRecord.Checked = $c.record; $bScroll.Checked = $c.scroll
     $bGift.SelectedIndex = & $at $gifts $c.giveme; $bFromLap.Value = [Math]::Min([Math]::Max([int]$c.fromlap, 0), 99)
     $bCamera.SelectedIndex = & $at $cameras $c.camera; $bLooks.SelectedIndex = & $at $looksOf $c.looks
     try { Set-Chaos (Read-Chaos $c.chaos) } catch { Set-Chaos @{} }

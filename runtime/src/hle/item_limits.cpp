@@ -17,6 +17,7 @@
 
 #include "kart_workers.h"
 #include "abi_bridge.h"
+#include "boot_race.h"
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
 #include "guest_abi/wide_bytes.h"
@@ -82,7 +83,8 @@ uint32_t ItemPlayerCount() {
 // are always the stock ones.
 extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
     const uint32_t players = ItemPlayerCount();
-    gFieldRollState = kFieldRollSeed;
+    gFieldRollState = kFieldRollSeed ^ BootRace::RaceNumberMix();
+    if (gFieldRollState == 0) gFieldRollState = 1;  // it would stay 0
     if (kScaleItemLimits && players > kItemStockPlayers) {
         for (uint32_t i = 0; i < kItemObjKinds; ++i) {
             const uint32_t address = kItemObjProperties + i * kItemObjStride + kItemObjLimit;

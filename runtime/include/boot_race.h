@@ -43,6 +43,10 @@ bool Scripted();
 bool Studio();
 // `--race-start=<place>`: the place the player's racer starts in, 0 for the usual one (last).
 uint32_t StartPlace();
+// `--race-number=<1..999999>` or `random` (one for this start of the game): other random numbers from the start on, so another race with the
+// same settings; the same number is the same race again (computer-driven; it is in the log and in a video's list of moments). 0 without.
+uint32_t RaceNumber();
+uint32_t RaceNumberMix();  // to mix into a random generator's fixed start value; 0 without, and online
 // `--lockstep` (with --race-cpu or --race-auto): from the first race frame on, VI retraces follow produced frames
 // instead of the wall clock (VI_HLE_EnableLockstep), so a slow host cannot change the race.
 bool Lockstep();

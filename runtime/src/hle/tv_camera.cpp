@@ -222,6 +222,7 @@ void TvCamera::RaceFrame(uint32_t raceinfo) {
 }
 
 int TvCamera::Shown() { return g_tv.on && TvSameRace() ? int(g_tv.racer) : -1; }
+uint32_t TvCamera::Leader(uint32_t raceinfo, uint32_t racers) { return TvLeader(raceinfo, racers); }
 TvCamera::Filming TvCamera::Films() { return {g_tv.shot.who, g_tv.view == kTv}; }
 
 bool TvCamera::Place(uint32_t camera) {

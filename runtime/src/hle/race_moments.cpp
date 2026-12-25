@@ -5,6 +5,7 @@
 #include "guest_abi/wide_bytes.h"
 #include "hle/knockout.h"
 #include "hle/netplay.h"
+#include "boot_race.h"
 #include "memory.h"
 #include "race_recorder.h"
 
@@ -101,7 +102,8 @@ void RaceMoments::RaceFrame(uint32_t raceinfo) {
         m = Moments{};
         m.on = true;
         m.last.fill(kMomentsNever);
-        RaceRecorder::Moment(std::to_string(racers) + (racers == 1 ? " racer" : " racers"));  // 0:00, as chapters need it
+        RaceRecorder::Moment(std::to_string(racers) + (racers == 1 ? " racer" : " racers") +
+                             (BootRace::RaceNumberMix() != 0 ? ", race number " + std::to_string(BootRace::RaceNumber()) : ""));  // 0:00, as chapters need it
     }
     const bool go = m.frame < kMomentsGo && frame >= kMomentsGo;
     m.frame = frame;

@@ -29,6 +29,10 @@
 // through each other only if both are like that; everybody else is solid. The F10 setting "Karts in a jam drive through each other" ([local_vs] crowd_through, on by
 // default) and MKW100_TEST_CROWD=0 turn this off. Only where far pairs
 // are skipped: past 255, offline.
+//
+// So whom the camera films decides a little how a race goes: the same race filmed from another view (tv_camera.cpp) goes another way.
+// --race-same-in-every-view measures from the player's kart and from the leader's instead of from the camera, whatever is filmed: for a
+// race recorded once from each. The crowd view may then show karts that drive through each other.
 
 #include "abi_bridge.h"
 #include "guest_abi/array_overflow.h"
@@ -39,6 +43,7 @@
 #include "netplay.h"
 #include "hle/knockout.h"
 #include "hle/race_studio.h"
+#include "hle/tv_camera.h"
 #include "runtime_log.h"
 
 #include <algorithm>
@@ -46,6 +51,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -66,6 +72,19 @@ float Pair_Distance(uint32_t racers) {
 std::vector<uint8_t> g_farUnits(65536);
 std::vector<uint32_t> g_farSet;  // the units set in it
 std::atomic<uint64_t> g_pairCalls{0}, g_pairSkipped{0}, g_pairLeftOut{0};  // karts may run on several threads
+
+bool g_sameInEveryView = false;             // --race-same-in-every-view
+constexpr float kCameraBehind = 700.0f;     // the camera is about this far from its kart: what is near it is near the kart, too
+
+struct PairPoint { float x, y, z; };
+// Where a kart is, from its unit; false if it has none.
+bool Pair_Position(uint32_t players, uint32_t racer, PairPoint& at) {
+    const uint32_t player = Memory::Read32(players + 4 * racer), pointers = Pair_InRam(player) ? Memory::Read32(player) : 0;
+    const uint32_t unit = Pair_InRam(pointers) ? Memory::Read32(pointers + 0x4C) : 0, position = Pair_InRam(unit) ? Memory::Read32(unit) : 0;
+    if (!Pair_InRam(position)) return false;
+    at = {Memory::ReadFloat32(position), Memory::ReadFloat32(position + 4), Memory::ReadFloat32(position + 8)};
+    return true;
+}
 
 constexpr float kStands = 5.0f;        // slower than this a kart stands
 constexpr uint8_t kStuckAfter = 60;    // frames it has stood
@@ -144,6 +163,12 @@ bool Pair_Hits(uint32_t pointers) {
 
 }  // namespace
 
+bool FarPairs_ParseArgument(std::string_view arg) {
+    if (arg != "--race-same-in-every-view") return false;
+    g_sameInEveryView = true;
+    return true;
+}
+
 void FarPairs_Reset() {
     for (const uint32_t unit : g_farSet) g_farUnits[unit] = 0;
     g_farSet.clear();
@@ -161,7 +186,8 @@ void FarPairs_Frame(uint32_t mgr) {
     if (!Pair_InRam(mgr)) return;
     const uint32_t rd = Memory::Read32(0x809BD728);
     if (!Pair_InRam(rd)) return;
-    const float D = Pair_Distance(WideBytes::Read(rd + 0x24));
+    const uint32_t racers = WideBytes::Read(rd + 0x24);
+    float D = Pair_Distance(racers);
     if (D <= 0) return;
     const uint32_t players = Memory::Read32(mgr + 0x20);
     const uint32_t count = WideBytes::Read(mgr + 0x24);
@@ -170,6 +196,14 @@ void FarPairs_Frame(uint32_t mgr) {
     const bool crowd = !crowdOff && LocalVs::CrowdThrough() && !g_crowd.empty();
     const uint32_t raceinfo = Memory::Read32(0x809BD730);
     const bool racing = Pair_InRam(raceinfo) && Memory::Read32(raceinfo + 0x28) >= 2;
+    // Without bumps everybody is far anyway.
+    PairPoint from[2];
+    uint32_t points = 0;
+    if (g_sameInEveryView && !RaceStudio::NoBumps() && Pair_InRam(players) && Pair_InRam(raceinfo)) {
+        points += Pair_Position(players, 0, from[points]);
+        points += Pair_Position(players, TvCamera::Leader(raceinfo, std::min<uint32_t>(racers, PlayerSlots::kMaxPlayers)), from[points]);
+        if (points > 0) D += kCameraBehind;
+    }
     const auto passThrough = [](uint32_t unit) {
         g_farSet.push_back(unit);
         g_farUnits[unit] = 1;
@@ -186,7 +220,14 @@ void FarPairs_Frame(uint32_t mgr) {
         const uint32_t clip = Memory::Read32(player + 0x6C);
         if (!Pair_InRam(clip)) continue;
         float d2 = 1e30f;
-        for (uint32_t s = 0; s < screens; ++s) d2 = std::min(d2, Memory::ReadFloat32(clip + 0xC + 4 * s));
+        if (PairPoint at; points > 0 && Pair_Position(players, i, at)) {
+            for (uint32_t p = 0; p < points; ++p) {
+                const float dx = at.x - from[p].x, dy = at.y - from[p].y, dz = at.z - from[p].z;
+                d2 = std::min(d2, dx * dx + dy * dy + dz * dz);
+            }
+        } else if (points == 0) {
+            for (uint32_t s = 0; s < screens; ++s) d2 = std::min(d2, Memory::ReadFloat32(clip + 0xC + 4 * s));
+        }
         ++seen;
         for (int k = 0; k < 4; ++k) past[k] += d2 > marks[k] * marks[k];
         const uint32_t pointers = Memory::Read32(player);

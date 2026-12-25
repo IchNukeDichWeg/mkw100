@@ -24,6 +24,7 @@ void RaceFrame(uint32_t raceinfo);  // once a race step: who is shown (race_orac
 int Shown();                        // the racer filmed in the player's place; -1: the game's own camera
 struct Filming { View who; bool tv; };  // for the leader, the crowd or you; tv: one of the TV view's turns
 Filming Films();                    // while Shown() >= 0
+uint32_t Leader(uint32_t raceinfo, uint32_t racers);  // the racer in the best place who is still driving, whatever is filmed
 // The race camera's view is about to be worked out from its position and target: puts them behind the kart to show, and says
 // whether it did (chaos.cpp's wrapper of EGG::LookAtCamera::DoUpdateMatrix).
 bool Place(uint32_t camera);

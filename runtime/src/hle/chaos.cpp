@@ -37,6 +37,8 @@
 #include <stdexcept>
 #include <string>
 
+extern "C" uint32_t MKW100_PlayerSlotOffset(uint32_t index);
+
 const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"cc", 0, 9999, 0, "Engine class (cc)", "0: the game's own. 200 is 1.5 times 150cc, 1000 is 3.4 times, 9999 is 10.6 times. Karts can go through walls from about 400."},
     {"gravity", 5, 1000, 100, "Gravity %", "Low: long, high jumps."},
@@ -54,6 +56,7 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"item", -2, 0x12, -1, "Items from item boxes", ""},
     {"everyone", 0, 3, 0, "Everybody starts with", ""},
     {"everyone_again", 0, 120, 0, "And again every, seconds", "0: only at the start."},
+    {"everyone_who", 0, 3, 0, "... who gets it", "By the character: Toad and the babies are light, Mario and Peach are medium, Bowser and Wario are heavy."},
     {"random_hits", 0, 1, 0, "Every hit does something else", "A banana can squash you, a shell can send you flying."},
     {"go", 0, 1, 0, "You never stop accelerating", ""},
     {"items_every", 0, 600, 0, "An item for everybody, every, seconds", "As from an item box, for all with empty hands. 0: only from item boxes."},
@@ -219,6 +222,16 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
     *ctx = saved;
 }
 
+// Whether `everyone` is for this racer: by its character's weight class.
+bool ChaosGets(uint32_t racer) {
+    constexpr std::array<uint8_t, 24> kClass{{1, 0, 2, 2, 0, 0, 0, 1, 0, 2, 1, 2, 0, 0, 0, 1, 1, 1, 1, 2, 1, 2, 2, 2}};  // 0 light, 1 medium, 2 heavy
+    const int who = g_chaos[Chaos::kEveryoneWho];
+    const uint32_t racedata = Memory::Read32(kChaosRacedata);
+    if (who == 0 || !Memory::IsObjectRam(racedata)) return who == 0;
+    const uint32_t character = Memory::Read32(racedata + MKW100_PlayerSlotOffset(racer) + 0x34);
+    return character < kClass.size() && kClass[character] == who - 1;
+}
+
 } // namespace
 
 void Chaos::OnInitRace(uint32_t racedata) {
@@ -365,7 +378,7 @@ void Chaos::RacerFrame(CpuContext* ctx, uint32_t player) {
             }
         }
     }
-    if (!ChaosIs(kEveryone) || g_chaosEffect != g_chaosFrame || Knockout::Out(racer)) return;
+    if (!ChaosIs(kEveryone) || g_chaosEffect != g_chaosFrame || Knockout::Out(racer) || !ChaosGets(racer)) return;
     const CpuContext saved = *ctx;
     ChaosCall(ctx, g_chaos[kEveryone] == 1 ? kChaosStar : g_chaos[kEveryone] == 2 ? kChaosMega : kChaosBullet, player);
     *ctx = saved;
@@ -581,6 +594,9 @@ void Chaos::DrawSettings() {
                 }
                 ImGui::EndCombo();
             }
+        } else if (i == kEveryoneWho) {
+            constexpr std::array<const char*, 4> kWho{{"Everybody", "The light characters", "The medium characters", "The heavy characters"}};
+            changed = ImGui::Combo(e.label, &value, kWho.data(), int(kWho.size()));
         } else if (i == kEveryone) {
             constexpr std::array<const char*, 4> kNames{{"Nothing", "A star", "A Mega Mushroom", "A Bullet Bill"}};
             changed = ImGui::Combo(e.label, &value, kNames.data(), int(kNames.size()));

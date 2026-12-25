@@ -48,6 +48,13 @@ constexpr TvShot kTvAbove{TvCamera::kCrowd, 1700, 1000, 0};
 constexpr std::array<TvShot, 4> kTvTurns{{kTvBehind, kTvAbove, {TvCamera::kLeader, -900, 330, 60}, {TvCamera::kYou, 620, 230, 110}}};
 constexpr uint32_t kTvTurn = 8 * 60;      // race steps for each
 constexpr uint32_t kTvCrowdAgain = 600;   // the crowd view looks for a bigger one this often
+// The leader's view changes over when the same other racer has led for kTvLead, not sooner than kTvStay after the last time; or
+// after kTvSoon already when the filmed one has dropped back: past the kTvClose best, or further behind the leader than kTvNear.
+// (Karts bump each other near the leader, so with --race-same-in-every-view the filmed one must not be far from them.)
+constexpr uint32_t kTvLead = 120, kTvStay = 300, kTvSoon = 60, kTvClose = 10;
+constexpr float kTvNear = 3000.0f;
+constexpr uint32_t kTvGlide = 30;     // the way over to a kart nearer than kTvNear
+constexpr uint32_t kTvFinish = 180;  // this long with a racer who has finished
 constexpr float kTvCell = 2500.0f;        // a crowd: karts on a square this big
 
 std::atomic<int> g_tvView{TvCamera::kYou};
@@ -60,6 +67,10 @@ struct Tv {
     bool on = false;          // the camera is ours
     bool cut = true;          // the next picture starts a new view
     uint32_t racer = 0, turn = 0, since = 0, placed = 0;
+    uint32_t finished = 0;    // the race frame the filmed racer was first seen to have finished at
+    uint32_t ahead = 0, aheadSince = 0;  // who leads instead of the filmed racer, and since which race frame; ahead == racer: nobody
+    uint32_t from = 0;        // gliding over from this racer, which began at since
+    bool glides = false;
     std::array<float, 3> along{0, 0, 1};  // where the kart is heading, slowly followed
     bool swapped = false;
     std::array<uint32_t, 9> own{};        // the game's position, target and up
@@ -87,6 +98,16 @@ bool TvKart(uint32_t racer, TvVec& at, TvVec& along) {
     at = TvRead(physics + 0x68);
     along = TvRead(movement + 0x80);
     return std::isfinite(at.x + at.y + at.z) && std::isfinite(along.x + along.y + along.z);
+}
+
+bool TvFinished(uint32_t raceinfo, uint32_t racer) {
+    const uint32_t players = Memory::Read32(raceinfo + 0xC), player = Memory::IsObjectRam(players) ? Memory::Read32(players + 4 * racer) : 0;
+    return Memory::IsObjectRam(player) && (Memory::Read32(player + 0x38) & 2) != 0;
+}
+
+bool TvWinnerIn(uint32_t raceinfo, uint32_t racers) {
+    const uint32_t ranking = Memory::Read32(raceinfo + 0x18), id = Memory::IsObjectRam(ranking) ? WideBytes::Read(ranking) : racers;
+    return id < racers && TvFinished(raceinfo, id);
 }
 
 // The racer in the best place who is still driving.
@@ -139,6 +160,9 @@ void TvShow(const TvShot& shot, uint32_t racer, uint32_t frame) {
     g_tv.shot = shot;
     g_tv.racer = racer;
     g_tv.since = frame;
+    g_tv.finished = 0;
+    g_tv.ahead = racer;
+    g_tv.glides = false;
     g_tv.cut = true;
 }
 
@@ -146,6 +170,17 @@ void TvGiveBack(uint32_t camera) {
     if (!g_tv.swapped) return;
     g_tv.swapped = false;
     for (uint32_t i = 0; i < 9; ++i) Memory::Write32(camera + kTvPosition + 4 * i, g_tv.own[i]);
+}
+
+float TvApart(uint32_t a, uint32_t b) {
+    TvVec p, q, along;
+    if (!TvKart(a, p, along) || !TvKart(b, q, along)) return 1e30f;
+    return std::sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) + (p.z - q.z) * (p.z - q.z));
+}
+
+uint32_t TvPlace(uint32_t raceinfo, uint32_t racer) {
+    const uint32_t players = Memory::Read32(raceinfo + 0xC), player = Memory::IsObjectRam(players) ? Memory::Read32(players + 4 * racer) : 0;
+    return Memory::IsObjectRam(player) ? WideBytes::Read(player + 0x20) : 0;
 }
 
 // Not the race of g_tv any more, or not running: left to the menu, or a new one that has not stepped yet.
@@ -211,8 +246,26 @@ void TvCamera::RaceFrame(uint32_t raceinfo) {
         look(view == kTv ? kTvTurns[0] : view == kCrowd ? kTvAbove : kTvBehind);
     } else if (view == kTv && frame - tv.since >= kTvTurn) {
         look(kTvTurns[++tv.turn % kTvTurns.size()]);
-    } else if (view == kLeader && frame - tv.since >= 60) {  // somebody else is ahead for a second
-        if (TvLeader(raceinfo, racers) != tv.racer) look(kTvBehind); else tv.since = frame;
+    } else if (view == kLeader && !Knockout::Out(tv.racer) && TvFinished(raceinfo, tv.racer)) {  // stay a moment with who has just come in
+        if (tv.finished == 0) tv.finished = frame; else if (frame - tv.finished >= kTvFinish) look(kTvBehind);
+    } else if (view == kLeader && !Knockout::Out(tv.racer) && TvWinnerIn(raceinfo, racers)) {
+        // After the winner somebody finishes all the time: follow this one until they are in too.
+    } else if (view == kLeader && !Knockout::Out(tv.racer)) {
+        const uint32_t leader = TvLeader(raceinfo, racers), last = tv.racer;
+        if (leader != tv.ahead) { tv.ahead = leader; tv.aheadSince = frame; }
+        if (leader != last) {
+            const float apart = TvApart(last, leader);
+            const bool back = TvPlace(raceinfo, last) > kTvClose || apart > kTvNear;
+            if ((frame - tv.aheadSince >= kTvLead && frame - tv.since >= kTvStay) || (back && frame - tv.since >= kTvSoon)) {
+                look(kTvBehind);
+                if (apart <= kTvNear) {
+                    tv.from = last;
+                    tv.glides = true;
+                    tv.cut = false;
+                    RT_LOGF("tv-camera", "gliding over from racer %u, %.0f away\n", last, double(apart));
+                }
+            }
+        }
     } else if (view == kCrowd && frame - tv.since >= kTvCrowdAgain) {
         look(kTvAbove);
     } else if (Knockout::Out(tv.racer)) {
@@ -230,6 +283,16 @@ bool TvCamera::Place(uint32_t camera) {
     if (!tv.on || camera != TvRaceCamera() || !TvSameRace()) return false;
     TvVec at, along;
     if (!TvKart(tv.racer, at, along)) return false;
+    if (tv.glides) {
+        TvVec last, unused;
+        const float way = float(tv.frame - tv.since) / float(kTvGlide);
+        if (way >= 1.0f || Knockout::Out(tv.from) || !TvKart(tv.from, last, unused)) {
+            tv.glides = false;
+        } else {
+            const float rest = 1.0f - way * way * (3.0f - 2.0f * way);
+            at = {at.x + (last.x - at.x) * rest, at.y + (last.y - at.y) * rest, at.z + (last.z - at.z) * rest};
+        }
+    }
     const float length = std::sqrt(along.x * along.x + along.y * along.y + along.z * along.z);
     if (length > 0.01f) {
         const float follow = tv.cut ? 1.0f : tv.frame != tv.placed ? 0.08f : 0.0f;

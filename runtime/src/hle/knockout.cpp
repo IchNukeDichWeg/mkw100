@@ -46,6 +46,7 @@ constexpr uint32_t kKnockoutKarts = 0x809C18F8;     // Kart::Manager*: array of 
 constexpr uint32_t kKnockoutVanish = 0x805813A4;    // Kart::Movement, 1
 constexpr uint32_t kKnockoutVisible = 0x80590A8C;   // Kart::Link::ToggleKartVisible(link, on)
 constexpr uint32_t kKnockoutHidden = 0x80000;       // kart state +0xC: it has vanished
+constexpr uint32_t kKnockoutBill = 0x08000000;     // the same word: in a Bullet Bill
 constexpr uint32_t kKnockoutDamage = 0x805675DC;    // Kart::Damage::SetDamage(damage, kind, -, 1: also when mega, kind it became*, -)
 constexpr uint32_t kKnockoutThrown = 7;            // the kind of an explosion
 constexpr uint32_t kKnockoutFlight = 45;           // race frames in the air before it shrinks
@@ -174,6 +175,9 @@ void KnockoutLeave(CpuContext* ctx, uint32_t frame) {
             KnockoutCall(ctx, kKnockoutVisible, Memory::Read32(pointers + 0x28), 0);
             Memory::Write32(state + 0xC, (Memory::Read32(state + 0xC) & ~0x40000u) | kKnockoutHidden);
         }
+        // Out in a Bullet Bill: nothing of the kart is calculated any more, so it would stay in it, and the boxes give nobody one while any
+        // kart is (Item::SlotData::DecideItem, 0x807BB7F8).
+        Memory::Write32(state + 0xC, Memory::Read32(state + 0xC) & ~kKnockoutBill);
         g_knockoutGone[one.racer] = 1;
         g_knockoutAnyGone = true;
         return true;

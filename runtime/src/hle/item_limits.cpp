@@ -29,6 +29,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 namespace {
@@ -150,8 +151,7 @@ static void ItemSlot_Decide(CpuContext* ctx) {
 }
 
 // ItemSlotData::DecideItem(this, boxType, position, isHuman, hasTriple, player) -> ItemId.
-extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
-    KartWorkers::WaitForEarlier();  // karts may run on several threads (kart_loops.cpp): in the game's order
+static void ItemSlot_DecideForRace(CpuContext* ctx) {
     // The table has a row for every place of the field that started (item_slots.cpp). With most of it knocked out the places left were
     // all in its front rows: no lightning, star or Bullet Bill for anybody. The box goes by the place among those still in.
     const uint32_t started = ItemPlayerCount(), players = Knockout::StillIn(started);
@@ -166,5 +166,12 @@ extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
         *ctx = entry;
         ItemSlot_Decide(ctx);
     }
+}
+extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
+    KartWorkers::WaitForEarlier();  // karts may run on several threads (kart_loops.cpp): in the game's order
+    static const bool logged = std::getenv("MKW100_TEST_ITEM_PULLS") != nullptr;  // tests: which place gets what
+    const uint32_t place = ctx->gpr[5];
+    ItemSlot_DecideForRace(ctx);
+    if (logged) RT_LOGF("item-pulls", "race frame %u: place %u of %u: item %u\n", Memory::Read32(Memory::Read32(0x809BD730) + 0x20), place, Knockout::StillIn(ItemPlayerCount()), ctx->gpr[3]);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807BB42C, ItemSlot_DecideItem_807bb42c, "ItemSlot_DecideItem_807bb42c");

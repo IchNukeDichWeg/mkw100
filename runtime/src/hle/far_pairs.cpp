@@ -52,6 +52,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -80,7 +81,8 @@ struct PairPoint { float x, y, z; };
 // Where a kart is, from its unit; false if it has none.
 bool Pair_Position(uint32_t players, uint32_t racer, PairPoint& at) {
     const uint32_t player = Memory::Read32(players + 4 * racer), pointers = Pair_InRam(player) ? Memory::Read32(player) : 0;
-    const uint32_t unit = Pair_InRam(pointers) ? Memory::Read32(pointers + 0x4C) : 0, position = Pair_InRam(unit) ? Memory::Read32(unit) : 0;
+    const uint32_t unit = Pair_InRam(pointers) ? Memory::Read32(pointers + 0x4C) : 0;  // in the shadow window, not in the game's heaps
+    const uint32_t position = unit != 0 ? Memory::Read32(unit) : 0;
     if (!Pair_InRam(position)) return false;
     at = {Memory::ReadFloat32(position), Memory::ReadFloat32(position + 4), Memory::ReadFloat32(position + 8)};
     return true;
@@ -203,6 +205,9 @@ void FarPairs_Frame(uint32_t mgr) {
         points += Pair_Position(players, 0, from[points]);
         points += Pair_Position(players, TvCamera::Leader(raceinfo, std::min<uint32_t>(racers, PlayerSlots::kMaxPlayers)), from[points]);
         if (points > 0) D += kCameraBehind;
+        if (static bool told = false; racing && !std::exchange(told, true)) {
+            RT_LOGF("far-pairs", "the same race in every view: near is measured from %u karts%s\n", points, points == 0 ? ", so NOT: from the camera" : "");
+        }
     }
     const auto passThrough = [](uint32_t unit) {
         g_farSet.push_back(unit);

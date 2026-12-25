@@ -5,7 +5,8 @@
 
 // mkw100: a race can be watched from behind somebody else: the leader, the middle of the biggest crowd, or like on TV with a new
 // view every few seconds. For races the computer drives (F9, --race-camera, scripts/mkw100/start-race.ps1). Only the picture
-// changes: the race, the place shown and the items are still those of the player's racer. Offline, one player.
+// and the race's display change (race_display.h: place, item, lap, time and map marker are those of the racer filmed), not the race.
+// Offline, one player.
 namespace TvCamera {
 
 enum View : int { kYou, kLeader, kCrowd, kTv, kViews };
@@ -20,6 +21,7 @@ int Current();
 
 // Game thread.
 void RaceFrame(uint32_t raceinfo);  // once a race step: who is shown (race_oracle.cpp)
+int Shown();                        // the racer filmed in the player's place; -1: the game's own camera
 // The race camera's view is about to be worked out from its position and target: puts them behind the kart to show, and says
 // whether it did (chaos.cpp's wrapper of EGG::LookAtCamera::DoUpdateMatrix).
 bool Place(uint32_t camera);

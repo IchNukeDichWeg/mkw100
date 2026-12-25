@@ -3377,6 +3377,22 @@
 0x807F1E54  0  wtrunc  0  0x0  # racer rlwinm RaceBalloons::OnItemObjTargeting (blue shell target vs the local racer)
 # Menu GP of w15 (r1k-gp1024c): results rows past 255 showed the time of racer & 0xFF.
 0x807F5994  0  wtrunc  0  0x0  # racer rlwinm (scale2) CtrlRaceResult::FillFinishTime: Raceinfo players[racer]
+# The race display of the racer the camera films (race_display.cpp), any racer number.
+0x807EEE24  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceItemWindow::IsInactive (display)
+0x807EEEE8  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceItemWindow::HasStarted (display)
+0x807EEFA8  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceItemWindow::OnUpdate (display)
+0x807EF844  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceLap::OnUpdate (display)
+0x807EF870  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceLap::OnUpdate (display)
+0x807F4A3C  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceRankNum::OnUpdate (display)
+0x807F7E68  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::GetPlayerMaxLap (display)
+0x807F7EE0  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::OnUpdate (display)
+0x807F8014  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::OnUpdate (display)
+0x807F81B4  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::OnUpdate (display)
+0x807F81FC  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::OnUpdate (display)
+0x807F82C0  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::HasPlayerFinished (display)
+0x807F82E0  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::FillLapSplitTimer (display)
+0x807F83D4  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::IsPlayerLast (display)
+0x807F83F4  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::FillFinishTimeTimer (display)
 # Menu GP of w30 (r1k-gp1024z): course objects sized their per-racer arrays with the racer count
 # read as a byte (new[](count), new[](count * 4)): 1024 & 0xFF = 0, so the arrays were empty and every
 # kart that touched the object wrote a flag (array[racer] = 1) or a word into the heap behind them, onto

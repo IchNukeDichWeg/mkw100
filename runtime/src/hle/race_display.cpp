@@ -1,0 +1,163 @@
+// mkw100: see race_display.h.
+//
+// The parts of the race display ask CtrlRaceBase::GetPlayerId (0x807EC7F8) whose they are, every frame: the position counter, the item
+// window, the lap counter. The clock has its own, CtrlRaceTime::GetPlayerId (0x807F7E80). In a race of one's own both give the local
+// player of the control's screen; here they give the racer the camera films. The game's own way to follow another racer
+// (Pages::RaceHUD::ChangeFocusedPlayer 0x80856B74, for watchers online) also moves the camera, the sound and the driver models, goes
+// to the first 12 racers only and needs a camera a racer (docs/mkw100/netplay.md): not used.
+//
+// Ids past 255: the `wtrunc` lines "display" of array-sites.txt (base game; a pack has fewer racers).
+
+#include "hle/race_display.h"
+
+#include "abi_bridge.h"
+#include "guest_abi/player_slots.h"
+#include "guest_abi/wide_bytes.h"
+#include "guest_function_imports.h"
+#include "hle/tv_camera.h"
+#include "memory.h"
+
+#include <algorithm>
+#include <cstdint>
+
+namespace {
+
+constexpr uint32_t kDisplayRacedata = 0x809BD728, kDisplayRaceinfo = 0x809BD730;
+constexpr uint32_t kDisplaySections = 0x809C1E38;      // SectionMgr*: the section +0
+constexpr uint32_t kDisplayPaused = 0x38B;             // Section: u8 paused
+constexpr uint32_t kDisplayHudSlot = 0x190;            // CtrlRaceBase: u8 screen
+constexpr uint32_t kDisplayClockSlot = 0x1A8;          // CtrlRaceTime: u8 screen
+constexpr uint32_t kDisplayHidden = 0x80;              // LayoutUIControl: u8
+constexpr uint32_t kDisplayPlayerType = 0x10;          // a racer in Racedata: 0 the local player, 1 the computer
+constexpr uint32_t kDisplayAnimator = 0x98;            // UIAnimator: AnimationGroup* (the first is the counter's place)
+constexpr uint32_t kDisplayPlayAtFrame = 0x8063CB20;   // AnimationGroup::PlayAnimationAtFrameAndDisable(group, id, frame)
+constexpr uint32_t kDisplayWarningUpdate = 0x807F22BC; // CtrlRaceItemBalloon::OnUpdate, in its vtable at +0x1C
+
+// CtrlRaceItemWindow: the item in the window (0x14: none). OnUpdate asks for its racer once, returning to:
+constexpr uint32_t kDisplayWindowItem = 0x198, kDisplayNoItem = 0x14, kDisplayWindowAsks = 0x807EEFA4;
+// CtrlRaceTime: 3 while a lap's time flashes (its frames at +0x1BC, over at 180), and the lap it last showed. Its first question returns to:
+constexpr uint32_t kDisplayClockState = 0x1B8, kDisplayClockFrames = 0x1BC, kDisplayClockLap = 0x1C0, kDisplayClockAsks = 0x807F7EDC;
+constexpr uint32_t kDisplayLapFlashes = 3, kDisplayFlashOver = 180;
+
+// CtrlRace2DMapCharacter: the arrow's pane; its material (vtable +0x68) has two s16 RGBA colours at +0x10.
+constexpr uint32_t kDisplayMapArrow = 0x1C4, kDisplayGetMaterial = 0x68, kDisplayColours = 0x10;
+
+// Whose a control was at its last update.
+struct DisplayOwner { uint32_t control = 0, raceinfo = 0, racer = 0; };
+DisplayOwner g_displayWindow, g_displayClock;
+int g_displayPlace = -1;               // the racer filmed at the position counter's last update
+struct DisplayMap { uint32_t raceinfo = 0, own = 0, coloured = 0; } g_displayMap;  // the player's marker; the one with its arrow's colour
+
+bool DisplayRam(uint32_t a) { return (a >= 0x80000000u && a < Memory::kMem2CachedEnd) || Memory::IsObjectRam(a); }
+
+// The same control in the same race has another racer than last time.
+bool DisplayChanged(DisplayOwner& last, uint32_t control, uint32_t racer) {
+    const DisplayOwner now{control, Memory::Read32(kDisplayRaceinfo), racer};
+    const bool changed = last.control == now.control && last.raceinfo == now.raceinfo && last.racer != racer;
+    last = now;
+    return changed;
+}
+
+uint32_t DisplayRacer(uint32_t racer) {  // RaceinfoPlayer*, or 0
+    const uint32_t raceinfo = Memory::Read32(kDisplayRaceinfo);
+    const uint32_t players = DisplayRam(raceinfo) ? Memory::Read32(raceinfo + 0xC) : 0;
+    const uint32_t player = DisplayRam(players) ? Memory::Read32(players + 4 * racer) : 0;
+    return DisplayRam(player) ? player : 0;
+}
+
+uint32_t DisplayMaterial(CpuContext* ctx, uint32_t marker) {  // of the marker's arrow
+    const uint32_t pane = Memory::Read32(marker + kDisplayMapArrow);
+    if (!DisplayRam(pane)) return 0;
+    const CpuContext saved = *ctx;
+    ctx->gpr[3] = pane;
+    InvokeIndirectCpu(Memory::Read32(Memory::Read32(pane) + kDisplayGetMaterial), ctx);
+    const uint32_t material = ctx->gpr[3];
+    *ctx = saved;
+    return DisplayRam(material) ? material : 0;
+}
+
+} // namespace
+
+// u8 CtrlRaceBase::GetPlayerId(this)
+extern "C" void RaceDisplay_PlayerId_807ec7f8(CpuContext* ctx) {
+    const uint32_t control = ctx->gpr[3], asks = ctx->lr;
+    const int shown = Memory::Read8(control + kDisplayHudSlot) == 0 ? TvCamera::Shown() : -1;
+    if (shown >= 0) ctx->gpr[3] = uint32_t(shown); else MKW_GUEST_NEXT(807EC7F8)(ctx);
+    // Another racer's item: drawn afresh, also when it is the same one (the last racer's roulette may have been in the window).
+    if (asks == kDisplayWindowAsks && DisplayChanged(g_displayWindow, control, ctx->gpr[3])) Memory::Write32(control + kDisplayWindowItem, kDisplayNoItem);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807EC7F8, RaceDisplay_PlayerId_807ec7f8, "RaceDisplay_PlayerId_807ec7f8");
+
+// u8 CtrlRaceTime::GetPlayerId(this)
+extern "C" void RaceDisplay_ClockPlayerId_807f7e80(CpuContext* ctx) {
+    const uint32_t control = ctx->gpr[3], asks = ctx->lr;
+    const int shown = Memory::Read8(control + kDisplayClockSlot) == 0 ? TvCamera::Shown() : -1;
+    if (shown >= 0) ctx->gpr[3] = uint32_t(shown); else MKW_GUEST_NEXT(807F7E80)(ctx);
+    if (asks != kDisplayClockAsks || !DisplayChanged(g_displayClock, control, ctx->gpr[3])) return;
+    // Another racer: being in another lap is no lap just done, and the last racer's lap time is over.
+    if (const uint32_t player = DisplayRacer(ctx->gpr[3])) Memory::Write32(control + kDisplayClockLap, Memory::Read8(player + 0x26));
+    if (Memory::Read32(control + kDisplayClockState) == kDisplayLapFlashes) Memory::Write32(control + kDisplayClockFrames, kDisplayFlashOver);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807F7E80, RaceDisplay_ClockPlayerId_807f7e80, "RaceDisplay_ClockPlayerId_807f7e80");
+
+void RaceDisplay::PlaceCounter(CpuContext* ctx, uint32_t control, uint32_t ownRacer) {
+    if (Memory::Read8(control + kDisplayHudSlot) != 0) return;
+    const int shown = TvCamera::Shown();
+    if (shown == g_displayPlace) return;
+    g_displayPlace = shown;
+    const uint32_t racer = shown >= 0 ? uint32_t(shown) : ownRacer;
+    if (Memory::Read32(control + 0x19C) == racer) return;  // CtrlRaceRankNum: u32 racer, place at +0x198
+    const uint32_t player = DisplayRacer(racer), group = Memory::Read32(control + kDisplayAnimator);
+    const uint32_t place = player != 0 ? WideBytes::Read(player + 0x20) : 0;
+    if (place == 0 || !DisplayRam(group)) return;
+    WideBytes::Write(control + 0x198, place);
+    const CpuContext saved = *ctx;
+    ctx->gpr[3] = group;
+    ctx->gpr[4] = 0;
+    ctx->fpr[1].d = double(std::min<uint32_t>(place, 12) - 1);  // past 12th the counter stays on its last picture (rank_icons.cpp)
+    InvokeIndirectCpu(kDisplayPlayAtFrame, ctx);
+    *ctx = saved;
+}
+
+RaceDisplay::MapMarker::MapMarker(CpuContext* ctx, uint32_t marker, uint32_t racer) {
+    const uint32_t raceinfo = Memory::Read32(kDisplayRaceinfo);
+    if (g_displayMap.raceinfo != raceinfo) g_displayMap = {raceinfo, 0, 0};
+    if (racer == 0) g_displayMap.own = marker;
+    const int shown = TvCamera::Shown();
+    if (shown <= 0 || (racer != 0 && racer != uint32_t(shown))) return;
+    const uint32_t racedata = Memory::Read32(kDisplayRacedata);
+    if (!DisplayRam(racedata)) return;
+    // The marker's look goes by its racer's type in Racedata: the local player's has the arrow and lies over the others.
+    m_type = PlayerSlots::PlayerAddress(racedata, racedata + PlayerSlots::kScenarioOffsets[0], racer) + kDisplayPlayerType;
+    m_was = Memory::Read32(m_type);
+    Memory::Write32(m_type, racer == 0 ? 1 : 0);
+    // Only the local player's arrow got a colour when the map was made.
+    if (racer == 0 || g_displayMap.own == 0 || g_displayMap.coloured == marker) return;
+    g_displayMap.coloured = marker;
+    const uint32_t from = DisplayMaterial(ctx, g_displayMap.own), to = DisplayMaterial(ctx, marker);
+    if (from == 0 || to == 0) return;
+    for (uint32_t i = 0; i < 16; i += 4) Memory::Write32(to + kDisplayColours + i, Memory::Read32(from + kDisplayColours + i));
+}
+
+RaceDisplay::MapMarker::~MapMarker() {
+    if (m_type != 0) Memory::Write32(m_type, m_was);
+}
+
+// The warning's update has a branch of its own for a paused game: the warning goes away, and stays away until the next shell.
+RaceDisplay::ItemWarning::ItemWarning(uint32_t control) {
+    if (TvCamera::Shown() <= 0 || !DisplayRam(control)) return;
+    const uint32_t vtable = Memory::Read32(control), sections = Memory::Read32(kDisplaySections);
+    if (!DisplayRam(vtable) || Memory::Read32(vtable + 0x1C) != kDisplayWarningUpdate) return;
+    const uint32_t section = DisplayRam(sections) ? Memory::Read32(sections) : 0;
+    if (!DisplayRam(section)) return;
+    m_control = control;
+    m_paused = section + kDisplayPaused;
+    m_was = Memory::Read8(m_paused);
+    Memory::Write8(m_paused, 1);
+}
+
+RaceDisplay::ItemWarning::~ItemWarning() {
+    if (m_control == 0) return;
+    Memory::Write8(m_paused, m_was);
+    Memory::Write8(m_control + kDisplayHidden, 1);
+}

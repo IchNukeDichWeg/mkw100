@@ -24,6 +24,7 @@
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "guest_function_imports.h"
+#include "hle/tv_camera.h"
 #include "local_vs.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
@@ -125,6 +126,7 @@ bool InRam(uint32_t a) { return Memory::IsObjectRam(a); }
 
 // The racer the hud slot belongs to: the local human whose local index is the slot.
 uint32_t RacerOfSlot(uint32_t slot) {
+    if (const int shown = slot == 0 ? TvCamera::Shown() : -1; shown >= 0) return uint32_t(shown);  // the racer filmed
     const uint32_t rd = Memory::Read32(kRacedata);
     if (rd == 0) return 0xFFFFFFFF;
     const uint32_t count = WideBytes::Read(rd + 0x24);

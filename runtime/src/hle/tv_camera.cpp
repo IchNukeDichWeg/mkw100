@@ -221,6 +221,8 @@ void TvCamera::RaceFrame(uint32_t raceinfo) {
     tv.on = true;
 }
 
+int TvCamera::Shown() { return g_tv.on && TvSameRace() ? int(g_tv.racer) : -1; }
+
 bool TvCamera::Place(uint32_t camera) {
     Tv& tv = g_tv;
     if (!tv.on || camera != TvRaceCamera() || !TvSameRace()) return false;

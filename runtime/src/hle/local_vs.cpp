@@ -15,7 +15,9 @@
 #include "hle/knockout.h"
 #include "hle/mii_racers.h"
 #include "hle/my_stuff.h"
+#include "hle/race_display.h"
 #include "hle/rivals.h"
+#include "hle/tv_camera.h"
 #include "hle/mod_build.h"
 #include "hle/netplay.h"
 #include "hle/netplay_vr.h"
@@ -1776,9 +1778,12 @@ void PollFinishNow(CpuContext* ctx) {
 
 extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
     const uint32_t self=ctx->gpr[3];
+    RaceDisplay::PlaceCounter(ctx,self,local_vs_detail::OwnRacer());
     MKW_GUEST_NEXT(807F4A08)(ctx);
-    // Any race, the first local player's counter (netplay: this game's own racer, not always racer 0).
-    if (Memory::Read32(self+0x19C)==local_vs_detail::OwnRacer()) LocalVsSampleSpeed();
+    // Any race, the first local player's counter (netplay: this game's own racer, not always racer 0; the racer filmed).
+    const int shown=TvCamera::Shown();
+    const uint32_t mine=shown>=0 ? uint32_t(shown) : local_vs_detail::OwnRacer();
+    if (Memory::Read32(self+0x19C)==mine) LocalVsSampleSpeed();
     if (!local_vs_detail::ExpandedOffline()) return;
     const uint32_t id=Memory::Read32(self+0x19C);  // the counter's racer (each split-screen player)
     const uint32_t info=Memory::Read32(MKW_GADDR(809BD730));
@@ -1789,7 +1794,7 @@ extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
     const uint32_t count=local_vs_detail::RaceCount();
     const bool icon=RankIcons::Show(ctx,self,rank,count,count>0xFF && local_vs_detail::racerTotal.load());
     // No icon: Show hid the counter, and the overlay draws player 1's number.
-    if (id!=local_vs_detail::OwnRacer()) return;  // other local players: the icon, or no counter
+    if (id!=mine) return;  // other local players: the icon, or no counter
     local_vs_detail::hudIcons=icon;
     if (!icon) Memory::Write8(self+0x80,1);  // no icon: hide the counter, the overlay draws the number
     // 16 bits each: with 8 for the place, 1021st of 1024 showed as "253/1027".

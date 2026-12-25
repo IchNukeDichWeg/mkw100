@@ -14,6 +14,7 @@
 
 #include "teams.h"
 #include "hle/knockout.h"
+#include "hle/race_display.h"
 
 #include "abi_bridge.h"
 #include "custom_messages.h"
@@ -285,7 +286,10 @@ void TeamUiMapDepth(uint32_t marker) {
 extern "C" void TeamUi_MapCharacterPosition_807eb3cc(CpuContext* ctx) {
     const uint32_t marker = ctx->gpr[3];
     gInMapMarker = Teams::Active();
-    MKW_GUEST_NEXT(807EB3CC)(ctx);
+    {
+        const RaceDisplay::MapMarker shown(ctx, marker, WideBytes::Read(marker + kMapPlayer));  // the racer filmed
+        MKW_GUEST_NEXT(807EB3CC)(ctx);
+    }
     gInMapMarker = false;
     TeamUiMapDepth(marker);
 }
@@ -662,7 +666,10 @@ REGISTER_NATIVE_WRAPPER_AS(0x807E9F5C, TeamUi_ConfirmTeamInit_807e9f5c, "TeamUi_
 // up/down picks a setting and left/right changes it; both columns are redrawn after a change.
 extern "C" void TeamUi_ControlUpdate_8063db00(CpuContext* ctx) {
     const uint32_t control = ctx->gpr[3];
-    MKW_GUEST_NEXT(8063DB00)(ctx);
+    {
+        const RaceDisplay::ItemWarning warning(control);  // none for another racer
+        MKW_GUEST_NEXT(8063DB00)(ctx);
+    }
     HudSpeedometerUpdate(ctx, control);  // hud_speedometer.cpp: our HUD speedometers
     for (const auto& row : g_awardRowTints) {  // the ceremony's team rows
         if (row.control != control || Memory::Read32(control) != row.vtable) continue;

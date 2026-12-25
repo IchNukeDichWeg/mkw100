@@ -66,7 +66,7 @@ finish. The same thing again within a few seconds is not told twice.
 
 What it passes to the game: `--race-studio` (a race to play or watch, not a test: it goes on to the results and the menus), `--race=<track>`,
 `--race-players=`, `--race-laps=`, `--race-roster=`, `--race-player=0:<character>:<vehicle>`, `--race-start=<place>`, `--race-cpu` (the
-game's own computer driver drives your racer; the camera and the display stay yours), `--race-record` (records this run without turning the setting on), `--race-results=scroll` (the results roll by themselves from your place up to the winner, or down to the last place if you won; F10 VS settings has it as a setting; a video goes on until they are there), `--race-camera=you|leader|crowd|tv`, `--race-skins=off|rr|cx`, `--race-rivals=<character>:<vehicle>:<share>,...` (the game's numbers or `any`, and `together`), `--chaos=<name>:<number>,...` and
+game's own computer driver drives your racer; the camera and the display stay yours unless `--race-camera` says otherwise), `--race-record` (records this run without turning the setting on), `--race-results=scroll` (the results roll by themselves from your place up to the winner, or down to the last place if you won; F10 VS settings has it as a setting; a video goes on until they are there), `--race-camera=you|leader|crowd|tv`, `--race-skins=off|rr|cx`, `--race-rivals=<character>:<vehicle>:<share>,...` (the game's numbers or `any`, and `together`), `--chaos=<name>:<number>,...` and
 `--race-help=<lap>:<item or repeat=...>,...` (the items for you; `use=0` before them leaves them in your slot instead of using them at once, so `--race-help=0:use=0,0:mushroom` starts you with a mushroom; the words are in `race_studio.cpp`).
 
 ## Race controls (F9)
@@ -85,7 +85,8 @@ In an offline race, while the panel is open or after a start from the window:
 The panel has the other items too, "Use it at once" (off: the item waits in your slot), and "Karts bump into each other". They use the game's own item
 code: a Bullet Bill waits until the road is under you, nothing is given while you fall. A race with this help is not a clean result.
 
-**The camera** shows somebody else while the race goes on as it was: the place, the items and the map on the screen stay yours. TV changes every eight seconds: behind the
+**The camera** shows somebody else while the race goes on as it was, and the display on the screen is that racer's: place, item, lap, time, speed and the arrow on
+the map (`race_display.cpp`). The warning of a shell on its way to you is left out until the view is yours again. Sounds stay yours. TV changes every eight seconds: behind the
 leader, over the biggest crowd, in front of the leader, behind you. It does not look out for walls, so a hill or a tunnel can get in the way for a
 moment. Offline and with one player only, from GO to the finish.
 

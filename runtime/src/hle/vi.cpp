@@ -157,6 +157,7 @@ void PutViStateBack() {
     g_vi.lastRetrace = Clock::now();
 }
 MKW_SAVE_STATE(s_lockstepCredits);
+MKW_SAVE_STATE_KEPT(g_viKept);  // but for its time point, which a load sets anew, it is just bytes
 MKW_SAVE_STATE_PART("video timing", nullptr, KeepViState, PutViStateBack);
 
 

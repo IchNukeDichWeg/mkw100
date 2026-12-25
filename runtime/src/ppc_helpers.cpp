@@ -93,6 +93,7 @@ uint64_t GetTimeBase() {
 }
 
 MKW_SAVE_STATE(g_sprShadow, g_reservationAddr, g_hasReservation);
+MKW_SAVE_STATE_KEPT(g_timeBaseKept);
 MKW_SAVE_STATE_PART("clock", nullptr, [] { g_timeBaseKept = GetTimeBase(); }, [] { g_timeBaseBack += GetTimeBase() - g_timeBaseKept; });
 
 constexpr uint32_t kFpscrFx = 1u << 31;

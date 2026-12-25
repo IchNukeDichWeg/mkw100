@@ -23,6 +23,7 @@
 #include "wiimote_host.h"
 
 #include <imgui.h>
+#include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
@@ -39,6 +40,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
+#include <mutex>
 #include <limits>
 #include <iostream>
 #include <string>
@@ -1348,13 +1351,15 @@ void DrawAudioSettings() {
 }
 
 // On a thread of its own: the shell can take long, and more stack than a game thread has.
-void OpenRecordingsFolder() {
+void OpenFolder(std::filesystem::path which) {
 #if defined(_WIN32)
-    std::thread([folder = RaceRecorder::Folder()] {
+    std::thread([folder = std::move(which)] {
         std::error_code ignored;
         std::filesystem::create_directories(folder, ignored);
         ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }).detach();
+#else
+    (void)which;
 #endif
 }
 
@@ -1367,7 +1372,7 @@ void DrawRecordingSettings() {
     if (ImGui::Checkbox("High quality, for YouTube or cutting (from the next race on)", &high)) RuntimeConfigFile::SetRecordHighQuality(high);
     ImGui::TextDisabled("Every race becomes an MP4 file until you turn this off. A minute takes up to about %d MB.", high ? 400 : 100);
     ImGui::TextDisabled("The video is smooth and at normal speed even when the game is slow. A very slow game is silent while it records.");
-    if (ImGui::Button("Open folder")) OpenRecordingsFolder();
+    if (ImGui::Button("Open folder")) OpenFolder(RaceRecorder::Folder());
     const RaceRecorder::Status status = RaceRecorder::CurrentStatus();
     ImGui::SameLine();
     if (!status.notice.empty()) {
@@ -1379,6 +1384,46 @@ void DrawRecordingSettings() {
     } else {
         ImGui::NewLine();
     }
+}
+
+#if defined(_WIN32)
+// The folder the player picked in Windows' own window, which answers on any thread.
+std::mutex g_pickedFolderMutex;
+std::string g_pickedFolder;
+
+void SDLCALL OnFolderPicked(void*, const char* const* files, int) {
+    if (files == nullptr || files[0] == nullptr) return;  // an error, or cancelled
+    std::lock_guard lock(g_pickedFolderMutex);
+    g_pickedFolder = files[0];
+}
+#endif
+
+// States in files: only on Windows, and only for races that Start-Race.cmd started.
+void DrawSaveStateSettings() {
+#if defined(_WIN32)
+    ImGui::Separator();
+    {
+        std::lock_guard lock(g_pickedFolderMutex);
+        if (!g_pickedFolder.empty()) RuntimeConfigFile::SetSaveStateFolder(std::exchange(g_pickedFolder, {}));
+    }
+    static constexpr std::array<uint32_t, 6> kMinutes = {0, 5, 10, 15, 30, 60};
+    const auto name = [](uint32_t minutes) { return minutes == 0 ? std::string("Off") : "Every " + std::to_string(minutes) + " minutes"; };
+    const uint32_t minutes = RuntimeConfigFile::SaveStateMinutes();
+    if (ImGui::BeginCombo("Save long races to disk", name(minutes).c_str())) {
+        for (const uint32_t choice : kMinutes) {
+            if (ImGui::Selectable(name(choice).c_str(), choice == minutes)) RuntimeConfigFile::SetSaveStateMinutes(choice);
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::TextDisabled("For races from Start-Race.cmd. Continue-Race.cmd goes on after the game was closed or crashed. F6 saves at any time.");
+    ImGui::TextDisabled("Up to four files a race, each about as large as the race's memory. Only this build of the game can use them.");
+    if (ImGui::Button("Save now")) SaveState::SaveToDisk();
+    ImGui::SameLine();
+    if (ImGui::Button("Open folder##states")) OpenFolder(SaveState::Folder());
+    ImGui::SameLine();
+    if (ImGui::Button("Another folder...")) SDL_ShowOpenFolderDialog(&OnFolderPicked, nullptr, nullptr, nullptr, false);
+    ImGui::TextDisabled("%s", RuntimeConfigFile::PathToUtf8(SaveState::Folder()).c_str());
+#endif
 }
 
 void DrawGraphicsSettings() {
@@ -1543,6 +1588,7 @@ void DrawGraphicsSettings() {
         ImGui::TextDisabled("Recommended if you use it: 20000, about 8%% faster at 1024 racers. The lower, the sooner karts vanish in the distance.");
     }
     DrawRecordingSettings();
+    DrawSaveStateSettings();
     ImGui::Separator();
     ImGui::Text("Graphics API: %s", GraphicsApiDisplayName());
 }

@@ -11,6 +11,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 // Canonical MEM1/MEM2 physical address for any of the guest's cached, uncached
 // or physical aliases. Lives here rather than in the GX HLE so the tracking
@@ -140,3 +142,9 @@ inline bool HostRangeToGuest(const void* hostBase, uint64_t hostSize, uint32_t g
 void InstallAuroraHooks();
 
 } // namespace GxGuestWrite
+
+// mkw100: pictures the game copied from the screen into textures. They are on the graphics card only, by guest address and size (gx_copy.cpp).
+namespace GxCopies {
+std::vector<std::pair<uint32_t, uint32_t>> List();
+void Retire(uint32_t address, uint32_t size);
+} // namespace GxCopies

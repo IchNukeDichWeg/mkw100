@@ -114,6 +114,8 @@ struct RuntimeUserConfig {
     std::optional<bool> showFps;
     std::optional<bool> recordRaces;
     std::optional<bool> recordHighQuality;
+    std::optional<uint32_t> saveStateMinutes;           // [save_states] autosave_minutes
+    std::optional<std::string> saveStateFolder;         // [save_states] folder
     std::optional<bool> lowDetailCpus;
     std::optional<uint32_t> farCpuDistance;
     std::optional<bool> lowDetailCourse;
@@ -647,6 +649,8 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.showFps = FindConfigValue<bool>(document, "video", "show_fps");
     config.recordRaces = FindConfigValue<bool>(document, "video", "record_races");
     config.recordHighQuality = FindConfigValue<bool>(document, "video", "record_high_quality");
+    config.saveStateMinutes = FindConfigUint(document, "save_states", "autosave_minutes");
+    config.saveStateFolder = FindConfigValue<std::string>(document, "save_states", "folder");
     config.lowDetailCpus = FindConfigValue<bool>(document, "video", "low_detail_cpus");
     config.farCpuDistance = FindConfigUint(document, "video", "far_cpu_distance");
     config.lowDetailCourse = FindConfigValue<bool>(document, "video", "low_detail_course");
@@ -926,6 +930,16 @@ inline bool SetRecordRaces(bool value) {
 inline bool SetRecordHighQuality(bool value) {
     Mutable().recordHighQuality = value;
     return WriteSetting("video", "record_high_quality", value ? "true" : "false");
+}
+
+inline bool SetSaveStateMinutes(uint32_t value) {
+    Mutable().saveStateMinutes = value;
+    return WriteSetting("save_states", "autosave_minutes", std::to_string(value));
+}
+
+inline bool SetSaveStateFolder(std::string value) {
+    Mutable().saveStateFolder = value;
+    return WriteSetting("save_states", "folder", FormatString(value));
 }
 
 inline bool SetLowDetailCpus(bool value) {
@@ -1317,6 +1331,14 @@ inline bool RecordRaces(bool fallback = false) {
 // mkw100: those videos with about four times the data (race_video_file.cpp).
 inline bool RecordHighQuality(bool fallback = false) {
     return Get().recordHighQuality.value_or(fallback);
+}
+
+// mkw100: a race is written to disk every so many minutes, 0: never. And where; empty: SaveStates in the user data folder (hle/save_state.cpp).
+inline uint32_t SaveStateMinutes(uint32_t fallback = 0) {
+    return Get().saveStateMinutes.value_or(fallback);
+}
+inline std::string SaveStateFolder() {
+    return Get().saveStateFolder.value_or(std::string());
 }
 
 // mkw100: CPU racers past 12 use the game's split-screen low-detail models (hle/kart_lod.cpp).

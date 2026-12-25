@@ -41,7 +41,13 @@ constexpr float kSlow = 600.0f;                // units in that time; driving is
 constexpr float kWallNear = 1000.0f;           // how far ahead a wall counts
 constexpr float kNoWay = 1.0e30f;
 
-struct Point { StartGrid::Place at; bool usable; float toLine; std::vector<uint32_t> next; };
+struct Point {
+    StartGrid::Place at;
+    bool usable;
+    float toLine;
+    std::vector<uint32_t> next;
+    MKW_SAVE_STATE_FIELDS(at, usable, toLine, next)
+};
 struct Racer { float x = 0, z = 0; uint32_t slow = 0, again = 0; };
 std::vector<Point> g_points;
 std::vector<Racer> g_racers;

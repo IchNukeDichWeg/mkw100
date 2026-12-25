@@ -92,6 +92,7 @@ struct Manager {
     std::vector<int> unitIds;
     int count = 0, nextUnitId = 0, maxId = 0;
     bool overLogged = false;
+    MKW_SAVE_STATE_FIELDS(guest, origPool, origList, high, low, unitIds, count, nextUnitId, maxId, overLogged)
 };
 Manager g_mgr;
 MKW_SAVE_STATE(g_mgr);

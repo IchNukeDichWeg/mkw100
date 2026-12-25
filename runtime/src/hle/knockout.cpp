@@ -60,6 +60,7 @@ struct KnockoutRace {
     uint32_t bannerUntil = 0;
     bool over = false;
     std::vector<KnockoutLeaving> leaving;
+    MKW_SAVE_STATE_FIELDS(raceinfo, frame, next, order, bannerUntil, over, leaving)
 };
 KnockoutRace g_knockout;
 // By racer. Written between two updates of the karts, read during them.

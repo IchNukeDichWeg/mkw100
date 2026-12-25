@@ -1,5 +1,6 @@
 #include "host_context.h"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstring>
 
@@ -89,6 +90,12 @@ std::uintptr_t FiberWord(Handle context, std::size_t offset)
     return value;
 }
 
+// The end of the part that is copied, in whole words.
+std::uintptr_t TopFor(Handle context, const void* top)
+{
+    return top ? (reinterpret_cast<std::uintptr_t>(top) + sizeof(void*) - 1) & ~(sizeof(void*) - 1) : FiberWord(context, kFiberStackBase);
+}
+
 struct Trial {
     Handle back = nullptr;
     int steps = 0;
@@ -147,7 +154,7 @@ bool CanCopy()
 bool Copy(Handle context, const void* top, Copied& out)
 {
     const std::uintptr_t base = FiberWord(context, kFiberStackBase), limit = FiberWord(context, kFiberStackLimit);
-    const std::uintptr_t end = top ? reinterpret_cast<std::uintptr_t>(top) : base;
+    const std::uintptr_t end = TopFor(context, top);
     out.context = context;
     out.from = FiberWord(context, kFiberRegisters + offsetof(CONTEXT, Rsp));
     if (out.from % sizeof(void*) != 0 || out.from < limit || out.from >= end || end > base) {
@@ -165,6 +172,106 @@ void PutBack(const Copied& copied)
 {
     std::memcpy(reinterpret_cast<void*>(copied.from), copied.stack.data(), copied.stack.size());
     std::memcpy(static_cast<unsigned char*>(copied.context) + kFiberRegisters, copied.registers.data(), copied.registers.size());
+}
+
+namespace {
+constexpr std::size_t kFirstRegister = offsetof(CONTEXT, Rax);
+constexpr std::size_t kRegisters = 17;  // Rax to R15 and Rip, one after another
+static_assert(offsetof(CONTEXT, Rip) == kFirstRegister + (kRegisters - 1) * sizeof(DWORD64));
+
+const IMAGE_NT_HEADERS64* HeadersOf(const unsigned char* image)
+{
+    return reinterpret_cast<const IMAGE_NT_HEADERS64*>(image + reinterpret_cast<const IMAGE_DOS_HEADER*>(image)->e_lfanew);
+}
+}
+
+std::vector<Place> Places()
+{
+    std::vector<Place> places;
+    const auto add = [&](const char* name, const wchar_t* file) {
+        const auto* const image = reinterpret_cast<const unsigned char*>(GetModuleHandleW(file));
+        if (!image) {
+            return;
+        }
+        const IMAGE_NT_HEADERS64* const headers = HeadersOf(image);
+        places.push_back({name, reinterpret_cast<std::uintptr_t>(image), headers->OptionalHeader.SizeOfImage,
+                          std::uint64_t(headers->FileHeader.TimeDateStamp) << 32 | headers->OptionalHeader.CheckSum});
+    };
+    add("program", nullptr);
+    add("ntdll", L"ntdll.dll");
+    add("kernel32", L"kernel32.dll");
+    add("kernelbase", L"kernelbase.dll");
+
+    // The block with the program's own variables of this thread, and Windows' description of the thread, which ends with its first pages.
+    auto* const teb = reinterpret_cast<unsigned char*>(NtCurrentTeb());
+    places.push_back({"thread", reinterpret_cast<std::uintptr_t>(teb), 0x2000, 0});
+    const auto* const program = reinterpret_cast<const unsigned char*>(GetModuleHandleW(nullptr));
+    const IMAGE_DATA_DIRECTORY& at = HeadersOf(program)->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_TLS];
+    if (at.Size != 0) {
+        const auto* const directory = reinterpret_cast<const IMAGE_TLS_DIRECTORY64*>(program + at.VirtualAddress);
+        const DWORD index = *reinterpret_cast<const DWORD*>(static_cast<std::uintptr_t>(directory->AddressOfIndex));
+        std::uintptr_t blocks = 0, block = 0;
+        std::memcpy(&blocks, teb + 0x58, sizeof blocks);  // ThreadLocalStoragePointer, part of the ABI
+        std::memcpy(&block, reinterpret_cast<const void*>(blocks + index * sizeof block), sizeof block);
+        places.push_back({"thread variables", block, directory->EndAddressOfRawData - directory->StartAddressOfRawData + directory->SizeOfZeroFill, 0});
+    }
+    return places;
+}
+
+Place StackOf(Handle context)
+{
+    const std::uintptr_t limit = FiberWord(context, kFiberStackLimit);
+    return {{}, limit, FiberWord(context, kFiberStackBase) - limit, 0};
+}
+
+bool CanPutMoved(const Copied& copied, Handle context, const void* top)
+{
+    const std::uintptr_t end = TopFor(context, top);
+    return copied.registers.size() == sizeof(CONTEXT) && copied.stack.size() % sizeof(void*) == 0 && !copied.stack.empty() &&
+           (end - (copied.from + copied.stack.size())) % 0x1000 == 0 && end <= FiberWord(context, kFiberStackBase) &&
+           end - FiberWord(context, kFiberStackLimit) >= copied.stack.size();
+}
+
+void PutMoved(const Copied& copied, Handle context, const void* top, const std::vector<Move>& moves)
+{
+    const auto put = [&](unsigned char* to, const unsigned char* from, std::size_t words) {
+        for (std::size_t i = 0; i < words; ++i) {
+            std::uintptr_t word = 0;
+            std::memcpy(&word, from + i * sizeof word, sizeof word);
+            word = Moved(word, moves);
+            std::memcpy(to + i * sizeof word, &word, sizeof word);
+        }
+    };
+    put(reinterpret_cast<unsigned char*>(TopFor(context, top) - copied.stack.size()), copied.stack.data(), copied.stack.size() / sizeof(void*));
+    unsigned char* const registers = static_cast<unsigned char*>(context) + kFiberRegisters;
+    std::memcpy(registers, copied.registers.data(), copied.registers.size());
+    put(registers + kFirstRegister, copied.registers.data() + kFirstRegister, kRegisters);
+}
+
+std::vector<std::uintptr_t> Strays(const Copied& copied, const std::vector<Place>& places)
+{
+    std::vector<std::uintptr_t> strays;
+    const auto look = [&](const unsigned char* from, std::size_t words) {
+        for (std::size_t i = 0; i < words; ++i) {
+            std::uintptr_t word = 0;
+            std::memcpy(&word, from + i * sizeof word, sizeof word);
+            if (word < 0x100000000 || word >= 0x7FFFFFFF0000) {
+                continue;
+            }
+            if (std::any_of(places.begin(), places.end(), [&](const Place& p) { return word - p.from < p.size; })) {
+                continue;
+            }
+            MEMORY_BASIC_INFORMATION memory{};
+            if (VirtualQuery(reinterpret_cast<const void*>(word), &memory, sizeof memory) != 0 && memory.State == MEM_COMMIT) {
+                strays.push_back(word);
+            }
+        }
+    };
+    look(copied.stack.data(), copied.stack.size() / sizeof(void*));
+    if (copied.registers.size() == sizeof(CONTEXT)) {
+        look(copied.registers.data() + kFirstRegister, kRegisters);
+    }
+    return strays;
 }
 
 #define MKW_HOST_CONTEXT_COPIES 1
@@ -365,11 +472,41 @@ void Switch(Handle target)
 
 #endif
 
+std::vector<Move> MovesBetween(const std::vector<Place>& before, const std::vector<Place>& now)
+{
+    std::vector<Move> moves;
+    for (const Place& old : before) {
+        const auto same = std::find_if(now.begin(), now.end(), [&](const Place& p) { return p.name == old.name && p.stamp == old.stamp; });
+        // Stacks grow down, so theirs are counted from the end. Everything else has to be as large as it was.
+        const bool stack = old.name.rfind("stack ", 0) == 0;
+        if (same == now.end() || (!stack && same->size != old.size)) {
+            continue;
+        }
+        moves.push_back({old.from, old.size, stack ? (same->from + same->size) - (old.from + old.size) : same->from - old.from});
+    }
+    return moves;
+}
+
+std::uintptr_t Moved(std::uintptr_t address, const std::vector<Move>& moves)
+{
+    for (const Move& move : moves) {
+        if (address - move.from < move.size) {
+            return address + move.by;
+        }
+    }
+    return address;
+}
+
 #if !defined(MKW_HOST_CONTEXT_COPIES)
 // Not written for this system yet.
 bool CanCopy() { return false; }
 bool Copy(Handle, const void*, Copied&) { return false; }
 void PutBack(const Copied&) {}
+std::vector<Place> Places() { return {}; }
+Place StackOf(Handle) { return {}; }
+bool CanPutMoved(const Copied&, Handle, const void*) { return false; }
+void PutMoved(const Copied&, Handle, const void*, const std::vector<Move>&) {}
+std::vector<std::uintptr_t> Strays(const Copied&, const std::vector<Place>&) { return {}; }
 #endif
 
 } // namespace HostContext

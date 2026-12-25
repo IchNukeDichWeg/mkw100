@@ -135,25 +135,25 @@ public:
     void KeepState() {
         JoinMix();
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_kept = {m_mailState, m_toDspBusy, m_cmdListSize, m_cmdList, m_cpuMails, m_lastCpuMail, m_compressorPos, m_deferredResumeCallbacks,
+        s_kept = {m_mailState, m_toDspBusy, m_cmdListSize, m_cmdList, m_cpuMails, m_lastCpuMail, m_compressorPos, m_deferredResumeCallbacks,
                   m_bus, m_wmBus, m_lastMainVolume, m_lastAuxVolumes};
     }
 
     void PutStateBack() {
         JoinMix();
         std::lock_guard<std::mutex> lock(m_mutex);
-        m_mailState = m_kept.mailState;
-        m_toDspBusy = m_kept.toDspBusy;
-        m_cmdListSize = m_kept.cmdListSize;
-        m_cmdList = m_kept.cmdList;
-        m_cpuMails = m_kept.cpuMails;
-        m_lastCpuMail = m_kept.lastCpuMail;
-        m_compressorPos = m_kept.compressorPos;
-        m_deferredResumeCallbacks = m_kept.deferredResumeCallbacks;
-        m_bus = m_kept.bus;
-        m_wmBus = m_kept.wmBus;
-        m_lastMainVolume = m_kept.lastMainVolume;
-        m_lastAuxVolumes = m_kept.lastAuxVolumes;
+        m_mailState = s_kept.mailState;
+        m_toDspBusy = s_kept.toDspBusy;
+        m_cmdListSize = s_kept.cmdListSize;
+        m_cmdList = s_kept.cmdList;
+        m_cpuMails = s_kept.cpuMails;
+        m_lastCpuMail = s_kept.lastCpuMail;
+        m_compressorPos = s_kept.compressorPos;
+        m_deferredResumeCallbacks = s_kept.deferredResumeCallbacks;
+        m_bus = s_kept.bus;
+        m_wmBus = s_kept.wmBus;
+        m_lastMainVolume = s_kept.lastMainVolume;
+        m_lastAuxVolumes = s_kept.lastAuxVolumes;
     }
 
     void ShutdownMixWorker() {
@@ -1452,6 +1452,7 @@ private:
     uint16_t m_lastMainVolume = 0x8000;
     std::array<uint16_t, 3> m_lastAuxVolumes{};
 
+public:
     struct Kept {
         MailState mailState = MailState::WaitingForCmdListSize;
         bool toDspBusy = false;
@@ -1463,7 +1464,12 @@ private:
         std::array<std::array<int, kAxWiimoteSamplesPerFrame>, kAxWiimoteBusCount> wmBus{};
         uint16_t lastMainVolume = 0;
         std::array<uint16_t, 3> lastAuxVolumes{};
-    } m_kept;
+        MKW_SAVE_STATE_FIELDS(mailState, toDspBusy, cmdListSize, cmdList, cpuMails, lastCpuMail, compressorPos, deferredResumeCallbacks, bus,
+                              wmBus, lastMainVolume, lastAuxVolumes)
+    };
+    static Kept s_kept;
+
+private:
 
     // Mix worker handshake.
     std::thread m_mixThread;
@@ -1490,11 +1496,14 @@ private:
     std::array<AuxBlock, 24> m_auxIn{};
 };
 
+AXWii::Kept AXWii::s_kept;
+
 AXWii& Instance() {
     static AXWii ax;
     return ax;
 }
 
+MKW_SAVE_STATE_KEPT(AXWii::s_kept);
 MKW_SAVE_STATE_PART("sound mixer", nullptr, [] { Instance().KeepState(); }, [] { Instance().PutStateBack(); });
 
 } // namespace

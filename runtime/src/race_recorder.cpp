@@ -88,6 +88,10 @@ struct Picture {
 // freed, but emptied once it is complete: the drawing library may still hand over a picture for it.
 struct Video {
     std::filesystem::path path;
+    std::filesystem::path list;    // of moments
+    std::filesystem::path whole;   // what the parts become if there are several
+    std::vector<KeptPart> parts;   // this one is the last
+    uint64_t from = 0;             // the race step it begins with
     bool online = false;
     std::mutex mutex;
     std::condition_variable news;  // for the writer
@@ -148,7 +152,7 @@ void OnPicture(const AuroraCapturedFrame* frame, void* user) {
         if (!room) GiveUp(video, "the video encoder does not keep up");
     }
     if (wanted && !video.givenUp) {
-        Picture picture{.width = frame->width, .height = frame->height, .step = frame->stamp};
+        Picture picture{.width = frame->width, .height = frame->height, .step = frame->stamp - std::min(frame->stamp, video.from)};
         if (!video.spare.empty()) {
             picture.data = std::move(video.spare.back());
             video.spare.pop_back();
@@ -306,6 +310,35 @@ private:
                 RuntimeConfigFile::PathToUtf8(video_.path.filename()).c_str(), double(length) / kStepsPerSecond, pictures_, leftOut,
                 double(video_.bytes) / 1e6, took, waited);
         if (!good) RT_LOGF("recorder", "the file could not be completed (%s); it stays as it was written\n", file_.Error().c_str());
+        if (video_.parts.size() > 1) Join();
+    }
+
+    // A race that went on after a restart: all its parts in one file. Only this last part is then deleted, the earlier ones may have
+    // more of the race than was used.
+    void Join() {
+        std::vector<RaceVideoFile::Piece> pieces;
+        for (const KeptPart& part : video_.parts) {
+            pieces.push_back({RuntimeConfigFile::PathFromUtf8(part.path), VideoTime(part.step), int64_t(part.sound * 10'000'000 / kGameSoundRate)});
+        }
+        std::string error;
+        std::error_code ignored;
+        if (FreeSpace(video_.path.parent_path()) < kSpaceToGoOn + SizeOf(pieces)) {
+            error = "not enough room on the drive";
+        } else if (RaceVideoFile::Join(pieces, video_.whole, error)) {
+            std::filesystem::remove(video_.path, ignored);
+            Notice("The video of the whole race is complete: " + RuntimeConfigFile::PathToUtf8(video_.whole.filename()));
+            return;
+        }
+        Notice("The parts of the video could not be put together (" + error + "). They follow each other without a gap.");
+    }
+
+    static uint64_t SizeOf(const std::vector<RaceVideoFile::Piece>& pieces) {
+        uint64_t bytes = 0;
+        for (const RaceVideoFile::Piece& piece : pieces) {
+            std::error_code error;
+            if (const auto size = std::filesystem::file_size(piece.path, error); !error) bytes += size;
+        }
+        return bytes;
     }
 
     Video& video_;
@@ -335,6 +368,8 @@ uint32_t g_stage = 0;
 uint32_t g_frames = 0;
 MKW_SAVE_STATE(g_stage, g_frames);  // a race that was put back is not another one
 uint32_t g_stepsFinished = 0;
+bool g_held = false;                   // Hold
+std::optional<Kept> g_goOn;            // a race that is to go on with its video
 bool g_sceneDone = false;              // recorded, or not to be recorded
 
 std::deque<Clock::time_point> g_stepTimes;  // of the last second
@@ -395,7 +430,7 @@ bool EndVideo() {
         std::lock_guard lock(video->mutex);
         video->ended = true;
         video->endedAt = Clock::now();
-        video->length = g_step + 1;
+        video->length = g_step + 1 - std::min<uint64_t>(g_step + 1, video->from);
     }
     video->news.notify_all();
     return true;
@@ -405,8 +440,8 @@ void End() {
     if (EndVideo()) Pause();
 }
 
-// "2026-12-23 07-05-12 Luigi Circuit 1024 racers.mp4". A mod's courses have names of their own, which only it knows.
-std::string FileName(uint32_t racedata) {
+// "2026-12-23 07-05-12 Luigi Circuit 1024 racers". A mod's courses have names of their own, which only it knows.
+std::string NameOf(uint32_t racedata) {
     const std::time_t now = std::time(nullptr);
     std::tm local{};
 #if defined(_WIN32)
@@ -422,10 +457,21 @@ std::string FileName(uint32_t racedata) {
         const auto course = std::find_if(kCourseNames.begin(), kCourseNames.end(), [&](const CourseName& c) { return c.id == id; });
         if (course != kCourseNames.end()) name += std::string(" ") + course->name;
     }
-    return name + " " + std::to_string(WideBytes::Read(racedata + kRacers)) + " racers.mp4";
+    return name + " " + std::to_string(WideBytes::Read(racedata + kRacers)) + " racers";
 }
 
-bool Start(uint32_t racedata) {
+// The first free name for one more part.
+std::filesystem::path PartPath(const std::filesystem::path& first) {
+    for (uint32_t number = 2;; ++number) {
+        std::filesystem::path path = first.parent_path() / first.stem();
+        path += " (part " + std::to_string(number) + ").mp4";
+        std::error_code error;
+        if (!std::filesystem::exists(path, error)) return path;
+    }
+}
+
+// Null: from the race's first step.
+bool Start(uint32_t racedata, const Kept* before = nullptr) {
     const auto folder = Folder();
     std::error_code error;
     std::filesystem::create_directories(folder, error);
@@ -438,7 +484,32 @@ bool Start(uint32_t racedata) {
         return false;
     }
     auto* const video = new Video;
-    video->path = folder / FileName(racedata);
+    g_step = 0;
+    g_stepsFinished = 0;
+    g_soundSamples = 0;
+    if (before == nullptr) {
+        video->path = folder / RuntimeConfigFile::PathFromUtf8(NameOf(racedata) + ".mp4");
+        video->list = std::filesystem::path(video->path).replace_extension(".txt");
+    } else {
+        const auto first = RuntimeConfigFile::PathFromUtf8(before->parts.front().path);
+        video->path = PartPath(first);
+        video->whole = first.parent_path() / first.stem();
+        video->whole += " (whole race).mp4";
+        video->list = std::filesystem::path(video->whole).replace_extension(".txt");
+        video->parts = before->parts;
+        video->from = before->step + 1;
+        g_step = before->step + 1;
+        g_stepsFinished = before->finished;
+        g_soundSamples = before->sound;
+        // The moments up to there; later ones happen again.
+        std::ifstream from(RuntimeConfigFile::PathFromUtf8(before->list), std::ios::binary);
+        std::string text(from ? size_t(before->listSize) : 0, '\0');
+        from.read(text.data(), std::streamsize(text.size()));
+        text.resize(size_t(std::max<std::streamsize>(from.gcount(), 0)));
+        from.close();
+        if (!text.empty()) std::ofstream(video->list, std::ios::binary | std::ios::trunc).write(text.data(), std::streamsize(text.size()));
+    }
+    video->parts.push_back({RuntimeConfigFile::PathToUtf8(video->path), video->from, g_soundSamples});
     video->online = Netplay::Active();
     RT_LOGF("recorder", "recording %s\n", RuntimeConfigFile::PathToUtf8(video->path).c_str());
     {
@@ -447,10 +518,7 @@ bool Start(uint32_t racedata) {
     }
     std::thread([video] { Writer(*video).Run(); }).detach();
     aurora_begin_capture(&OnPicture, video, kMaxWidth, kMaxHeight);
-    g_step = 0;
     g_stepSeconds = 0;
-    g_stepsFinished = 0;
-    g_soundSamples = 0;
     g_soundDropped = 0;
     g_soundFilled = 0;
     g_video = video;
@@ -488,13 +556,14 @@ Status CurrentStatus() {
 }
 
 void RaceStep(uint32_t raceinfo) {
-    if (g_over || (!g_on && g_video == nullptr)) return;
+    if (g_over || g_held || (!g_on && g_video == nullptr)) return;
     const uint32_t stage = Memory::Read32(raceinfo + kInfoStage);
     const uint32_t frames = Memory::Read32(raceinfo + kInfoFrames);
     if (raceinfo != g_scene || stage < g_stage || frames < g_frames) {  // another race, or this one from the start
         End();
         g_scene = raceinfo;
         g_sceneDone = false;
+        g_goOn.reset();
     }
     g_stage = stage;
     g_frames = frames;
@@ -513,7 +582,8 @@ void RaceStep(uint32_t raceinfo) {
         // A netplay watcher runs through the part it missed as fast as it can.
         if (VI_HLE_TurboEnabled()) return;
         const uint32_t racedata = Memory::Read32(kRacedata);
-        if (!Available() || Memory::Read32(racedata + kCameraMode) > 1 || !Start(racedata)) {
+        const std::optional<Kept> before = std::exchange(g_goOn, std::nullopt);
+        if (!Available() || Memory::Read32(racedata + kCameraMode) > 1 || !Start(racedata, before ? &*before : nullptr)) {
             g_sceneDone = true;
             return;
         }
@@ -541,7 +611,7 @@ void Moment(std::string_view text) {
     char time[32];
     if (seconds >= 3600) std::snprintf(time, sizeof time, "%u:%02u:%02u", uint32_t(seconds / 3600), uint32_t(seconds / 60 % 60), uint32_t(seconds % 60));
     else std::snprintf(time, sizeof time, "%u:%02u", uint32_t(seconds / 60), uint32_t(seconds % 60));
-    std::ofstream list(std::filesystem::path(video->path).replace_extension(".txt"), std::ios::app);
+    std::ofstream list(video->list, std::ios::app);
     list << time << ' ' << text << '\n';
 }
 
@@ -553,10 +623,11 @@ void Caption(const VideoCaption::Text& text) {
     of = video;
     last = text;
     std::lock_guard lock(video->mutex);
-    video->captions.emplace_back(g_step, text);
+    video->captions.emplace_back(g_step - std::min<uint64_t>(g_step, video->from), text);
 }
 
 void RaceLeft() {
+    g_goOn.reset();
     if (!g_on && g_video == nullptr) return;
     g_sceneDone = true;  // it goes on for a few steps while the screen fades
     End();
@@ -622,6 +693,41 @@ void Sound(uint32_t address, uint32_t bytes) {
         video->sound.push_back(int16_t(source[0] << 8 | source[1]));
     }
     g_soundSamples += count;
+}
+
+std::string RaceName(uint32_t racedata) { return NameOf(racedata); }
+
+Kept Keep() {
+    Kept kept;
+    kept.done = g_sceneDone;
+    const Video* const video = g_video;
+    if (video == nullptr || video->givenUp) return kept;
+    kept.parts = video->parts;
+    kept.step = g_step;
+    kept.sound = g_soundSamples;
+    kept.finished = g_stepsFinished;
+    kept.list = RuntimeConfigFile::PathToUtf8(video->list);
+    std::error_code error;
+    if (const auto size = std::filesystem::file_size(video->list, error); !error) kept.listSize = size;
+    return kept;
+}
+
+void Hold(bool on) { g_held = on; }
+
+void GoOn(const Kept& kept, uint32_t raceinfo) {
+    g_held = false;
+    End();
+    g_scene = raceinfo;  // its stage and frame are back already
+    g_sceneDone = kept.done;
+    g_goOn.reset();
+    if (kept.parts.empty()) return;
+    for (const KeptPart& part : kept.parts) {
+        std::error_code error;
+        if (std::filesystem::exists(RuntimeConfigFile::PathFromUtf8(part.path), error)) continue;
+        Notice("The first part of the video is not there any more. The rest of the race gets a video of its own.");
+        return;
+    }
+    g_goOn = kept;  // with the next step
 }
 
 void Finish() {

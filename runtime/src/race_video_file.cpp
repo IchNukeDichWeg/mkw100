@@ -34,6 +34,7 @@
 #include <thread>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -194,7 +195,8 @@ struct RaceVideoFile::State {
     bool Write(DWORD stream, const void* data, uint32_t stride, uint32_t rowBytes, uint32_t rows, int64_t time,
                int64_t duration);
     bool WaitForEncoder();
-    bool MakeOrdinary();
+    bool Copy(const std::vector<Piece>& pieces, const std::filesystem::path& to);
+    bool CopyTo(const std::vector<Piece>& pieces, const std::filesystem::path& to);
 };
 
 bool RaceVideoFile::State::Create(bool onCard) {
@@ -350,69 +352,124 @@ bool RaceVideoFile::State::WaitForEncoder() {
     }
 }
 
-// Copies the encoded pictures and sound of the finished file into an ordinary MP4 and puts that in its place. When
-// that does not work the file stays as it is.
-bool RaceVideoFile::State::MakeOrdinary() {
-    std::filesystem::path plain = path;
-    plain += kUnfinished;
-    const bool copied = [&] {
+// What the pictures' encoder tells the player in front, such as the size. The same for all of an ordinary file.
+static std::vector<UINT8> PictureHeader(IMFMediaType* type) {
+    UINT32 size = 0;
+    if (FAILED(type->GetBlobSize(MF_MT_MPEG_SEQUENCE_HEADER, &size)) || size == 0) return {};
+    std::vector<UINT8> header(size);
+    if (FAILED(type->GetBlob(MF_MT_MPEG_SEQUENCE_HEADER, header.data(), size, &size))) return {};
+    return header;
+}
+
+// Copies the encoded pictures and sound of the pieces into an ordinary MP4 with the name `to`.
+bool RaceVideoFile::State::Copy(const std::vector<Piece>& pieces, const std::filesystem::path& to) {
+    ComRef<IMFAttributes> options;
+    if (const HRESULT r = Media().createAttributes(options.Put(), 2); FAILED(r)) return Fail("MFCreateAttributes", r);
+    options->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
+    options->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
+    ComRef<IMFSinkWriter> target;
+    if (const HRESULT r = Media().createSinkWriter(to.c_str(), nullptr, options.Get(), target.Put()); FAILED(r)) {
+        return Fail("creating the ordinary file", r);
+    }
+    constexpr DWORD kStreams = 2;
+    DWORD pictureTarget = 0, soundTarget = 0;
+    std::vector<UINT8> header;
+    int64_t soundEnd = 0;  // of what is in the new file
+    for (size_t piece = 0; piece < pieces.size(); ++piece) {
         ComRef<IMFSourceReader> reader;
-        if (const HRESULT r = Media().createSourceReader(path.c_str(), nullptr, reader.Put()); FAILED(r)) {
+        if (const HRESULT r = Media().createSourceReader(pieces[piece].path.c_str(), nullptr, reader.Put()); FAILED(r)) {
             return Fail("reading the file back", r);
         }
-        ComRef<IMFAttributes> options;
-        if (const HRESULT r = Media().createAttributes(options.Put(), 2); FAILED(r)) return Fail("MFCreateAttributes", r);
-        options->SetUINT32(MF_SINK_WRITER_DISABLE_THROTTLING, TRUE);
-        options->SetGUID(MF_TRANSCODE_CONTAINERTYPE, MFTranscodeContainerType_MPEG4);
-        ComRef<IMFSinkWriter> target;
-        if (const HRESULT r = Media().createSinkWriter(plain.c_str(), nullptr, options.Get(), target.Put()); FAILED(r)) {
-            return Fail("creating the ordinary file", r);
-        }
-        constexpr DWORD kStreams = 2;
-        std::array<DWORD, kStreams> targets{};
         std::array<bool, kStreams> pictures{};
         for (DWORD stream = 0; stream < kStreams; ++stream) {
             ComRef<IMFMediaType> type;
             HRESULT r = reader->GetNativeMediaType(stream, 0, type.Put());
             if (SUCCEEDED(r)) r = reader->SetStreamSelection(stream, TRUE);
-            if (SUCCEEDED(r)) r = target->AddStream(type.Get(), &targets[stream]);
-            if (SUCCEEDED(r)) r = target->SetInputMediaType(targets[stream], type.Get(), nullptr);
-            if (FAILED(r)) return Fail("copying a stream", r);
             GUID kind{};
-            pictures[stream] = SUCCEEDED(type->GetGUID(MF_MT_MAJOR_TYPE, &kind)) && kind == MFMediaType_Video;
+            pictures[stream] = SUCCEEDED(r) && SUCCEEDED(type->GetGUID(MF_MT_MAJOR_TYPE, &kind)) && kind == MFMediaType_Video;
+            DWORD& number = pictures[stream] ? pictureTarget : soundTarget;
+            if (piece == 0) {
+                if (SUCCEEDED(r)) r = target->AddStream(type.Get(), &number);
+                if (SUCCEEDED(r)) r = target->SetInputMediaType(number, type.Get(), nullptr);
+            }
+            if (FAILED(r)) return Fail("copying a stream", r);
+            if (!pictures[stream]) continue;
+            if (piece == 0) {
+                header = PictureHeader(type.Get());
+            } else if (header.empty() || PictureHeader(type.Get()) != header) {
+                error = "the pictures are encoded in another way";
+                return false;
+            }
         }
-        if (const HRESULT r = target->BeginWriting(); FAILED(r)) return Fail("starting the copy", r);
-        for (DWORD left = kStreams; left != 0;) {
+        if (piece == 0) {
+            if (const HRESULT r = target->BeginWriting(); FAILED(r)) return Fail("starting the copy", r);
+        }
+        const bool last = piece + 1 == pieces.size();
+        const int64_t pictureStart = pieces[piece].pictures, soundStart = std::max(pieces[piece].sound, soundEnd);
+        std::array<bool, kStreams> done{};
+        while (!(done[0] && done[1])) {
             DWORD stream = 0, flags = 0;
             LONGLONG time = 0;
             ComRef<IMFSample> sample;
-            if (const HRESULT r = reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_ANY_STREAM), 0, &stream, &flags, &time,
-                                                     sample.Put());
+            if (const HRESULT r = reader->ReadSample(static_cast<DWORD>(MF_SOURCE_READER_ANY_STREAM), 0, &stream, &flags, &time, sample.Put());
                 FAILED(r)) {
                 return Fail("reading the file back", r);
             }
             if (flags & MF_SOURCE_READERF_ERROR) return Fail("reading the file back", E_FAIL);
-            if (sample && stream < kStreams) {
-                // The fragmented file marks the first picture of every fragment as one to jump to, also where it is none.
-                if (pictures[stream]) sample->SetUINT32(MFSampleExtension_CleanPoint, IsKeyPicture(sample.Get()) ? TRUE : FALSE);
-                if (const HRESULT r = target->WriteSample(targets[stream], sample.Get()); FAILED(r)) return Fail("copying", r);
-                MF_SINK_WRITER_STATISTICS statistics{};
-                statistics.cb = sizeof statistics;
-                for (int waited = 0; waited < 2000; ++waited) {  // a slow drive: do not read the whole file into memory
-                    if (FAILED(target->GetStatistics(targets[stream], &statistics)) || statistics.dwByteCountQueued < (32u << 20)) break;
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            if (stream >= kStreams) continue;
+            if (sample && !done[stream]) {
+                time += pictures[stream] ? pictureStart : soundStart;
+                const int64_t end = last ? INT64_MAX : pictures[stream] ? pieces[piece + 1].pictures : pieces[piece + 1].sound;
+                LONGLONG duration = 0;
+                sample->GetSampleDuration(&duration);
+                if (time >= end) {
+                    done[stream] = true;  // the next file has it
+                    reader->SetStreamSelection(stream, FALSE);
+                } else {
+                    sample->SetSampleTime(time);
+                    if (pictures[stream]) {
+                        if (duration > end - time) sample->SetSampleDuration(end - time);
+                        // The fragmented file marks the first picture of every fragment as one to jump to, also where it is none.
+                        sample->SetUINT32(MFSampleExtension_CleanPoint, IsKeyPicture(sample.Get()) ? TRUE : FALSE);
+                    } else {
+                        soundEnd = time + duration;
+                    }
+                    const DWORD number = pictures[stream] ? pictureTarget : soundTarget;
+                    if (const HRESULT r = target->WriteSample(number, sample.Get()); FAILED(r)) return Fail("copying", r);
+                    MF_SINK_WRITER_STATISTICS statistics{};
+                    statistics.cb = sizeof statistics;
+                    for (int waited = 0; waited < 2000; ++waited) {  // a slow drive: do not read the whole file into memory
+                        if (FAILED(target->GetStatistics(number, &statistics)) || statistics.dwByteCountQueued < (32u << 20)) break;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
                 }
             }
-            if (flags & MF_SOURCE_READERF_ENDOFSTREAM) --left;
+            if (flags & MF_SOURCE_READERF_ENDOFSTREAM) done[stream] = true;
         }
-        if (const HRESULT r = target->Finalize(); FAILED(r)) return Fail("finishing the ordinary file", r);
-        return true;
-    }();
-    std::error_code ignored;
-    if (copied && ::MoveFileExW(plain.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+    }
+    if (const HRESULT r = target->Finalize(); FAILED(r)) return Fail("finishing the ordinary file", r);
+    return true;
+}
+
+// The pieces under the name `to`, which is only there once it is complete.
+bool RaceVideoFile::State::CopyTo(const std::vector<Piece>& pieces, const std::filesystem::path& to) {
+    std::filesystem::path plain = to;
+    plain += kUnfinished;
+    const bool copied = Copy(pieces, plain);
+    if (copied && ::MoveFileExW(plain.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
     if (copied) Fail("replacing the file", HRESULT_FROM_WIN32(::GetLastError()));
+    std::error_code ignored;
     std::filesystem::remove(plain, ignored);
     return false;
+}
+
+bool RaceVideoFile::Join(const std::vector<Piece>& pieces, const std::filesystem::path& whole, std::string& error) {
+    State state;
+    if (!Available()) state.error = "Windows' media features are missing";
+    const bool good = Available() && state.Start() && state.CopyTo(pieces, whole);
+    state.Stop();
+    error = state.error;
+    return good;
 }
 
 bool RaceVideoFile::Available() { return Media().found; }
@@ -460,12 +517,13 @@ bool RaceVideoFile::Sound(const int16_t* samples, uint32_t count, int64_t time) 
     return s.Write(s.soundStream, samples, count * 4, count * 4, 1, time, int64_t(count) * kSecond / kSoundRate);
 }
 
+// The file stays as it was written when the ordinary one cannot be made.
 bool RaceVideoFile::Close() {
     State& s = *state_;
     if (!s.writer) return false;
     const HRESULT finished = s.writer->Finalize();
     s.writer.Reset();
-    const bool good = SUCCEEDED(finished) ? s.MakeOrdinary() : s.Fail("finishing the file", finished);
+    const bool good = SUCCEEDED(finished) ? s.CopyTo(std::vector<Piece>{Piece{s.path}}, s.path) : s.Fail("finishing the file", finished);
     s.Stop();
     return good;
 }
@@ -487,6 +545,7 @@ bool RaceVideoFile::Open(const std::filesystem::path&, uint32_t, uint32_t, bool)
 bool RaceVideoFile::Picture(const uint8_t*, uint32_t, int64_t, int64_t) { return false; }
 bool RaceVideoFile::Sound(const int16_t*, uint32_t, int64_t) { return false; }
 bool RaceVideoFile::Close() { return false; }
+bool RaceVideoFile::Join(const std::vector<Piece>&, const std::filesystem::path&, std::string&) { return false; }
 const std::string& RaceVideoFile::Error() const { return state_->error; }
 const std::string& RaceVideoFile::Encoder() const { return state_->encoder; }
 

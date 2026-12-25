@@ -44,6 +44,7 @@ struct RespawnPoint {
     StartGrid::Place at{};
     std::vector<StartGrid::Place> more;                    // past the game's twelve
     std::vector<uint32_t> used;                            // the race frame each was last given, 0 for never: the twelve, then those
+    MKW_SAVE_STATE_FIELDS(at, more, used)
 };
 std::unordered_map<uint32_t, RespawnPoint> g_respawnPoints;  // of this race, by holder
 uint32_t g_respawnLast = 0;                                // the race frame of the last one put back

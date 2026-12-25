@@ -12,6 +12,7 @@ struct Text {
     std::string banner;  // yellow and a little larger, for a moment in its place
     bool alarm = false;  // the line in red
     bool operator==(const Text&) const = default;
+    template <class See> void SaveStateFields(See&& see) { see(line, banner, alarm); }  // save_state.h
 };
 
 // On an NV12 picture without gaps. One thread only. Without a font on this system it does nothing.

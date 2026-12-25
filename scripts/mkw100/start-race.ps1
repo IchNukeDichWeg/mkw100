@@ -22,6 +22,7 @@ param(
     [ValidateSet('', 'you', 'leader', 'crowd', 'tv')][string]$Camera = '',   # whom it follows; tv: a new view every few seconds
     [ValidateSet('', 'usual', 'rr', 'cx')][string]$Looks = '',        # the other racers' looks: Retro Rewind's or Character Expansion's
     [string]$Setup = '', [string]$Save = '', [switch]$Surprise,
+    [switch]$AnyVehicle,                                              # any character in any vehicle: -Vehicle and -Rivals "any on Sprinter" go for all weight classes
     [string]$RaceNumber = '',                                         # random: another race every time, also when the computer drives you; or the number of one to see again
     [switch]$Record, [switch]$ScrollResults, [switch]$List, [switch]$ShowCommand, [string]$Game = ''
 )
@@ -105,7 +106,7 @@ function Read-Rivals([string]$text) {
         if ($many -lt 1 -or $many -gt 10240) { throw 'Rivals: 1 to 10240 of each.' }
         $character = if ($who -match '^(any|anybody|all)$') { -1 } else { try { Find-Entry $characters $who 'character' } catch { if ($who -notmatch 's$') { throw }; Find-Entry $characters $who.TrimEnd('s') 'character' } }
         $vehicle = if (!$what -or $what -match '^(any|anything|all)$') { -1 } else { Find-Vehicle $what }
-        if ($character -ge 0 -and $vehicle -ge 0 -and $vehicle % 3 -ne $weights[$character]) {
+        if (!$AnyVehicle -and $character -ge 0 -and $vehicle -ge 0 -and $vehicle % 3 -ne $weights[$character]) {
             throw "$($characters[$character]) is $($classes[$weights[$character]]) and cannot drive the $($vehicleNames[$vehicle]) ($($classes[$vehicle % 3]))."
         }
         $kinds += [pscustomobject]@{ many = $many; character = $character; vehicle = $vehicle }
@@ -206,7 +207,7 @@ function Read-Chaos([string]$text) {
     $t
 }
 function Get-Options {
-    if ($c.vehicle % 3 -ne $weights[$c.character]) {
+    if (!$AnyVehicle -and $c.vehicle % 3 -ne $weights[$c.character]) {
         throw "$($characters[$c.character]) is $($classes[$weights[$c.character]]) and cannot drive the $($vehicleNames[$c.vehicle]) ($($classes[$c.vehicle % 3]))."
     }
     if ($c.racers -lt 1 -or $c.racers -gt 10240) { throw 'Racers: 1 to 10240.' }
@@ -233,10 +234,12 @@ function Get-Options {
     if ($c.scroll) { $o += '--race-results=scroll' }
     if ($c.camera -ne 'you') { $o += "--race-camera=$($c.camera)" }
     if ($c.looks -ne 'usual') { $o += "--race-skins=$($c.looks)" }
+    if ($AnyVehicle) { $o = @('--race-any-vehicle') + $o }  # before the vehicles it is for
     $o
 }
 function Get-Command-Line {
     $t = "Start-Race.cmd -Track `"$($tracks[$c.track])`" -Character `"$($characters[$c.character])`" -Vehicle `"$($vehicles[$c.vehicle])`" -Racers $($c.racers) -Laps $($c.laps) -Start $($c.start) -Driver $($c.driver) -Rivals `"$($c.rivals)`""
+    if ($AnyVehicle) { $t += ' -AnyVehicle' }
     if ($c.giveme -ne 'none') { $t += " -GiveMe $($c.giveme) -FromLap $($c.fromlap)" }
     if ($c.chaos) { $t += " -Chaos `"$($c.chaos)`"" }; if ($c.number) { $t += " -RaceNumber $($c.number)" }; if ($c.record) { $t += ' -Record' }; if ($c.scroll) { $t += ' -ScrollResults' }
     if ($c.camera -ne 'you') { $t += " -Camera $($c.camera)" }; if ($c.looks -ne 'usual') { $t += " -Looks $($c.looks)" }; $t

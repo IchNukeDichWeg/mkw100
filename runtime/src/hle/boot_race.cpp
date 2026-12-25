@@ -1,6 +1,7 @@
 #include "boot_race.h"
 #include "hle/base_skins.h"
 #include "hle/chaos.h"
+#include "hle/mixed_karts.h"
 #include "hle/race_studio.h"
 #include "hle/rivals.h"
 #include "hle/tv_camera.h"
@@ -326,7 +327,7 @@ bool ParseArgument(std::string_view arg) {
         }
         return true;
     }
-    if (Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || RaceDisplay::ParseArgument(arg) || FarPairs_ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
+    if (MixedKarts::ParseArgument(arg) || Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || RaceDisplay::ParseArgument(arg) || FarPairs_ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
     if (arg == "--race-results=scroll") {
         LocalVs::ScrollResultsThisRun();
         return true;
@@ -413,6 +414,7 @@ bool ParseArgument(std::string_view arg) {
             throw std::invalid_argument("--race-player: racer 0-" + std::to_string(PlayerSlots::kMaxPlayers - 1) + ", character 0-0x2F, vehicle 0-0x23");
         }
         g_racerOverrides[values[0]] = Racer{values[1], values[2]};
+        MixedKarts::Use(int(values[1]), int(values[2]));
         return true;
     }
     if (arg == "--race-auto") {

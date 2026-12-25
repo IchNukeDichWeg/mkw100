@@ -2,6 +2,7 @@
 
 #include "hle/rivals.h"
 
+#include "hle/mixed_karts.h"
 #include "local_vs.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -47,8 +48,8 @@ bool RivalFits(int character, int vehicle) {
     return character == kRivalAny || vehicle == kRivalAny || kRivalClass[size_t(character)] == vehicle % 3;
 }
 
-// Nothing if `text` is no mix.
-std::optional<RivalMix> RivalsRead(std::string_view text) {
+// Nothing if `text` is no mix. `anyVehicle`: also characters in vehicles of another class (--race-any-vehicle).
+std::optional<RivalMix> RivalsRead(std::string_view text, bool anyVehicle = false) {
     RivalMix mix;
     const auto number = [](std::string_view part, int most, int& value) {
         const auto [end, ec] = std::from_chars(part.data(), part.data() + part.size(), value);
@@ -65,7 +66,7 @@ std::optional<RivalMix> RivalsRead(std::string_view text) {
         int share = 0;
         if (character != "any" && !number(character, int(kRivalCharacters.size()) - 1, kind.character)) return std::nullopt;
         if (vehicle != "any" && !number(vehicle, int(kRivalVehicles.size()) - 1, kind.vehicle)) return std::nullopt;
-        if (!number(one.substr(second + 1), int(kRivalShare), share) || share == 0 || !RivalFits(kind.character, kind.vehicle)) return std::nullopt;
+        if (!number(one.substr(second + 1), int(kRivalShare), share) || share == 0 || (!anyVehicle && !RivalFits(kind.character, kind.vehicle))) return std::nullopt;
         kind.share = uint32_t(share);
         if (mix.kinds.size() == kRivalKinds) return std::nullopt;
         mix.kinds.push_back(kind);
@@ -121,7 +122,7 @@ std::string RivalsSay(const RivalMix& mix, uint32_t racers) {
     return text;
 }
 
-std::vector<Rivals::Pick> RivalsDeal(const RivalMix& mix, uint32_t racers, uint32_t seed) {
+std::vector<Rivals::Pick> RivalsDeal(const RivalMix& mix, uint32_t racers, uint32_t seed, bool anyVehicle = false) {
     std::vector<Rivals::Pick> picks;
     if (mix.kinds.empty() || racers == 0) return picks;
     const std::vector<uint32_t> many = RivalsCount(mix, racers);
@@ -130,7 +131,7 @@ std::vector<Rivals::Pick> RivalsDeal(const RivalMix& mix, uint32_t racers, uint3
     std::mt19937 random(seed);
     for (size_t i = 0; i < many.size(); ++i) {
         for (uint32_t c = 0; c < kRivalCharacters.size(); ++c) {
-            if ((mix.kinds[i].character == kRivalAny || mix.kinds[i].character == int(c)) && RivalFits(int(c), mix.kinds[i].vehicle)) who[i].push_back(c);
+            if ((mix.kinds[i].character == kRivalAny || mix.kinds[i].character == int(c)) && (anyVehicle || RivalFits(int(c), mix.kinds[i].vehicle))) who[i].push_back(c);
         }
         if (seed != 0) std::shuffle(who[i].begin(), who[i].end(), random);
     }
@@ -156,15 +157,16 @@ std::vector<Rivals::Pick> RivalsDeal(const RivalMix& mix, uint32_t racers, uint3
 bool Rivals::ParseArgument(std::string_view arg) {
     constexpr std::string_view kStart = "--race-rivals=";
     if (!arg.starts_with(kStart)) return false;
-    const std::optional<RivalMix> mix = RivalsRead(arg.substr(kStart.size()));
+    const std::optional<RivalMix> mix = RivalsRead(arg.substr(kStart.size()), MixedKarts::On());
     if (!mix || mix->kinds.empty()) {
-        throw std::invalid_argument("--race-rivals expects <character 0 to 23 or any>:<vehicle 0 to 35 or any>:<share>,... with vehicles that fit, and together");
+        throw std::invalid_argument("--race-rivals expects <character 0 to 23 or any>:<vehicle 0 to 35 or any>:<share>,... with vehicles that fit (or --race-any-vehicle before it), and together");
     }
     g_rivalsRun = *mix;
+    for (const RivalKind& kind : mix->kinds) MixedKarts::Use(kind.character, kind.vehicle);
     return true;
 }
 
-std::vector<Rivals::Pick> Rivals::DealForStartedRace(uint32_t racers) { return RivalsDeal(g_rivalsRun, racers, 0); }
+std::vector<Rivals::Pick> Rivals::DealForStartedRace(uint32_t racers) { return RivalsDeal(g_rivalsRun, racers, 0, MixedKarts::On()); }
 
 std::vector<Rivals::Pick> Rivals::DealForMenuRace(uint32_t racers, uint32_t seed) {
     RivalMix mix;

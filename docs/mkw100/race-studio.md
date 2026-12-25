@@ -86,7 +86,10 @@ The panel has the other items too, "Use it at once" (off: the item waits in your
 code: a Bullet Bill waits until the road is under you, nothing is given while you fall. A race with this help is not a clean result.
 
 **The camera** shows somebody else while the race goes on as it was, and the display on the screen is that racer's: place, item, lap, time, speed and the arrow on
-the map (`race_display.cpp`). The warning of a shell on its way to you is left out until the view is yours again. Sounds stay yours. TV changes every eight seconds: behind the
+the map (`race_display.cpp`). The warning of a shell on its way to you is left out until the view is yours again. Sounds stay yours.
+A label over the place says whose view it is: "1st place view", "2nd place view" and "The winner has finished" once the camera has gone on to the next one,
+"Crowd view", and "TV: ..." for the TV view; nothing on your own racer. It is in recorded videos too. "Say whose view it is" in the panel (`[local_vs] view_label`,
+`--race-view-label=with|instead|off` for one run) can put it in the place of the place number instead, or leave it out. TV changes every eight seconds: behind the
 leader, over the biggest crowd, in front of the leader, behind you. It does not look out for walls, so a hill or a tunnel can get in the way for a
 moment. Offline and with one player only, from GO to the finish.
 

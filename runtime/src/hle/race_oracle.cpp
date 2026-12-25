@@ -31,6 +31,7 @@
 #include "hle/knockout.h"
 #include "hle/race_moments.h"
 #include "hle/tv_camera.h"
+#include "hle/race_display.h"
 #include "hle/insane_kart.h"
 #include "hle/rr_item_fever.h"
 #include "hle/thunder_cloud.h"
@@ -358,6 +359,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     if (Memory::Read32(raceinfo + kRaceinfoFrames) % 30 == 0) RaceHeap_Check("race frame");  // MKW100_HEAP_CHECK only
     Knockout::RaceFrame(ctx, raceinfo);  // chaos option
     TvCamera::RaceFrame(raceinfo);
+    RaceDisplay::RaceFrame(raceinfo);  // whose view it is, after the camera chose
     LocalVs::PollFinishNow(ctx);
     LocalVs::AdaptiveFramerate(ctx);
     RaceRecorder::RaceStep(raceinfo);

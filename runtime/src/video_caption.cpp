@@ -107,8 +107,8 @@ Mask Make(const Font& font, const std::string& text, int size) {
 
 uint8_t Mix(uint8_t from, uint8_t to, uint32_t share) { return uint8_t((from * (255 - share) + to * share + 127) / 255); }
 
-void Put(uint8_t* picture, uint32_t width, uint32_t height, const Mask& mask, int top, Colour colour) {
-    const int left = ((int(width) - mask.width) / 2) & ~1;
+void Put(uint8_t* picture, uint32_t width, uint32_t height, const Mask& mask, int left, int top, Colour colour) {
+    left &= ~1;
     top &= ~1;
     uint8_t* const colours = picture + size_t(width) * height;
     for (int y = 0; y < mask.height; ++y) for (int x = 0; x < mask.width; ++x) {
@@ -130,19 +130,22 @@ void Put(uint8_t* picture, uint32_t width, uint32_t height, const Mask& mask, in
 
 void Draw(uint8_t* picture, uint32_t width, uint32_t height, const Text& text) {
     static const Font font;
-    static Mask masks[3];
+    static Mask masks[4];
     if (!font.good) return;
-    const auto put = [&](Mask& mask, const std::string& line, float share, float top, Colour colour) {
+    const auto put = [&](Mask& mask, const std::string& line, float share, float top, Colour colour, float left = -1.0f) {  // left < 0: in the middle
         if (line.empty()) return;
         int size = int(float(height) * share);
         if (mask.text != line || mask.size != size) {
             mask = Make(font, line, size);
             if (mask.width > int(width)) mask = Make(font, line, std::max(size * int(width) / mask.width - 2, 8)), mask.size = size;
         }
-        Put(picture, width, height, mask, int(float(height) * top), colour);
+        Put(picture, width, height, mask, left < 0 ? (int(width) - mask.width) / 2 : int(float(width) * left), int(float(height) * top), colour);
     };
     put(masks[0], text.line, 0.040f, 0.015f, text.alarm ? kRed : kWhite);
     put(masks[1], text.banner, 0.050f, 0.012f, kYellow);
+    const ViewPlace at = PlaceOf(text.view);
+    put(masks[2], text.view.line, at.size, at.top, kYellow, at.left);
+    put(masks[3], text.view.below, at.belowSize, at.belowTop, kWhite, at.left);
 }
 
 } // namespace VideoCaption

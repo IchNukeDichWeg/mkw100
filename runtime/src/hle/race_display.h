@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string_view>
 
 struct CpuContext;
 
@@ -10,6 +11,17 @@ namespace RaceDisplay {
 
 // Before the position counter's update: another racer's place is there at once, without the change of place (and its sound).
 void PlaceCounter(CpuContext* ctx, uint32_t control, uint32_t ownRacer);
+// After it: without the counter while the label takes its place; says whether it is hidden.
+bool HidePlaceCounter(uint32_t control);
+
+// The label that says whose view it is: "1st place view", "Crowd view"; nothing while the camera is on the player's own racer.
+// With the place counter, in its place, or not at all: [local_vs] view_label, --race-view-label=, F9.
+enum Label : int { kLabelWith, kLabelInstead, kLabelOff, kLabels };
+bool ParseArgument(std::string_view arg);        // --race-view-label=with|instead|off, for this run (boot_race.cpp)
+void SetLabelFromConfig(std::string_view word);
+void RaceFrame(uint32_t raceinfo);               // once a race step, after TvCamera::RaceFrame
+void DrawHud();                                  // on the screen (settings_overlay.cpp); a video has it from race_recorder.h
+void DrawSetting();                              // in the race controls (F9)
 
 // While a map marker is placed: the racer shown looks like the local player on the map, and the player's own like the others.
 class MapMarker {

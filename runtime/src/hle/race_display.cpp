@@ -16,9 +16,19 @@
 #include "guest_function_imports.h"
 #include "hle/tv_camera.h"
 #include "memory.h"
+#include "race_recorder.h"
+#include "runtime_config.h"
+#include "video_caption.h"
+
+#include <imgui.h>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstdint>
+#include <mutex>
+#include <stdexcept>
+#include <string>
 
 namespace {
 
@@ -47,6 +57,29 @@ struct DisplayOwner { uint32_t control = 0, raceinfo = 0, racer = 0; };
 DisplayOwner g_displayWindow, g_displayClock;
 int g_displayPlace = -1;               // the racer filmed at the position counter's last update
 struct DisplayMap { uint32_t raceinfo = 0, own = 0, coloured = 0; } g_displayMap;  // the player's marker; the one with its arrow's colour
+
+uint32_t g_displayHiddenCounter = 0;    // the position counter hidden for the label
+
+// The label.
+constexpr std::array<std::string_view, RaceDisplay::kLabels> kDisplayLabelWords{{"with", "instead", "off"}};
+constexpr std::array<const char*, RaceDisplay::kLabels> kDisplayLabelNames{{"Next to the place", "In place of the place", "Not at all"}};
+std::atomic<int> g_displayLabel{RaceDisplay::kLabelWith};
+bool g_displayLabelGiven = false;       // on the command line
+VideoCaption::View g_displayView;       // game thread: what the label says now, empty for none
+std::mutex g_displayTextMutex;
+VideoCaption::View g_displayText;       // the same, for the thread that draws
+std::atomic<uint32_t> g_displaySteps{0};  // counts up while the race runs
+
+int DisplayLabelByWord(std::string_view word) {
+    const auto it = std::find(kDisplayLabelWords.begin(), kDisplayLabelWords.end(), word);
+    return it == kDisplayLabelWords.end() ? -1 : int(it - kDisplayLabelWords.begin());
+}
+
+std::string DisplayOrdinal(uint32_t place) {  // 1st, 2nd, 3rd, 4th, 11th, 21st
+    const uint32_t last = place % 10;
+    const bool teen = place / 10 % 10 == 1;
+    return std::to_string(place) + (teen ? "th" : last == 1 ? "st" : last == 2 ? "nd" : last == 3 ? "rd" : "th");
+}
 
 bool DisplayRam(uint32_t a) { return (a >= 0x80000000u && a < Memory::kMem2CachedEnd) || Memory::IsObjectRam(a); }
 
@@ -102,6 +135,8 @@ REGISTER_NATIVE_WRAPPER_AS(0x807F7E80, RaceDisplay_ClockPlayerId_807f7e80, "Race
 
 void RaceDisplay::PlaceCounter(CpuContext* ctx, uint32_t control, uint32_t ownRacer) {
     if (Memory::Read8(control + kDisplayHudSlot) != 0) return;
+    if (g_displayHiddenCounter == control) Memory::Write8(control + kDisplayHidden, 0);  // HidePlaceCounter hides it again
+    g_displayHiddenCounter = 0;
     const int shown = TvCamera::Shown();
     if (shown == g_displayPlace) return;
     g_displayPlace = shown;
@@ -117,6 +152,90 @@ void RaceDisplay::PlaceCounter(CpuContext* ctx, uint32_t control, uint32_t ownRa
     ctx->fpr[1].d = double(std::min<uint32_t>(place, 12) - 1);  // past 12th the counter stays on its last picture (rank_icons.cpp)
     InvokeIndirectCpu(kDisplayPlayAtFrame, ctx);
     *ctx = saved;
+}
+
+bool RaceDisplay::HidePlaceCounter(uint32_t control) {
+    if (Memory::Read8(control + kDisplayHudSlot) != 0 || g_displayView.line.empty() || !g_displayView.large) return false;
+    Memory::Write8(control + kDisplayHidden, 1);
+    g_displayHiddenCounter = control;
+    return true;
+}
+
+bool RaceDisplay::ParseArgument(std::string_view arg) {
+    constexpr std::string_view kStart = "--race-view-label=";
+    if (!arg.starts_with(kStart)) return false;
+    const int label = DisplayLabelByWord(arg.substr(kStart.size()));
+    if (label < 0) throw std::invalid_argument("--race-view-label expects with, instead or off");
+    g_displayLabel = label;
+    g_displayLabelGiven = true;
+    return true;
+}
+
+void RaceDisplay::SetLabelFromConfig(std::string_view word) {
+    if (!g_displayLabelGiven) g_displayLabel = std::max(DisplayLabelByWord(word), int(kLabelWith));
+}
+
+// Where the camera is, by the racer it films: for the leader the place that racer really has. Another one is 1st up to a second before
+// the camera changes over, and once the winner is in it goes on to the best one still driving.
+void RaceDisplay::RaceFrame(uint32_t raceinfo) {
+    VideoCaption::View view;
+    const int shown = TvCamera::Shown(), label = g_displayLabel;
+    const uint32_t player = shown > 0 && label != kLabelOff ? DisplayRacer(uint32_t(shown)) : 0;
+    if (player != 0) {
+        const TvCamera::Filming films = TvCamera::Films();
+        const std::string place = DisplayOrdinal(WideBytes::Read(player + 0x20)) + " place";
+        view.large = label == kLabelInstead;
+        if (films.who == TvCamera::kCrowd) {
+            view.line = films.tv ? "TV: crowd view" : "Crowd view";
+            if (view.large) view.below = place;  // the counter would say it
+        } else {
+            view.line = (films.tv ? "TV: " : "") + place + " view";
+            const uint32_t ranking = Memory::Read32(raceinfo + 0x18);
+            const uint32_t winner = DisplayRam(ranking) ? DisplayRacer(WideBytes::Read(ranking)) : 0;
+            if (winner != 0 && (Memory::Read32(winner + 0x38) & 2) != 0) view.below = "The winner has finished";
+        }
+    }
+    ++g_displaySteps;
+    RaceRecorder::CaptionView(view);
+    g_displayView = view;
+    std::lock_guard lock(g_displayTextMutex);
+    if (!(g_displayText == view)) g_displayText = view;
+}
+
+void RaceDisplay::DrawHud() {
+    static uint32_t last = 0;
+    static double since = 0;
+    const uint32_t steps = g_displaySteps;
+    const double now = ImGui::GetTime();
+    if (steps != last) { last = steps; since = now; }
+    VideoCaption::View view;
+    {
+        std::lock_guard lock(g_displayTextMutex);
+        view = g_displayText;
+    }
+    if (view.line.empty() || now - since > 3.0) return;  // no race, or it stands still
+    const VideoCaption::ViewPlace place = VideoCaption::PlaceOf(view);
+    const ImGuiViewport* const screen = ImGui::GetMainViewport();
+    ImDrawList* const list = ImGui::GetForegroundDrawList();
+    const auto draw = [&](const std::string& line, float share, float top, ImU32 colour) {
+        if (line.empty()) return;
+        const float size = screen->Size.y * share, edge = std::max(size / 14.0f, 1.0f);
+        const ImVec2 at(screen->Pos.x + screen->Size.x * place.left, screen->Pos.y + screen->Size.y * top);
+        for (int dx = -1; dx <= 1; ++dx) for (int dy = -1; dy <= 1; ++dy) {
+            if (dx != 0 || dy != 0) list->AddText(ImGui::GetFont(), size, ImVec2(at.x + edge * float(dx), at.y + edge * float(dy)), IM_COL32(15, 15, 30, 235), line.c_str());
+        }
+        list->AddText(ImGui::GetFont(), size, at, colour, line.c_str());
+    };
+    draw(view.line, place.size, place.top, IM_COL32(255, 225, 60, 255));
+    draw(view.below, place.belowSize, place.belowTop, IM_COL32(235, 235, 235, 255));
+}
+
+void RaceDisplay::DrawSetting() {
+    int label = g_displayLabel;
+    ImGui::SetNextItemWidth(260);
+    if (!ImGui::Combo("Say whose view it is", &label, kDisplayLabelNames.data(), int(kDisplayLabelNames.size()))) return;
+    g_displayLabel = label;
+    RuntimeConfigFile::WriteSetting("local_vs", "view_label", RuntimeConfigFile::FormatString(kDisplayLabelWords[size_t(label)]));
 }
 
 RaceDisplay::MapMarker::MapMarker(CpuContext* ctx, uint32_t marker, uint32_t racer) {

@@ -187,6 +187,7 @@ void Initialize() {
     if (c.localVsResultsScroll.value_or(false)) local_vs_detail::resultsScroll = true;  // --race-results may have set it
     local_vs_detail::racerTotal = c.localVsRacerTotal.value_or(false);
     local_vs_detail::placeSound = c.localVsPlaceSound.value_or(true);
+    RaceDisplay::SetLabelFromConfig(c.localVsViewLabel.value_or(""));
     local_vs_detail::cpuDifficulty = std::clamp(int(c.localVsCpuDifficulty.value_or(0)), 0, 5);
     local_vs_detail::veryHardBoost = std::clamp(int(c.localVsVeryHardBoost.value_or(40)), 0, local_vs_detail::kMaxCpuBoost);
     local_vs_detail::impossibleBoost = std::clamp(int(c.localVsImpossibleBoost.value_or(80)), 0, local_vs_detail::kMaxCpuBoost);
@@ -1776,9 +1777,8 @@ void PollFinishNow(CpuContext* ctx) {
 }
 } // namespace LocalVs
 
-extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
+static void LocalVsRank(CpuContext* ctx) {
     const uint32_t self=ctx->gpr[3];
-    RaceDisplay::PlaceCounter(ctx,self,local_vs_detail::OwnRacer());
     MKW_GUEST_NEXT(807F4A08)(ctx);
     // Any race, the first local player's counter (netplay: this game's own racer, not always racer 0; the racer filmed).
     const int shown=TvCamera::Shown();
@@ -1801,6 +1801,12 @@ extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
     local_vs_detail::hudRank=rank | (local_vs_detail::RaceCount()<<16);
     const int64_t now=local_vs_detail::NowMs(), step=now-local_vs_detail::hudTime.exchange(now);
     local_vs_detail::hudStep=step<10000 ? step : 0;  // longer: the first frame of a race
+}
+extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
+    const uint32_t self=ctx->gpr[3];
+    RaceDisplay::PlaceCounter(ctx,self,local_vs_detail::OwnRacer());
+    LocalVsRank(ctx);
+    if (RaceDisplay::HidePlaceCounter(self)) local_vs_detail::hudIcons=true;  // nor the number DrawHud draws without an icon
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807F4A08, LocalVs_Rank_807f4a08, "LocalVs_Rank_807f4a08");
 

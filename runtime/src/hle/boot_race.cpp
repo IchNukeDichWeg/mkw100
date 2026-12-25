@@ -4,6 +4,7 @@
 #include "hle/race_studio.h"
 #include "hle/rivals.h"
 #include "hle/tv_camera.h"
+#include "hle/race_display.h"
 #include "hle/netplay.h"
 
 #include "abi_bridge.h"
@@ -309,7 +310,7 @@ bool ParseArgument(std::string_view arg) {
         }
         return true;
     }
-    if (Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
+    if (Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || RaceDisplay::ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
     if (arg == "--race-results=scroll") {
         LocalVs::ScrollResultsThisRun();
         return true;

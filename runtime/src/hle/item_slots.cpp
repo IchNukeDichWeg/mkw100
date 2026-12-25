@@ -17,6 +17,7 @@
 
 #include "kart_workers.h"
 #include "abi_bridge.h"
+#include "hle/knockout.h"
 #include "hle/mod_build.h"
 #include "local_vs.h"
 #include "guest_function_imports.h"
@@ -127,7 +128,7 @@ extern "C" void ItemSlotTable_DecideRouletteItem_807bb8d0(CpuContext* ctx) {
     static const bool overlaid = GuestFunctions::NextTranslation(MKW_GADDR(807BB8D0)) !=
                                  GuestFunctions::BaseTranslation(MKW_GADDR(807BB8D0));
     const uint32_t count = Memory::Read32(ctx->gpr[3] + kPlayerCountOffset);
-    const uint32_t position = ctx->gpr[5];
+    const uint32_t position = Knockout::PlaceInField(ctx->gpr[5], count);  // as ItemSlot_DecideItem (item_limits.cpp)
     if (overlaid && count > kItemMapPlayers && position > kItemMapPlayers && position <= count) {
         ctx->gpr[5] = LocalVs::ItemRowFor(position - 1, count, kItemMapPlayers) + 1;
     }

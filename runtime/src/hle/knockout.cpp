@@ -263,6 +263,13 @@ void Knockout::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
 }
 
 bool Knockout::Any() { return g_knockoutAny; }
+uint32_t Knockout::StillIn(uint32_t racers) { return g_knockoutAny && g_knockout.order < racers ? racers - g_knockout.order : racers; }
+
+uint32_t Knockout::PlaceInField(uint32_t place, uint32_t racers) {
+    const uint32_t left = StillIn(racers);
+    if (left == racers || place == 0 || place > left) return place;  // left is 1 or more then
+    return uint32_t((uint64_t(place - 1) * racers + left - 1) / left) + 1;
+}
 bool Knockout::Out(uint32_t racer) { return g_knockoutAny && racer < g_knockoutOrder.size() && g_knockoutOrder[racer] != 0; }
 double Knockout::PlaceKey(uint32_t racer) { return -1.0e9 + double(g_knockoutOrder[racer]); }
 bool Knockout::Gone(uint32_t racer) { return g_knockoutAnyGone && racer < g_knockoutGone.size() && g_knockoutGone[racer] != 0; }

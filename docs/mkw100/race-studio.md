@@ -136,6 +136,7 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 each round. A line at the top of the screen says how many are left, how many go next and when, and for three seconds after a round how many went; it is red for the last five seconds and while you are one of them. It is on recorded videos too (`video_caption.cpp`). If you go out, the camera follows the leader (V changes
 that) until the race is over. The last knockout ends the race: whoever is ahead then has won. Places at the end: the later out, the better. Somebody who drives all
 laps before that ends the race as usual, so set enough laps; the start window says about how many. With 1024 racers and `knockout:30,knockout_racers:100` there are 11 rounds in 5:30.
+Item boxes go by the place among those still in, so the back of what is left gets lightning, stars and Bullet Bills as the back of the whole field did.
 For Grand Prix and VS, offline.
 
 **The start grid for other sizes.** Karts bigger than usual stand that much farther apart at the start (`size` 300: three times, with `size_mix` twice more, as

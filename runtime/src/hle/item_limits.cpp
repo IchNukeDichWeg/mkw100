@@ -21,6 +21,7 @@
 #include "hle/mod_build.h"
 #include "guest_abi/wide_bytes.h"
 #include "hle/chaos.h"
+#include "hle/knockout.h"
 #include "memory.h"
 #include "recomp_mod_loader.h"
 #include "runtime_log.h"
@@ -151,7 +152,10 @@ static void ItemSlot_Decide(CpuContext* ctx) {
 // ItemSlotData::DecideItem(this, boxType, position, isHuman, hasTriple, player) -> ItemId.
 extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
     KartWorkers::WaitForEarlier();  // karts may run on several threads (kart_loops.cpp): in the game's order
-    const uint32_t players = ItemPlayerCount();
+    // The table has a row for every place of the field that started (item_slots.cpp). With most of it knocked out the places left were
+    // all in its front rows: no lightning, star or Bullet Bill for anybody. The box goes by the place among those still in.
+    const uint32_t started = ItemPlayerCount(), players = Knockout::StillIn(started);
+    ctx->gpr[5] = Knockout::PlaceInField(ctx->gpr[5], started);
     const CpuContext entry = *ctx;
     ItemSlot_Decide(ctx);
     if (const uint32_t item = Chaos::ItemFor(ctx->gpr[3]); item != ctx->gpr[3] || Chaos::OnlyItem() >= 0) { ctx->gpr[3] = item; return; }

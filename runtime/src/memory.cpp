@@ -628,6 +628,13 @@ Memory::Config Memory::Config::WiiDefaults() {
         .sizeBytes = ArrayOverflow::kShadowSize,
     });
 
+    // mkw100 colours of karts in a star (hle/kart_archive_share.cpp, kPaintPool), between the native tables and the karts' threads.
+    config.regions.push_back(RegionConfig{
+        .name = "MKW100_KART_PAINT",
+        .baseAddress = 0xEA000000,
+        .sizeBytes = 0x1000000,
+    });
+
     // mkw100 karts on several threads (hle/kart_loops.cpp): a guest stack for each of up to 32 threads, above the native tables.
     config.regions.push_back(RegionConfig{
         .name = "MKW100_KART_THREADS",

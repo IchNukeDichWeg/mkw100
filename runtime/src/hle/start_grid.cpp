@@ -1154,6 +1154,10 @@ extern "C" void KTPT_CalcCoordinates_80514b24(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x80514B24, KTPT_CalcCoordinates_80514b24, "KTPT_CalcCoordinates_80514b24");
 
 namespace StartGrid {
+bool Meets(CpuContext* ctx, float x, float y, float z, float radius) {
+    constexpr uint32_t kSeen = kGridDrivable | kGridOffRoad | (1u << 0x0C) | (1u << 0x0F) | (1u << 0x19) | (1u << 0x1E);  // walls but the invisible ones
+    return Touches(ctx, x, y, z, kSeen, radius);
+}
 bool FloorBelow(CpuContext* ctx, float x, float y, float z, float depth, float& floor) {
     for (float h = y; h >= y - depth; h -= 20.0f) {
         if (!Touches(ctx, x, h, z, kGridDrivable, 10.0f)) continue;

@@ -171,6 +171,8 @@ bool FarPairs_ParseArgument(std::string_view arg) {
     return true;
 }
 
+bool FarPairs_SameInEveryView() { return g_sameInEveryView; }
+
 void FarPairs_Reset() {
     for (const uint32_t unit : g_farSet) g_farUnits[unit] = 0;
     g_farSet.clear();

@@ -177,11 +177,11 @@ void RaceDisplay::SetLabelFromConfig(std::string_view word) {
 }
 
 // Where the camera is, by the racer it films: for the leader the place that racer really has. Another one is 1st up to a second before
-// the camera changes over, and once the winner is in it goes on to the best one still driving.
+// the camera changes over, and once the winner is in it goes on to the best one still driving. Not once the race is over: it would cover the results.
 void RaceDisplay::RaceFrame(uint32_t raceinfo) {
     VideoCaption::View view;
     const int shown = TvCamera::Shown(), label = g_displayLabel;
-    const uint32_t player = shown > 0 && label != kLabelOff ? DisplayRacer(uint32_t(shown)) : 0;
+    const uint32_t player = shown > 0 && label != kLabelOff && Memory::Read32(raceinfo + 0x28) != 4 ? DisplayRacer(uint32_t(shown)) : 0;
     if (player != 0) {
         const TvCamera::Filming films = TvCamera::Films();
         const std::string place = DisplayOrdinal(WideBytes::Read(player + 0x20)) + " place";

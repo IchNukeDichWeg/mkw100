@@ -104,12 +104,10 @@ constexpr uint32_t kListTevColours = 0x20;
 constexpr uint32_t kTevColoursSize = 0x80;
 constexpr uint32_t kMaxMaterials = 64;
 
-// The copies are where the windows of classes 8 and 9 were before they outgrew their spans
-// (array_overflow.h, kWideClassIds): 2 MiB, about 1 KB for a racer with low-detail models.
-constexpr uint32_t kPaintPool = ArrayOverflow::kShadowBase + 7 * ArrayOverflow::kClassSpan;
-constexpr uint32_t kPaintPoolSize = 2 * ArrayOverflow::kClassSpan;
-static_assert(ArrayOverflow::ClassBase(8) >= ArrayOverflow::kWideClasses &&
-              ArrayOverflow::ClassBase(9) >= ArrayOverflow::kWideClasses);
+// The copies have a region of their own (memory.cpp, MKW100_KART_PAINT), about 1 KB for a racer with low-detail models. The 2 MiB it was
+// before held 6,562 models: with 5,000 racers in a star at once most stayed unpainted (26.12.2026).
+constexpr uint32_t kPaintPool = 0xEA000000;
+constexpr uint32_t kPaintPoolSize = 0x1000000;
 
 struct Paint {
     uint32_t colours;  // in the pool

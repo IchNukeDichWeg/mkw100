@@ -15,6 +15,8 @@
 #include "hle/knockout.h"
 #include "hle/netplay.h"
 #include "hle/race_studio.h"
+#include "hle/start_grid.h"
+#include "hle/tv_sound.h"
 #include "local_vs.h"
 #include "memory.h"
 #include "runtime_log.h"
@@ -55,12 +57,16 @@ constexpr uint32_t kTvCrowdAgain = 600;   // the crowd view looks for a bigger o
 constexpr uint32_t kTvFinalStay = 60;  // even then each is shown this long
 constexpr uint32_t kTvGo = 241;        // the race frame of GO
 constexpr float kTvNear = 3000.0f;
+constexpr float kTvBall = 40.0f, kTvLeast = 0.25f;  // walls: the camera's size; it comes no nearer than this share of its way
+constexpr float kTvSteep = 0.45f;     // a kart going down or up steeper than this: the camera keeps to this
+constexpr float kTvWaits = 6000.0f;   // it watches a fall from where it was, up to this far away
 constexpr uint32_t kTvGlide = 30;     // the way over to a kart nearer than kTvNear
 constexpr uint32_t kTvFinish = 300;  // this long with a racer who has finished
 constexpr float kTvCell = 2500.0f;        // a crowd: karts on a square this big
 
 std::atomic<int> g_tvView{TvCamera::kYou};
 std::atomic<uint32_t> g_tvStay{8 * 60};   // --race-camera-stay, in race steps
+std::atomic<uint32_t> g_tvFrom{0};       // --race-camera-from: your own view until so long after GO
 std::atomic<uint32_t> g_tvFinal{5 * 60};  // --race-camera-finish; 0: off
 
 // Game thread.
@@ -76,6 +82,9 @@ struct Tv {
     uint32_t from = 0;        // gliding over from this racer, which began at since
     bool glides = false;
     std::array<float, 3> along{0, 0, 1};  // where the kart is heading, slowly followed
+    float reach = 1.0f;       // how much of the way back to its place the camera has: less where a wall or the road is in between
+    bool falls = false;       // the kart fell or is being put back: the camera waits where it was
+    std::array<float, 3> stands{};
     bool swapped = false;
     std::array<uint32_t, 9> own{};        // the game's position, target and up
 };
@@ -102,6 +111,23 @@ bool TvKart(uint32_t racer, TvVec& at, TvVec& along) {
     at = TvRead(physics + 0x68);
     along = TvRead(movement + 0x80);
     return std::isfinite(at.x + at.y + at.z) && std::isfinite(along.x + along.y + along.z);
+}
+
+// Fell off, until Lakitu has it. (The low bits of +8 are also set for a kart that was hit: the camera stayed behind after every POW.)
+bool TvPutBack(uint32_t racer) {
+    const uint32_t pointers = TvPointers(racer), state = pointers != 0 ? Memory::Read32(pointers + 4) : 0;
+    return Memory::IsObjectRam(state) && ((Memory::Read32(state + 0x4) & 0x10u) != 0);
+}
+
+// How much of the way from `from` to `to` is free of walls and road, from kTvLeast to 1.
+float TvFree(CpuContext* ctx, const TvVec& from, const TvVec& to, float size) {
+    const float x = to.x - from.x, y = to.y - from.y, z = to.z - from.z, length = std::sqrt(x * x + y * y + z * z);
+    const float radius = kTvBall * std::min(size, 1.0f), step = radius * 1.5f;
+    for (float d = step; d < length + step; d += step) {
+        const float way = std::min(d, length) / length;
+        if (StartGrid::Meets(ctx, from.x + x * way, from.y + y * way, from.z + z * way, radius)) return std::max((d - step) / length, kTvLeast);
+    }
+    return 1.0f;
 }
 
 bool TvFinished(uint32_t raceinfo, uint32_t racer) {
@@ -216,7 +242,7 @@ int TvCamera::ByWord(std::string_view word) {
 }
 
 bool TvCamera::ParseArgument(std::string_view arg) {
-    // --race-camera-stay=<0..60 s>, --race-camera-finish=<0..30 s>
+    // --race-camera-stay=<0..60 s>, --race-camera-finish=<0..30 s>, --race-camera-from=<0..60 s>
     const auto seconds = [&](std::string_view name, int most, std::atomic<uint32_t>& steps) {
         if (!arg.starts_with(name)) return false;
         const std::string_view text = arg.substr(name.size());
@@ -228,7 +254,7 @@ bool TvCamera::ParseArgument(std::string_view arg) {
         steps = uint32_t(value) * 60;
         return true;
     };
-    if (seconds("--race-camera-stay=", 60, g_tvStay) || seconds("--race-camera-finish=", 30, g_tvFinal)) return true;
+    if (seconds("--race-camera-stay=", 60, g_tvStay) || seconds("--race-camera-finish=", 30, g_tvFinal) || seconds("--race-camera-from=", 60, g_tvFrom)) return true;
     constexpr std::string_view kStart = "--race-camera=";
     if (!arg.starts_with(kStart)) return false;
     const int view = ByWord(arg.substr(kStart.size()));
@@ -247,6 +273,7 @@ void TvCamera::RaceFrame(uint32_t raceinfo) {
     }
     tv.frame = frame;
     int view = g_tvView;
+    if (g_tvFrom != 0 && frame < kTvGo + g_tvFrom) view = kYou;
     if (view == kYou && Knockout::Out(0)) view = kLeader;  // your own kart is gone
     const uint32_t racers = Memory::IsObjectRam(racedata) ? std::min<uint32_t>(WideBytes::Read(racedata + 0x24), PlayerSlots::kMaxPlayers) : 0;
     // The race is over: the picture stays with whom it showed, until the results have their own.
@@ -305,7 +332,7 @@ int TvCamera::Shown() { return g_tv.on && TvSameRace() ? int(g_tv.racer) : -1; }
 uint32_t TvCamera::Leader(uint32_t raceinfo, uint32_t racers) { return TvLeader(raceinfo, racers); }
 TvCamera::Filming TvCamera::Films() { return {g_tv.shot.who, g_tv.view == kTv}; }
 
-bool TvCamera::Place(uint32_t camera) {
+bool TvCamera::Place(CpuContext* ctx, uint32_t camera) {
     Tv& tv = g_tv;
     if (!tv.on || camera != TvRaceCamera() || !TvSameRace()) return false;
     TvVec at, along;
@@ -327,13 +354,30 @@ bool TvCamera::Place(uint32_t camera) {
         tv.along[1] += (along.y / length - tv.along[1]) * follow;
         tv.along[2] += (along.z / length - tv.along[2]) * follow;
     }
+    const bool cut = tv.cut, steps = tv.frame != tv.placed;
     tv.cut = false;
     tv.placed = tv.frame;
+    tv.along[1] = std::clamp(tv.along[1], -kTvSteep, kTvSteep);
     const float now = std::max(0.01f, std::sqrt(tv.along[0] * tv.along[0] + tv.along[1] * tv.along[1] + tv.along[2] * tv.along[2]));
     const float kart = Chaos::RacerSize(tv.racer), size = kart > 1.0f ? kart : std::sqrt(kart);  // a small one looks small
     const float back = tv.shot.behind * size / now;
-    const std::array<float, 9> ours{at.x - tv.along[0] * back, at.y - tv.along[1] * back + tv.shot.above * size, at.z - tv.along[2] * back,
+    std::array<float, 9> ours{at.x - tv.along[0] * back, at.y - tv.along[1] * back + tv.shot.above * size, at.z - tv.along[2] * back,
                                     at.x, at.y + tv.shot.look * size, at.z, 0.0f, 1.0f, 0.0f};
+    // A fall is watched from where the camera was: going down with the kart it would end up under the water.
+    const float dx = tv.stands[0] - at.x, dy = tv.stands[1] - at.y, dz = tv.stands[2] - at.z;
+    const bool falls = !cut && !tv.glides && TvPutBack(tv.racer) && dx * dx + dy * dy + dz * dz < kTvWaits * kTvWaits;
+    if (falls) {
+        for (uint32_t i = 0; i < 3; ++i) ours[i] = tv.stands[i];
+    } else {
+        const TvVec from{at.x, at.y + 150.0f * size, at.z}, to{ours[0], ours[1], ours[2]};
+        const float free = TvFree(ctx, from, to, size);
+        if (cut || tv.falls || free < tv.reach) tv.reach = free; else if (steps) tv.reach += (free - tv.reach) * 0.08f;
+        ours[0] = from.x + (to.x - from.x) * tv.reach;
+        ours[1] = from.y + (to.y - from.y) * tv.reach;
+        ours[2] = from.z + (to.z - from.z) * tv.reach;
+        for (uint32_t i = 0; i < 3; ++i) tv.stands[i] = ours[i];
+    }
+    tv.falls = falls;
     for (uint32_t i = 0; i < 9; ++i) {
         const uint32_t place = camera + kTvPosition + 4 * i;
         if (!tv.swapped) tv.own[i] = Memory::Read32(place);

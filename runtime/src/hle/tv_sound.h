@@ -7,4 +7,6 @@ namespace TvSound {
 
 void BeforeKart(CpuContext* ctx);  // far_cpu.cpp's wrapper of Audio::KartActor::Update(this)
 
+void RaceFrame();  // once a race step, after TvCamera::RaceFrame: the item sounds
+
 } // namespace TvSound

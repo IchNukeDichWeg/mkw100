@@ -21,6 +21,7 @@
 #include "hle/knockout.h"
 #include "hle/netplay.h"
 #include "hle/race_moments.h"
+#include "hle/start_grid.h"
 #include "hle/tv_camera.h"
 #include "kart_workers.h"
 #include "memory.h"
@@ -56,12 +57,13 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"item", -2, 0x12, -1, "Items from item boxes", ""},
     {"bullets", 0, 5000, 0, "Bullet Bills at once", "Item boxes give Bullet Bills until so many racers are in one. 0: as in the game, none while anybody is in one."},
     {"everyone", 0, 3, 0, "Everybody starts with", ""},
+    {"everyone_first", 0, 120, 0, "... the first time after, seconds", "0: at GO."},
     {"everyone_again", 0, 120, 0, "And again every, seconds", "0: only at the start."},
     {"everyone_who", 0, 3, 0, "... who gets it", "By the character: Toad and the babies are light, Mario and Peach are medium, Bowser and Wario are heavy."},
     {"random_hits", 0, 1, 0, "Every hit does something else", "A banana can squash you, a shell can send you flying."},
     {"go", 0, 1, 0, "You never stop accelerating", ""},
     {"items_every", 0, 600, 0, "An item for everybody, every, seconds", "As from an item box, for all with empty hands. 0: only from item boxes."},
-    {"item_rain", 0, 60, 0, "Item rain, items a second", "They fall around you."},
+    {"item_rain", 0, 60, 0, "Item rain, items a second", "They fall around you, or around the racer on camera."},
     {"lightning", 0, 600, 0, "Lightning for everybody, every, seconds", "The racer in last place sends it, or the one before you if that is you. 0: only from item boxes."},
     {"lightning_length", 10, 2000, 100, "Lightning lasts %", "How long everybody stays small. From item boxes too; thunder clouds stay as they are."},
     {"explosions", 10, 2000, 100, "Size of explosions %", "Bob-ombs and blue shells: the fireball and what it hits."},
@@ -74,6 +76,8 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"knockout_racers", 0, 5000, 0, "Racers out at a time", "0: a tenth of the field, which makes ten rounds."},
     {"knockout_me", 0, 1, 1, "You can be knocked out", "Off: you stay in until the last knockout, which ends the race."},
 }};
+
+bool FarPairs_SameInEveryView();  // far_pairs.cpp: --race-same-in-every-view
 
 namespace {
 
@@ -194,7 +198,8 @@ bool ChaosBlueShell(CpuContext* ctx, uint32_t manager, uint32_t raceinfo) {
     return false;
 }
 
-// One item over the kart of the player, to fall down in front of it or beside it.
+// One item over the kart of the player, or of the racer filmed, to fall down in front of it or beside it: from under the ceiling where
+// there is one.
 void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
     struct Drop { uint32_t object, share; };  // Item::ItemObjId, share of 100
     constexpr std::array<Drop, 11> kDrops{{{3, 20}, {2, 17}, {0, 12}, {8, 10}, {4, 10}, {1, 9}, {7, 9}, {9, 5}, {12, 4}, {13, 2}, {5, 2}}};
@@ -203,6 +208,7 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
         if (pick < drop.share) { object = drop.object; break; }
         pick -= drop.share;
     }
+    if (const int shown = TvCamera::Shown(); shown > 0 && !FarPairs_SameInEveryView()) player = Memory::Read32(manager + 0x14) + uint32_t(shown) * kChaosItemPlayerSize;
     const uint32_t pointers = Memory::Read32(player);
     const uint32_t body = Memory::IsObjectRam(pointers) ? Memory::Read32(pointers + 8) : 0;
     const uint32_t holder = Memory::IsObjectRam(body) ? Memory::Read32(body + 0x90) : 0;
@@ -210,12 +216,16 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
     if (!Memory::IsObjectRam(physics)) return;
     const float fx = Memory::ReadFloat32(holder + 0x9C + 0x08), fz = Memory::ReadFloat32(holder + 0x9C + 0x28);  // forward
     const float ahead = ChaosBetween(1000, 9000), aside = ChaosBetween(-3500, 3500);
+    const float x = Memory::ReadFloat32(physics + 0x68) + fx * ahead + fz * aside, z = Memory::ReadFloat32(physics + 0x70) + fz * ahead - fx * aside;
+    const float y = Memory::ReadFloat32(physics + 0x6C);
+    float height = 250.0f;
+    while (height < 1800.0f && !StartGrid::Meets(ctx, x, y + height + 150.0f, z, 60.0f)) height += 100.0f;
     const CpuContext saved = *ctx;
     ctx->gpr[1] -= 0x40;
     const uint32_t position = ctx->gpr[1] + 0x10, direction = ctx->gpr[1] + 0x20;
-    Memory::WriteFloat32(position, Memory::ReadFloat32(physics + 0x68) + fx * ahead + fz * aside);
-    Memory::WriteFloat32(position + 4, Memory::ReadFloat32(physics + 0x6C) + 1800.0f);
-    Memory::WriteFloat32(position + 8, Memory::ReadFloat32(physics + 0x70) + fz * ahead - fx * aside);
+    Memory::WriteFloat32(position, x);
+    Memory::WriteFloat32(position + 4, y + std::min(height, 1800.0f));
+    Memory::WriteFloat32(position + 8, z);
     Memory::WriteFloat32(direction, fx);
     Memory::WriteFloat32(direction + 4, 0.0f);
     Memory::WriteFloat32(direction + 8, fz);
@@ -328,7 +338,8 @@ void Chaos::RacerFrame(CpuContext* ctx, uint32_t player) {
         g_chaosFrame = frame;
         const uint32_t again = uint32_t(g_chaos[kEveryoneAgain]) * 60;
         if (first) {
-            g_chaosEffect = g_chaosStrike = g_chaosFirst = frame;
+            g_chaosStrike = g_chaosFirst = frame;
+            g_chaosEffect = frame + uint32_t(g_chaos[kEveryoneFirst]) * 60;
             const uint32_t racedata = Memory::Read32(kChaosRacedata);
             g_chaosCount = Memory::IsObjectRam(racedata) ? WideBytes::Read(racedata + 0x24) : 0;
         }
@@ -444,7 +455,7 @@ void ChaosHeldSize(uint32_t kart) {
 // them in the next frame.
 extern "C" void Chaos_CameraMatrix_80214770(CpuContext* ctx) {
     const uint32_t camera = ctx->gpr[3];
-    if (TvCamera::Place(camera)) {  // behind another kart: tv_camera.cpp knows the size of that one
+    if (TvCamera::Place(ctx, camera)) {  // behind another kart: tv_camera.cpp knows the size of that one
         MKW_GUEST_NEXT(80214770)(ctx);
         return;
     }

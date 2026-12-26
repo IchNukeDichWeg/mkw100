@@ -17,6 +17,7 @@
 #include "memory.h"
 #include "runtime_log.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
@@ -43,7 +44,22 @@ void TvsSet(uint32_t actor, bool own) {
     Memory::Write8(actor + kTvsScreen, own ? 0 : 0xFF);
 }
 
+int g_tvsItems = 0;  // whose items are heard
+
 } // namespace
+
+// Item::Player keeps its racer's screen (+0x234; below 4: a local player): only such a one plays the item sounds (the roulette's
+// spin and stop, and the use of an item). Nothing else reads it.
+void TvSound::RaceFrame() {
+    const int shown = std::max(TvCamera::Shown(), 0);
+    if (shown == g_tvsItems && shown == 0) return;
+    const uint32_t manager = Memory::Read32(0x809C3618), players = Memory::IsObjectRam(manager) ? Memory::Read32(manager + 0x14) : 0;
+    if (!TvsWanted() || !Memory::IsObjectRam(players)) { g_tvsItems = 0; return; }
+    const auto set = [&](int racer, uint32_t screen) { if (uint32_t(racer) < WideBytes::Read(0x809C38B8)) Memory::Write32(players + uint32_t(racer) * 0x248 + 0x234, screen); };
+    if (shown != g_tvsItems) set(g_tvsItems, 0xFFFFFFFFu);
+    set(shown, 0);
+    g_tvsItems = shown;
+}
 
 void TvSound::BeforeKart(CpuContext* ctx) {
     const int shown = TvCamera::Shown();
@@ -83,3 +99,26 @@ extern "C" void TvSound_LapSounds_8070b250(CpuContext* ctx) {
     MKW_GUEST_NEXT(8070B250)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8070B250, TvSound_LapSounds_8070b250, "TvSound_LapSounds_8070b250");
+
+// Effects::Player's hit by another kart (this, place, the other racer): it plays the knock too, but only where it has a spark to show
+// (+0x29C), and only the player's racer has one. For the racer filmed: the knock without the spark, a sixth of a second apart.
+extern "C" void TvSound_KartsBump_806a6428(CpuContext* ctx) {
+    const uint32_t effects = ctx->gpr[3];
+    MKW_GUEST_NEXT(806A6428)(ctx);
+    const int shown = TvCamera::Shown();
+    if (shown <= 0 || Memory::Read32(effects + 0x29C) != 0 || !TvsWanted()) return;
+    const uint32_t link = Memory::Read32(effects + 0x118);
+    if (link == 0 || WideBytes::Read(Memory::Read32(Memory::Read32(link)) + 0x10) != uint32_t(shown)) return;
+    if (Memory::ReadFloat32(effects + 0x6E8) < 20.0f) return;  // hardly moving, as the game has it
+    KartWorkers::WaitForEarlier();
+    static uint32_t last = 0, count = 0;
+    const uint32_t frame = Memory::Read32(Memory::Read32(kTvsRaceinfo) + 0x20);
+    if (frame >= last && frame - last < 10) return;
+    last = frame;
+    if ((count++ & (count - 1)) == 0) RT_LOGF("tv-sound", "race frame %u: the filmed racer bumps (%u so far)\n", frame, count);
+    CpuContext call = *ctx;
+    call.gpr[3] = link;
+    InvokeIndirectCpu(0x80590794, &call);  // GetKartActor
+    if (call.gpr[3] != 0) InvokeIndirectCpu(0x8070C8E4, &call);  // PlayOtherKartCollisionSound
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806A6428, TvSound_KartsBump_806a6428, "TvSound_KartsBump_806a6428");

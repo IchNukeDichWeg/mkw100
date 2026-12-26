@@ -23,7 +23,10 @@
 // (boot_race.cpp, scripts/mkw100/start-race.ps1).
 //
 // Each skin is a file of its own in memory and has only full-detail models, so past 255 racers no more than 255 of them wear
-// one, spread evenly over the field.
+// one, spread evenly over the field. --race-skins=cx:<racers> asks for more: from the 256th file on, racers wear one that is
+// in memory already (kart_archive_share.cpp shares it), or the stock look where their vehicle and character has none there.
+// --race-skins=cx:<racers>:ends gives them to the first and the last of the grid, half each, for a race filmed from the back at the
+// start and from first place later: the racers with the highest numbers start in front.
 
 #include "hle/base_skins.h"
 
@@ -38,6 +41,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -73,7 +77,9 @@ constexpr uint32_t kCpuType = 1;
 constexpr uint32_t kPathReturn = 0x80540EF8;              // snprintf in LoadKartArchive
 constexpr uint32_t kPathReturn2 = 0x8054104C;             // and in its twin
 constexpr uint32_t kMaxSkin = 100;
-constexpr uint32_t kMostSkinned = 255;
+constexpr uint32_t kMostSkinned = 255;  // racers, unless --race-skins says otherwise
+constexpr uint32_t kMostFiles = 255;    // different skins in memory
+constexpr uint32_t kMostFilesEnds = 360;  // with fewer racers in full detail there is room for more
 constexpr const char* kDiscPrefix = "/mkw100/skins/";
 
 enum Source : int { kOff = 0, kRetroRewind = 1, kCharacterExpansion = 2 };
@@ -94,6 +100,8 @@ int ConfiguredSource() {
 
 // The source the disc index was built with: the setting at start, or MKW100_TEST_CPU_SKINS.
 int g_thisRun = -1;  // --race-skins
+uint32_t g_mostSkinned = kMostSkinned;
+bool g_atEnds = false;
 int BootSource() {
     static const int source = [] {
         if (g_thisRun >= 0) return g_thisRun;
@@ -212,6 +220,10 @@ uint32_t SeriesSeed() {
     return series == 0 ? 0 : process ^ (series * 0x27D4EB2Fu);
 }
 
+// The skins this race has in memory, past 255 racers, by vehicle and character.
+std::map<std::string, std::vector<uint8_t>> g_inUse;
+uint32_t g_filesInUse = 0, g_lastRacer = 0, g_wearing = 0;
+
 uint8_t g_pendingSkin = 0;  // the skin the next archive path of this load gets
 
 } // namespace
@@ -234,7 +246,20 @@ std::optional<BaseSkins::DiscFolder> BaseSkins::ChosenDiscFolder() {
 bool BaseSkins::ParseArgument(std::string_view arg) {
     constexpr std::string_view kStart = "--race-skins=";
     if (!arg.starts_with(kStart)) return false;
-    const std::string_view value = arg.substr(kStart.size());
+    std::string_view value = arg.substr(kStart.size());
+    if (const size_t colon = value.find(':'); colon != std::string_view::npos) {
+        std::string_view many = value.substr(colon + 1);
+        constexpr std::string_view kEnds = ":ends";
+        if (many.ends_with(kEnds)) {
+            g_atEnds = true;
+            many.remove_suffix(kEnds.size());
+        }
+        uint32_t racers = 0;
+        for (const char c : many) racers = c >= '0' && c <= '9' && racers <= 10240 ? racers * 10 + uint32_t(c - '0') : 99999;
+        if (many.empty() || racers < 1 || racers > 10240) throw std::invalid_argument("--race-skins expects off, rr or cx, and how many racers wear one after a colon: 1 to 10240 (with :ends, those at both ends of the grid)");
+        g_mostSkinned = racers;
+        value = value.substr(0, colon);
+    }
     if (value != "off" && value != "rr" && value != "cx") throw std::invalid_argument("--race-skins expects off, rr or cx");
     g_thisRun = value == "rr" ? int(kRetroRewind) : value == "cx" ? int(kCharacterExpansion) : int(kOff);
     return true;
@@ -245,9 +270,14 @@ bool BaseSkins::OnLoadKartArchive(CpuContext* ctx) {
     if (!g_active || ctx->gpr[7] != kNoColour || ctx->gpr[8] != kFullDetail) return false;
     const uint32_t racer = ctx->gpr[4], kart = ctx->gpr[5], character = ctx->gpr[6];
     if (kart >= kKarts || character >= kCharacters || !IsCpu(racer)) return false;
+    bool big = false;
+    uint32_t files = kMostFiles;
     if (const uint32_t racers = WideBytes::Read(Memory::Read32(kRacedata) + kRacerCount); racers > kMostSkinned + 1) {
-        const auto before = [&](uint32_t r) { return uint64_t(r) * kMostSkinned / racers; };
-        if (racer == 0 || before(racer) == before(racer - 1)) return false;
+        big = true;
+        const auto before = [&](uint32_t r) { return uint64_t(r) * std::min(g_mostSkinned, racers) / racers; };
+        const uint32_t half = std::min(g_mostSkinned, racers) / 2;
+        if (racer == 0 || (g_atEnds ? racer > half && racer + half < racers : before(racer) == before(racer - 1))) return false;
+        if (g_atEnds) files = racer <= half ? kMostFilesEnds / 2 : kMostFilesEnds;
     }
     const std::string kartName = GuestString(Memory::Read32(kKartNames + kart * 4), 32);
     const std::string characterName = GuestString(Memory::Read32(kCharacterNames + character * 4), 16);
@@ -256,7 +286,27 @@ bool BaseSkins::OnLoadKartArchive(CpuContext* ctx) {
     if (skins.empty()) return false;
     const uint32_t pick = Hash(racer, character, SeriesSeed()) % uint32_t(skins.size() + 1);  // 0: stock
     if (pick == 0) return false;
-    g_pendingSkin = skins[pick - 1];
+    uint8_t skin = skins[pick - 1];
+    if (big) {
+        if (racer < g_lastRacer) {  // the next race
+            g_inUse.clear();
+            g_filesInUse = g_wearing = 0;
+        }
+        g_lastRacer = racer;
+        std::vector<uint8_t>& used = g_inUse[kartName + "-" + characterName];
+        if (std::find(used.begin(), used.end(), skin) == used.end()) {
+            if (g_filesInUse < files) {
+                used.push_back(skin);
+                ++g_filesInUse;
+            } else if (used.empty()) {
+                return false;
+            } else {
+                skin = used[pick % used.size()];
+            }
+        }
+        if (++g_wearing % 50 == 0) RT_LOGF("base-skins", "%u racers wear a skin, of %u different ones\n", g_wearing, g_filesInUse);
+    }
+    g_pendingSkin = skin;
     return true;
 }
 

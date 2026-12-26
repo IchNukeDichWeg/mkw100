@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <charconv>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
@@ -33,6 +34,7 @@ namespace {
 
 constexpr uint32_t kTvRacedata = 0x809BD728;     // Racedata*: racers +0x24
 constexpr uint32_t kTvRaceinfo = 0x809BD730;     // Raceinfo*: frames +0x20, stage +0x28 (2: the race runs)
+constexpr uint32_t kTvLaps = 0x20 + 0xB48 + 0x25;  // Racedata: u8, the race's laps (race_laps.cpp)
 constexpr uint32_t kTvKarts = 0x809C18F8;        // Kart::Manager*: array of karts +0x20
 constexpr uint32_t kTvCameraManager = 0x809C19B8;  // RaceCameraMgr*: array of cameras +0x14
 constexpr uint32_t kTvOnRespawn = 0x805A49BC;    // RaceCamera::OnRespawn(this): at once behind its kart
@@ -48,16 +50,18 @@ constexpr TvShot kTvAbove{TvCamera::kCrowd, 1700, 1000, 0};
 constexpr std::array<TvShot, 4> kTvTurns{{kTvBehind, kTvAbove, {TvCamera::kLeader, -900, 330, 60}, {TvCamera::kYou, 620, 230, 110}}};
 constexpr uint32_t kTvTurn = 8 * 60;      // race steps for each
 constexpr uint32_t kTvCrowdAgain = 600;   // the crowd view looks for a bigger one this often
-// The leader's view changes over when the same other racer has led for kTvLead, not sooner than kTvStay after the last time; or
-// after kTvSoon already when the filmed one has dropped back for kTvBack: past the kTvClose best, or further behind than kTvNear.
-// (Karts bump each other near the leader, so with --race-same-in-every-view the filmed one must not be far from them.)
-constexpr uint32_t kTvLead = 120, kTvStay = 300, kTvSoon = 180, kTvBack = 60, kTvClose = 10;
+// The leader's view stays g_tvStay with a racer who has lost the lead: what happened to them is worth seeing. When the leader is
+// g_tvFinal from the finish it changes over at once, so that the winner is seen coming in.
+constexpr uint32_t kTvFinalStay = 60;  // even then each is shown this long
+constexpr uint32_t kTvGo = 241;        // the race frame of GO
 constexpr float kTvNear = 3000.0f;
 constexpr uint32_t kTvGlide = 30;     // the way over to a kart nearer than kTvNear
 constexpr uint32_t kTvFinish = 300;  // this long with a racer who has finished
 constexpr float kTvCell = 2500.0f;        // a crowd: karts on a square this big
 
 std::atomic<int> g_tvView{TvCamera::kYou};
+std::atomic<uint32_t> g_tvStay{8 * 60};   // --race-camera-stay, in race steps
+std::atomic<uint32_t> g_tvFinal{5 * 60};  // --race-camera-finish; 0: off
 
 // Game thread.
 struct Tv {
@@ -68,8 +72,7 @@ struct Tv {
     bool cut = true;          // the next picture starts a new view
     uint32_t racer = 0, turn = 0, since = 0, placed = 0;
     uint32_t finished = 0;    // the race frame the filmed racer was first seen to have finished at
-    uint32_t ahead = 0, aheadSince = 0;  // who leads instead of the filmed racer, and since which race frame; ahead == racer: nobody
-    uint32_t backSince = 0;   // since when the filmed racer has been far back; 0: is not
+    uint32_t lostSince = 0;   // since when somebody else leads; 0: nobody
     uint32_t from = 0;        // gliding over from this racer, which began at since
     bool glides = false;
     std::array<float, 3> along{0, 0, 1};  // where the kart is heading, slowly followed
@@ -162,8 +165,7 @@ void TvShow(const TvShot& shot, uint32_t racer, uint32_t frame) {
     g_tv.racer = racer;
     g_tv.since = frame;
     g_tv.finished = 0;
-    g_tv.ahead = racer;
-    g_tv.backSince = 0;
+    g_tv.lostSince = 0;
     g_tv.glides = false;
     g_tv.cut = true;
 }
@@ -180,9 +182,14 @@ float TvApart(uint32_t a, uint32_t b) {
     return std::sqrt((p.x - q.x) * (p.x - q.x) + (p.y - q.y) * (p.y - q.y) + (p.z - q.z) * (p.z - q.z));
 }
 
-uint32_t TvPlace(uint32_t raceinfo, uint32_t racer) {
-    const uint32_t players = Memory::Read32(raceinfo + 0xC), player = Memory::IsObjectRam(players) ? Memory::Read32(players + 4 * racer) : 0;
-    return Memory::IsObjectRam(player) ? WideBytes::Read(player + 0x20) : 0;
+// Whether the racer is about to finish: the way left at their own pace so far.
+bool TvAlmostIn(uint32_t raceinfo, uint32_t racer, uint32_t frame) {
+    const uint32_t within = g_tvFinal, players = Memory::Read32(raceinfo + 0xC);
+    const uint32_t player = Memory::IsObjectRam(players) ? Memory::Read32(players + 4 * racer) : 0;
+    if (within == 0 || frame <= kTvGo || !Memory::IsObjectRam(player)) return false;
+    const float done = Memory::ReadFloat32(player + 0xC) - 1.0f;  // laps
+    const float left = float(Memory::Read8(Memory::Read32(kTvRacedata) + kTvLaps)) - done;
+    return done > 0.5f && left > 0 && left * float(frame - kTvGo) < float(within) * done;
 }
 
 // Not the race of g_tv any more, or not running: left to the menu, or a new one that has not stepped yet.
@@ -209,6 +216,19 @@ int TvCamera::ByWord(std::string_view word) {
 }
 
 bool TvCamera::ParseArgument(std::string_view arg) {
+    // --race-camera-stay=<0..60 s>, --race-camera-finish=<0..30 s>
+    const auto seconds = [&](std::string_view name, int most, std::atomic<uint32_t>& steps) {
+        if (!arg.starts_with(name)) return false;
+        const std::string_view text = arg.substr(name.size());
+        int value = -1;
+        const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), value);
+        if (error != std::errc{} || end != text.data() + text.size() || value < 0 || value > most) {
+            throw std::invalid_argument(std::string(name) + " expects a number of seconds from 0 to " + std::to_string(most));
+        }
+        steps = uint32_t(value) * 60;
+        return true;
+    };
+    if (seconds("--race-camera-stay=", 60, g_tvStay) || seconds("--race-camera-finish=", 30, g_tvFinal)) return true;
     constexpr std::string_view kStart = "--race-camera=";
     if (!arg.starts_with(kStart)) return false;
     const int view = ByWord(arg.substr(kStart.size()));
@@ -229,6 +249,8 @@ void TvCamera::RaceFrame(uint32_t raceinfo) {
     int view = g_tvView;
     if (view == kYou && Knockout::Out(0)) view = kLeader;  // your own kart is gone
     const uint32_t racers = Memory::IsObjectRam(racedata) ? std::min<uint32_t>(WideBytes::Read(racedata + 0x24), PlayerSlots::kMaxPlayers) : 0;
+    // The race is over: the picture stays with whom it showed, until the results have their own.
+    if (stage > 2 && tv.on && tv.view == kLeader && view == kLeader && !Knockout::Out(tv.racer)) return;
     if (view == kYou || stage != 2 || racers < 2 || Netplay::Active() || LocalVs::LocalPlayers() > 1) {
         tv.on = false;
         tv.view = kYou;
@@ -254,14 +276,14 @@ void TvCamera::RaceFrame(uint32_t raceinfo) {
         // After the winner somebody finishes all the time: follow this one until they are in too.
     } else if (view == kLeader && !Knockout::Out(tv.racer)) {
         const uint32_t leader = TvLeader(raceinfo, racers), last = tv.racer;
-        if (leader != tv.ahead) { tv.ahead = leader; tv.aheadSince = frame; }
         if (leader == last) {
-            tv.backSince = 0;
+            tv.lostSince = 0;
         } else {
-            const float apart = TvApart(last, leader);
-            if (TvPlace(raceinfo, last) <= kTvClose && apart <= kTvNear) tv.backSince = 0; else if (tv.backSince == 0) tv.backSince = frame;
-            const bool back = tv.backSince != 0 && frame - tv.backSince >= kTvBack;
-            if ((frame - tv.aheadSince >= kTvLead && frame - tv.since >= kTvStay) || (back && frame - tv.since >= kTvSoon)) {
+            if (tv.lostSince == 0) tv.lostSince = frame;
+            const bool final = frame - tv.since >= kTvFinalStay && TvAlmostIn(raceinfo, leader, frame);
+            if (final || frame - tv.lostSince >= g_tvStay) {
+                const float apart = TvApart(last, leader);
+                if (final) RT_LOGF("tv-camera", "the leader is about to finish\n");
                 look(kTvBehind);
                 if (apart <= kTvNear) {
                     tv.from = last;

@@ -128,11 +128,18 @@ void Retime(uint32_t racers, const std::vector<std::pair<uint32_t, float>>& befo
         SetTimeMs(PlayerAt(players, e.id), e.ms);
     }
     if (!entries.empty())
-        RT_LOGF("forced-finish", "past 255 racers: %zu forced times from %u:%02u.%03u to %u:%02u.%03u (pace %.0f ms a lap)\n",
+        RT_LOGF("forced-finish", "%zu forced times from %u:%02u.%03u to %u:%02u.%03u (pace %.0f ms a lap)\n",
                 entries.size(), last / 60000, last / 1000 % 60, last % 1000, previous / 60000, previous / 1000 % 60,
                 previous % 1000, pace);
 }
 }  // namespace forced_finish
+
+// --race-end-after-first (local_vs.cpp): the same times when `finish` ends the race for all who are still out.
+void ForcedFinish_WithTimes(uint32_t racers, void (*finish)(CpuContext*), CpuContext* ctx) {
+    const auto before = forced_finish::StillOut(racers);
+    finish(ctx);
+    forced_finish::Retime(racers, before);
+}
 
 // Past 255 racers several karts cross the line in the same frame. The game gives them places in the
 // order it updates them but times them within the frame; its next ranking (race_positions.cpp) puts

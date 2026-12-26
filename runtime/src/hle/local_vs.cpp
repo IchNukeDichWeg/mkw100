@@ -1713,6 +1713,7 @@ void LocalVsSampleSpeed() {
 }
 } // namespace
 
+void ForcedFinish_WithTimes(uint32_t racers, void (*finish)(CpuContext*), CpuContext* ctx);  // forced_finish.cpp
 namespace LocalVs {
 void FinishRace(CpuContext* ctx, uint32_t ms) { LocalVsFinishRaceNow(ctx, ms); }
 
@@ -1730,7 +1731,7 @@ bool ParseEndAfterFirst(std::string_view arg) {
     return true;
 }
 
-static void EndAfterFirst(uint32_t info) {
+static void EndAfterFirst(CpuContext* ctx, uint32_t info) {
     const uint32_t stage = Memory::Read32(info + 0x28), frame = Memory::Read32(info + 0x20);
     if (info != g_firstFinish.info || stage < 2) g_firstFinish = {info, 0, 0};
     if (stage != 2 || g_firstFinish.ended != 0) return;
@@ -1742,7 +1743,7 @@ static void EndAfterFirst(uint32_t info) {
     if (g_firstFinish.frame == 0 || frame < g_firstFinish.frame + uint32_t(g_endAfterFirst) * 60) return;
     g_firstFinish.ended = 1;
     RT_LOGF("local-vs", "race frame %u: the first racer finished at %u, ending the race\n", frame, g_firstFinish.frame);
-    local_vs_detail::finishRaceNow = true;
+    ForcedFinish_WithTimes(count, [](CpuContext* c) { LocalVsFinishRaceNow(c); }, ctx);
 }
 
 // Every race frame (Raceinfo::Update, race_oracle.cpp), any mode: battles have no position counter.
@@ -1789,7 +1790,7 @@ void PollFinishNow(CpuContext* ctx) {
             }
         }
     }
-    if (g_endAfterFirst >= 0 && !Netplay::Active() && info >= 0x80000000u) EndAfterFirst(info);
+    if (g_endAfterFirst >= 0 && !Netplay::Active() && info >= 0x80000000u) EndAfterFirst(ctx, info);
     if (local_vs_detail::finishRaceNow.exchange(false)) LocalVsFinishRaceNow(ctx);
     // Tests: MKW100_TEST_FINAL makes this race the series' last (scripted runs only). The menu's
     // global context (SectionMgr +0x98) counts it: VS ends when +0x60 equals +0x64 (Pages::Leaderboard

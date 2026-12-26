@@ -23,6 +23,7 @@ param(
     [ValidateSet('', 'usual', 'rr', 'cx')][string]$Looks = '',        # the other racers' looks: Retro Rewind's or Character Expansion's
     [string]$Setup = '', [string]$Save = '', [switch]$Surprise,
     [switch]$AnyVehicle,                                              # any character in any vehicle: -Vehicle and -Rivals "any on Sprinter" go for all weight classes
+    [ValidateRange(-1, 600)][int]$EndAfterFirst = -1,                  # the race ends this many seconds after the first racer finished; -1: as usual
     [string]$RaceNumber = '',                                         # random: another race every time, also when the computer drives you; or the number of one to see again
     [switch]$Record, [switch]$ScrollResults, [switch]$List, [switch]$ShowCommand, [string]$Game = ''
 )
@@ -232,6 +233,7 @@ function Get-Options {
     if ($c.number) { $o += "--race-number=$($c.number)" }
     if ($c.record) { $o += '--race-record' }
     if ($c.scroll) { $o += '--race-results=scroll' }
+    if ($EndAfterFirst -ge 0) { $o += "--race-end-after-first=$EndAfterFirst" }
     if ($c.camera -ne 'you') { $o += "--race-camera=$($c.camera)" }
     if ($c.looks -ne 'usual') { $o += "--race-skins=$($c.looks)" }
     if ($AnyVehicle) { $o = @('--race-any-vehicle') + $o }  # before the vehicles it is for
@@ -240,6 +242,7 @@ function Get-Options {
 function Get-Command-Line {
     $t = "Start-Race.cmd -Track `"$($tracks[$c.track])`" -Character `"$($characters[$c.character])`" -Vehicle `"$($vehicles[$c.vehicle])`" -Racers $($c.racers) -Laps $($c.laps) -Start $($c.start) -Driver $($c.driver) -Rivals `"$($c.rivals)`""
     if ($AnyVehicle) { $t += ' -AnyVehicle' }
+    if ($EndAfterFirst -ge 0) { $t += " -EndAfterFirst $EndAfterFirst" }
     if ($c.giveme -ne 'none') { $t += " -GiveMe $($c.giveme) -FromLap $($c.fromlap)" }
     if ($c.chaos) { $t += " -Chaos `"$($c.chaos)`"" }; if ($c.number) { $t += " -RaceNumber $($c.number)" }; if ($c.record) { $t += ' -Record' }; if ($c.scroll) { $t += ' -ScrollResults' }
     if ($c.camera -ne 'you') { $t += " -Camera $($c.camera)" }; if ($c.looks -ne 'usual') { $t += " -Looks $($c.looks)" }; $t

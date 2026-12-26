@@ -328,6 +328,7 @@ bool ParseArgument(std::string_view arg) {
         return true;
     }
     if (MixedKarts::ParseArgument(arg) || Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || RaceDisplay::ParseArgument(arg) || FarPairs_ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
+    if (LocalVs::ParseEndAfterFirst(arg)) return true;
     if (arg == "--race-results=scroll") {
         LocalVs::ScrollResultsThisRun();
         return true;

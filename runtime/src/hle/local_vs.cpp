@@ -32,6 +32,9 @@
 #include <imgui.h>
 #include <algorithm>
 #include <cfloat>
+#include <charconv>
+#include <stdexcept>
+#include <string_view>
 #include <numeric>
 #include <random>
 #include <array>
@@ -1713,6 +1716,35 @@ void LocalVsSampleSpeed() {
 namespace LocalVs {
 void FinishRace(CpuContext* ctx, uint32_t ms) { LocalVsFinishRaceNow(ctx, ms); }
 
+static int g_endAfterFirst = -1;  // seconds, -1: off
+static struct { uint32_t info, frame, ended; } g_firstFinish{};  // the race, the race frame its first racer had finished at, 1: ended
+
+bool ParseEndAfterFirst(std::string_view arg) {
+    constexpr std::string_view kEnd = "--race-end-after-first=";
+    if (!arg.starts_with(kEnd)) return false;
+    const std::string_view text = arg.substr(kEnd.size());
+    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), g_endAfterFirst);
+    if (text.empty() || ec != std::errc{} || end != text.data() + text.size() || g_endAfterFirst < 0 || g_endAfterFirst > 600) {
+        throw std::invalid_argument("--race-end-after-first expects seconds from 0 to 600");
+    }
+    return true;
+}
+
+static void EndAfterFirst(uint32_t info) {
+    const uint32_t stage = Memory::Read32(info + 0x28), frame = Memory::Read32(info + 0x20);
+    if (info != g_firstFinish.info || stage < 2) g_firstFinish = {info, 0, 0};
+    if (stage != 2 || g_firstFinish.ended != 0) return;
+    const uint32_t players = Memory::Read32(info + 0xC), count = local_vs_detail::RaceCount();
+    for (uint32_t i = 0; i < count && g_firstFinish.frame == 0; ++i) {
+        const uint32_t p = Memory::Read32(players + 4 * i);
+        if (p >= 0x80000000u && (Memory::Read32(p + 0x38) & 2)) g_firstFinish.frame = frame;
+    }
+    if (g_firstFinish.frame == 0 || frame < g_firstFinish.frame + uint32_t(g_endAfterFirst) * 60) return;
+    g_firstFinish.ended = 1;
+    RT_LOGF("local-vs", "race frame %u: the first racer finished at %u, ending the race\n", frame, g_firstFinish.frame);
+    local_vs_detail::finishRaceNow = true;
+}
+
 // Every race frame (Raceinfo::Update, race_oracle.cpp), any mode: battles have no position counter.
 void PollFinishNow(CpuContext* ctx) {
     // Tests: MKW100_TEST_FINISH=<race frame> finishes every race at that frame (scripted runs only).
@@ -1757,6 +1789,7 @@ void PollFinishNow(CpuContext* ctx) {
             }
         }
     }
+    if (g_endAfterFirst >= 0 && !Netplay::Active() && info >= 0x80000000u) EndAfterFirst(info);
     if (local_vs_detail::finishRaceNow.exchange(false)) LocalVsFinishRaceNow(ctx);
     // Tests: MKW100_TEST_FINAL makes this race the series' last (scripted runs only). The menu's
     // global context (SectionMgr +0x98) counts it: VS ends when +0x60 equals +0x64 (Pages::Leaderboard

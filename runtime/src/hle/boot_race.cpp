@@ -36,6 +36,7 @@
 
 bool FarPairs_ParseArgument(std::string_view arg);  // far_pairs.cpp: --race-same-in-every-view
 
+bool ItemSlots_ParseArgument(std::string_view arg);  // item_slots.cpp: --item-odds=
 namespace {
 
 constexpr std::string_view kOption = "--race";
@@ -328,7 +329,7 @@ bool ParseArgument(std::string_view arg) {
         return true;
     }
     if (MixedKarts::ParseArgument(arg) || Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || RaceDisplay::ParseArgument(arg) || FarPairs_ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
-    if (LocalVs::ParseEndAfterFirst(arg)) return true;
+    if (LocalVs::ParseEndAfterFirst(arg) || ItemSlots_ParseArgument(arg)) return true;
     if (arg == "--race-results=scroll") {
         LocalVs::ScrollResultsThisRun();
         return true;

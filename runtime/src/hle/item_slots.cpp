@@ -19,15 +19,19 @@
 #include "abi_bridge.h"
 #include "hle/knockout.h"
 #include "hle/mod_build.h"
+#include "hle/netplay.h"
 #include "local_vs.h"
 #include "guest_function_imports.h"
 #include "memory.h"
 #include "runtime_log.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <cstdint>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace {
@@ -47,7 +51,59 @@ uint32_t CallGuest(CpuContext* ctx, uint32_t function, uint32_t argument) {
     return ctx->gpr[3];
 }
 
+// --item-odds=bullet:3,star:0.5,...: that much more or less often than usual, in every place that can get the item.
+constexpr std::array<const char*, 19> kOddsNames{{"green", "red", "banana", "fakebox", "mushroom", "triplemushroom", "bomb", "blueshell",
+    "lightning", "star", "golden", "mega", "blooper", "pow", "cloud", "bullet", "triplegreen", "triplered", "triplebanana"}};
+std::array<double, 19> g_itemOdds{};
+bool g_itemOddsOn = false;
+
+void ApplyItemOdds(uint32_t table, uint32_t places, uint32_t rowBytes) {
+    if (!g_itemOddsOn || Netplay::Active()) return;
+    const uint32_t weights = Memory::Read32(table + 4);
+    for (uint32_t place = 0; place < places; ++place) {
+        uint32_t sum = 0;  // the game counts it in 16 bits: at most 19 x 3000 here, 24 more items as they are with Item Fever
+        for (uint32_t i = 0; i < rowBytes / 2; ++i) {
+            const uint32_t at = weights + place * rowBytes + 2 * i, usual = Memory::Read16(at);
+            uint32_t weight = usual;
+            if (i < g_itemOdds.size() && usual != 0 && g_itemOdds[i] != 1.0) {
+                weight = g_itemOdds[i] == 0.0 ? 0 : uint32_t(std::clamp(usual * g_itemOdds[i] + 0.5, 1.0, 3000.0));
+                Memory::Write16(at, uint16_t(weight));
+            }
+            sum += weight;
+        }
+        if (sum == 0) Memory::Write16(weights + place * rowBytes + 2 * 4, 1);  // nothing left: a mushroom
+    }
+}
+
 } // namespace
+
+bool ItemSlots_ParseArgument(std::string_view arg) {
+    constexpr std::string_view kOdds = "--item-odds=";
+    if (!arg.starts_with(kOdds)) return false;
+    g_itemOdds.fill(1.0);
+    std::string_view rest = arg.substr(kOdds.size());
+    do {
+        const size_t comma = rest.find(',');
+        const std::string_view one = rest.substr(0, comma);
+        rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+        const size_t colon = one.find(':');
+        const auto name = std::find_if(kOddsNames.begin(), kOddsNames.end(), [&](const char* n) { return one.substr(0, colon) == n; });
+        double times = -1;
+        if (colon != std::string_view::npos) {
+            const std::string_view number = one.substr(colon + 1);
+            const auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), times);
+            if (ec != std::errc{} || end != number.data() + number.size()) times = -1;
+        }
+        if (name == kOddsNames.end() || !(times >= 0 && times <= 100)) {
+            std::string names;
+            for (const char* n : kOddsNames) names += std::string(names.empty() ? "" : ", ") + n;
+            throw std::invalid_argument("--item-odds expects item:times,... with times from 0 to 100, for example bullet:3,star:0.5. Items: " + names);
+        }
+        g_itemOdds[size_t(name - kOddsNames.begin())] = times;
+    } while (!rest.empty());
+    g_itemOddsOn = true;
+    return true;
+}
 
 // void ItemSlotTable::remap(ItemSlotTable* this, {u32 rows; u16* table;}* table)
 extern "C" void ItemSlotTable_Remap_807bad20(CpuContext* ctx) {
@@ -56,6 +112,7 @@ extern "C" void ItemSlotTable_Remap_807bad20(CpuContext* ctx) {
     const uint32_t count = Memory::Read32(self + kPlayerCountOffset);
     if (count <= kItemMapPlayers) {
         MKW_GUEST_NEXT(807BAD20)(ctx);
+        ApplyItemOdds(table, count, ModBuild::HasKnownItemFeverCode() ? kFeverRowBytes : kRowBytes);
         return;
     }
     // Item Fever (alone or in Retro Rewind) widens every row to its 43 items. A 0x26-byte remap
@@ -113,6 +170,7 @@ extern "C" void ItemSlotTable_Remap_807bad20(CpuContext* ctx) {
                 cpuTable ? "CPU" : "player", rows, count, uint32_t(distribution), clouds.c_str());
     }
     Memory::Write32(table + 4, remapped);
+    ApplyItemOdds(table, count, rowBytes);
     CallGuest(ctx, kDeleteArray, source);
     *ctx = saved;
 }

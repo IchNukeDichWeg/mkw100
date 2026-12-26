@@ -30,6 +30,7 @@
 
 #include "abi_bridge.h"
 #include "guest_abi/access_trace.h"
+#include "hle/chaos.h"
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
@@ -379,7 +380,28 @@ void KartLoops_NoteStates(uint32_t players, uint32_t count) {
         g_kartStates[i] = Memory::Read32(Memory::Read32(Memory::Read32(Memory::Read32(players + 4 * i)) + 4) + 0xC);
     }
 }
+// Chaos option "bullets": more than one racer in a Bullet Bill. While there are fewer than that, the roulette finds nobody in one.
+thread_local bool t_billsHidden = false;
+bool KartLoops_FewerBillsThan(uint32_t wanted) {
+    const uint32_t mgr = Memory::Read32(0x809C18F8), players = Memory::Read32(mgr + KartLoops_Players), count = WideBytes::Read(mgr + KartLoops_Count);
+    const bool inLoop = KartWorkers::CurrentThread() >= 0 && count <= g_kartStates.size();
+    uint32_t bills = 0;
+    for (uint32_t i = 0; i < count && bills < wanted; ++i) {
+        const uint32_t state = inLoop && i > KartWorkers::CurrentKart() ? g_kartStates[i]
+            : Memory::Read32(Memory::Read32(Memory::Read32(Memory::Read32(players + 4 * i)) + 4) + 0xC);
+        bills += (state & 0x08000000u) != 0;
+    }
+    return bills < wanted;
+}
 bool KartLoops_StandIn(CpuContext* ctx) {
+    if (t_billsHidden) {
+        const uint32_t player = ArrayOverflow::kMenuText + 0x2140;  // as below, with nothing in its state
+        Memory::Write32(player, player + 0x10);
+        Memory::Write32(player + 0x14, player + 0x20);
+        Memory::Write32(player + 0x2C, 0);
+        ctx->gpr[3] = player;
+        return true;
+    }
     const uint32_t kart = ctx->gpr[4];
     if (!t_kartDecides || KartWorkers::CurrentThread() < 0 || kart <= KartWorkers::CurrentKart() || kart >= g_kartStates.size()) return false;
     const uint32_t player = kThreadMemory + kThreadMemoryEach * uint32_t(KartWorkers::CurrentThread()) + kOwnStandIn;
@@ -725,7 +747,11 @@ bool KartLoops_Update(CpuContext* ctx) {
 }
 
 // From item_limits.cpp, round DecideItem.
-void KartLoops_Decides(bool on) { t_kartDecides = on; }
+void KartLoops_Decides(bool on) {
+    t_kartDecides = on;
+    const uint32_t bills = on ? Chaos::BulletsAtOnce() : 0;
+    t_billsHidden = bills != 0 && KartLoops_FewerBillsThan(bills);
+}
 
 // Kart::Manager::GetKartPlayer(this, index)
 extern "C" void KartLoops_GetPlayer_80590100(CpuContext* ctx) {

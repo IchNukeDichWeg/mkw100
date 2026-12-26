@@ -12,7 +12,7 @@ struct CpuContext;
 namespace Chaos {
 
 enum Option : uint32_t {
-    kCc, kGravity, kSize, kMySize, kSizeMix, kSizeWave, kBulletSize, kWeight, kMyWeight, kHandling, kAcceleration, kGrip, kOffRoad, kItem,
+    kCc, kGravity, kSize, kMySize, kSizeMix, kSizeWave, kBulletSize, kWeight, kMyWeight, kHandling, kAcceleration, kGrip, kOffRoad, kItem, kBullets,
     kEveryone, kEveryoneAgain, kEveryoneWho, kRandomHits, kGo, kItemsEvery, kRain, kLightning, kLightningLength, kExplosions, kBlueShells, kBombsEvery, kBombsRacers, kExtraBoxes, kBoxRain, kKnockout, kKnockoutRacers, kKnockoutMe, kOptions
 };
 struct Entry {
@@ -40,6 +40,7 @@ float RacerSize(uint32_t racer);           // now, 1.0 the usual size (tv_camera
 uint32_t BlueShellsAtOnce();  // room for so many (item_limits.cpp), 0 without that option
 uint32_t BombsAtOnce(uint32_t racers);     // Bob-ombs there has to be room for
 uint32_t LightningFrames(uint32_t usual);  // how long lightning keeps a kart small (local_vs.cpp past 12 racers)
+uint32_t BulletsAtOnce();                  // racers in a Bullet Bill before the item boxes give no more, 0 the game's own rule: one
 int OnlyItem();  // the one item of every box, -1 without that option
 bool AlwaysAccelerate();
 void RacerFrame(CpuContext* ctx, uint32_t itemPlayer);  // each racer's items, once a frame (item_cycler.cpp)

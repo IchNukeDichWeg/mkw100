@@ -54,6 +54,7 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"grip", 5, 200, 100, "Grip in turns %", "Low: like on ice."},
     {"off_road", 0, 1, 1, "Off-road slows karts down", ""},
     {"item", -2, 0x12, -1, "Items from item boxes", ""},
+    {"bullets", 0, 5000, 0, "Bullet Bills at once", "Item boxes give Bullet Bills until so many racers are in one. 0: as in the game, none while anybody is in one."},
     {"everyone", 0, 3, 0, "Everybody starts with", ""},
     {"everyone_again", 0, 120, 0, "And again every, seconds", "0: only at the start."},
     {"everyone_who", 0, 3, 0, "... who gets it", "By the character: Toad and the babies are light, Mario and Peach are medium, Bowser and Wario are heavy."},
@@ -300,6 +301,8 @@ uint32_t Chaos::ItemFor(uint32_t item) {
 uint32_t Chaos::LightningFrames(uint32_t usual) {
     return ChaosIs(kLightningLength) ? std::clamp<uint32_t>(usual * uint32_t(g_chaos[kLightningLength]) / 100, 1, 0x7FFF) : usual;
 }
+
+uint32_t Chaos::BulletsAtOnce() { return ChaosIs(kBullets) ? uint32_t(g_chaos[kBullets]) : 0; }
 
 int Chaos::OnlyItem() {
     return ChaosIs(kItem) && g_chaos[kItem] >= 0 && g_chaos[kItem] < int(kChaosItems.size()) ? g_chaos[kItem] : -1;

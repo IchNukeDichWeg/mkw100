@@ -18,6 +18,7 @@ param(
     [ValidateSet('', 'you', 'computer')][string]$Driver = '',
     [string]$Rivals = '',                                             # varied, standard, or '<how many> <character or any> on <vehicle or any>, ...'; 'together': each kind in one block
     [string]$GiveMe = '', [int]$FromLap = -1,                         # items for you while you race, from this lap on (0: from the start)
+    [string]$ItemOdds = '',                                           # item:times,... e.g. "bullet:3,star:0.5": more or less often from item boxes
     [string]$Chaos = '',                                              # name:number,... (-List shows them)
     [ValidateSet('', 'you', 'leader', 'crowd', 'tv')][string]$Camera = '',   # whom it follows; tv: a new view every few seconds
     [ValidateSet('', 'usual', 'rr', 'cx')][string]$Looks = '',        # the other racers' looks: Retro Rewind's or Character Expansion's
@@ -58,6 +59,7 @@ $options = @(
     @('size_mix', 0, 1, 0, 'Every kart another size'), @('size_wave', 0, 60, 0, 'Grow and shrink, seconds'), @('bullet_size', 0, 1000, 0, 'Bullet Bill size % (0: as kart)'), @('gravity', 5, 1000, 100, 'Gravity %'),
     @('weight', 1, 1000, 100, 'Weight %'), @('my_weight', 0, 1000, 0, 'Your weight % (0: same)'), @('handling', 10, 500, 100, 'Handling %'), @('acceleration', 5, 1000, 100, 'Acceleration %'),
     @('grip', 5, 200, 100, 'Grip in turns %'), @('off_road', 0, 1, 1, 'Off-road slows karts down'), @('item', -2, 18, -1, 'Item boxes', $items),
+    @('bullets', 0, 5000, 0, 'Bullet Bills at once (0: one)'),
     @('everyone', 0, 3, 0, 'Everybody starts with', @('Nothing', 'A star', 'A Mega Mushroom', 'A Bullet Bill')),
     @('everyone_again', 0, 120, 0, '... again every, seconds'), @('everyone_who', 0, 3, 0, '... who gets it', @('Everybody', 'Light characters', 'Medium characters', 'Heavy characters')), @('items_every', 0, 600, 0, 'Items for all, seconds'), @('item_rain', 0, 60, 0, 'Item rain, a second'), @('lightning', 0, 600, 0, 'Lightning every, seconds'), @('lightning_length', 10, 2000, 100, 'Lightning lasts %'),
     @('explosions', 10, 2000, 100, 'Size of explosions %'), @('blue_shells', 0, 300, 0, 'Blue shells a minute'),
@@ -233,6 +235,7 @@ function Get-Options {
     if ($c.number) { $o += "--race-number=$($c.number)" }
     if ($c.record) { $o += '--race-record' }
     if ($c.scroll) { $o += '--race-results=scroll' }
+    if ($ItemOdds) { $o += "--item-odds=$($ItemOdds -replace '\s')" }
     if ($EndAfterFirst -ge 0) { $o += "--race-end-after-first=$EndAfterFirst" }
     if ($c.camera -ne 'you') { $o += "--race-camera=$($c.camera)" }
     if ($c.looks -ne 'usual') { $o += "--race-skins=$($c.looks)" }
@@ -242,6 +245,7 @@ function Get-Options {
 function Get-Command-Line {
     $t = "Start-Race.cmd -Track `"$($tracks[$c.track])`" -Character `"$($characters[$c.character])`" -Vehicle `"$($vehicles[$c.vehicle])`" -Racers $($c.racers) -Laps $($c.laps) -Start $($c.start) -Driver $($c.driver) -Rivals `"$($c.rivals)`""
     if ($AnyVehicle) { $t += ' -AnyVehicle' }
+    if ($ItemOdds) { $t += " -ItemOdds `"$ItemOdds`"" }
     if ($EndAfterFirst -ge 0) { $t += " -EndAfterFirst $EndAfterFirst" }
     if ($c.giveme -ne 'none') { $t += " -GiveMe $($c.giveme) -FromLap $($c.fromlap)" }
     if ($c.chaos) { $t += " -Chaos `"$($c.chaos)`"" }; if ($c.number) { $t += " -RaceNumber $($c.number)" }; if ($c.record) { $t += ' -Record' }; if ($c.scroll) { $t += ' -ScrollResults' }

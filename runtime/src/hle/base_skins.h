@@ -36,6 +36,10 @@ std::optional<Look> EveryoneLook(uint32_t computerRacer);
 // The first player has a skin of their own (--race-own-skin): the item rain drops no Bullet Bills then, which would hide it.
 bool HasOwnSkin();
 
+// The folder with the custom voices (empty: not in this run), and the custom character a racer is, "fk-23", or empty (cx_voices.cpp).
+std::filesystem::path VoiceFolder();
+std::string VoiceOf(uint32_t racer);
+
 uint32_t HeadPicture(CpuContext* ctx, uint32_t racer);
 void OnNewScene();
 

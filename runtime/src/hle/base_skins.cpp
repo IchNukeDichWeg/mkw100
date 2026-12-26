@@ -484,6 +484,18 @@ uint32_t BaseSkins::HeadPicture(CpuContext* ctx, uint32_t racer) {
     return picture;
 }
 
+std::filesystem::path BaseSkins::VoiceFolder() {
+    if (!g_everyone && g_own.empty()) return {};
+    const fs::path character = SourceFolder(BootSource());
+    std::error_code ec;
+    return !character.empty() && fs::is_directory(character / "Sound", ec) ? character / "Sound" : fs::path{};
+}
+std::string BaseSkins::VoiceOf(uint32_t racer) {
+    if (!Memory::IsObjectRam(Memory::Read32(kRacedata))) return {};
+    if (racer == 0) return OwnSkin(0) != 0 ? g_own : std::string{};
+    const Dealt* dealt = DealtTo(racer);
+    return dealt != nullptr ? dealt->head : std::string{};
+}
 bool BaseSkins::HasOwnSkin() { return g_active && !g_own.empty(); }
 bool BaseSkins::LightDriver(uint32_t racer) { return DealtTo(racer) != nullptr; }
 

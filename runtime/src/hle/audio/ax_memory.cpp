@@ -25,6 +25,7 @@ uint32_t g_axTaskPtr = kAxDspTaskAddr;
 // The state the worker-safe accessors in ax_internal.h resolve against; the
 // invariant they preserve is documented there.
 std::atomic<uint8_t*> g_mixMem1{nullptr};
+std::atomic<uint8_t*> g_mixExtra{nullptr};
 std::atomic<uint8_t*> g_mixMem2{nullptr};
 
 thread_local bool t_onMixWorker = false;
@@ -50,6 +51,9 @@ void RefreshMixMemoryMap() {
     }
     if (Memory::Contains(Memory::kMem2CachedBase, Memory::kMem2Size)) {
         mem2 = Memory::GetPointer(Memory::kMem2CachedBase, Memory::kMem2Size);
+    }
+    if (Memory::Contains(Memory::kExtraRamCachedBase, Memory::kExtraRamSize)) {
+        g_mixExtra.store(Memory::GetPointer(Memory::kExtraRamCachedBase, Memory::kExtraRamSize), std::memory_order_relaxed);
     }
     g_mixMem1.store(mem1, std::memory_order_relaxed);
     g_mixMem2.store(mem2, std::memory_order_relaxed);
@@ -132,6 +136,9 @@ struct AramAliases {
 };
 
 AramAliases AramAliasesFor(uint32_t addr) {
+    if (addr - Memory::kExtraRamPhysicalBase < static_cast<uint32_t>(Memory::kExtraRamSize)) {
+        return {addr, 0x80000000u | addr};
+    }
     if (addr & 0x10000000u) {
         const uint32_t exramOffset = addr & static_cast<uint32_t>(Memory::kMem2Size - 1u);
         return {0x10000000u | exramOffset, 0x90000000u | exramOffset};

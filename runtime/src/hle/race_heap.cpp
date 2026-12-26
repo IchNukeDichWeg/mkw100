@@ -54,6 +54,7 @@
 // Fever's items (OverflowActive).
 
 #include "abi_bridge.h"
+#include "hle/cx_voices.h"
 #include "hle/mii_racers.h"
 #include "guest_function_imports.h"
 #include "heap_free_index.h"
@@ -459,6 +460,11 @@ void CreateArena(CpuContext* ctx, uint32_t parent) {
     }
     const CpuContext saved = *ctx;
     static bool logged = false;
+    if (static bool pooled = false; !pooled) {  // the custom voices' clips are in front of the first one
+        pooled = true;
+        g_arenas[0].start += CxVoices::PoolSize();
+        g_arenas[0].size -= CxVoices::PoolSize();
+    }
     for (Arena& arena : g_arenas) {
         if (arena.start == Memory::kExtraRam2CachedBase && !Memory::HasExtraRam2()) continue;
         ctx->gpr[3] = arena.start;

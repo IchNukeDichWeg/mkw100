@@ -16,6 +16,7 @@
 #include "guest_function_imports.h"
 #include "hle/tv_camera.h"
 #include "memory.h"
+#include "runtime_log.h"
 #include "race_recorder.h"
 #include "runtime_config.h"
 #include "video_caption.h"
@@ -280,3 +281,26 @@ RaceDisplay::ItemWarning::~ItemWarning() {
     Memory::Write8(m_paused, m_was);
     Memory::Write8(m_control + kDisplayHidden, 1);
 }
+
+// WipeControl::OnUpdate(this): the screen goes black when the local player's kart falls off the course and is put back
+// (Kart state +0x90, -1: no). Not while another racer is filmed.
+extern "C" void RaceDisplay_RespawnWipe_80651d8c(CpuContext* ctx) {
+    uint32_t state = 0;
+    if (TvCamera::Shown() > 0) {
+        const uint32_t manager = Memory::Read32(0x809C18F8), karts = manager != 0 ? Memory::Read32(manager + 0x20) : 0;
+        const uint32_t kart = karts != 0 ? Memory::Read32(karts) : 0, pointers = kart != 0 ? Memory::Read32(kart) : 0;
+        state = pointers != 0 ? Memory::Read32(pointers + 4) : 0;
+    }
+    if (state == 0) {
+        MKW_GUEST_NEXT(80651D8C)(ctx);
+        return;
+    }
+    const uint32_t was = Memory::Read32(state + 0x90);
+    static uint32_t last = 0xFFFFFFFFu;
+    if (was != last && was != 0xFFFFFFFFu && last == 0xFFFFFFFFu) RT_LOGF("race-display", "race frame %u: your respawn fade is not shown, another racer is filmed\n", Memory::Read32(Memory::Read32(kDisplayRaceinfo) + 0x20));
+    last = was;
+    Memory::Write32(state + 0x90, 0xFFFFFFFFu);
+    MKW_GUEST_NEXT(80651D8C)(ctx);
+    Memory::Write32(state + 0x90, was);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80651D8C, RaceDisplay_RespawnWipe_80651d8c, "RaceDisplay_RespawnWipe_80651d8c");

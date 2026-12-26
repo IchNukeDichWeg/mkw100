@@ -31,9 +31,9 @@ public:
     // space below MEM2. It has a physical alias like MEM1 and MEM2, because the game hands the GPU
     // physical addresses (a texture's keeps 29 bits), and no uncached one (the hardware registers
     // are at 0xCC000000).
-    static constexpr size_t kExtraRamSize = 192u * 1024u * 1024u;
-    static constexpr uint32_t kExtraRamPhysicalBase = 0x04000000u;
-    static constexpr uint32_t kExtraRamCachedBase = 0x84000000u;
+    static constexpr size_t kExtraRamSize = 208u * 1024u * 1024u;
+    static constexpr uint32_t kExtraRamPhysicalBase = 0x03000000u;
+    static constexpr uint32_t kExtraRamCachedBase = 0x83000000u;
     static constexpr uint32_t kExtraRamPhysicalEnd =
         kExtraRamPhysicalBase + static_cast<uint32_t>(kExtraRamSize);
     static constexpr uint32_t kExtraRamCachedEnd =

@@ -32,7 +32,7 @@ namespace ArrayOverflow {
 inline constexpr uint32_t kInlineSlots = 12;
 inline constexpr uint32_t kMaxPlayers = 10240;  // PlayerSlots::kMaxPlayers
 inline constexpr uint32_t kWindows = kMaxPlayers - kInlineSlots;
-// Above the Kamek overlay (0x81800000, 2 MiB) and below the extra RAM (0x84000000, memory.h).
+// Above the Kamek overlay (0x81800000, 2 MiB) and below the extra RAM (0x83000000, memory.h).
 inline constexpr uint32_t kShadowBase = 0x82000000;
 inline constexpr uint32_t kClassSpan = 0x100000;
 inline constexpr uint32_t kMaxClasses = 16;

@@ -105,6 +105,16 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
             RT_LOGF("item-limits", "only item %d: item object %u limit %u\n", only, object, wanted);
         }
     }
+    // ... and past 4096 racers not more than 1000 of the others, which only come from the item rain then: an item takes about 3 KB, and
+    // the 54,000 of 10,000 racers 170 MB. The mushroom (3) stays: it is what a box gives when the item has run out.
+    if (const int only = Chaos::OnlyItem(); only >= 0 && players > 4096) {
+        const uint32_t object = Memory::Read32(kItemTable + uint32_t(only) * 0x1C + 0x4);
+        for (uint32_t i = 0; i < kItemObjKinds; ++i) {
+            const uint32_t address = kItemObjProperties + i * kItemObjStride + kItemObjLimit;
+            if (i != object && i != 3 && Memory::Read32(address) > 1000) Memory::Write32(address, 1000);
+        }
+        RT_LOGF("item-limits", "only item %d: at most 1000 of the others\n", only);
+    }
     // Many blue shells (chaos option): room for those on their way.
     if (const uint32_t shells = Chaos::BlueShellsAtOnce(); shells != 0) {
         const uint32_t address = kItemObjProperties + 5 * kItemObjStride + kItemObjLimit;

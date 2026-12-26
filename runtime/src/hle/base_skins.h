@@ -27,6 +27,23 @@ bool ParseArgument(std::string_view arg);
 // full-detail archive: the skins have no low-detail set).
 bool OnLoadKartArchive(CpuContext* ctx);
 
+// --race-skins=rr|cx:all: every computer racer is one of the folder's characters, each as often as the others and always on the
+// same vehicle. The nth computer racer's stock character and vehicle (nullopt when that is off, or the folder has none).
+struct Look { uint32_t character, vehicle; };
+std::optional<Look> EveryoneLook(uint32_t computerRacer);
+
+// With :all, the racer's own head for the minimap (a GXTexObj*), or 0. `racer` counts from 0, the players included.
+// The first player has a skin of their own (--race-own-skin): the item rain drops no Bullet Bills then, which would hide it.
+bool HasOwnSkin();
+
+uint32_t HeadPicture(CpuContext* ctx, uint32_t racer);
+void OnNewScene();
+
+// With :all, the racer wears a skin with the light driver model (kart_lod.cpp).
+bool LightDriver(uint32_t racer);
+extern uint32_t g_resultRacer;  // whose results row is being filled (netplay.cpp)
+extern uint32_t g_showPicture;  // what MiiGroup::GetMiiTexObj gives while a head is set, 0 otherwise (mii_racers.cpp)
+
 // The "CPU character skins" choice on the VS settings page.
 void DrawSetting();
 

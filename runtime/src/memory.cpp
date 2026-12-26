@@ -463,7 +463,7 @@ GuestFlat::Backing ClassifyBacking(uint32_t baseAddress) {
         return GuestFlat::Backing::Mem2;
     }
 
-    // mkw100: the race scene's extra RAM, physical (0x04000000) and cached (0x84000000).
+    // mkw100: the race scene's extra RAM, physical (0x03000000) and cached (0x83000000).
     if ((baseAddress >= Memory::kExtraRamPhysicalBase && baseAddress < Memory::kExtraRamPhysicalEnd) ||
         (baseAddress >= Memory::kExtraRamCachedBase && baseAddress < Memory::kExtraRamCachedEnd)) {
         return GuestFlat::Backing::Extra;

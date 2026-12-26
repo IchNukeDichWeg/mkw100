@@ -12,6 +12,7 @@
 //  - Blue shells: racers behind the leaders get one, and use it like any other.
 //  - Weight and the rest: the kart's stats after Kart::ComputeStats (cc200.cpp).
 
+#include "hle/base_skins.h"
 #include "hle/chaos.h"
 
 #include "abi_bridge.h"
@@ -208,6 +209,7 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
         if (pick < drop.share) { object = drop.object; break; }
         pick -= drop.share;
     }
+    if (object == 13 && BaseSkins::HasOwnSkin()) object = 3;  // no Bullet Bill
     if (const int shown = TvCamera::Shown(); shown > 0 && !FarPairs_SameInEveryView()) player = Memory::Read32(manager + 0x14) + uint32_t(shown) * kChaosItemPlayerSize;
     const uint32_t pointers = Memory::Read32(player);
     const uint32_t body = Memory::IsObjectRam(pointers) ? Memory::Read32(pointers + 8) : 0;

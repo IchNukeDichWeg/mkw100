@@ -25,6 +25,7 @@
 // (tests) deals the same way each run. MKW100_TEST_CPU_MIIS=none/some/all/N (the first N CPUs)
 // overrides the setting, MKW100_TEST_MII_FACES=N caps the different faces in a race.
 
+#include "hle/base_skins.h"
 #include "hle/mii_racers.h"
 
 #include "abi_bridge.h"
@@ -522,6 +523,7 @@ void OnNewScene() {
     g_faces.clear();
     g_icons.clear();
     g_iconWork = 0;
+    BaseSkins::OnNewScene();
 }
 
 static void SlotNameOnPane(CpuContext* ctx, uint32_t control, uint32_t pane, uint32_t slot) {
@@ -681,6 +683,10 @@ REGISTER_NATIVE_WRAPPER_AS(0x805FA930, MiiRacers_GetMii_805fa930, "MiiRacers_Get
 
 // MiiGroup::GetMiiTexObj(this, index, size): 0 leaves the picture pane as it is.
 extern "C" void MiiRacers_GetMiiTexObj_805fa964(CpuContext* ctx) {
+    if (BaseSkins::g_showPicture != 0) {
+        ctx->gpr[3] = BaseSkins::g_showPicture;
+        return;
+    }
     if (const uint32_t slot = MiiRacers_GroupSlot(ctx->gpr[3], ctx->gpr[4])) {
         ctx->gpr[3] = MiiRacers::Icon(ctx, slot + MiiRacers::kSlotMii);
         return;

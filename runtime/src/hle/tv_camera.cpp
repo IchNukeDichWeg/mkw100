@@ -27,6 +27,7 @@
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -67,11 +68,14 @@ constexpr float kTvCell = 2500.0f;        // a crowd: karts on a square this big
 std::atomic<int> g_tvView{TvCamera::kYou};
 std::atomic<uint32_t> g_tvStay{8 * 60};   // --race-camera-stay, in race steps
 std::atomic<uint32_t> g_tvFrom{0};       // --race-camera-from: your own view until so long after GO
+std::atomic<uint32_t> g_tvOwnEvery{0}, g_tvOwnFor{0};  // --race-camera-own: from the leader's view back to your own for a while
 std::atomic<uint32_t> g_tvFinal{5 * 60};  // --race-camera-finish; 0: off
 
 // Game thread.
 struct Tv {
     uint32_t raceinfo = 0, frame = 0;
+    uint32_t turnSince = 0;   // --race-camera-own: the race frame this turn began at, yours or the leader's
+    bool ownTurn = false;
     int view = TvCamera::kYou;
     TvShot shot = kTvBehind;
     bool on = false;          // the camera is ours
@@ -209,8 +213,8 @@ float TvApart(uint32_t a, uint32_t b) {
 }
 
 // Whether the racer is about to finish: the way left at their own pace so far.
-bool TvAlmostIn(uint32_t raceinfo, uint32_t racer, uint32_t frame) {
-    const uint32_t within = g_tvFinal, players = Memory::Read32(raceinfo + 0xC);
+bool TvAlmostIn(uint32_t raceinfo, uint32_t racer, uint32_t frame, uint32_t within = g_tvFinal) {
+    const uint32_t players = Memory::Read32(raceinfo + 0xC);
     const uint32_t player = Memory::IsObjectRam(players) ? Memory::Read32(players + 4 * racer) : 0;
     if (within == 0 || frame <= kTvGo || !Memory::IsObjectRam(player)) return false;
     const float done = Memory::ReadFloat32(player + 0xC) - 1.0f;  // laps
@@ -255,6 +259,16 @@ bool TvCamera::ParseArgument(std::string_view arg) {
         return true;
     };
     if (seconds("--race-camera-stay=", 60, g_tvStay) || seconds("--race-camera-finish=", 30, g_tvFinal) || seconds("--race-camera-from=", 60, g_tvFrom)) return true;
+    if (constexpr std::string_view kOwn = "--race-camera-own="; arg.starts_with(kOwn)) {  // <every 1..600 s>:<for 1..60 s>
+        unsigned every = 0, length = 0;
+        char rest = 0;
+        if (std::sscanf(std::string(arg.substr(kOwn.size())).c_str(), "%u:%u%c", &every, &length, &rest) != 2 || every < 1 || every > 600 || length < 1 || length > 60) {
+            throw std::invalid_argument("--race-camera-own expects <every 1 to 600 seconds>:<for 1 to 60 seconds>, such as 20:5");
+        }
+        g_tvOwnEvery = every * 60;
+        g_tvOwnFor = length * 60;
+        return true;
+    }
     constexpr std::string_view kStart = "--race-camera=";
     if (!arg.starts_with(kStart)) return false;
     const int view = ByWord(arg.substr(kStart.size()));
@@ -274,8 +288,23 @@ void TvCamera::RaceFrame(uint32_t raceinfo) {
     tv.frame = frame;
     int view = g_tvView;
     if (g_tvFrom != 0 && frame < kTvGo + g_tvFrom) view = kYou;
-    if (view == kYou && Knockout::Out(0)) view = kLeader;  // your own kart is gone
     const uint32_t racers = Memory::IsObjectRam(racedata) ? std::min<uint32_t>(WideBytes::Read(racedata + 0x24), PlayerSlots::kMaxPlayers) : 0;
+    if (view != kLeader) {
+        tv.turnSince = frame;
+        tv.ownTurn = false;
+    } else if (g_tvOwnEvery != 0 && stage == 2 && racers > 1) {  // your own turn, but never when the winner comes in
+        const uint32_t leader = TvLeader(raceinfo, racers), since = frame - tv.turnSince;
+        const bool over = TvWinnerIn(raceinfo, racers);
+        const bool change = tv.ownTurn ? since >= g_tvOwnFor || over || TvAlmostIn(raceinfo, leader, frame, 7 * 60)
+                                       : since >= g_tvOwnEvery && !over && !TvAlmostIn(raceinfo, leader, frame, g_tvOwnFor + 9 * 60);
+        if (change) {
+            tv.ownTurn = !tv.ownTurn;
+            tv.turnSince = frame;
+            RT_LOGF("tv-camera", "race frame %u: %s\n", frame, tv.ownTurn ? "your own turn" : "back to the leader");
+        }
+        if (tv.ownTurn) view = kYou;
+    }
+    if (view == kYou && Knockout::Out(0)) view = kLeader;  // your own kart is gone
     // The race is over: the picture stays with whom it showed, until the results have their own.
     if (stage > 2 && tv.on && tv.view == kLeader && view == kLeader && !Knockout::Out(tv.racer)) return;
     if (view == kYou || stage != 2 || racers < 2 || Netplay::Active() || LocalVs::LocalPlayers() > 1) {

@@ -62,6 +62,13 @@ if (!$InstallRoot) {
 $InstallRoot = (Resolve-Path -LiteralPath $InstallRoot.Trim('"')).Path
 $dvd = Join-Path $InstallRoot 'GameAssets\DATA'
 if (!(Test-Path -LiteralPath $dvd)) { throw "Missing game data: $dvd (is this the WiiCompiled installation folder?)" }
+# Another region is known from the disc's header, before any question or build step.
+. (Join-Path $Repo 'Launcher\NativeBuildFlags.ps1')
+$disc = Get-MkwDiscHeader $dvd
+if ($null -ne $disc -and $disc.GameId -cmatch '^RMC[A-Z]' -and $disc.GameId -cnotmatch '^RMCP') {
+    throw ("The game in this WiiCompiled folder is $(Get-MkwVersionName $disc.GameId). MKW100 only works with $(Get-MkwVersionName 'RMCP01'). " +
+        'Run the WiiCompiled installer again with an unmodified PAL disc image, then this one.')
+}
 
 # The Retro Rewind folder the WiiCompiled installer recorded, if any.
 function Get-RecordedRetroRewind {

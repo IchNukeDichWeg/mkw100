@@ -103,7 +103,7 @@ The window shows an error and stops. The common ones:
 |---|---|
 | `Missing game data: ...GameAssets\DATA` | The path you typed is not the WiiCompiled folder. Check step 1 and run again. |
 | `Missing user-owned main.dol` / `StaticR.rel` / `original cached dependencies` | Your WiiCompiled install has no build kit. Rerun the WiiCompiled installer with it (step 1). |
-| `Clean PAL RMCP01 DOL/REL checksum mismatch` | The game files are not from a clean PAL disc. MKW100 only works with the European version. |
+| `The game files are not the ones needed` or `The game in this WiiCompiled folder is ...` | The message says what was found: another region, another revision, or a changed or damaged file. MKW100 only works with an unmodified European (PAL) disc, `RMCP01`, although WiiCompiled itself also accepts the American and Japanese ones. Run the WiiCompiled installer again with a PAL disc image, then this one. |
 | `dotnet.exe not on PATH` or `no SDK installed` | Do step 2 again, then open a **new** window and rerun. |
 | `git.exe is needed` | Do step 3 again, then open a new window and rerun. |
 | `Aurora source (run "git submodule update --init" ...)` | You cloned without `--recurse-submodules`, or downloaded the code as a ZIP (a ZIP has no submodule). Run `git submodule update --init` in the `mkw100` folder, or clone as in step 4, then rerun. |

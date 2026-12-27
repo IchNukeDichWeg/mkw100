@@ -18,6 +18,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 
 namespace {
 
@@ -73,11 +74,30 @@ void WarnPlay(CpuContext* ctx, float distance, const char* what) {
     if (distance < 6000.0f && (frames++ & 255) == 0) RT_LOGF("shell-warning", "a %s shell comes for racer %u\n", what, Netplay::LocalSlot());
 }
 
+// MKW100_TRACE_SOUND=1: what becomes of the beep. The handle (+0x8) holds the sound while it plays; a sound that is pushed out of its
+// place leaves it empty, and the next call starts it again.
+void WarnTrace(uint32_t warning, uint32_t before, float distance) {
+    static const bool on = [] { const char* v = std::getenv("MKW100_TRACE_SOUND"); return v && *v && *v != '0'; }();
+    if (!on || !(distance < 6000.0f)) return;
+    static uint32_t calls = 0, silent = 0, starts = 0;
+    ++calls;
+    const uint32_t after = Memory::Read32(warning + 0x8);
+    if (after == 0) ++silent;
+    else if (before == 0) ++starts;
+    if (before == 0 || after == 0 || calls % 30 == 0) {
+        RT_LOGF("shell-warning", "call %u, distance %.0f: %s (so far %u starts, %u calls without a sound)\n", calls, double(distance),
+                after == 0 ? "NO SOUND" : before == 0 ? "starts" : "plays on", starts, silent);
+    }
+}
+
 } // namespace
 
 extern "C" void ShellWarning_PlayTargeted_806f7828(CpuContext* ctx) {
     if (!g_warnOwn && WarnJoiner()) return;  // racer 0's
+    const uint32_t warning = ctx->gpr[3], before = Memory::Read32(warning + 0x8);
+    const float distance = float(ctx->fpr[1].d);
     MKW_GUEST_NEXT(806F7828)(ctx);
+    WarnTrace(warning, before, distance);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806F7828, ShellWarning_PlayTargeted_806f7828, "ShellWarning_PlayTargeted_806f7828");
 

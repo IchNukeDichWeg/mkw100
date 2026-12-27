@@ -8,15 +8,23 @@
 // car keeps a flag per racer who touched it, 12 of them, right before these values (+0x1B1): racer 12 marked it as hit without any
 // of them being set, racer 111 as landed. Those writes now go elsewhere (array-sites.txt); should the values be wrong
 // all the same, they are logged and the car goes on with those of a fresh hit.
+//
+// Whoever touches a car is spared by all cars for the next 200 frames (OnCollision takes the car's soft reaction then), a rule of the
+// original game: HighwayManager keeps a timer per racer (+0x120, up to 600) and 0x806D50AC, once a frame, starts it again for
+// everybody with a flag on some car. For racers 12+ it read the cars' other values instead of the flags, so these racers were spared
+// nearly always once one car had been hit, or never after a hit of their own. Their flags are in kFlagSink; they are read here.
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/array_overflow.h"
 #include "guest_abi/guest_abi.h"
 #include "memory.h"
 #include "runtime_log.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <vector>
 
 namespace {
 
@@ -46,3 +54,23 @@ extern "C" void HighwayCar_Tumble_806d827c(CpuContext* ctx) {
     MKW_GUEST_NEXT(806D827C)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806D827C, HighwayCar_Tumble_806d827c, "HighwayCar_Tumble_806d827c");
+
+// HighwayManager 0x806D50AC(this): +0x100 racers, +0x120 s32 timers[racers].
+extern "C" void HighwayManager_Touched_806d50ac(CpuContext* ctx) {
+    const uint32_t manager = ctx->gpr[3], timers = Memory::Read32(manager + 0x120);
+    const uint32_t racers = std::min<uint32_t>(Memory::Read32(manager + 0x100), ArrayOverflow::kMaxPlayers);
+    static std::vector<int32_t> before;
+    before.clear();
+    for (uint32_t i = 12; i < racers; ++i) before.push_back(int32_t(Memory::Read32(timers + 4 * i)));
+    MKW_GUEST_NEXT(806D50AC)(ctx);
+    for (uint32_t i = 12; i < racers; ++i) {
+        const uint32_t flag = ArrayOverflow::kFlagSink + i;
+        int32_t timer = before[i - 12];
+        if (Memory::Read8(flag) != 0) {
+            Memory::Write8(flag, 0);
+            if (timer >= 200) timer = 0;
+        }
+        Memory::Write32(timers + 4 * i, uint32_t(std::min(timer + 1, 600)));
+    }
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806D50AC, HighwayManager_Touched_806d50ac, "HighwayManager_Touched_806d50ac");

@@ -1,4 +1,12 @@
-// mkw100: the warning beep of a blue or red shell for an online player who is not the host.
+// mkw100: the warnings of what is coming from behind, in big races and online.
+//
+// Two things warn. (1) The icon at the bottom of the screen, CtrlRaceItemBalloon, with a beep of its own (PlayUntargetedWarning
+// 0x806F7AA8, sound 0x119). RaceBalloons holds what it may show: +0xBC a shell that follows this player, +0xB0 the nearest racer
+// behind with a star, mega and so on (within 7500 units), +0xB8 a blue shell that is close; the icon takes the first of these. With
+// many racers there is nearly always a racer for +0xB0, so a blue shell on its way never got the icon, and a red shell took +0xBC
+// from a blue one. (Racers 12+ in +0xB0 also mostly stayed hidden: array site 0x807F3A40, race_balloons.cpp.) Here, past 12 racers,
+// a blue shell goes first, and the setting says which of the others are left (F10, LocalVs::ItemWarnings).
+// (2) The shell's own beep, below. All of this is the screen and the sound: nothing the race reads is written.
 //
 // A shell on its way to a racer beeps (Audio::ItemWarningMgr::PlayTargetedWarning 0x806F7828, sound 0x118, from 6000 units on, louder
 // and faster as it comes closer) if that racer has a screen: ObjKouraTogezo::Update (0x807AD118) and ObjKouraRed::Update (0x807AA87C)
@@ -13,6 +21,7 @@
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "hle/netplay.h"
+#include "local_vs.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -32,7 +41,27 @@ constexpr uint32_t kWarnRedDistance = 0x284;       // float
 constexpr uint32_t kWarnBlueState = 0x2C0;         // u16: 6 is the explosion
 constexpr uint32_t kWarnBlueTarget = 0x2EC;        // the racer it flies to along the course
 
+constexpr uint32_t kWarnRacedata = 0x809BD728;     // Racedata*: racer count +0x24, a screen's racer +0xB84
+constexpr uint32_t kWarnObjectType = 0x4;          // Item::Obj: 1 red shell, 5 blue shell
+constexpr uint32_t kWarnRacer = 0xB0;              // RaceBalloons: s32, -1 none
+constexpr uint32_t kWarnBlueNear2 = 0xB4;          // float: how far the nearest blue shell is, squared
+constexpr uint32_t kWarnBlueNear = 0xB8;           // Item::Obj*
+constexpr uint32_t kWarnShell = 0xBC;              // Item::Obj*
+constexpr float kWarnBlueNearLimit = 10000000.0f;  // the icon's own limit for +0xB8
+constexpr float kWarnClose = 3000.0f;              // "Only what is close": about two seconds of a star's lead
+
 bool g_warnOwn = false;  // the beep comes from here; game thread only
+bool g_warnRed = false;  // inside ObjKouraRed::Update
+
+uint32_t WarnRacers() {
+    const uint32_t racedata = Memory::Read32(kWarnRacedata);
+    return Memory::IsObjectRam(racedata) ? WideBytes::Read(racedata + 0x24) : 0;
+}
+bool WarnOnlyBlue() { return LocalVs::ItemWarnings() == LocalVs::Warnings::OnlyBlue; }
+bool WarnTraceOn() {
+    static const bool on = [] { const char* v = std::getenv("MKW100_TRACE_SOUND"); return v && *v && *v != '0'; }();
+    return on;
+}
 
 // Whether this game shows a racer who is not the race's real local one.
 bool WarnJoiner() {
@@ -77,8 +106,7 @@ void WarnPlay(CpuContext* ctx, float distance, const char* what) {
 // MKW100_TRACE_SOUND=1: what becomes of the beep. The handle (+0x8) holds the sound while it plays; a sound that is pushed out of its
 // place leaves it empty, and the next call starts it again.
 void WarnTrace(uint32_t warning, uint32_t before, float distance) {
-    static const bool on = [] { const char* v = std::getenv("MKW100_TRACE_SOUND"); return v && *v && *v != '0'; }();
-    if (!on || !(distance < 6000.0f)) return;
+    if (!WarnTraceOn() || !(distance < 6000.0f)) return;
     static uint32_t calls = 0, silent = 0, starts = 0;
     ++calls;
     const uint32_t after = Memory::Read32(warning + 0x8);
@@ -94,6 +122,7 @@ void WarnTrace(uint32_t warning, uint32_t before, float distance) {
 
 extern "C" void ShellWarning_PlayTargeted_806f7828(CpuContext* ctx) {
     if (!g_warnOwn && WarnJoiner()) return;  // racer 0's
+    if (g_warnRed && WarnOnlyBlue()) return;
     const uint32_t warning = ctx->gpr[3], before = Memory::Read32(warning + 0x8);
     const float distance = float(ctx->fpr[1].d);
     MKW_GUEST_NEXT(806F7828)(ctx);
@@ -111,7 +140,7 @@ extern "C" void ShellWarning_Blue_807ad118(CpuContext* ctx) {
     WarnPoint to{};
     const int64_t followed = Memory::Read8(shell + kWarnTargetFound) != 0 ? WarnFollowed(shell) : -1;
     if (followed >= 0) {
-        if (followed != own) return;
+        if (followed != int64_t(own)) return;
         to = WarnRead(shell + kWarnBlueTargetAt);
     } else {  // still along the course: within 8000 units on the map and 1000 in height
         if (WideBytes::Read(shell + kWarnBlueTarget) != own || !WarnKartPosition(own, to)) return;
@@ -124,8 +153,59 @@ REGISTER_NATIVE_WRAPPER_AS(0x807AD118, ShellWarning_Blue_807ad118, "ShellWarning
 // Item::ObjKouraRed::Update(this)
 extern "C" void ShellWarning_Red_807aa87c(CpuContext* ctx) {
     const uint32_t shell = ctx->gpr[3];
+    g_warnRed = true;
     MKW_GUEST_NEXT(807AA87C)(ctx);
-    if (!WarnJoiner() || WarnFollowed(shell) != Netplay::LocalSlot()) return;
-    WarnPlay(ctx, Memory::ReadFloat32(shell + kWarnRedDistance), "red");
+    if (WarnJoiner() && WarnFollowed(shell) == int64_t(Netplay::LocalSlot())) {
+        WarnPlay(ctx, Memory::ReadFloat32(shell + kWarnRedDistance), "red");
+    }
+    g_warnRed = false;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807AA87C, ShellWarning_Red_807aa87c, "ShellWarning_Red_807aa87c");
+
+// RaceBalloons::OnItemObjTargeting(this, Item::Obj&): a shell's update offers itself for the icon.
+extern "C" void ShellWarning_Offer_807f1db4(CpuContext* ctx) {
+    const uint32_t balloons = ctx->gpr[3], object = ctx->gpr[4];
+    if (Memory::Read32(object + kWarnObjectType) != 5) {
+        if (WarnOnlyBlue()) return;
+        const uint32_t shell = Memory::Read32(balloons + kWarnShell);
+        if (WarnRacers() > 12 && Memory::IsObjectRam(shell) && Memory::Read32(shell + kWarnObjectType) == 5) return;
+    }
+    MKW_GUEST_NEXT(807F1DB4)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807F1DB4, ShellWarning_Offer_807f1db4, "ShellWarning_Offer_807f1db4");
+
+// CtrlRaceItemBalloon::OnUpdate(this): +0x175 its screen, +0x188 its RaceBalloons. +0xB0 is worked out anew every frame.
+extern "C" void ShellWarning_Icon_807f22bc(CpuContext* ctx) {
+    const uint32_t control = ctx->gpr[3];
+    const uint32_t balloons = Memory::Read32(control + 0x188);
+    if (!Memory::IsObjectRam(balloons)) {
+        MKW_GUEST_NEXT(807F22BC)(ctx);
+        return;
+    }
+    const uint32_t racer = Memory::Read32(balloons + kWarnRacer);
+    const LocalVs::Warnings which = LocalVs::ItemWarnings();
+    const bool many = WarnRacers() > 12;
+    float distance = -1.0f;
+    bool leave = racer == 0xFFFFFFFF || which == LocalVs::Warnings::OnlyBlue;
+    if (!leave && many) {
+        WarnPoint own{}, other{};
+        const uint32_t self = WideBytes::Read(Memory::Read32(kWarnRacedata) + 0xB84 + Memory::Read8(control + 0x175));
+        if (WarnKartPosition(self, own) && WarnKartPosition(racer, other)) {
+            distance = std::hypot(own.x - other.x, own.y - other.y, own.z - other.z);
+        }
+        leave = (which == LocalVs::Warnings::Nearest && distance > kWarnClose) ||
+                (Memory::Read32(balloons + kWarnBlueNear) != 0 && Memory::ReadFloat32(balloons + kWarnBlueNear2) < kWarnBlueNearLimit);
+    }
+    if (leave) Memory::Write32(balloons + kWarnRacer, 0xFFFFFFFF);
+    const uint32_t shell = Memory::Read32(balloons + kWarnShell), blue = Memory::Read32(balloons + kWarnBlueNear);
+    MKW_GUEST_NEXT(807F22BC)(ctx);
+    if (WarnTraceOn() && (racer != 0xFFFFFFFF || shell != 0 || blue != 0)) {
+        static uint32_t frames = 0;
+        if (frames++ % 30 == 0) {
+            RT_LOGF("shell-warning", "icon: racer %d (%.0f away)%s, shell %u, blue shell near %u: %s\n", int(racer), double(distance),
+                    leave ? " left out" : "", shell ? Memory::Read32(shell + kWarnObjectType) : 0, blue ? 1u : 0u,
+                    Memory::Read8(control + 0x80) != 0 ? "hidden" : "shown");
+        }
+    }
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807F22BC, ShellWarning_Icon_807f22bc, "ShellWarning_Icon_807f22bc");

@@ -137,6 +137,7 @@
 0x807F1758  0  objadd  12  0x20  0x81A00000  # add r16, r30, r0: Update stores positions[i]
 0x807F1AD8  0  objadd  12  0x20  0x81A00000  # add r4, r30, r0: positions[shown]
 0x807F1DA8  0  objadd  12  0x20  0x81A00000  # add r3, r3, r0: &positions[i]
+0x807F3A40  0  objadd  12  0x20  0x81A00000  # add r3, r3, r0: positions[racer].z in CtrlRaceItemBalloon::UpdatePositionForPlayer (item warnings)
 # Objects::HighwayCar (Moonview Highway): u8 touched[12] at +0x1B1, set by whoever touches the car (OnCollision), right before the
 # car's own values. Unchecked: racer 12 marked it as hit (+0x1BD), 89 wrote into its flight time (+0x208), 111 marked it as landed
 # (+0x220), which together made the angle endless (a 10,240-racer race stopped for good); later racers wrote over the next

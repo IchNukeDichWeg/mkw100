@@ -70,6 +70,7 @@ struct RuntimeUserConfig {
     std::optional<std::string> localVsTeamScoring;       // "average" or "total"
     std::optional<bool> localVsTeamHits;                 // items hit teammates (default true)
     std::optional<bool> localVsSpeedometer;              // HUD speedometer (default true)
+    std::optional<std::string> localVsWarnings;          // "all", "nearest" (default), "blue" (shell_warning.cpp)
     // [formula_kart]: the Formula Kart Wii options its code reads during races (formula_kart.cpp).
     std::optional<std::string> formulaKartGreenShell;    // "green", "red", "banana", "fib", "bomb", "blue", "feather", "pow"
     std::optional<bool> formulaKartBetterItems;          // Newbie Helper's better item pool (default true)
@@ -568,6 +569,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsTeamScoring = FindConfigValue<std::string>(document, "local_vs", "team_scoring");
     config.localVsTeamHits = FindConfigValue<bool>(document, "local_vs", "team_hits");
     config.localVsSpeedometer = FindConfigValue<bool>(document, "local_vs", "speedometer");
+    config.localVsWarnings = FindConfigValue<std::string>(document, "local_vs", "warnings");
     config.formulaKartGreenShell = FindConfigValue<std::string>(document, "formula_kart", "green_shell");
     config.formulaKartBetterItems = FindConfigValue<bool>(document, "formula_kart", "better_items");
     config.formulaKartBulletClouds = FindConfigValue<bool>(document, "formula_kart", "bullet_thunderclouds");

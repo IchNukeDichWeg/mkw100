@@ -10,10 +10,13 @@
 //
 // The array cannot grow in place (the fields after it are the class's own), and there is one object
 // per race HUD screen, so it is not a singleton array class. Every access forms the element's address
-// as `add rD, object, i * 12` and then reads or writes +0x20: those four adds (0x807F1128, 0x807F1758,
-// 0x807F1AD8, 0x807F1DA8) are `objadd` sites in projects/mkwii/mkw100/array-sites.txt, which send
+// as `add rD, object, i * 12` and then reads or writes +0x20: those five adds (0x807F1128, 0x807F1758,
+// 0x807F1AD8, 0x807F1DA8, 0x807F3A40) are `objadd` sites in projects/mkwii/mkw100/array-sites.txt, which send
 // players 12+ to a shadow table per object (MKW100_ObjectArrayAdd, at 0x81A00000, 0x4000 each). Update then runs
 // over every racer, so any racer near the camera can get a name tag. (Until 2026-11-13 Update ran with
 // the player count lowered to 12, and only players 0..11 ever got one.)
+//
+// 0x807F3A40 was missed until 27.12.2026: the item warning (CtrlRaceItemBalloon) asks there whether the racer with the star, mega
+// and so on is behind, and read foreign memory for racers 12+, so their warnings mostly stayed hidden (see shell_warning.cpp).
 //
 // No hooks remain here; the file keeps the notes next to the other HUD files.

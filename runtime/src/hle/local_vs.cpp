@@ -105,6 +105,9 @@ std::atomic<uint32_t> simulationRate{0};
 // Speedometer: player 0's kart speed, from its position change over race frames (game units a
 // frame, as the speedometer codes show: 150cc top speed about 84). Written on the game thread.
 std::atomic<bool> speedometer{true};
+std::atomic<uint32_t> itemWarnings{uint32_t(LocalVs::Warnings::Nearest)};
+constexpr std::array<const char*,3> warningKeys{{"all", "nearest", "blue"}};
+constexpr std::array<const char*,3> warningNames{{"All", "Only what is close", "Only blue shells"}};
 std::atomic<float> hudSpeed{0.0f};
 std::atomic<int64_t> hudSpeedTime{0};
 std::atomic<bool> finishRaceNow{false};  // F10 debug button: finish everyone on the next race frame
@@ -192,6 +195,7 @@ void Initialize() {
     local_vs_detail::impossibleBoost = std::clamp(int(c.localVsImpossibleBoost.value_or(80)), 0, local_vs_detail::kMaxCpuBoost);
     local_vs_detail::lapKoPerLap = std::clamp(int(c.localVsLapKoPerLap.value_or(0)), 0, local_vs_detail::kMaxLapKoPerLap);
     local_vs_detail::speedometer = c.localVsSpeedometer.value_or(true);
+    if (c.localVsWarnings) local_vs_detail::itemWarnings = local_vs_detail::ParseKey(c.localVsWarnings, local_vs_detail::warningKeys);
     local_vs_detail::scoring = local_vs_detail::ParseKey(c.localVsScoring, local_vs_detail::scoringKeys);
     local_vs_detail::itemDistribution = c.localVsItemDistribution
         ? local_vs_detail::ParseKey(c.localVsItemDistribution, local_vs_detail::itemKeys)
@@ -354,6 +358,7 @@ int MaxRacers() {
     }
 }
 bool SpeedometerEnabled() { return local_vs_detail::speedometer.load(); }
+Warnings ItemWarnings() { return Warnings(local_vs_detail::itemWarnings.load()); }
 uint32_t LocalPlayers() {
     const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
     if (!rd) return 1;
@@ -547,6 +552,14 @@ void DrawSettings() {
         speedometer = speedo;
         RuntimeConfigFile::WriteSetting("local_vs", "speedometer", speedo ? "true" : "false");
     }
+    int warn = int(itemWarnings.load());
+    ImGui::SetNextItemWidth(280);
+    if (ImGui::Combo("Item warnings", &warn, warningNames.data(), int(warningNames.size()))) {
+        itemWarnings = uint32_t(warn);
+        RuntimeConfigFile::WriteSetting("local_vs", "warnings", RuntimeConfigFile::FormatString(warningKeys[warn]));
+    }
+    ImGui::TextUnformatted("The icon and beep for items behind you. A blue shell always warns. Up to 12 racers");
+    ImGui::TextUnformatted("the first two are the same: the original game's. Applies at once.");
     bool boxes = instantBoxes.load();
     if (ImGui::Checkbox("Instant item boxes in expanded races", &boxes)) {
         instantBoxes = boxes;

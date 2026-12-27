@@ -53,6 +53,9 @@ uint32_t LocalPlayers();
 uint32_t SectionLocalPlayers();
 // [local_vs] speedometer (F10): the race HUD speedometer (hud_speedometer.cpp; ImGui in mod products).
 bool SpeedometerEnabled();
+// [local_vs] warnings (F10): which items coming from behind get the icon and the beep (shell_warning.cpp).
+enum class Warnings : uint32_t { All, Nearest, OnlyBlue };
+Warnings ItemWarnings();
 void SetDesiredCount(int count);
 // Retro Rewind KO past 12 (rr_ko_modes.cpp): the series goes on with these racers of the last race,
 // in this order (the menu scenario was compacted the same way).

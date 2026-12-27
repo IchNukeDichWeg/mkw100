@@ -1241,8 +1241,11 @@ REGISTER_NATIVE_WRAPPER_AS(0x805CDBE4, LocalVs_TextRoom_805cdbe4, "LocalVs_TextR
 
 // Scrolling results. Both leaderboard pages (after each race: GPVSLeaderboardUpdate, by place;
 // series standings: GPVSLeaderboardTotal, by total) keep the game's 12 CtrlRaceResult rows and
-// show a 12-row window of the whole field. Up/down moves the window a row (holding the stick
-// repeats), left/right a page; the view opens around the local player. Rows come from this
+// show a 12-row window of the whole field. Up/down on the D-pad or the stick moves the window a row
+// (holding repeats, faster after a second), D-pad left/right a page; the view opens around the local
+// player. Every controller works: the game puts the D-pad of a Wii Remote (held sideways), a Nunchuk's
+// remote, a Classic/Pro Controller and a GameCube pad, and with them a PC pad or the keyboard, into the
+// same UIState actions (0x8051FBE0, 0x8051FA7C, 0x8051F410, 0x805201B0). Rows come from this
 // race's scoring (standings: place, points earned, total), not Raceinfo's place table. A scroll
 // refills place, final total and name or time only: re-arming a row's score animation or the
 // page's frame counter (+0x44) meets the page's end condition and leaves the page. Places past 12
@@ -1288,9 +1291,11 @@ uint32_t rollFrames = 0, rollTopFrames = 0;
 double rollRows = 0;
 bool rollDone = false;
 bool rollDown = false;           // the own place is at the top already: down to the last one instead
+// Pulsar packs: the pad whose D-pad moves the list, and for how many more of its updates (HideListDpad).
+uint32_t listPad = 0, listPadUpdates = 0;
 std::array<uint32_t, 12> rowPlayer{};  // racer shown in each row, for the team tint re-applied each frame
 MKW_SAVE_STATE(page, standingsPage, offset, count, keptSince, heldSince, lastFrame, heldRows, expired, rollFrames, rollTopFrames, rollRows,
-               rollDone, rollDown, rowPlayer);
+               rollDone, rollDown, listPad, listPadUpdates, rowPlayer);
 
 uint32_t Control(uint32_t pg, uint32_t row) { return Memory::Read32(Memory::Read32(pg + 0x1A0) + 4 * row); }
 
@@ -1472,6 +1477,9 @@ int HeldRows(Clock::time_point now) {
     return rows;
 }
 
+constexpr uint32_t kPadType = 0xC8, kPadClassic = 2;  // ControllerHolder: 0 Wii Remote, 1 Nunchuk, 2 Classic, 3 GameCube
+constexpr uint32_t kPadRaw = 0x2E;                    // its inputStates[0].buttonRaw, this frame's
+
 // The window that shows place `place` (1-based) about mid-screen.
 uint32_t OffsetAround(uint32_t place, uint32_t total) {
     if (total <= kRows || place == 0) return 0;
@@ -1578,16 +1586,22 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
     const auto pressed = [&](uint32_t bit) { return (now & bit) != 0 && (before & bit) == 0; };
     if (pressed(0x1)) LocalVsFinishCounting(pg, true);  // A: skip the count-up
     int step = 0;
-    // Pulsar packs (Retro Rewind, Item Fever) switch the rows between names and times with the
-    // D-pad, so there only the stick scrolls.
-    const bool dpad = !RuntimeProduct::IsRetroRewind();
-    if (dpad && pressed(0x8)) step = -1;
-    else if (dpad && pressed(0x10)) step = 1;
-    else if (dpad && pressed(0x20)) step = -int(kRows);
-    else if (dpad && pressed(0x40)) step = int(kRows);
-    else if (stickY > 0.6f || stickY < -0.6f) {
+    // Pulsar packs (Retro Rewind, Item Fever) switch the rows between names and times with L, R or any
+    // D-pad press. Here the D-pad scrolls and L/R still switch; a Wii Remote has no L/R, so its
+    // left/right go on switching and only up/down scroll.
+    const bool pack = RuntimeProduct::IsRetroRewind();
+    const bool pages = !pack || Memory::Read32(holder + kPadType) >= kPadClassic;
+    if (pack) { listPad = holder; listPadUpdates = 8; }
+    const bool up = (now & 0x8) != 0 || stickY > 0.6f, down = (now & 0x10) != 0 || stickY < -0.6f;
+    if (pressed(0x8) || pressed(0x10)) {
+        step = pressed(0x8) ? -1 : 1;
+        heldSince = frameTime;
+        heldRows = 0;
+    } else if (pages && pressed(0x20)) step = -int(kRows);
+    else if (pages && pressed(0x40)) step = int(kRows);
+    else if (up != down) {
         const int rows = HeldRows(frameTime);
-        step = stickY > 0 ? -rows : rows;
+        step = up ? -rows : rows;
     } else {
         heldSince = Clock::time_point{};
         heldRows = 0;
@@ -1611,6 +1625,20 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
     *ctx = saved;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8085C0C4, LocalVs_LeaderboardScroll_8085c0c4, "LocalVs_LeaderboardScroll_8085c0c4");
+
+// After a pad's update (splitscreen8.cpp). Pulsar's checkLeaderboardDisplaySwapInputs switches names and
+// times when a D-pad button is new in the pad's raw buttons, so the presses that move the list are taken
+// out of those; the menus' own actions, which the list reads, stay.
+void LocalVs::HideListDpad(uint32_t holder) {
+    using namespace results_scroll;
+    if (listPadUpdates == 0 || holder != listPad) return;
+    --listPadUpdates;
+    const uint32_t type = Memory::Read32(holder + kPadType);
+    if (type < kPadClassic && (Memory::Read16(holder + 0x5C) & 0x18) == 0) return;  // a Wii Remote's left/right
+    const uint16_t dpad = type == kPadClassic ? 0xC003 : 0x000F;
+    const uint16_t raw = Memory::Read16(holder + kPadRaw);
+    if (raw & dpad) Memory::Write16(holder + kPadRaw, uint16_t(raw & ~dpad));
+}
 
 void LocalVs::ScrollResultsThisRun() { local_vs_detail::resultsScroll = true; }
 void LocalVs::NewRaceResults() { results_scroll::rollDone = false; }

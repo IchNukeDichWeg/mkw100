@@ -251,7 +251,7 @@ showed:
   course without walls, no longer dropped at GO.
 - The results pages ended after 10 seconds, with about 800 of 4096 racers seen. Past 12 racers they
   stay 60 seconds, counted again from each scroll (A still ends them, online keeps the room's clock),
-  and a held stick crosses the whole field in about 20 seconds (`local_vs.cpp`). Checked at 1024 racers
+  and a held stick or D-pad crosses the whole field in about 20 seconds (`local_vs.cpp`). Checked at 1024 racers
   (r1k-hold-w45): last row after 9.4 s of holding, page ended 60 s after the last scroll.
 - 69 and 77 seconds to free the blocks a race leaves in other heaps (1.3 million and 300,000). They
   are freed in one pass down the free list now (`DescendingFree`, `race_heap.cpp`). `MKW100_HEAP_CHECK=1`

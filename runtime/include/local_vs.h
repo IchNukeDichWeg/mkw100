@@ -67,6 +67,7 @@ void SetBootLaps(int laps);  // --race-laps, for this run only
 void ScrollResultsThisRun();
 void NewRaceResults();
 bool ResultsStillScroll();
+void HideListDpad(uint32_t holder);  // a pad was updated: its D-pad moves the results list, not a pack's names and times
 // The run's --race-laps (0: none) and --race-very-hard / --race-impossible tier (0: none), and back to
 // none (netplay applies the host's instead).
 int BootLaps();

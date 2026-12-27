@@ -23,6 +23,7 @@
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
 #include "hle/splitscreen8.h"
+#include "local_vs.h"
 #include "memory.h"
 #include "recomp_mod_loader.h"
 #include "runtime_log.h"
@@ -142,6 +143,7 @@ void HolderUpdate(CpuContext* ctx) {
         if (Memory::Read32(holder + kHolderController) == 0) return;  // keeps its last (empty) input
     }
     MKW_GUEST_NEXT(80521768)(ctx);
+    LocalVs::HideListDpad(holder);
 }
 
 } // namespace splitscreen8_detail

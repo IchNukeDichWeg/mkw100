@@ -47,6 +47,7 @@
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "save_state.h"
 #include "runtime_product.h"
 
 #include <imgui.h>
@@ -270,6 +271,7 @@ std::vector<Dealt> g_dealt;
 uint32_t g_firstDealt = 1;                 // the first computer racer
 std::string g_own;                         // --race-own-skin: "fk-23", or empty
 std::map<std::string, uint32_t> g_headPictures;  // this scene's: "fk-23" -> GXTexObj (0: none)
+MKW_SAVE_STATE(g_headPictures);
 
 void DealAll(bool fullDrivers) {
     static int done = -1;

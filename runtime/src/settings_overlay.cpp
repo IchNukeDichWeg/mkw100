@@ -20,6 +20,7 @@
 #include "hle/race_studio.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "save_state.h"
 #include "wiimote_host.h"
 
 #include <imgui.h>
@@ -1960,6 +1961,7 @@ void HandleEvents(const AuroraEvent* events) noexcept {
         controller_mapping_wizard::HandleSdlEvent(ev->sdl);
         if (!g_rebind.active && !g_topBarVisible && (ev->sdl.type == SDL_EVENT_KEY_UP || (ev->sdl.type == SDL_EVENT_KEY_DOWN && !ev->sdl.key.repeat))) {
             RaceStudio::HandleKey(uint32_t(ev->sdl.key.scancode), ev->sdl.type == SDL_EVENT_KEY_DOWN);
+            SaveState::HandleKey(uint32_t(ev->sdl.key.scancode), ev->sdl.type == SDL_EVENT_KEY_DOWN);
         }
         if (g_rebind.active && (IsToggleKey(ev->sdl, SDL_SCANCODE_BACKSPACE) ||
                                 IsToggleKey(ev->sdl, SDL_SCANCODE_DELETE))) {
@@ -2030,6 +2032,7 @@ void Draw() noexcept {
     LocalVs::DrawHud();
     Knockout::DrawHud();
     RaceDisplay::DrawHud();
+    SaveState::DrawHud();
     RaceStudio::DrawPanel();
     NetplayPanel::Draw();
     DrawTopBar();

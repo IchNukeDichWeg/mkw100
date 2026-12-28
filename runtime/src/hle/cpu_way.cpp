@@ -22,6 +22,7 @@
 #include "start_route.h"
 #include "knockout.h"
 #include "start_grid.h"
+#include "save_state.h"
 
 #include "abi_bridge.h"
 #include "hle/netplay.h"
@@ -69,6 +70,7 @@ std::vector<StartGrid::Place> g_steerFrom;  // SteerBack: where each racer was a
 std::vector<uint32_t> g_steerFrame;
 float g_lap = 0;
 uint32_t g_raceinfo = 0, g_looked = 0, g_behindWall = 0, g_given = 0;
+MKW_SAVE_STATE(g_points, g_racers, g_lap, g_raceinfo, g_looked, g_behindWall, g_given, g_steerFrom, g_steerFrame);
 
 bool Ram(uint32_t a) { return Memory::IsObjectRam(a); }
 float Flat(const StartGrid::Place& a, const StartGrid::Place& b) { return std::hypot(a.x - b.x, a.z - b.z); }
@@ -193,6 +195,7 @@ std::vector<Count> g_counts;
 std::vector<StartGrid::Place> g_second;   // where each racer was a second ago
 std::vector<uint8_t> g_fell;
 uint32_t g_falls = 0, g_stood = 0, g_steered = 0, g_backs = 0;
+MKW_SAVE_STATE(g_counts, g_second, g_fell, g_falls, g_stood, g_steered, g_backs);
 
 void CountDrivers(uint32_t racedata, uint32_t karts, uint32_t holder, uint32_t racers, uint32_t frame) {
     for (uint32_t i = 0; i < racers; ++i) {

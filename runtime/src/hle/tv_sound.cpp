@@ -16,6 +16,7 @@
 #include "local_vs.h"
 #include "memory.h"
 #include "runtime_log.h"
+#include "save_state.h"
 
 #include <algorithm>
 #include <atomic>
@@ -45,6 +46,7 @@ void TvsSet(uint32_t actor, bool own) {
 }
 
 int g_tvsItems = 0;  // whose items are heard
+MKW_SAVE_STATE(g_tvsUsed, g_tvsItems);
 
 } // namespace
 

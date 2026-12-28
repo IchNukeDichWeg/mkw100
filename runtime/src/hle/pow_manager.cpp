@@ -16,6 +16,7 @@
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
+#include "save_state.h"
 
 #include <cstdint>
 #include <array>
@@ -29,6 +30,7 @@ namespace {
 constexpr uint32_t kItemPlayerCount = 0x809C38B8;  // u8, Item::Manager's player count source
 constexpr uint8_t kPowHitSlots = 12;
 std::array<uint8_t, PlayerSlots::kMaxPlayers> expandedHits{};
+MKW_SAVE_STATE(expandedHits);
 bool ExpandedSolo() {  // GP (0) or VS (1), offline, no teams
     const uint32_t rd=Memory::Read32(MKW_GADDR(809BD728));
     return rd && WideBytes::Read(rd+0x24)>12 && WideBytes::Read(rd+0x24)<=expandedHits.size() &&
@@ -72,6 +74,7 @@ extern "C" void PowMgr_AnimateModel_807b1eec(CpuContext* ctx) {
     // The picture asks whether the player's racer is hit, or used it: watching another racer, whether that one is. The answer from
     // when it comes down (step 1) holds until it is gone.
     static int seen = -1;  // -1: the player's own; else bit 0: hit, bit 1: it is theirs
+    MKW_SAVE_STATE_OWN(seen);
     const uint32_t self=ctx->gpr[3], step=ctx->gpr[4];
     if (step==1) {
         const int shown=ExpandedSolo() ? TvCamera::Shown() : -1;

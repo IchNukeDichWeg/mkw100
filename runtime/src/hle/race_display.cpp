@@ -17,6 +17,7 @@
 #include "hle/tv_camera.h"
 #include "memory.h"
 #include "runtime_log.h"
+#include "save_state.h"
 #include "race_recorder.h"
 #include "runtime_config.h"
 #include "video_caption.h"
@@ -67,6 +68,7 @@ constexpr std::array<const char*, RaceDisplay::kLabels> kDisplayLabelNames{{"Nex
 std::atomic<int> g_displayLabel{RaceDisplay::kLabelWith};
 bool g_displayLabelGiven = false;       // on the command line
 VideoCaption::View g_displayView;       // game thread: what the label says now, empty for none
+MKW_SAVE_STATE(g_displayWindow, g_displayClock, g_displayPlace, g_displayHiddenCounter, g_displayView, g_displayMap);
 std::mutex g_displayTextMutex;
 VideoCaption::View g_displayText;       // the same, for the thread that draws
 std::atomic<uint32_t> g_displaySteps{0};  // counts up while the race runs

@@ -15,6 +15,7 @@
 #include "teams.h"
 #include "hle/knockout.h"
 #include "hle/race_display.h"
+#include "save_state.h"
 
 #include "abi_bridge.h"
 #include "custom_messages.h"
@@ -149,6 +150,7 @@ namespace {
 // row is repainted after its every update (TeamUi_ControlUpdate) while it is still that control.
 struct AwardRowTint { uint32_t control, vtable, colour; bool local; };
 std::vector<AwardRowTint> g_awardRowTints;  // game thread
+MKW_SAVE_STATE(g_awardRowTints);
 void TeamUiPaintAwardRow(CpuContext* ctx, uint32_t control, uint32_t colour, bool local);
 } // namespace
 
@@ -242,6 +244,7 @@ void TeamUiBalloonTint(CpuContext* ctx, uint32_t balloon, uint32_t player) {
 
 namespace {
 bool gInMapMarker = false;  // game thread only
+MKW_SAVE_STATE(gInMapMarker);
 }
 void RaceLaps_ClampLapCounterFrame(CpuContext* ctx);
 

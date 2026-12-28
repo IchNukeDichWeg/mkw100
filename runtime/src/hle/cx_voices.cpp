@@ -21,6 +21,7 @@
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "save_state.h"
 
 #include <algorithm>
 #include <atomic>
@@ -180,6 +181,7 @@ std::map<uint32_t, std::string> g_cxvAt;                 // address -> clip
 std::map<std::string, CxvBytes> g_cxvHeads;              // the first kCxvHead bytes of the files used
 std::unordered_map<uint32_t, uint32_t> g_cxvSequences;   // SeqPlayer -> its racer
 uint32_t g_cxvNext = 0;
+MKW_SAVE_STATE(g_cxvClips, g_cxvAt, g_cxvSequences, g_cxvNext);  // the pool itself is in the guest's memory
 std::atomic<uint32_t> g_cxvSpoken{0}, g_cxvMissed{0};
 
 thread_local int t_cxvRacer = -1;                                // the racer whose CharacterActor starts a voice

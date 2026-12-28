@@ -45,6 +45,7 @@
 #include "hle/race_studio.h"
 #include "hle/tv_camera.h"
 #include "runtime_log.h"
+#include "save_state.h"
 
 #include <algorithm>
 #include <atomic>
@@ -72,6 +73,7 @@ float Pair_Distance(uint32_t racers) {
 // (entity_manager.cpp), which its pointers have at +0x4C.
 std::vector<uint8_t> g_farUnits(65536);
 std::vector<uint32_t> g_farSet;  // the units set in it
+MKW_SAVE_STATE(g_farUnits, g_farSet);
 std::atomic<uint64_t> g_pairCalls{0}, g_pairSkipped{0}, g_pairLeftOut{0};  // karts may run on several threads
 
 bool g_sameInEveryView = false;             // --race-same-in-every-view
@@ -112,6 +114,7 @@ struct NearKart {
 std::vector<CrowdKart> g_crowd;  // by kart
 std::vector<NearKart> g_near;    // this frame's karts near a camera
 uint32_t g_crowdNow = 0;
+MKW_SAVE_STATE(g_crowd, g_near, g_crowdNow);
 
 // From GO on (before it everybody stands), once a frame for a kart: true while it is stuck.
 bool Crowd_Stuck(CrowdKart& c, uint32_t pointers) {
@@ -219,6 +222,7 @@ void FarPairs_Frame(uint32_t mgr) {
     g_crowdNow = 0;
     // How far the karts are, for choosing <distance>: counts past 3000 / 6000 / 10000 / 20000.
     static uint32_t frame = 0;
+    MKW_SAVE_STATE_OWN(frame);
     uint32_t past[4] = {}, seen = 0;
     const float marks[4] = {3000, 6000, 10000, 20000};
     for (uint32_t i = 0; i < std::min<uint32_t>(count, PlayerSlots::kMaxPlayers); ++i) {

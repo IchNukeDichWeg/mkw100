@@ -134,7 +134,7 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `everyone_who` | 0 to 3 | 0 | who gets it: 0 everybody, 1 the light characters, 2 the medium ones, 3 the heavy ones |
 | `items_every` | 0 to 600 s | 0 | an item for everybody every so many seconds, as from an item box: the roulette spins, with the odds of your place. Nothing for those who still hold one. A big field gets them within one second |
 | `item_rain` | 0 to 60 a second | 0 | items fall round you, or round the racer on camera (not with `--race-same-in-every-view`), from under the ceiling where there is one. Eleven kinds; megas, Golden Mushrooms, Bullet Bills and blue shells are gone once they touch the road, and the first three do nothing to a kart that touches them in the air. `all_land` changes that |
-| `all_land` | 0, 1 | 0 | every item can lie on the road, see below. Not in modded games: Retro Rewind, Insane Kart Wii and Item Fever keep their own way |
+| `all_land` | 0, 1 | 0 | every item can lie on the road, see below. Not in modded games: Retro Rewind and Item Fever keep their own way |
 | `lightning` | 0 to 600 s | 0 | lightning for everybody every so many seconds. The last racer who is not you sends it, so it can hit you; stars and Bullet Bills are safe as always |
 | `lightning_length` | 10 to 2000 % | 100 | how long lightning keeps karts small, also from item boxes. 100 is the game's own time, longest for those in front. Thunder clouds stay as they are |
 | `explosions` | 10 to 2000 % | 100 | Bob-ombs and blue shells: the fireball and what it hits |

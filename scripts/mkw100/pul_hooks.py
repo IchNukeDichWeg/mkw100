@@ -32,7 +32,7 @@ def parse_pul(path, region='P'):
     if data[:4] == b'Kame':  # a raw chunk (combine_pul.py output)
         sizes, idx, off = (len(data), 0, 0, 0), 0, 0
     else:
-        # Four sizes (P, E, J, K) up front, or five when a pack adds a demo-disc chunk (Insane Kart Wii).
+        # Four sizes (P, E, J, K) up front, or five when a pack adds a demo-disc chunk.
         count = 4
         if 20 + sum(struct.unpack('>5I', data[:20])) == len(data) and 16 + sum(struct.unpack('>4I', data[:16])) != len(data):
             count = 5

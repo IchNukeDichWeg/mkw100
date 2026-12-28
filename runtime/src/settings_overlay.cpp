@@ -1,7 +1,6 @@
 #include "settings_overlay.h"
 #include "local_vs.h"
 #include "netplay_panel.h"
-#include "hle/formula_kart.h"
 #include "hle/mod_build.h"
 #include "gx_worker.h"
 #include "audio_backend.h"
@@ -1783,10 +1782,6 @@ void DrawTopBar() {
     if (ImGui::MenuItem("Online")) {
         NetplayPanel::Open();
         SetTopBarVisible(false);
-    }
-    if (ModBuild::IsKnownFormulaKart() && ImGui::BeginMenu("Formula Kart")) {
-        FormulaKart::DrawSettings();
-        ImGui::EndMenu();
     }
     const auto resolutionIt = std::find_if(kResolutions.begin(), kResolutions.end(), [](const ResolutionItem& item) {
         return std::fabs(item.scale - g_resolutionScale) < 0.001f;

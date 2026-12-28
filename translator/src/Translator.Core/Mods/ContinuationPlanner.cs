@@ -171,7 +171,7 @@ public static class ContinuationPlanner
                 continue;
             }
 
-            // The mtctr/mtlr is usually right before the bctr/blr; Insane Kart Wii sets up arguments
+            // The mtctr/mtlr is usually right before the bctr/blr; some packs set up arguments
             // in between (mtctr r3; mr r3, r31; li r0, 0x8E; bctr). Look back a few instructions,
             // stopping at a branch or another write of the same register.
             var spr = word == BctrInstruction ? 9 : 8;

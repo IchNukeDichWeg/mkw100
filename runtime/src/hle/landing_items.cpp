@@ -159,7 +159,7 @@ std::string LandingCounts(const std::array<uint32_t, 15>& counts) {
 
 } // namespace
 
-// Retro Rewind, Insane Kart Wii and Item Fever have their own way with items on the road.
+// Retro Rewind and Item Fever have their own way with items on the road.
 bool LandingItems::On() {
     if (Chaos::Value(Chaos::kAllLand) == 0 || Netplay::Active()) return false;
     const ModBuild::Kind kind = ModBuild::Current();

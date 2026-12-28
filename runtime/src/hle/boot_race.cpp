@@ -133,6 +133,7 @@ bool g_raceSectionPicked = false;
 uint32_t g_players = kPlayerCount;
 bool g_cpuDriven = false;
 bool g_teams = false;  // --race-teams: the game's own red/blue team mode
+std::optional<uint32_t> g_itemChoice; // --race-items: the rules page's item choice
 bool g_mirror = false; // --race-mirror: the Mirror flag, a 200cc race with cc200.cpp's toggle on
 // --race-battle[=coin]: a balloon (or coin) battle on Block Plaza (or the --race=0x20..0x29 arena);
 // battles are always red / blue teams.
@@ -333,6 +334,17 @@ bool ParseArgument(std::string_view arg) {
     }
     if (MixedKarts::ParseArgument(arg) || Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || RaceDisplay::ParseArgument(arg) || FarPairs_ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
     if (LocalVs::ParseEndAfterFirst(arg) || ItemSlots_ParseArgument(arg)) return true;
+    if (constexpr std::string_view kItems = "--race-items="; arg.starts_with(kItems)) {
+        constexpr std::array<std::string_view, 4> kChoices{{"recommended", "frantic", "basic", "none"}};
+        const auto choice = std::find(kChoices.begin(), kChoices.end(), arg.substr(kItems.size()));
+        if (choice == kChoices.end()) throw std::invalid_argument("--race-items expects recommended, frantic, basic or none");
+        g_itemChoice = uint32_t(choice - kChoices.begin());
+        return true;
+    }
+    if (arg == "--race-careful-cpus") {
+        LocalVs::CarefulCpusThisRun();
+        return true;
+    }
     if (arg == "--race-results=scroll") {
         LocalVs::ScrollResultsThisRun();
         return true;
@@ -992,6 +1004,7 @@ extern "C" void RacedataScenario_InitRng_8052f924(CpuContext* ctx) {
     if (g_gp && g_course && !Netplay::Active() && Memory::Read8(scenario + 0xB6C) == 0) {
         Memory::Write32(scenario + kSettingsOffset, *g_course);
     }
+    if (g_itemChoice && g_course && !Netplay::Active()) Memory::Write32(scenario + kSettingsOffset + 0x18, *g_itemChoice);
     // Netplay clients must agree on every random draw, so they use the same fixed seeds.
     const uint32_t mix = BootRace::RaceNumberMix();
     if (g_cpuDriven || g_autoDriven || Netplay::Active() || mix != 0) {

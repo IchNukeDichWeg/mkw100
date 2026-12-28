@@ -23,12 +23,18 @@
 #include "local_vs.h"
 #include "guest_function_imports.h"
 #include "memory.h"
+#include "runtime_config.h"
 #include "runtime_log.h"
+
+#include <imgui.h>
 
 #include <algorithm>
 #include <array>
 #include <charconv>
 #include <cstdint>
+#include <cstdio>
+#include <mutex>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -51,22 +57,109 @@ uint32_t CallGuest(CpuContext* ctx, uint32_t function, uint32_t argument) {
     return ctx->gpr[3];
 }
 
-// --item-odds=bullet:3,star:0.5,...: that much more or less often than usual, in every place that can get the item.
-constexpr std::array<const char*, 19> kOddsNames{{"green", "red", "banana", "fakebox", "mushroom", "triplemushroom", "bomb", "blueshell",
-    "lightning", "star", "golden", "mega", "blooper", "pow", "cloud", "bullet", "triplegreen", "triplered", "triplebanana"}};
-std::array<double, 19> g_itemOdds{};
-bool g_itemOddsOn = false;
+// How much more or less often than usual each item comes, in the places that can get it: for the human racers (the player table) and
+// the computer racers (the CPU table), each for the front, middle and back third of the field. F10 "Item odds" ([local_vs]
+// item_odds_you, item_odds_cpu) and --item-odds=, --item-odds-you=, --item-odds-cpu= (this run only, they come first). Offline.
+// The text is item:times,... or item:front:middle:back,...: "bullet:3,star:0.5:1:4".
+// It multiplies what the game and item_distribution made of the table: the game's own item choice (Frantic: strong items x4, weak
+// ones x0.25; Basic: weak ones x8, middle ones x0.25, strong ones never) is worked into every row of both tables as they load
+// (Item::SlotData::ProcessTable 0x807BA9D8), before the rows are spread over the field. What blocks a pull (timers, limits, the
+// redone roll, item_limits.cpp) comes after all this.
+struct OddsItem { const char* key; const char* name; };
+constexpr std::array<OddsItem, 19> kOddsItems{{{"green", "Green Shell"}, {"red", "Red Shell"}, {"banana", "Banana"},
+    {"fakebox", "Fake Item Box"}, {"mushroom", "Mushroom"}, {"triplemushroom", "Triple Mushrooms"}, {"bomb", "Bob-omb"},
+    {"blueshell", "Blue Shell"}, {"lightning", "Lightning"}, {"star", "Star"}, {"golden", "Golden Mushroom"}, {"mega", "Mega Mushroom"},
+    {"blooper", "Blooper"}, {"pow", "POW Block"}, {"cloud", "Thunder Cloud"}, {"bullet", "Bullet Bill"},
+    {"triplegreen", "Triple Green Shells"}, {"triplered", "Triple Red Shells"}, {"triplebanana", "Triple Bananas"}}};
+constexpr double kMostOdds = 100.0;
+constexpr uint32_t kSlotsOnline = 0x809C38B9, kSlotsVersus = 0x809C38BA, kSlotsBattle = 0x809C38BB;  // u8 flags Init chooses by
 
-void ApplyItemOdds(uint32_t table, uint32_t places, uint32_t rowBytes) {
-    if (!g_itemOddsOn || Netplay::Active()) return;
+using ItemOdds = std::array<std::array<double, 3>, kOddsItems.size()>;  // [item][front, middle, back]
+constexpr ItemOdds UsualOdds() {
+    ItemOdds odds{};
+    for (auto& item : odds) item = {1.0, 1.0, 1.0};
+    return odds;
+}
+enum OddsFor : size_t { kOddsYou, kOddsCpu };
+
+std::mutex g_oddsLock;  // F10 draws on another thread than the race
+std::array<std::optional<ItemOdds>, 2> g_oddsThisRun;  // from the command line
+
+// An empty text is the usual odds. nullopt: not such a text.
+std::optional<ItemOdds> ParseOdds(std::string_view rest) {
+    ItemOdds odds = UsualOdds();
+    while (!rest.empty()) {
+        const size_t comma = rest.find(',');
+        std::string_view one = rest.substr(0, comma);
+        rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+        size_t colon = one.find(':');
+        const auto item = std::find_if(kOddsItems.begin(), kOddsItems.end(), [&](const OddsItem& i) { return one.substr(0, colon) == i.key; });
+        if (item == kOddsItems.end() || colon == std::string_view::npos) return std::nullopt;
+        std::array<double, 3> times{};
+        size_t count = 0;
+        while (colon != std::string_view::npos) {
+            one.remove_prefix(colon + 1);
+            colon = one.find(':');
+            const std::string_view number = one.substr(0, colon);
+            double value = -1;
+            const auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), value);
+            if (count == times.size() || ec != std::errc{} || end != number.data() + number.size() || !(value >= 0 && value <= kMostOdds)) return std::nullopt;
+            times[count++] = value;
+        }
+        if (count == 1) times[1] = times[2] = times[0];
+        else if (count != 3) return std::nullopt;
+        odds[size_t(item - kOddsItems.begin())] = times;
+    }
+    return odds;
+}
+
+std::string OddsText(const ItemOdds& odds) {
+    std::string text;
+    for (size_t i = 0; i < odds.size(); ++i) {
+        const auto& t = odds[i];
+        if (t[0] == 1.0 && t[1] == 1.0 && t[2] == 1.0) continue;
+        char one[96];
+        if (t[0] == t[1] && t[1] == t[2]) std::snprintf(one, sizeof(one), "%s:%g", kOddsItems[i].key, t[0]);
+        else std::snprintf(one, sizeof(one), "%s:%g:%g:%g", kOddsItems[i].key, t[0], t[1], t[2]);
+        text += (text.empty() ? "" : ",") + std::string(one);
+    }
+    return text;
+}
+
+// The F10 settings, read from Config.toml the first time. With g_oddsLock held.
+std::array<ItemOdds, 2>& OddsSettings() {
+    static std::array<ItemOdds, 2> settings = [] {
+        const auto& c = RuntimeConfigFile::Get();
+        const auto read = [](const char* key, const std::optional<std::string>& text) {
+            const auto odds = ParseOdds(text.value_or(""));
+            if (!odds) RT_LOGF("item-slots", "Config.toml: %s = \"%s\" is not understood, the usual odds are used\n", key, text->c_str());
+            return odds.value_or(UsualOdds());
+        };
+        return std::array<ItemOdds, 2>{read("item_odds_you", c.localVsItemOddsYou), read("item_odds_cpu", c.localVsItemOddsCpu)};
+    }();
+    return settings;
+}
+
+void ApplyItemOdds(uint32_t table, bool cpuTable, uint32_t places, uint32_t rowBytes) {
+    if (Netplay::Active()) return;
+    const size_t whose = cpuTable ? kOddsCpu : kOddsYou;
+    ItemOdds odds;
+    {
+        std::lock_guard lock(g_oddsLock);
+        odds = g_oddsThisRun[whose] ? *g_oddsThisRun[whose] : OddsSettings()[whose];
+    }
+    if (odds == UsualOdds()) return;  // nothing set: the table stays as it is
     const uint32_t weights = Memory::Read32(table + 4);
+    if (weights == 0) return;
+    RT_LOGF("item-slots", "%s odds for %u places: %s\n", cpuTable ? "computer racers'" : "human racers'", places, OddsText(odds).c_str());
     for (uint32_t place = 0; place < places; ++place) {
+        const uint32_t part = place * 3 / places;
         uint32_t sum = 0;  // the game counts it in 16 bits: at most 19 x 3000 here, 24 more items as they are with Item Fever
         for (uint32_t i = 0; i < rowBytes / 2; ++i) {
             const uint32_t at = weights + place * rowBytes + 2 * i, usual = Memory::Read16(at);
             uint32_t weight = usual;
-            if (i < g_itemOdds.size() && usual != 0 && g_itemOdds[i] != 1.0) {
-                weight = g_itemOdds[i] == 0.0 ? 0 : uint32_t(std::clamp(usual * g_itemOdds[i] + 0.5, 1.0, 3000.0));
+            if (i < odds.size() && usual != 0 && odds[i][part] != 1.0) {
+                weight = odds[i][part] == 0.0 ? 0 : uint32_t(std::clamp(usual * odds[i][part] + 0.5, 1.0, 3000.0));
                 Memory::Write16(at, uint16_t(weight));
             }
             sum += weight;
@@ -78,31 +171,122 @@ void ApplyItemOdds(uint32_t table, uint32_t places, uint32_t rowBytes) {
 } // namespace
 
 bool ItemSlots_ParseArgument(std::string_view arg) {
-    constexpr std::string_view kOdds = "--item-odds=";
-    if (!arg.starts_with(kOdds)) return false;
-    g_itemOdds.fill(1.0);
-    std::string_view rest = arg.substr(kOdds.size());
-    do {
-        const size_t comma = rest.find(',');
-        const std::string_view one = rest.substr(0, comma);
-        rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
-        const size_t colon = one.find(':');
-        const auto name = std::find_if(kOddsNames.begin(), kOddsNames.end(), [&](const char* n) { return one.substr(0, colon) == n; });
-        double times = -1;
-        if (colon != std::string_view::npos) {
-            const std::string_view number = one.substr(colon + 1);
-            const auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), times);
-            if (ec != std::errc{} || end != number.data() + number.size()) times = -1;
-        }
-        if (name == kOddsNames.end() || !(times >= 0 && times <= 100)) {
+    const auto take = [&](std::string_view option, bool you, bool cpu) {
+        if (!arg.starts_with(option)) return false;
+        const std::string_view text = arg.substr(option.size());
+        const auto odds = text.empty() ? std::nullopt : ParseOdds(text);
+        if (!odds) {
             std::string names;
-            for (const char* n : kOddsNames) names += std::string(names.empty() ? "" : ", ") + n;
-            throw std::invalid_argument("--item-odds expects item:times,... with times from 0 to 100, for example bullet:3,star:0.5. Items: " + names);
+            for (const OddsItem& i : kOddsItems) names += std::string(names.empty() ? "" : ", ") + i.key;
+            throw std::invalid_argument(std::string(option) + " expects item:times,... with times from 0 to 100, for example bullet:3,star:0.5, or "
+                                        "three numbers for the front, middle and back of the field, star:0.5:1:4. Items: " + names);
         }
-        g_itemOdds[size_t(name - kOddsNames.begin())] = times;
-    } while (!rest.empty());
-    g_itemOddsOn = true;
-    return true;
+        std::lock_guard lock(g_oddsLock);
+        if (you) g_oddsThisRun[kOddsYou] = odds;
+        if (cpu) g_oddsThisRun[kOddsCpu] = odds;
+        return true;
+    };
+    return take("--item-odds=", true, true) || take("--item-odds-you=", true, false) || take("--item-odds-cpu=", false, true);
+}
+
+// F10 > Local VS, folded away under "Item odds".
+void ItemSlots_DrawSettings() {
+    static bool unsaved = false;
+    static int parts = -1, whose = 0;
+    if (unsaved && !ImGui::IsAnyItemActive()) {  // not at every key while a number is typed
+        std::array<std::string, 2> text;
+        {
+            std::lock_guard lock(g_oddsLock);
+            for (size_t w = 0; w < 2; ++w) text[w] = OddsText(OddsSettings()[w]);
+        }
+        RuntimeConfigFile::WriteSetting("local_vs", "item_odds_you", RuntimeConfigFile::FormatString(text[kOddsYou]));
+        RuntimeConfigFile::WriteSetting("local_vs", "item_odds_cpu", RuntimeConfigFile::FormatString(text[kOddsCpu]));
+        unsaved = false;
+    }
+    std::array<ItemOdds, 2> odds;
+    bool thisRun = false;
+    {
+        std::lock_guard lock(g_oddsLock);
+        odds = OddsSettings();
+        thisRun = g_oddsThisRun[kOddsYou] || g_oddsThisRun[kOddsCpu];
+    }
+    const bool usual = odds[kOddsYou] == UsualOdds() && odds[kOddsCpu] == UsualOdds();
+    if (!ImGui::CollapsingHeader(usual ? "Item odds###itemodds" : "Item odds (your own)###itemodds")) return;
+    ImGui::PushID("itemodds");
+    ImGui::Indent();
+    ImGui::TextUnformatted("1 = as usual, 2 = about twice as often, 0 = never. Offline, from the next race.");
+    ImGui::TextUnformatted("They multiply what the game's item choice (Recommended, Frantic, Basic) and Item distribution give.");
+    ImGui::TextUnformatted("An item stays out of the places that never get it.");
+    if (thisRun) ImGui::TextUnformatted("This run was started with odds of its own (--item-odds): those count until you close the game.");
+    bool changed = false;
+    if (parts < 0) {
+        parts = 0;
+        for (const ItemOdds& o : odds) for (const auto& t : o) if (t[0] != t[1] || t[1] != t[2]) parts = 1;
+    }
+    bool byPart = parts == 1;
+    if (ImGui::Checkbox("Different for the front, middle and back of the field", &byPart)) {
+        parts = byPart ? 1 : 0;
+        if (!byPart) {  // one number again: the middle's
+            for (ItemOdds& o : odds) for (auto& t : o) t[0] = t[2] = t[1];
+            changed = true;
+        }
+    }
+    if (byPart) {
+        ImGui::RadioButton("You", &whose, int(kOddsYou));
+        ImGui::SameLine();
+        ImGui::RadioButton("Computer racers", &whose, int(kOddsCpu));
+    }
+    ImGui::BeginDisabled(usual);
+    if (ImGui::Button("Reset all to 1")) {
+        odds = {UsualOdds(), UsualOdds()};
+        changed = true;
+    }
+    ImGui::EndDisabled();
+    const auto field = [&](int id, double& times) {  // whether it was changed
+        ImGui::TableNextColumn();
+        ImGui::PushID(id);
+        ImGui::SetNextItemWidth(130);
+        const bool own = times != 1.0;
+        if (own) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.85f, 0.3f, 1.0f));
+        const bool edited = ImGui::InputDouble("##times", &times, 0.5, 0.0, "%.4g");
+        if (own) ImGui::PopStyleColor();
+        ImGui::PopID();
+        if (edited) times = times >= 0.0 ? std::min(times, kMostOdds) : 0.0;
+        return edited;
+    };
+    if (ImGui::BeginTable("odds", byPart ? 4 : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
+        ImGui::TableSetupColumn("Item");
+        for (const char* name : {byPart ? "Front third" : "You", byPart ? "Middle third" : "Computer racers"}) ImGui::TableSetupColumn(name);
+        if (byPart) ImGui::TableSetupColumn("Back third");
+        ImGui::TableHeadersRow();
+        for (size_t i = 0; i < kOddsItems.size(); ++i) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted(kOddsItems[i].name);
+            ImGui::PushID(int(i));
+            if (byPart) {
+                for (int part = 0; part < 3; ++part) changed |= field(10 * whose + part, odds[size_t(whose)][i][size_t(part)]);
+            } else {
+                for (int w = 0; w < 2; ++w) {
+                    auto& times = odds[size_t(w)][i];
+                    if (field(10 * w, times[0])) {
+                        times[1] = times[2] = times[0];
+                        changed = true;
+                    }
+                }
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    if (changed) {
+        std::lock_guard lock(g_oddsLock);
+        OddsSettings() = odds;
+        unsaved = true;
+    }
+    ImGui::Unindent();
+    ImGui::PopID();
 }
 
 // void ItemSlotTable::remap(ItemSlotTable* this, {u32 rows; u16* table;}* table)
@@ -112,7 +296,7 @@ extern "C" void ItemSlotTable_Remap_807bad20(CpuContext* ctx) {
     const uint32_t count = Memory::Read32(self + kPlayerCountOffset);
     if (count <= kItemMapPlayers) {
         MKW_GUEST_NEXT(807BAD20)(ctx);
-        ApplyItemOdds(table, count, ModBuild::HasKnownItemFeverCode() ? kFeverRowBytes : kRowBytes);
+        ApplyItemOdds(table, table == self + kCpuTableOffset, count, ModBuild::HasKnownItemFeverCode() ? kFeverRowBytes : kRowBytes);
         return;
     }
     // Item Fever (alone or in Retro Rewind) widens every row to its 43 items. A 0x26-byte remap
@@ -170,7 +354,7 @@ extern "C" void ItemSlotTable_Remap_807bad20(CpuContext* ctx) {
                 cpuTable ? "CPU" : "player", rows, count, uint32_t(distribution), clouds.c_str());
     }
     Memory::Write32(table + 4, remapped);
-    ApplyItemOdds(table, count, rowBytes);
+    ApplyItemOdds(table, cpuTable, count, rowBytes);
     CallGuest(ctx, kDeleteArray, source);
     *ctx = saved;
 }
@@ -203,8 +387,14 @@ REGISTER_NATIVE_WRAPPER_AS(0x807BB8D0, ItemSlotTable_DecideRouletteItem_807bb8d0
 extern "C" void ItemSlotData_Init_807baf48(CpuContext* ctx) {
     const uint32_t self = ctx->gpr[3];
     MKW_GUEST_NEXT(807BAF48)(ctx);
-    if (Memory::Read32(self + kPlayerCountOffset) <= kItemMapPlayers) return;
-    if (Memory::Read8(0x809C38B9) != 0 || Memory::Read8(0x809C38BA) != 0) return;  // already remapped
+    if (Memory::Read8(kSlotsOnline) != 0 || Memory::Read8(kSlotsVersus) != 0) return;  // already remapped
+    if (Memory::Read32(self + kPlayerCountOffset) <= kItemMapPlayers) {
+        if (Memory::Read8(kSlotsBattle) != 0) return;  // tables of its own
+        for (const uint32_t table : {0x10u, kCpuTableOffset}) {  // the file's rows, one for each place
+            ApplyItemOdds(self + table, table == kCpuTableOffset, Memory::Read32(self + table), ModBuild::HasKnownItemFeverCode() ? kFeverRowBytes : kRowBytes);
+        }
+        return;
+    }
     const CpuContext saved = *ctx;
     for (const uint32_t table : {0x10u, 0x18u}) {
         *ctx = saved;

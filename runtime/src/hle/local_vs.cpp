@@ -670,6 +670,7 @@ void DrawSettings() {
         ImGui::TextUnformatted(help[std::min<uint32_t>(uint32_t(items), 3)]);
         ImGui::TextUnformatted("For your own items; CPUs always use Even. Applies from the next race.");
     }
+    ItemSlots_DrawSettings();
     ImGui::Separator();
     int cycler = int(itemCycler.load());
     ImGui::SetNextItemWidth(280);

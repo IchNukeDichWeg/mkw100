@@ -66,6 +66,7 @@ struct RuntimeUserConfig {
     std::optional<bool> localVsImpossibleCpus;
     std::optional<std::string> localVsScoring;           // "classic_spread", "classic_top12", "linear"
     std::optional<std::string> localVsItemDistribution;  // "even", "generous", "tight", "classic_top11"
+    std::optional<std::string> localVsItemOddsYou, localVsItemOddsCpu;  // "bullet:3,star:0.5:1:4" (item_slots.cpp)
     std::optional<std::string> localVsItemCycler;        // "off", "debug", "infinite"
     std::optional<uint32_t> localVsTeams;                // Team VS past 12: 2..8 teams
     std::optional<uint32_t> localVsTeamSize;             // 0: by team count, else racers per team
@@ -566,6 +567,8 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsImpossibleCpus = FindConfigValue<bool>(document, "local_vs", "impossible_cpus");
     config.localVsScoring = FindConfigValue<std::string>(document, "local_vs", "scoring");
     config.localVsItemDistribution = FindConfigValue<std::string>(document, "local_vs", "item_distribution");
+    config.localVsItemOddsYou = FindConfigValue<std::string>(document, "local_vs", "item_odds_you");
+    config.localVsItemOddsCpu = FindConfigValue<std::string>(document, "local_vs", "item_odds_cpu");
     config.localVsItemCycler = FindConfigValue<std::string>(document, "local_vs", "item_cycler");
     config.localVsTeams = FindConfigUint(document, "local_vs", "teams");
     config.localVsTeamSize = FindConfigUint(document, "local_vs", "team_size");

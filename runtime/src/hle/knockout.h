@@ -5,7 +5,7 @@
 struct CpuContext;
 
 // mkw100 knockout: every so many seconds the racers at the back go out, until one is left (chaos.h: knockout, knockout_racers,
-// knockout_me). Offline Grand Prix and VS races with any number of racers.
+// knockout_me); and whoever falls off or is hit goes out at once (knockout_fall, knockout_hit), with or without the rounds. Offline Grand Prix and VS races with any number of racers.
 namespace Knockout {
 
 void NewRace();  // a race is set up: nobody is out (chaos.cpp)
@@ -13,6 +13,7 @@ void NewRace();  // a race is set up: nobody is out (chaos.cpp)
 void RaceFrame(CpuContext* ctx, uint32_t raceinfo);
 
 // The rest from any thread while the race steps.
+void Hit(uint32_t racer, uint32_t kind);  // a hit counted: out after this step, if the race has that (chaos.h: knockout_hit)
 bool Any();                       // somebody is out
 uint32_t StillIn(uint32_t racers);  // how many of them are not
 // For what a place is worth (the items in a box): the place in the whole field with as large a share of it ahead. 500th of 1,000 still

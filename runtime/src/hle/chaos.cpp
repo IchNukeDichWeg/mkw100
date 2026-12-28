@@ -10,6 +10,8 @@
 //  - Explosions of Bob-ombs and blue shells: the item object grows to its full size (and with it what it hits), its fireball is a model
 //    with a scale of its own, and a third size tells the game which karts to look at. All three are changed.
 //  - Blue shells: racers behind the leaders get one, and use it like any other.
+//  - Mega swap: whose turn it is gets the Mega Mushroom's effect again whenever it is gone, its time (Kart::Movement +0x194) ends with
+//    the turn, and the others have half the size, as after lightning but at full speed.
 //  - Weight and the rest: the kart's stats after Kart::ComputeStats (cc200.cpp).
 
 #include "hle/base_skins.h"
@@ -76,6 +78,9 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"knockout", 0, 600, 0, "Knockout every, seconds", "The racers at the back go out until one is left. Set enough laps: whoever finishes them ends the race. 0: no knockout."},
     {"knockout_racers", 0, 5000, 0, "Racers out at a time", "0: a tenth of the field, which makes ten rounds."},
     {"knockout_me", 0, 1, 1, "You can be knocked out", "Off: you stay in until the last knockout, which ends the race."},
+    {"knockout_fall", 0, 1, 0, "Whoever falls off is out", "The last one driving wins. With or without the knockout every so many seconds."},
+    {"knockout_hit", 0, 2, 0, "Whoever is hit is out", "By an item, a star or a giant, or by something on the course. The last one driving wins."},
+    {"mega_swap", 0, 120, 0, "You and the others take turns as giants, seconds", "First you get a Mega Mushroom and everybody else is small, then the other way round, until the end. 0: off."},
 }};
 
 bool FarPairs_SameInEveryView();  // far_pairs.cpp: --race-same-in-every-view
@@ -137,6 +142,22 @@ bool ChaosIs(Chaos::Option option) { return g_chaosOn && g_chaos[option] != Chao
 
 int ChaosSetting(uint32_t option) { return g_chaosRunSet[option] ? g_chaosRun[option] : Settings()[option].load(); }
 
+// Mega swap. The turn: 0 before the first one, odd for the player, even for the others.
+uint32_t ChaosSwapFrames() { return uint32_t(g_chaos[Chaos::kMegaSwap]) * 60; }
+uint32_t ChaosSwapTurn() {
+    const uint32_t frames = ChaosSwapFrames();
+    return frames == 0 || g_chaosFirst == 0 || g_chaosFrame < g_chaosFirst ? 0 : (g_chaosFrame - g_chaosFirst) / frames;
+}
+float ChaosSwapSize(uint32_t racer) {
+    constexpr uint32_t kOver = 30;  // frames from one size to the other
+    const uint32_t turn = ChaosSwapTurn();
+    if (turn == 0) return 1.0f;
+    const auto small = [&](uint32_t t) { return t != 0 && (t % 2 == 1) != (racer == 0); };
+    const uint32_t since = (g_chaosFrame - g_chaosFirst) % ChaosSwapFrames();
+    const float now = small(turn) ? 0.5f : 1.0f, before = small(turn - 1) ? 0.5f : 1.0f;
+    return since >= kOver ? now : before + (now - before) * float(since) / float(kOver);
+}
+
 float ChaosSize(uint32_t racer) {
     float size = float(g_chaos[Chaos::kSize]) / 100.0f;
     if (racer == 0 && g_chaos[Chaos::kMySize] != 0) size = float(g_chaos[Chaos::kMySize]) / 100.0f;
@@ -145,10 +166,11 @@ float ChaosSize(uint32_t racer) {
         const float turn = float(g_chaosFrame % uint32_t(wave * 60)) / float(wave * 60);
         size *= std::exp2(std::sin(turn * 6.2831853f));
     }
+    if (g_chaos[Chaos::kMegaSwap] != 0) size *= ChaosSwapSize(racer);
     return size;
 }
 
-bool ChaosSized() { return g_chaosOn && (ChaosIs(Chaos::kSize) || ChaosIs(Chaos::kMySize) || ChaosIs(Chaos::kSizeMix) || ChaosIs(Chaos::kSizeWave) || ChaosIs(Chaos::kBulletSize)); }
+bool ChaosSized() { return g_chaosOn && (ChaosIs(Chaos::kSize) || ChaosIs(Chaos::kMySize) || ChaosIs(Chaos::kSizeMix) || ChaosIs(Chaos::kSizeWave) || ChaosIs(Chaos::kBulletSize) || ChaosIs(Chaos::kMegaSwap)); }
 // The size of a kart now, by its pointers (Kart::Link +0x0): a Bullet Bill can have one of its own.
 float ChaosBulletSize(uint32_t racer) { return ChaosIs(Chaos::kBulletSize) ? float(g_chaos[Chaos::kBulletSize]) / 100.0f : ChaosSize(racer); }
 float ChaosSizeNow(uint32_t parts) {
@@ -233,6 +255,26 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
     Memory::WriteFloat32(direction + 8, fz);
     ChaosCall(ctx, kChaosCreateItem, manager, object, position, direction, 0);
     *ctx = saved;
+}
+
+// Not in a Bullet Bill or while Lakitu has the kart, and not past the finish line: they get it as soon as that is over, until the turn ends.
+void ChaosMegaTurn(CpuContext* ctx, uint32_t player, uint32_t racer, uint32_t raceinfo) {
+    const uint32_t turn = ChaosSwapTurn();
+    if (turn == 0 || (turn % 2 == 1) != (racer == 0) || Knockout::Out(racer)) return;
+    const uint32_t pointers = Memory::Read32(player), players = Memory::Read32(raceinfo + 0xC);
+    if (!Memory::IsObjectRam(pointers) || !Memory::IsObjectRam(players)) return;
+    const uint32_t state = Memory::Read32(pointers + 4), movement = Memory::Read32(pointers + 0x28), info = Memory::Read32(players + 4 * racer);
+    if (!Memory::IsObjectRam(state) || !Memory::IsObjectRam(movement) || !Memory::IsObjectRam(info)) return;
+    const uint32_t frames = ChaosSwapFrames(), left = frames - (g_chaosFrame - g_chaosFirst) % frames;
+    if ((Memory::Read32(state + 0xC) & 0x8000u) == 0) {
+        if (left < 90 || (Memory::Read32(info + 0x38) & 2) != 0 || (Memory::Read32(state + 0xC) & 0x08000000u) != 0 || (Memory::Read32(state + 4) & 0x10u) != 0 || (Memory::Read32(state + 8) & 0x1Fu) != 0) return;
+        const CpuContext saved = *ctx;
+        ChaosCall(ctx, kChaosMega, player);
+        *ctx = saved;
+        if ((Memory::Read32(state + 0xC) & 0x8000u) == 0) return;
+        if (racer <= 1) RT_LOGF("chaos", "race frame %u: racer %u is a giant for %u frames\n", g_chaosFrame, racer, left);
+    }
+    Memory::Write16(movement + 0x194, uint16_t(left));
 }
 
 // Whether `everyone` is for this racer: by its character's weight class.
@@ -394,6 +436,7 @@ void Chaos::RacerFrame(CpuContext* ctx, uint32_t player) {
             }
         }
     }
+    if (ChaosIs(kMegaSwap)) ChaosMegaTurn(ctx, player, racer, raceinfo);
     if (!ChaosIs(kEveryone) || g_chaosEffect != g_chaosFrame || Knockout::Out(racer) || !ChaosGets(racer)) return;
     const CpuContext saved = *ctx;
     ChaosCall(ctx, g_chaos[kEveryone] == 1 ? kChaosStar : g_chaos[kEveryone] == 2 ? kChaosMega : kChaosBullet, player);
@@ -562,6 +605,15 @@ extern "C" void Chaos_SetDamage_805675dc(CpuContext* ctx) {
         KartWorkers::WaitForEarlier();  // karts may run on several threads (kart_loops.cpp): in the game's order
         ctx->gpr[4] = ChaosRandom() % 18;
     }
+    if (ChaosIs(Chaos::kKnockoutHit)) {
+        const uint32_t damage = ctx->gpr[3], kind = ctx->gpr[4], was = Memory::Read32(damage + 0x1C);  // the hit it has, -1: none
+        MKW_GUEST_NEXT(805675DC)(ctx);
+        if (was != kind && Memory::Read32(damage + 0x1C) == kind) {  // it was not refused
+            const uint32_t pointers = Memory::Read32(damage), settings = Memory::IsObjectRam(pointers) ? Memory::Read32(pointers) : 0;
+            if (Memory::IsObjectRam(settings)) Knockout::Hit(WideBytes::Read(settings + 0x10), kind);
+        }
+        return;
+    }
     MKW_GUEST_NEXT(805675DC)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805675DC, Chaos_SetDamage_805675dc, "Chaos_SetDamage_805675dc");
@@ -613,6 +665,9 @@ void Chaos::DrawSettings() {
         } else if (i == kEveryoneWho) {
             constexpr std::array<const char*, 4> kWho{{"Everybody", "The light characters", "The medium characters", "The heavy characters"}};
             changed = ImGui::Combo(e.label, &value, kWho.data(), int(kWho.size()));
+        } else if (i == kKnockoutHit) {
+            constexpr std::array<const char*, 3> kHits{{"No", "By any hit", "By an explosion"}};
+            changed = ImGui::Combo(e.label, &value, kHits.data(), int(kHits.size()));
         } else if (i == kEveryone) {
             constexpr std::array<const char*, 4> kNames{{"Nothing", "A star", "A Mega Mushroom", "A Bullet Bill"}};
             changed = ImGui::Combo(e.label, &value, kNames.data(), int(kNames.size()));

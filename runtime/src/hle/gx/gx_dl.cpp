@@ -17,6 +17,9 @@
 
 // mkw100: the game thread's display-list layout cache checks a list against an XXH3 digest too.
 #include <xxhash.h>
+#include <cstdio>
+#include <string>
+#include <unordered_map>
 
 bool GameVtxShadow(GXAttrType*& desc, VtxAttrFmt (*&fmts)[26]);  // gx_vertex.cpp
 
@@ -1425,8 +1428,109 @@ void TraceSailDraw(uint32_t listAddr, uint32_t nbytes) {
     });
 }
 
+// MKW100_TRACE_MODELS=<file>,<first race frame>,<every>,<how many> (tests): every shape drawn in these race frames, one line each, to
+// find models drawn twice (28.12.2026: at 504 racers the windmill, the start banner and trees seemed to have a second, still copy):
+// race frame, model (its MDL0's name), display list, matrix buffer, a hash of its first bones, bone 0, the bound texture, callers.
+// scripts/mkw100/model_draws.py sorts them.
+namespace {
+struct ModelTrace {
+    std::FILE* file = nullptr;
+    uint32_t first = 0, every = 1, frames = 0;
+};
+ModelTrace& Models() {
+    static ModelTrace trace = [] {
+        ModelTrace t;
+        const char* v = std::getenv("MKW100_TRACE_MODELS");
+        if (v == nullptr) return t;
+        const std::string all = v;
+        const size_t comma = all.find(',');
+        if (comma == std::string::npos || std::sscanf(all.c_str() + comma, ",%u,%u,%u", &t.first, &t.every, &t.frames) != 3 || t.every == 0) {
+            RT_LOGF("models", "MKW100_TRACE_MODELS is not <file>,<first>,<every>,<how many>\n");
+            return t;
+        }
+        t.file = std::fopen(all.substr(0, comma).c_str(), "w");
+        if (t.file == nullptr) RT_LOGF("models", "MKW100_TRACE_MODELS: cannot write the file\n");
+        return t;
+    }();
+    return trace;
+}
+
+// The model a display list lies in: the nearest MDL0 before it that reaches past it.
+std::string ModelName(uint32_t listAddr) {
+    constexpr uint32_t kFurthest = 8u << 20;
+    for (uint32_t at = listAddr & ~3u, back = 0; back < kFurthest; at -= 4, back += 4) {
+        if (!Memory::Contains(at, 0x4C)) break;
+        if (Memory::Read32(at) != 0x4D444C30u || Memory::Read32(at + 4) <= listAddr - at) continue;  // "MDL0"
+        const uint32_t text = at + Memory::Read32(at + (Memory::Read32(at + 8) >= 10 ? 0x48 : 0x3C));
+        std::string name;
+        for (uint32_t c = 0; c < 48 && Memory::Contains(text + c, 1); ++c) {
+            const uint8_t letter = Memory::Read8(text + c);
+            if (letter <= 32 || letter > 126) break;
+            name.push_back(char(letter));
+        }
+        return name.empty() ? "(no name)" : name;
+    }
+    return "(no model)";
+}
+
+struct ModelDraw {
+    uint32_t frame, list, matrices, hash;
+    std::array<uint32_t, 6> callers;
+    std::array<float, 12> matrix;
+    const std::string* name;
+};
+} // namespace
+
+void TraceModelDraw(uint32_t listAddr) {
+    const ModelTrace& trace = Models();
+    if (trace.file == nullptr || GxWorker::OnWorker()) return;
+    const uint32_t info = Memory::Read32(0x809BD730);  // Raceinfo: the race's frame +0x20
+    if (!Memory::IsObjectRam(info)) return;
+    const uint32_t frame = Memory::Read32(info + 0x20);
+    if (frame < trace.first || (frame - trace.first) % trace.every != 0 || (frame - trace.first) / trace.every >= trace.frames) return;
+    static std::unordered_map<uint32_t, std::string> names;  // game thread; an element stays where it is
+    auto known = names.find(listAddr);
+    if (known == names.end()) known = names.emplace(listAddr, ModelName(listAddr)).first;
+    ModelDraw draw{};
+    draw.frame = frame;
+    draw.list = listAddr;
+    draw.name = &known->second;
+    uint32_t stride = 0;
+    if (ApiVtxArray(GX_POS_MTX_ARRAY, draw.matrices, stride) && Memory::Contains(draw.matrices, 48)) {
+        for (uint32_t i = 0; i < 12; ++i) {
+            const uint32_t bits = Memory::Read32(draw.matrices + 4 * i);
+            std::memcpy(&draw.matrix[i], &bits, sizeof(bits));
+        }
+        draw.hash = 2166136261u;
+        for (uint32_t i = 0; i < 48 && Memory::Contains(draw.matrices + 4 * i, 4); ++i) draw.hash = (draw.hash ^ Memory::Read32(draw.matrices + 4 * i)) * 16777619u;
+    }
+    if (const CpuContext* cpu = TryGetCpuContext()) {
+        draw.callers[0] = cpu->lr;
+        uint32_t sp = cpu->gpr[1];
+        for (size_t i = 1; i < draw.callers.size(); ++i) {
+            if (!Memory::Contains(sp, 8)) break;
+            sp = Memory::Read32(sp);
+            if (!Memory::Contains(sp, 8)) break;
+            draw.callers[i] = Memory::Read32(sp + 4);
+        }
+    }
+    GxWorker::Run([draw, file = trace.file] {
+        const auto& bound = g_boundTexMaps[0];
+        const auto& m = draw.matrix;
+        std::fprintf(file, "%u %s %08X %08X %08X %.3f,%.3f,%.3f,%.1f,%.3f,%.3f,%.3f,%.1f,%.3f,%.3f,%.3f,%.1f %08X:%ux%u:%u", draw.frame, draw.name->c_str(),
+                     draw.list, draw.matrices, draw.hash, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], bound.dataAddr,
+                     uint32_t(bound.width), uint32_t(bound.height), bound.format);
+        for (const uint32_t c : draw.callers) std::fprintf(file, " %08X", c);
+        std::fputc('\n', file);
+        static uint32_t last = 0;
+        if (draw.frame != last) std::fflush(file);
+        last = draw.frame;
+    });
+}
+
 extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes) {
     if (nbytes == 0 || listAddr == 0) return;
+    TraceModelDraw(listAddr);
     if (!GxWorker::OnWorker()) TraceSailDraw(listAddr, nbytes);
     // Only a descriptor load in the list changes the descriptor; unreadable lists count as one.
     // With [video] gx_follow_layout (default on) the game thread follows the load instead

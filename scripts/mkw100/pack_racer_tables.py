@@ -186,9 +186,13 @@ PASSED_ON_SAFE = {
     0x7e9b0: 'the ice hit: the racer hit goes to 0x7e21c, whose racer uses are all past 12',
 }
 # Raised compares capped by hand at what another, linked compare reaches.
-RAISE_LIMIT = {
-    # the freeze (0x3e0c8) only as far as its per-frame pass thaws (0x3ffd4: tables 0xb5664 / 0xb7244 hold 24)
-    0x3e0d0: 24,
+RAISE_LIMIT = {}
+# Compares raised all the way although their function also indexes a table of BIG_TABLE elements or more
+# by the same register, checked by hand: that table is indexed by something else in another loop.
+NOT_THE_BIG_TABLE = {
+    # 0x3f8e4 (the Goomba pass): 0xb5664 / 0xb7244 hold 24 wand shots, indexed only by the slot 0x3bb38
+    # returns (0x3f9ac, 0x3f9d0, in the first loop). The racer loop 0x3fb88..0x3ffcc never touches them.
+    0x3ffd4: 'the 24-element tables 0xb5664 / 0xb7244 are per wand shot, not per racer',
 }
 # Compares with no racer use the analysis can see, raised after checking by hand.
 FORCE_RAISE = {
@@ -643,6 +647,8 @@ def analyse(pul, known):
             if reason:
                 keep.append((o, f.start, reason))
             else:
+                if o in NOT_THE_BIG_TABLE:
+                    limit = RACERS
                 widen[o] = (f.start, len(uses), len(taken), min(limit, RAISE_LIMIT.get(o, RACERS)))
                 widen_set.add(o)
     return tables, left_out, sites, widen, keep

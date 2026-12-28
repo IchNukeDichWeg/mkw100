@@ -21,7 +21,8 @@
 // that could drop. Item rain lets one come down on a racer with the game's own spawn, which begins 600 units above the kart.
 //
 // The limits of each kind stay, with two more of each of these: there is only one lightning in the game, and while it lies on the road no
-// item box could give one. For the same reason they are gone after 20 seconds.
+// item box could give one. For the same reason they are gone after 20 seconds. In a big race mostly sooner: with more than 30 items out (Item::Manager
+// +0x42C above 0) the game itself takes away the oldest of each kind that has lain for 300 steps (0x8079FE30).
 
 #include "hle/landing_items.h"
 

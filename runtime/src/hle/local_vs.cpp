@@ -1824,6 +1824,22 @@ void PollFinishNow(CpuContext* ctx) {
 }
 } // namespace LocalVs
 
+// Raceinfo's constructor gives every racer its start position as its place (GM player +0x20, from the race
+// scenario's +0xE1), seconds before the counters appear.
+void LocalVs::ExpectStartPlaces(uint32_t raceinfo) {
+    if (!raceinfo || !local_vs_detail::ExpandedOffline()) return;
+    const uint32_t players=Memory::Read32(raceinfo+0xC), count=local_vs_detail::RaceCount();
+    if (!players) return;
+    const uint32_t scenario=Memory::Read32(MKW_GADDR(809BD728))+0x20;
+    const bool total=count>0xFF && local_vs_detail::racerTotal.load();
+    // Each split-screen player has a counter (racers 0..3, player type 0); this game's own racer last: its picture comes first.
+    const uint32_t own=local_vs_detail::OwnRacer();
+    for (uint32_t id=Netplay::Active() ? 0 : 4;id-->0;)
+        if (id!=own && Memory::Read32(local_vs_detail::Player(scenario,id)+0x10)==0)
+            RankIcons::Expect(WideBytes::Read(Memory::Read32(players+4*id)+0x20),count,total);
+    if (own<count) RankIcons::Expect(WideBytes::Read(Memory::Read32(players+4*own)+0x20),count,total);
+}
+
 extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
     const uint32_t self=ctx->gpr[3];
     MKW_GUEST_NEXT(807F4A08)(ctx);

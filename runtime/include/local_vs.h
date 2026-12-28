@@ -19,6 +19,8 @@ void ForceHalfRate(CpuContext* ctx, bool on);
 void PrepareRace(uint32_t racedata);
 // After RaceConfig::InitRace: past 12 racers in GP, every racer's start position from the cup standings.
 void AfterInitRace(uint32_t racedata);
+// Raceinfo was built: the position counters' first pictures (rank_icons.cpp) are composed while the race loads.
+void ExpectStartPlaces(uint32_t raceinfo);
 bool UnlocksEnabled();
 // The menu series whose CPU roster is dealt (1, 2, ...; 0 before the first). Direct-boot races keep 0.
 uint32_t SeriesId();

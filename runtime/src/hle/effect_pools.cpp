@@ -9,14 +9,25 @@
 // kScale times larger (about 0.5 MB per step, once for the session), as far as the heap keeps
 // kHeadroom free; with the 14.5 MB the boot heap has free in all three products that is 2x.
 // Measured headless: 128 racers with items had over 1,000 failed effect creations at 1x and none
-// at 2x, 3x or 4x; 255 racers and Item Fever / Retro Rewind at 100 none at 2x. Failed effect
-// creations are counted in the log so a shortage shows up.
+// at 2x, 3x or 4x; 255 racers and Item Fever / Retro Rewind at 100 none at 2x. Shortages
+// are counted in the log.
+//
+// Room for what matters. An effect is made of emitters, each with a particle manager, and particles; whatever finds no
+// place in its pool is left out without a word. Past 12 racers one rule decides who may take the last places, for all four
+// pools and at every request (effect, child emitter, particle), by the effect's group:
+//   everything that is no racer's own (explosions, items, POW, course objects) and the racer a screen follows: always;
+//   the kNearRacers nearest racers in view: while more than 1/8 of the pool is free;
+//   all others: while more than 1/4 is free.
+// "No place" is an answer the game knows. Pictures only: nothing of the race asks whether an effect is there.
+// MKW100_TEST_EFFECT_RULE=0 turns the rule off for comparisons; MKW100_TRACE_EFFECTS=1 logs the counts every ten seconds,
+// otherwise they are logged only when something was left out.
 //
 // Lightning strikes every racer within six frames (Effects::Player::UpdateThunderEffects, 0x8069DBA4), and one bolt
-// (rk_thunder) has four child emitters: 255 racers want some 1,275 emitters, the doubled pool has 500. An emitter that
-// finds no room is left out without a word, so bolts stayed invisible, the player's own among them. Past 12 racers a
-// strike therefore shows the racers on a screen and the kBolts nearest ones in view, and the last few places of the
-// pools are kept for the racers on a screen (CreateEffect). Pictures only: who is hit and for how long is untouched.
+// (rk_thunder) has four child emitters: 255 racers want some 1,275 emitters, the doubled pool has 500. The racers come one
+// after the other, so by the rule alone the bolts would go to the lowest numbers: past 12 racers only the screens' racers and
+// the kNearRacers nearest in view get one. Who is hit and for how long is untouched.
+//
+// The orange ball of a bomb car, a Bob-omb and a blue shell is a model (bombCore.brres), not one of these effects.
 
 #include "abi_bridge.h"
 #include "guest_abi/wide_bytes.h"
@@ -37,10 +48,9 @@ constexpr uint32_t kUnitBytes[] = {160, 312, 220, 232};      // their sizes in C
 constexpr uint32_t kHeadroom = 13u << 20;  // left free: Item Fever later needs about 12.3 MB in one block (5x crashed it)
 constexpr uint32_t kExpHeapMagic = 0x45585048;  // 'EXPH', MEMiHeapHead
 constexpr uint32_t kAllocatableForExpHeap = 0x80199180;  // MEM::GetAllocatableSizeForExpHeapEx(heap, align)
-uint32_t g_failed = 0;
 
 constexpr uint32_t kEffectSystemAt = 0x802AB4F8;   // nw4r::ef::EffectSystem; its first field is the MemoryManager*
-constexpr uint32_t kBolts = 48;                    // per screen, besides its own racer
+constexpr uint32_t kNearRacers = 48;               // per screen
 constexpr uint32_t kBoltFrames = 70;               // the strike's part of the two timers
 constexpr uint32_t kBoltRacedata = 0x809BD728;     // Racedata*: racer count +0x24
 constexpr uint32_t kBoltManager = 0x809C21D0;      // Effects::Mgr*: screens +0x4, an order per screen +0x9D8 (effects_order.cpp)
@@ -48,13 +58,27 @@ constexpr uint32_t kBoltHidden = 0x4;              // Effects::Player: u8, no it
 constexpr uint32_t kBoltTimer = 0x4C;              // frames since the strike; +0x50 the same for a second one
 constexpr uint32_t kBoltUpdates = 0x130;           // counts up every frame
 constexpr uint32_t kBoltRacer = 0x12E;
-constexpr uint32_t kBoltLocals = 8;                // racers who can have a screen (split screen for 8)
 constexpr uint32_t kKartGroups = 8;                // nw4r groups before racer 0's, then 4 a racer (effect_groups.cpp)
-constexpr uint32_t kPoolEffects = 0xC, kPoolEmitters = 0x18, kPoolManagers = 0x24, kPoolParticles = 0x30;  // nw4r::ef::MemoryManager
 constexpr uint32_t kPoolFree = 0xC;                // u16, places left
-constexpr uint32_t kKeptEffects = 16, kKeptEmitters = 40;
+constexpr uint32_t kActivityCountAt = kEffectSystemAt + 0xC014, kActivityListsAt = kEffectSystemAt + 0xC018;  // effect_groups.cpp
+constexpr uint32_t kActivityBytes = 0x1C;
+constexpr uint32_t kNoGroup = 0xFFFFFFFF;
+constexpr uint32_t kReportFrames = 600;
 
-std::vector<uint8_t> g_boltShown;                  // by racer, for the last strike; pictures only, so not in save states
+enum EffectPool : uint32_t { kEffects, kEmitters, kManagers, kParticles, kPools };
+constexpr uint32_t kPoolAt[kPools] = {0xC, 0x18, 0x24, 0x30};  // nw4r::ef::MemoryManager; the pool's size 8 bytes before
+enum EffectRank : uint32_t { kFarRacer, kNearRacer, kFirstRank, kRanks };  // kFirstRank: no racer's own, or a screen's racer
+
+uint32_t g_poolLowest[kPools] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
+uint32_t g_poolRefused[kPools][kRanks] = {}, g_poolEmpty[kPools][kRanks] = {};  // by the rule; pool empty
+uint32_t g_queueFull = 0;
+uint32_t g_effectFrame = 0;                        // counts the orders of screen 0
+uint32_t g_creatingGroup = kNoGroup;               // an effect gets its group only after its first emitter
+
+// By racer: rank for effects as of g_rankFrame. Pictures only, so not in save states.
+std::vector<uint8_t> g_racerRank;
+uint32_t g_rankFrame = 0;
+std::vector<uint8_t> g_boltShown;                  // the last strike's
 uint32_t g_boltUpdate = 0, g_boltLast = 0;
 
 uint32_t BoltRacers() {
@@ -76,29 +100,19 @@ uint32_t BoltScreens(BoltScreen (&out)[4]) {
     return found;
 }
 
-// A racer some screen follows (state 0 in that screen's order), or one who can have a screen.
-bool BoltOwn(uint32_t racer) {
-    if (racer < kBoltLocals) return true;
-    BoltScreen screens[4];
-    const uint32_t count = BoltScreens(screens);
-    for (uint32_t i = 0; i < count; ++i) {
-        if (Memory::Read32(screens[i].state + 4 * racer) == 0) return true;
-    }
-    return false;
-}
+uint32_t PoolSize(uint32_t manager, EffectPool which) { return Memory::Read32(manager + kPoolAt[which] - 8); }
 
-uint32_t PoolFree(uint32_t manager, uint32_t which) {
-    const uint32_t pool = Memory::Read32(manager + which);
+uint32_t PoolFree(uint32_t manager, EffectPool which) {
+    const uint32_t pool = Memory::Read32(manager + kPoolAt[which]);
     return pool != 0 ? Memory::Read16(pool + kPoolFree) : 0;
 }
 
-// Who gets a bolt from the strike that starts now.
-void BoltChoose(uint32_t racers) {
-    g_boltShown.assign(racers, 0);
+// Ranks every racer: a screen's own, the kNearRacers nearest in view of each screen, the rest.
+void RankRacers(uint32_t racers) {
     BoltScreen screens[4];
     const uint32_t count = BoltScreens(screens);
-    std::vector<float> nearest;
-    uint32_t shown = 0;
+    g_racerRank.assign(racers, uint8_t(count == 0 ? kFirstRank : kFarRacer));
+    static std::vector<float> nearest;
     for (uint32_t s = 0; s < count; ++s) {
         nearest.clear();
         for (uint32_t i = 0; i < racers; ++i) {
@@ -106,25 +120,104 @@ void BoltChoose(uint32_t racers) {
         }
         float limit = -1.0f;
         if (!nearest.empty()) {
-            const std::size_t last = std::min<std::size_t>(nearest.size(), kBolts) - 1;
+            const std::size_t last = std::min<std::size_t>(nearest.size(), kNearRacers) - 1;
             std::nth_element(nearest.begin(), nearest.begin() + std::ptrdiff_t(last), nearest.end());
             limit = nearest[last];
         }
         for (uint32_t i = 0; i < racers; ++i) {
             const uint32_t state = Memory::Read32(screens[s].state + 4 * i);
-            if (state == 0 || (state == 1 && Memory::ReadFloat32(screens[s].distance + 4 * i) <= limit)) g_boltShown[i] = 1;
+            const EffectRank rank = state == 0 ? kFirstRank
+                                    : state == 1 && Memory::ReadFloat32(screens[s].distance + 4 * i) <= limit ? kNearRacer : kFarRacer;
+            g_racerRank[i] = std::max(g_racerRank[i], uint8_t(rank));
         }
     }
-    for (uint32_t i = 0; i < std::min(racers, kBoltLocals); ++i) g_boltShown[i] = 1;
-    for (const uint8_t one : g_boltShown) shown += one;
+}
+
+EffectRank RankOf(uint32_t group) {
+    if (group < kKartGroups) return kFirstRank;
+    const uint32_t racers = BoltRacers(), racer = (group - kKartGroups) / 4;
+    if (racers <= 12 || racer >= racers) return kFirstRank;
+    if (g_rankFrame != g_effectFrame || g_racerRank.size() != racers) {
+        RankRacers(racers);
+        g_rankFrame = g_effectFrame;
+    }
+    return EffectRank(g_racerRank[racer]);
+}
+
+uint32_t EffectGroupOf(uint32_t effect) { return g_creatingGroup != kNoGroup ? g_creatingGroup : Memory::Read32(effect + 0x40); }
+
+// Whether a request of `group` may take a place in this pool.
+bool RoomFor(uint32_t manager, EffectPool which, uint32_t group) {
+    const uint32_t free = PoolFree(manager, which), size = PoolSize(manager, which);
+    g_poolLowest[which] = std::min(g_poolLowest[which], free);
+    if (free * 4 > size) return true;
+    const EffectRank rank = RankOf(group);
+    if (free == 0) {
+        ++g_poolEmpty[which][rank];
+        return true;  // the game finds that out itself
+    }
+    static const char* const testRule = std::getenv("MKW100_TEST_EFFECT_RULE");
+    if (rank == kFirstRank || (rank == kNearRacer && free * 8 > size) || (testRule && testRule[0] == '0')) return true;
+    ++g_poolRefused[which][rank];
+    return false;
+}
+
+void EffectsReport() {
+    static const bool trace = std::getenv("MKW100_TRACE_EFFECTS") != nullptr;
+    static const char* const names[kPools] = {"effects", "emitters", "managers", "particles"};
+    bool any = g_queueFull != 0;
+    for (uint32_t p = 0; p < kPools; ++p) {
+        for (uint32_t r = 0; r < kRanks; ++r) any = any || g_poolRefused[p][r] != 0 || g_poolEmpty[p][r] != 0;
+    }
+    const uint32_t manager = Memory::Read32(kEffectSystemAt);
+    if ((any || trace) && manager != 0) {
+        for (uint32_t p = 0; p < kPools; ++p) {
+            if (g_poolLowest[p] == 0xFFFF) continue;
+            RT_LOGF("effects", "%s: at least %u of %u free; kept back for more important ones: %u far, %u near; pool empty: %u far, %u near, %u important\n",
+                    names[p], g_poolLowest[p], PoolSize(manager, EffectPool(p)), g_poolRefused[p][kFarRacer], g_poolRefused[p][kNearRacer],
+                    g_poolEmpty[p][kFarRacer], g_poolEmpty[p][kNearRacer], g_poolEmpty[p][kFirstRank]);
+        }
+        const uint32_t lists = Memory::Read32(kActivityListsAt), groups = Memory::Read32(kActivityCountAt);
+        uint32_t others = 0, held[kRanks] = {};
+        for (uint32_t g = 0; lists != 0 && g < groups; ++g) {
+            const uint32_t list = lists + g * kActivityBytes, count = Memory::Read16(list + 0x8) + Memory::Read16(list + 0x14);
+            if (g < kKartGroups) others += count;
+            else if (count != 0) held[RankOf(g)] += count;
+        }
+        RT_LOGF("effects", "effects now: %u of far racers, %u of near ones, %u of the screens' racers, %u of no racer; queue full %u times\n",
+                held[kFarRacer], held[kNearRacer], held[kFirstRank], others, g_queueFull);
+    }
+    std::fill_n(g_poolLowest, uint32_t(kPools), 0xFFFFu);
+    for (uint32_t p = 0; p < kPools; ++p) {
+        std::fill_n(g_poolRefused[p], uint32_t(kRanks), 0u);
+        std::fill_n(g_poolEmpty[p], uint32_t(kRanks), 0u);
+    }
+    g_queueFull = 0;
+}
+
+// Who gets a bolt from the strike that starts now.
+void BoltChoose(uint32_t racers) {
+    RankRacers(racers);
+    g_rankFrame = g_effectFrame;
+    g_boltShown.assign(racers, 0);
+    uint32_t shown = 0;
+    for (uint32_t i = 0; i < racers; ++i) {
+        g_boltShown[i] = g_racerRank[i] != kFarRacer ? 1 : 0;
+        shown += g_boltShown[i];
+    }
     const uint32_t manager = Memory::Read32(kEffectSystemAt);
     if (manager != 0) {
         RT_LOGF("effects", "lightning: bolts for %u of %u racers; pools free: %u effects, %u emitters, %u managers, %u particles\n", shown, racers,
-                PoolFree(manager, kPoolEffects), PoolFree(manager, kPoolEmitters), PoolFree(manager, kPoolManagers), PoolFree(manager, kPoolParticles));
+                PoolFree(manager, kEffects), PoolFree(manager, kEmitters), PoolFree(manager, kManagers), PoolFree(manager, kParticles));
     }
 }
 
 } // namespace
+
+// Once a frame, before the race's effects: the screen's order of the racers is worked out (effects_order.cpp).
+void EffectPools_Frame() {
+    if (++g_effectFrame % kReportFrames == 0) EffectsReport();
+}
 
 // The largest free block of the EGG heap at `heap` (0 if it is not an expanded heap).
 static uint32_t HeapAllocatable(CpuContext* ctx, uint32_t heap) {
@@ -175,23 +268,53 @@ REGISTER_NATIVE_WRAPPER_AS(0x80224768, EffectPools_CreateMemoryManager_80224768,
 
 // nw4r::ef::EffectSystem::CreateEffect(this, resource, group, ...) -> Effect* or null
 extern "C" void EffectPools_CreateEffect_80027380(CpuContext* ctx) {
-    const uint32_t group = ctx->gpr[5];
-    if (group >= kKartGroups && BoltRacers() > 12) {
-        const uint32_t manager = Memory::Read32(ctx->gpr[3]);
-        if (manager != 0 && (PoolFree(manager, kPoolEffects) < kKeptEffects || PoolFree(manager, kPoolEmitters) < kKeptEmitters) &&
-            (group - kKartGroups) / 4 < BoltRacers() && !BoltOwn((group - kKartGroups) / 4)) {
-            ctx->gpr[3] = 0;  // as with full pools
-            static uint32_t left = 0;
-            if ((left++ % 10000) == 0) RT_LOGF("effects", "pools nearly full: %u effects left out to keep room for the racers on a screen\n", left);
-            return;
-        }
+    const uint32_t group = ctx->gpr[5], manager = Memory::Read32(ctx->gpr[3]);
+    // Its first emitter and that one's particle manager come with it.
+    if (manager != 0 && !(RoomFor(manager, kEffects, group) && RoomFor(manager, kEmitters, group) && RoomFor(manager, kManagers, group))) {
+        ctx->gpr[3] = 0;
+        return;
     }
+    const uint32_t before = g_creatingGroup;
+    g_creatingGroup = group;
     MKW_GUEST_NEXT(80027380)(ctx);
-    if (ctx->gpr[3] == 0 && (g_failed++ % 1000) == 0) {
-        RT_LOGF("effects", "an effect could not be created (pools full); %u so far\n", g_failed);
-    }
+    g_creatingGroup = before;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80027380, EffectPools_CreateEffect_80027380, "EffectPools_CreateEffect_80027380");
+
+// nw4r::ef::Effect::CreateEmitter(this, resource, ...) -> Emitter* or null: the emitters other emitters start
+extern "C" void EffectPools_CreateEmitter_80026680(CpuContext* ctx) {
+    const uint32_t effect = ctx->gpr[3], manager = Memory::Read32(Memory::Read32(effect + 0x20)), group = EffectGroupOf(effect);
+    if (manager != 0 && !(RoomFor(manager, kEmitters, group) && RoomFor(manager, kManagers, group))) {
+        ctx->gpr[3] = 0;
+        return;
+    }
+    MKW_GUEST_NEXT(80026680)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80026680, EffectPools_CreateEmitter_80026680, "EffectPools_CreateEmitter_80026680");
+
+// nw4r::ef::ParticleManager::CreateParticle(this, ...) -> Particle* or null; +0x20 the emitter, whose effect is at +0xBC
+extern "C" void EffectPools_CreateParticle_80033780(CpuContext* ctx) {
+    const uint32_t effect = Memory::Read32(Memory::Read32(ctx->gpr[3] + 0x20) + 0xBC);
+    const uint32_t manager = Memory::Read32(Memory::Read32(effect + 0x20));
+    if (manager != 0 && !RoomFor(manager, kParticles, EffectGroupOf(effect))) {
+        ctx->gpr[3] = 0;
+        return;
+    }
+    MKW_GUEST_NEXT(80033780)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80033780, EffectPools_CreateParticle_80033780, "EffectPools_CreateParticle_80033780");
+
+// nw4r::ef::CreationQueue: what emitters and particles start during a frame waits here, 1,024 at most; the rest is dropped.
+extern "C" void EffectPools_QueueParticle_80037bf0(CpuContext* ctx) {
+    if (int32_t(Memory::Read32(ctx->gpr[3])) >= 1024) ++g_queueFull;
+    MKW_GUEST_NEXT(80037BF0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80037BF0, EffectPools_QueueParticle_80037bf0, "EffectPools_QueueParticle_80037bf0");
+extern "C" void EffectPools_QueueEmitter_80037d70(CpuContext* ctx) {
+    if (int32_t(Memory::Read32(ctx->gpr[3])) >= 1024) ++g_queueFull;
+    MKW_GUEST_NEXT(80037D70)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80037D70, EffectPools_QueueEmitter_80037d70, "EffectPools_QueueEmitter_80037d70");
 
 // Effects::Player::UpdateThunderEffects(this): both timers start at 0 when lightning strikes (Item::Player, 0x80798728).
 extern "C" void EffectPools_Thunder_8069dba4(CpuContext* ctx) {
@@ -221,7 +344,7 @@ extern "C" void EffectPools_Thunder_8069dba4(CpuContext* ctx) {
             const bool there = effect != 0 && Memory::Read32(effect + 0x8) == Memory::Read32(bolt + 0x74);
             const uint32_t manager = Memory::Read32(kEffectSystemAt);
             RT_LOGF("effects", "lightning: racer 0's own bolt is %s; %u emitters free\n", there ? "there" : "MISSING",
-                    manager != 0 ? PoolFree(manager, kPoolEmitters) : 0);
+                    manager != 0 ? PoolFree(manager, kEmitters) : 0);
         }
         return;
     }

@@ -280,16 +280,9 @@ uint32_t ItemRowFor(uint32_t position, uint32_t count, uint32_t rows, ItemDistri
 // grid and the race never ended (start_grid.cpp's blocks past about 150 karts on those courses).
 constexpr int kItemFeverMaxRacers = 255;
 constexpr int kRetroRewindMaxRacers = 160;
-// Formula Kart Wii patches base-game code and keeps the base game's own loader and kart archives;
-// its one per-racer table (the roulette amounts, [2][12] in low memory) is moved to the shadow
-// window by scripts/mkw100/fkw_to_kamek.py.
-constexpr int kFormulaKartMaxRacers = 255;
 // MKWii 8P Splitscreen's vanilla module keeps the base game's loader and kart archives; its own
 // per-racer state is per local player (8), and its loops over the 12 Racedata slots only look for locals.
 constexpr int kSplitScreen8MaxRacers = 255;
-// Insane Kart Wii: its module's per-racer tables are shadowed (array-sites.txt, profile insane-kart)
-// and its Racedata slot reads go through player-slot-sites.txt; see docs/mkw100/insane-kart.md.
-constexpr int kInsaneKartMaxRacers = 255;
 // A pack build MKW100's pack fixes were not measured on (mod_build.h) keeps the game's 12.
 constexpr int kUnknownModMaxRacers = 12;
 // A start is made for up to 255 racers, or for a multiple of 2048 (local_vs.h).
@@ -350,9 +343,7 @@ int MaxRacers() {
     if (!RuntimeProduct::IsRetroRewind()) return int(startRacers);
     switch (ModBuild::Current()) {
     case ModBuild::Kind::ItemFever: return kItemFeverMaxRacers;
-    case ModBuild::Kind::FormulaKart: return kFormulaKartMaxRacers;
     case ModBuild::Kind::SplitScreen8: return kSplitScreen8MaxRacers;
-    case ModBuild::Kind::InsaneKart: return kInsaneKartMaxRacers;
     case ModBuild::Kind::Unknown: return kUnknownModMaxRacers;
     default: return kRetroRewindMaxRacers;
     }

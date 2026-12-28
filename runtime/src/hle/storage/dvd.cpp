@@ -549,7 +549,7 @@ static void ScanDirectory(const fs::path& root, const std::string& virtualPrefix
 
         // The directory entry's size and a lexical relative path: the walk already yields
         // root/... paths, and fs::relative would canonicalize both through the filesystem for
-        // every file (minutes for a pack of ~18,000 files, Insane Kart Wii).
+        // every file (minutes for a pack of ~18,000 files).
         const std::uintmax_t size = entry.file_size(entryEc);
         if (entryEc) {
             RT_LOG(RT_TAG_DVD) << "WARNING: skipping " << HostPathText(entry.path()) << ": "
@@ -837,7 +837,7 @@ static void BuildAndPublishRuntimeFst() {
         }
     }
     // Placed after the disc's last file while they fit the FST's 32-bit word offsets (16 GiB).
-    // A pack bigger than that (Insane Kart Wii: ~12 GB of tracks and characters over a disc whose
+    // A pack bigger than that (~12 GB of tracks and characters over a disc whose
     // files reach ~4.4 GB) also fills the disc's gaps, mostly the ranges of the files it replaces.
     uint64_t appendedEnd = nextFreeBytes;
     for (const DVDFileEntry& entry : g_fileEntries) {

@@ -71,7 +71,7 @@ bool KartLod_UseLowDetail(uint32_t racer, uint32_t character) {
     if (forced == 0) return false;
     const ModBuild::Kind kind = ModBuild::Current();
     const bool retroRewind = ModBuild::HasKnownRetroRewindCode();
-    if (!retroRewind && kind != ModBuild::Kind::None && kind != ModBuild::Kind::ItemFever && kind != ModBuild::Kind::FormulaKart &&
+    if (!retroRewind && kind != ModBuild::Kind::None && kind != ModBuild::Kind::ItemFever &&
         kind != ModBuild::Kind::SplitScreen8 && kind != ModBuild::Kind::GeckoCodes) return false;
     const uint32_t rd = Memory::Read32(KartLod_Racedata);
     if (!Memory::IsObjectRam(rd)) return false;

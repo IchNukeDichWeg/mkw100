@@ -303,6 +303,90 @@ extern "C" void RrItemFever_BooReset_819181ac(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x819181AC, RrItemFever_BooReset_819181ac, "RrItemFever_BooReset_819181ac");
 
+// Item Fever's wrapper of the game's kart-against-kart check (+0x70948) first asks whether a kart is a
+// ghost (+0x5DAF0: no bump, so a Boo user gets close enough to steal), whether one is a boulder
+// (+0x22070) and whether a leaping kart lands on something (+0x4DF64). All three look the karts up among
+// racers 0..11: a ghost 12+ bumped into everyone, and each pair of karts cost up to 36 look-ups. Past 12
+// racers the ghosts are looked up here for every racer, and the other two only run when they can matter.
+namespace {
+// A kart's racer number, from its Kart::Link: pointers, settings, u8 at +0x10 (0x80590A5C).
+uint32_t RacerOfLink(uint32_t link) {
+    return Memory::Read8(Memory::Read32(Memory::Read32(link)) + 0x10);
+}
+
+// 12 < racers <= 255, in the build this wrapper is for.
+bool PastTwelve(bool combinedSite) {
+    if (!BooSite(combinedSite)) return false;
+    const uint32_t manager = Memory::Read32(0x809C18F8);
+    return manager && Memory::Read8(manager + 0x24) > 12;
+}
+
+// A Boo Mushroom's ghost (u8 [12] at +0xC0234) or a Boo's (+0xC03A0), as +0x589C0.
+bool IsGhost(uint32_t racer) {
+    const uint32_t offset = ModBuild::ItemFeverOffset();
+    for (const uint32_t table : {0x818C0234u, 0x818C03A0u}) {
+        const uint32_t shadow = racer < 12 ? 0 : ShadowOfRacerTable(table);
+        if (racer >= 12 && !shadow) continue;
+        if (Memory::Read8(racer < 12 ? table + offset + racer : shadow + racer - 12)) return true;
+    }
+    return false;
+}
+
+// r3: Kart::Collision (its Kart::Link at +4), r4: the other kart's Kart::Link.
+bool GhostPair(CpuContext* ctx, bool combinedSite) {
+    if (!PastTwelve(combinedSite)) return false;
+    const bool ghost = IsGhost(RacerOfLink(ctx->gpr[3] + 4)) || IsGhost(RacerOfLink(ctx->gpr[4]));
+    ctx->gpr[3] = ghost && (BooCall(ctx, 0x81800000 + ModBuild::ItemFeverOffset() + 0x5889C, 0) & 0xFF) ? 1 : 0;
+    return true;
+}
+
+// The boulder flags (u8 [12] at +0xA9CC0) are all off: its answer is no.
+bool NoBoulder(CpuContext* ctx, bool combinedSite) {
+    if (!PastTwelve(combinedSite)) return false;
+    const uint32_t flags = 0x818A9CC0 + ModBuild::ItemFeverOffset();
+    if (Memory::Read32(flags) | Memory::Read32(flags + 4) | Memory::Read32(flags + 8)) return false;
+    ctx->gpr[3] = 0;
+    return true;
+}
+
+// It only acts for a racer 0..11 whose state (u8 [12] at +0xBC348) is 2.
+bool NotLeaping(CpuContext* ctx, bool combinedSite) {
+    if (!PastTwelve(combinedSite)) return false;
+    const uint32_t racer = RacerOfLink(ctx->gpr[3] + 4);
+    return racer >= 12 || Memory::Read8(0x818BC348 + ModBuild::ItemFeverOffset() + racer) != 2;
+}
+} // namespace
+
+extern "C" void ItemFever_GhostPair_8185daf0(CpuContext* ctx) {
+    if (!GhostPair(ctx, false)) MKW_GUEST_NEXT(8185DAF0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8185DAF0, ItemFever_GhostPair_8185daf0, "ItemFever_GhostPair_8185daf0");
+
+extern "C" void RrItemFever_GhostPair_8191daf0(CpuContext* ctx) {
+    if (!GhostPair(ctx, true)) MKW_GUEST_NEXT(8191DAF0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8191DAF0, RrItemFever_GhostPair_8191daf0, "RrItemFever_GhostPair_8191daf0");
+
+extern "C" void ItemFever_BoulderPair_81822070(CpuContext* ctx) {
+    if (!NoBoulder(ctx, false)) MKW_GUEST_NEXT(81822070)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x81822070, ItemFever_BoulderPair_81822070, "ItemFever_BoulderPair_81822070");
+
+extern "C" void RrItemFever_BoulderPair_818e2070(CpuContext* ctx) {
+    if (!NoBoulder(ctx, true)) MKW_GUEST_NEXT(818E2070)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x818E2070, RrItemFever_BoulderPair_818e2070, "RrItemFever_BoulderPair_818e2070");
+
+extern "C" void ItemFever_LeapPair_8184df64(CpuContext* ctx) {
+    if (!NotLeaping(ctx, false)) MKW_GUEST_NEXT(8184DF64)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8184DF64, ItemFever_LeapPair_8184df64, "ItemFever_LeapPair_8184df64");
+
+extern "C" void RrItemFever_LeapPair_8190df64(CpuContext* ctx) {
+    if (!NotLeaping(ctx, true)) MKW_GUEST_NEXT(8190DF64)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8190DF64, RrItemFever_LeapPair_8190df64, "RrItemFever_LeapPair_8190df64");
+
 // The Wand's Goomba past 12 racers (called "the freeze" here until 2026-12-28; the Ice Flower's and
 // the Penguin Suit's freeze is another part of Item Fever, +0x7E21C). Its per-frame pass (module
 // +0x3F8E4: countdown, Goomba model) runs its racer loop for every racer (array-sites.txt). Its last

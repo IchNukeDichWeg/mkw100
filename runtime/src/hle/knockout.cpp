@@ -50,6 +50,7 @@ constexpr uint32_t kKnockoutHidden = 0x80000;       // kart state +0xC: it has v
 constexpr uint32_t kKnockoutBill = 0x08000000;     // the same word: in a Bullet Bill
 constexpr uint32_t kKnockoutDamage = 0x805675DC;    // Kart::Damage::SetDamage(damage, kind, -, 1: also when mega, kind it became*, -)
 constexpr uint32_t kKnockoutThrown = 7;            // the kind of an explosion
+constexpr uint32_t kKnockoutWholeField = 1u << 10 | 1u << 11;  // the kinds of lightning and POW
 constexpr uint32_t kKnockoutFlight = 45;           // race frames in the air before it shrinks
 constexpr uint32_t kKnockoutBanner = 180;          // race frames the banner stays
 constexpr uint32_t kKnockoutPatience = 300;         // race frames to vanish in; then it is hidden at once
@@ -328,7 +329,11 @@ void Knockout::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
 }
 
 void Knockout::Hit(uint32_t racer, uint32_t kind) {
-    if (racer >= g_knockoutHit.size() || (Chaos::Value(Chaos::kKnockoutHit) == 2 && kind != kKnockoutThrown)) return;
+    const int which = Chaos::Value(Chaos::kKnockoutHit);
+    static std::array<std::atomic<uint32_t>, 32> seen{};
+    if (kind < seen.size() && seen[kind].fetch_add(1, std::memory_order_relaxed) < 2) RT_LOGF("knockout", "racer %u hit, kind %u\n", racer, kind);
+    if (racer >= g_knockoutHit.size() || (which == 2 && kind != kKnockoutThrown)) return;
+    if (which == 1 && kind < 32 && (kKnockoutWholeField >> kind & 1u) != 0) return;
     g_knockoutHit[racer].store(1, std::memory_order_relaxed);
     g_knockoutAnyHit.store(true, std::memory_order_relaxed);
 }

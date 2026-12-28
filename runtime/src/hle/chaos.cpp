@@ -82,7 +82,7 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"knockout_racers", 0, 5000, 0, "Racers out at a time", "0: a tenth of the field, which makes ten rounds."},
     {"knockout_me", 0, 1, 1, "You can be knocked out", "Off: you stay in until the last knockout, which ends the race."},
     {"knockout_fall", 0, 1, 0, "Whoever falls off is out", "The last one driving wins. With or without the knockout every so many seconds."},
-    {"knockout_hit", 0, 2, 0, "Whoever is hit is out", "By an item, a star or a giant, or by something on the course. The last one driving wins."},
+    {"knockout_hit", 0, 3, 0, "Whoever is hit is out", "By an item, a star or a giant, or by something on the course. The last one driving wins. Lightning and POW hit nearly everybody at once, which can end the race with one item, so they only count if you say so."},
     {"mega_swap", 0, 120, 0, "You and the others take turns as giants, seconds", "First you get a Mega Mushroom and everybody else is small, then the other way round, until the end. 0: off."},
 }};
 
@@ -684,7 +684,7 @@ void Chaos::DrawSettings() {
             constexpr std::array<const char*, 4> kWho{{"Everybody", "The light characters", "The medium characters", "The heavy characters"}};
             changed = ImGui::Combo(e.label, &value, kWho.data(), int(kWho.size()));
         } else if (i == kKnockoutHit) {
-            constexpr std::array<const char*, 3> kHits{{"No", "By any hit", "By an explosion"}};
+            constexpr std::array<const char*, 4> kHits{{"No", "By any hit but lightning and POW", "By an explosion", "By any hit, lightning and POW too"}};
             changed = ImGui::Combo(e.label, &value, kHits.data(), int(kHits.size()));
         } else if (i == kEveryone) {
             constexpr std::array<const char*, 4> kNames{{"Nothing", "A star", "A Mega Mushroom", "A Bullet Bill"}};

@@ -1331,6 +1331,11 @@ extern "C" void LocalVs_UpdatePoints_8052e950(CpuContext* ctx) {
     std::stable_sort(rows.begin(),rows.end(),[](const Entry& a,const Entry& b){return a.place<b.place;});
     { std::lock_guard lock(standingsMutex); standings=std::move(rows); }
     RT_LOGF("local-vs", "scored %u racers without vanilla 12-player table\n",count);
+    {
+        std::string line;
+        { std::lock_guard lock(standingsMutex); for (size_t n = 0; n < standings.size() && n < 24; ++n) line += " " + std::to_string(standings[n].earned) + "=" + std::to_string(standings[n].total); }
+        RT_LOGF("local-vs", "points by place, this race=total:%s\n", line.c_str());
+    }
     if (Teams::Active()) {
         std::vector<std::pair<uint32_t, uint32_t>> totals;
         { std::lock_guard lock(standingsMutex); for (const auto& e : standings) totals.emplace_back(e.id, e.total); }

@@ -147,7 +147,7 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `knockout_racers` | 0 to 5000 | 0 | how many at a time; 0 is a tenth of the field, which makes ten rounds |
 | `knockout_me` | 0, 1 | 1 | 0: you cannot be sent out before the last knockout |
 | `knockout_fall` | 0, 1 | 0 | elimination: whoever falls off is out, and the last one driving wins. Also together with `knockout`. With `knockout_me:0` you stay in |
-| `knockout_hit` | 0, 1, 2 | 0 | whoever is hit is out: 1 by anything (items, stars, giants, things on the course), 2 only by an explosion |
+| `knockout_hit` | 0 to 3 | 0 | whoever is hit is out: 1 by anything (items, stars, giants, things on the course) but lightning and POW, 2 only by an explosion, 3 by lightning and POW too, which can end the race at once |
 | `mega_swap` | 0 to 120 s | 0 | you and the others take turns as giants, that many seconds each, you first: a Mega Mushroom for the one side, half size for the other |
 | `random_hits` | 0, 1 | 0 | every hit does something else |
 | `go` | 0, 1 | 0 | you never stop accelerating |

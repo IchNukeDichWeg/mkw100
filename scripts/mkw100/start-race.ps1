@@ -71,7 +71,7 @@ $options = @(
     @('bombs_every', 0, 600, 0, 'Bob-ombs for others, seconds'), @('bombs_racers', 1, 100, 10, '... for how many %'),
     @('extra_boxes', 0, 20, 0, 'Extra rows of item boxes'), @('box_rain', 0, 10, 0, 'Item box rain, a second'), @('knockout', 0, 600, 0, 'Knockout every, seconds'),
     @('knockout_racers', 0, 5000, 0, '... racers out (0: a tenth)'), @('knockout_me', 0, 1, 1, '... it can be you'),
-    @('knockout_fall', 0, 1, 0, 'Whoever falls off is out'), @('knockout_hit', 0, 2, 0, 'Whoever is hit is out', @('No', 'By any hit', 'By an explosion')),
+    @('knockout_fall', 0, 1, 0, 'Whoever falls off is out'), @('knockout_hit', 0, 3, 0, 'Whoever is hit is out', @('No', 'By any hit but lightning, POW', 'By an explosion', 'By any hit')),
     @('mega_swap', 0, 120, 0, 'Giants in turn, seconds'),
     @('random_hits', 0, 1, 0, 'Every hit does something else'), @('go', 0, 1, 0, 'You never stop accelerating'))
 

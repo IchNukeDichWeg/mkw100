@@ -211,7 +211,11 @@ void ItemSlots_DrawSettings() {
         thisRun = g_oddsThisRun[kOddsYou] || g_oddsThisRun[kOddsCpu];
     }
     const bool usual = odds[kOddsYou] == UsualOdds() && odds[kOddsCpu] == UsualOdds();
-    if (!ImGui::CollapsingHeader(usual ? "Item odds###itemodds" : "Item odds (your own)###itemodds")) return;
+    static const bool show = [] { const char* v = std::getenv("MKW100_TEST_SHOW"); return v != nullptr && std::string_view(v) == "odds"; }();
+    if (show) ImGui::SetNextItemOpen(true);  // for a picture (settings_overlay.cpp)
+    const bool open = ImGui::CollapsingHeader(usual ? "Item odds###itemodds" : "Item odds (your own)###itemodds");
+    if (show) ImGui::SetScrollHereY(0.0f);
+    if (!open) return;
     ImGui::PushID("itemodds");
     ImGui::Indent();
     ImGui::TextUnformatted("1 = as usual, 2 = about twice as often, 0 = never. Offline, from the next race.");

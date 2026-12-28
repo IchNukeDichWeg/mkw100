@@ -774,6 +774,24 @@ void GroundItemsPast12(CpuContext* ctx, bool combinedSite) {
 }
 } // namespace
 
+// A thrown Thunder Cloud reaches a racer (module +0x75758, r3 the racer): its check for racers 0..11 is
+// raised in array-sites.txt; here only the log of who got the cloud.
+namespace {
+void ThrownCloud(CpuContext* ctx, void (*next)(CpuContext*)) {
+    const uint32_t racer = ctx->gpr[3] & 0xFF;
+    next(ctx);
+    const uint32_t slot = BooCall(ctx, 0x81800000 + ModBuild::ItemFeverOffset() + 0x770D4, racer);
+    RT_LOGF("item-fever", "thrown cloud: reaches racer %u, %s\n", racer,
+            int32_t(slot) >= 0 ? "who has it now" : "who gets none");
+}
+} // namespace
+
+extern "C" void ItemFever_ThrownCloud_81875758(CpuContext* ctx) { ThrownCloud(ctx, MKW_GUEST_NEXT(81875758)); }
+REGISTER_NATIVE_WRAPPER_AS(0x81875758, ItemFever_ThrownCloud_81875758, "ItemFever_ThrownCloud_81875758");
+
+extern "C" void RrItemFever_ThrownCloud_81935758(CpuContext* ctx) { ThrownCloud(ctx, MKW_GUEST_NEXT(81935758)); }
+REGISTER_NATIVE_WRAPPER_AS(0x81935758, RrItemFever_ThrownCloud_81935758, "RrItemFever_ThrownCloud_81935758");
+
 extern "C" void ItemFever_GroundItems_8187aaa8(CpuContext* ctx) {
     MKW_GUEST_NEXT(8187AAA8)(ctx);
     GroundItemsPast12(ctx, false);

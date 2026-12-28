@@ -31,7 +31,7 @@ public class LifterTests
     [Fact]
     public void BlOverInlineDataTailCallsItsTarget()
     {
-        // bl over; .string "hili"; over: mflr r4; blr (Insane Kart Wii's inline strings)
+        // bl over; .string "hili"; over: mflr r4; blr (a pack's inline strings)
         var instructions = new List<PpcInstruction>
         {
             PpcInstruction.Synthetic(0x81828000, 0x48000009, "bl", Array.Empty<PpcOperand>(), branchTargets: new uint[] { 0x81828008 }, isCall: true),

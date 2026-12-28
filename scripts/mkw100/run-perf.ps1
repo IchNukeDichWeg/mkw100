@@ -9,8 +9,8 @@ $ErrorActionPreference='Stop'
 $Stage=(Resolve-Path $Stage).Path
 if (!$Out) { $Out=Join-Path $Stage 'perf-results' }
 New-Item -ItemType Directory -Force $Out | Out-Null
-$exe=Get-ChildItem $Stage -Filter *.exe | Where-Object Name -in 'WiiCompiled.exe','RetroRewind.exe','RetroRewindItemFever.exe','ItemFever.exe','FormulaKartWii.exe','InsaneKartWii.exe','SplitScreen8.exe' | Select-Object -First 1
-if (Get-Process WiiCompiled,RetroRewind,RetroRewindItemFever,ItemFever,FormulaKartWii,InsaneKartWii,SplitScreen8 -ErrorAction SilentlyContinue) { throw 'Another game/test is running.' }
+$exe=Get-ChildItem $Stage -Filter *.exe | Where-Object Name -in 'WiiCompiled.exe','RetroRewind.exe','RetroRewindItemFever.exe','ItemFever.exe','SplitScreen8.exe' | Select-Object -First 1
+if (Get-Process WiiCompiled,RetroRewind,RetroRewindItemFever,ItemFever,SplitScreen8 -ErrorAction SilentlyContinue) { throw 'Another game/test is running.' }
 $stdout=Join-Path $Out "$Name.stdout.txt"
 if (Test-Path $stdout) { throw 'Use a new case name.' }
 if (!$Seed) { $Seed=Join-Path (Split-Path $PSScriptRoot -Parent | Split-Path -Parent | Split-Path -Parent) 'Work/OracleSeedNAND' }

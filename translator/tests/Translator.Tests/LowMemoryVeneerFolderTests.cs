@@ -12,7 +12,7 @@ public class LowMemoryVeneerFolderTests
     private static KamekCommand Rel(KamekCommandId id, uint offset, uint arg) => new(0, 0, id, false, offset, [arg]);
 
     [Fact]
-    public void FoldsInsaneKartStyleVeneer()
+    public void FoldsLowMemoryVeneer()
     {
         // Module: 0x10 holds `b <absolute>` (Rel24 to the veneer's blr), 0x14 a plain word.
         var blob = new byte[0x20];

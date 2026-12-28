@@ -447,7 +447,8 @@ void ResetBootOptions() {
 int MaxOnlineRacers() { return std::min(MaxRacers(), 0xFF); }
 int DesiredCount() { return std::min(local_vs_detail::desiredCount.load(), MaxRacers()); }
 // What the setting may hold: past MaxRacers it applies from the next start.
-static int MaxSetting() { return RuntimeProduct::IsRetroRewind() ? MaxRacers() : int(PlayerSlots::kMaxPlayers); }
+int MaxSetting() { return RuntimeProduct::IsRetroRewind() ? MaxRacers() : int(PlayerSlots::kMaxPlayers); }
+int WantedCount() { return std::min(local_vs_detail::desiredCount.load(), MaxSetting()); }
 void SetDesiredCount(int count) {
     count = std::clamp(count, 1, MaxSetting());
     local_vs_detail::desiredCount = count;

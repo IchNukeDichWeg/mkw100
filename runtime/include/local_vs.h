@@ -36,6 +36,9 @@ int CpuSpeedBoost(int tier);
 int LapKoPerLap();  // --race-very-hard / --race-impossible, for this run only
 // Racers for the next single-player VS series, 1..PlayerSlots::kMaxPlayers (F10 and the VS rules page).
 int DesiredCount();
+// The setting itself and the most it may hold: past MaxRacers it counts from the next start of the game (F10, the racers row of the rules pages).
+int WantedCount();
+int MaxSetting();
 // The most racers this start of this product runs.
 int MaxRacers();
 // The same online, where nobody has tried more than 255.

@@ -53,7 +53,7 @@ public class KamekPulFileTests
     [Fact]
     public void ParsesFiveChunkCombinedFile()
     {
-        // Insane Kart Wii's Code.pul: P, E, J, K and a fifth (demo disc) chunk, five sizes up front.
+        // P, E, J, K and a fifth (demo disc) chunk, five sizes up front.
         var chunks = new[] { 0x10u, 0x20u, 0x30u, 0x40u, 0x50u }
             .Select(bss => BuildChunk(bss, [0x60, 0x00, 0x00, 0x00], [BuildCommand(KamekCommandId.Write8, false, 0x10, [0x7F])]))
             .ToArray();

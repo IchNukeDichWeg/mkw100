@@ -4,8 +4,7 @@ namespace Translator.Core.Mods;
 
 /// <summary>
 /// mkw100: module hook functions that return to a computed place in the game function that entered
-/// them: <c>mflr rX; addi rX, rX, K; mtlr rX; ... blr</c> (Insane Kart Wii's minimap and race-count
-/// hooks). On a Wii the blr lands K bytes past the return point of the game function's last call.
+/// them: <c>mflr rX; addi rX, rX, K; mtlr rX; ... blr</c>. On a Wii the blr lands K bytes past the return point of the game function's last call.
 /// A recompiled module function returns natively, so the game code around such a hook
 /// (FunctionTranslator) reads the LR the hook left and jumps to that place in its own function.
 /// </summary>

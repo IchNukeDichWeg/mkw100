@@ -942,7 +942,7 @@ void NetplayProbe(CpuContext* ctx, uint32_t frame) {
 // in netplay its vtable slot points at kNetplayCanRaceEnd instead: the race may end once every
 // human has finished. LocalVs::PollFinishNow ends it for everyone 30 s after the leader or at 5:00,
 // as online. Every client sees the same race, so every client ends it at the same race frame.
-constexpr uint32_t kNetplayCanRaceEnd = 0x819FF200;  // a free native address (insane_kart_sd.cpp uses 0x819FF1xx)
+constexpr uint32_t kNetplayCanRaceEnd = 0x819FF200;  // a free native address
 constexpr uint32_t kNetplayVsCanRaceEnd = 0x80536054;
 
 void NetplayPatchRaceEnd(uint32_t raceinfo) {
@@ -3633,6 +3633,12 @@ bool Netplay::TakeHeldSceneChange() {
     g_heldSceneChange = false;
     return held;
 }
+
+extern "C" void Netplay_RequestSceneChange_80635ac8(CpuContext* ctx) {
+    if (Netplay::TakeHeldSceneChange()) return;  // netplay held the section this change is for
+    MKW_GUEST_NEXT(80635AC8)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80635AC8, Netplay_RequestSceneChange_80635ac8, "Netplay_RequestSceneChange_80635ac8");
 
 bool Netplay::WfcVoteDone() {
     return g_wfcVoteDone;

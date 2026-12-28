@@ -18,21 +18,12 @@ param(
     # and stages it into play-rr-if\ instead of play-rr\. Remembered; -NoItemFeverItems turns it off.
     [string]$ItemFeverItems,
     [switch]$NoItemFeverItems,
-    # Or build Formula Kart Wii and stage it into play-fkw\: the unzipped FKW download (the folder
-    # holding fkw\ and riivolution\) or its fkw folder. Needs python (the build converts FKW's
-    # payload, scripts/mkw100/fkw_to_kamek.py). Remembered like -ItemFever; -NoFormulaKart turns it off.
-    [string]$FormulaKart,
-    [switch]$NoFormulaKart,
     # Or build MKWii 8P Splitscreen (5-8 local players, with CPUs past 12) and stage it into play-ss8\:
     # the unzipped release (mkwii-8p-splitscreen-1.2.0, holding payload\mkw\Code.pul). Needs python
     # (the build makes the character pages' controls from your disc, scripts/mkw100/ss8_stage_pack.py).
     # Remembered like -ItemFever; -NoSplitScreen8 turns it off.
     [string]$SplitScreen8,
     [switch]$NoSplitScreen8,
-    # Or build Insane Kart Wii and stage it into play-ikw\: the unzipped IKW download (the folder
-    # holding IKWv3\) or its IKWv3 folder. Remembered like -ItemFever; -NoInsaneKart turns it off.
-    [string]$InsaneKart,
-    [switch]$NoInsaneKart,
     # Or build the base game with your own PAL Gecko codes and stage it into play-gecko\: a .txt, .ini or
     # .gct code list, or a folder of them (docs/mkw100/gecko-codes.md). Needs python. Run the installer
     # again after changing a list. Remembered like -ItemFever; -NoGeckoCodes turns it off.
@@ -42,7 +33,7 @@ param(
     [switch]$PreflightOnly
 )
 # Builds MKW100 from this checkout and stages it into play\ (base game) and, optionally, play-rr\
-# (Retro Rewind), play-if\ (Item Fever), play-fkw\ (Formula Kart Wii), play-ikw\ (Insane Kart Wii) or play-gecko\ (your own Gecko codes).
+# (Retro Rewind), play-if\ (Item Fever), play-ss8\ (MKWii 8P Splitscreen) or play-gecko\ (your own Gecko codes).
 # Rerun after every git pull;
 # settings and saves in the play folders are kept.
 $ErrorActionPreference = 'Stop'
@@ -84,9 +75,9 @@ function Resolve-RetroRewindPack([string]$Path) {
 
 if ($NoRetroRewind) {
     $RetroRewind = ''
-} elseif (!$RetroRewind -and !$ItemFever -and !$FormulaKart -and !$SplitScreen8 -and !$InsaneKart -and !$GeckoCodes -and $saved -and $saved.PSObject.Properties['RetroRewind'] -and $saved.RetroRewind) {
+} elseif (!$RetroRewind -and !$ItemFever -and !$SplitScreen8 -and !$GeckoCodes -and $saved -and $saved.PSObject.Properties['RetroRewind'] -and $saved.RetroRewind) {
     $RetroRewind = $saved.RetroRewind
-} elseif (!$RetroRewind -and !$SplitScreen8 -and !$InsaneKart -and !$GeckoCodes -and $interactive) {
+} elseif (!$RetroRewind -and !$SplitScreen8 -and !$GeckoCodes -and $interactive) {
     $recorded = Get-RecordedRetroRewind
     if ($recorded) {
         $answer = Read-Host "Also build Retro Rewind from $recorded ? [y/N]"
@@ -109,40 +100,15 @@ function Resolve-ItemFeverPack([string]$Path) {
 
 if ($NoItemFever) {
     $ItemFever = ''
-} elseif (!$ItemFever -and !$RetroRewind -and !$FormulaKart -and !$SplitScreen8 -and !$InsaneKart -and !$GeckoCodes -and $saved -and $saved.PSObject.Properties['ItemFever'] -and $saved.ItemFever) {
+} elseif (!$ItemFever -and !$RetroRewind -and !$SplitScreen8 -and !$GeckoCodes -and $saved -and $saved.PSObject.Properties['ItemFever'] -and $saved.ItemFever) {
     $ItemFever = $saved.ItemFever
-} elseif (!$ItemFever -and !$RetroRewind -and !$FormulaKart -and !$SplitScreen8 -and !$InsaneKart -and !$GeckoCodes -and $interactive) {
+} elseif (!$ItemFever -and !$RetroRewind -and !$SplitScreen8 -and !$GeckoCodes -and $interactive) {
     $ItemFever = Read-Host 'Item Fever folder (the unzipped download) to build it instead, or Enter to skip'
 }
 if ($ItemFever -and $RetroRewind) {
     throw 'One checkout builds one mod: pass -RetroRewind or -ItemFever (use a second clone for the other, or -NoRetroRewind / -NoItemFever).'
 }
 if ($ItemFever) { $ItemFever = Resolve-ItemFeverPack $ItemFever }
-
-# Formula Kart Wii: the folder holding fkw\ and riivolution\fkw.xml, or fkw\ itself; returns the
-# download folder (what Build-MKW100.ps1 -FormulaKart takes).
-function Resolve-FormulaKartPack([string]$Path) {
-    $Path = [IO.Path]::GetFullPath($Path.Trim('"'))
-    foreach ($candidate in @($Path, (Split-Path -Parent $Path))) {
-        if ($candidate -and (Test-Path -LiteralPath (Join-Path $candidate 'fkw\fkw\FormulaKartWiiP.bin')) -and
-            (Test-Path -LiteralPath (Join-Path $candidate 'riivolution\fkw.xml'))) {
-            return $candidate
-        }
-    }
-    throw "Not a Formula Kart Wii download (needs fkw\fkw\FormulaKartWiiP.bin and riivolution\fkw.xml): $Path"
-}
-
-if ($NoFormulaKart) {
-    $FormulaKart = ''
-} elseif (!$FormulaKart -and !$RetroRewind -and !$ItemFever -and !$SplitScreen8 -and !$InsaneKart -and !$GeckoCodes -and $saved -and $saved.PSObject.Properties['FormulaKart'] -and $saved.FormulaKart) {
-    $FormulaKart = $saved.FormulaKart
-} elseif (!$FormulaKart -and !$RetroRewind -and !$ItemFever -and !$SplitScreen8 -and !$InsaneKart -and !$GeckoCodes -and $interactive) {
-    $FormulaKart = Read-Host 'Formula Kart Wii folder (the unzipped download) to build it instead, or Enter to skip'
-}
-if ($FormulaKart -and ($RetroRewind -or $ItemFever)) {
-    throw 'One checkout builds one mod: pass only one of -RetroRewind, -ItemFever, -FormulaKart (use a second clone for another, or -NoRetroRewind / -NoItemFever / -NoFormulaKart).'
-}
-if ($FormulaKart) { $FormulaKart = Resolve-FormulaKartPack $FormulaKart }
 
 # MKWii 8P Splitscreen: the unzipped release folder (holding payload\mkw\Code.pul), or the folder above it.
 function Resolve-SplitScreen8Release([string]$Path) {
@@ -157,48 +123,23 @@ function Resolve-SplitScreen8Release([string]$Path) {
 
 if ($NoSplitScreen8) {
     $SplitScreen8 = ''
-} elseif (!$SplitScreen8 -and !$RetroRewind -and !$ItemFever -and !$FormulaKart -and !$InsaneKart -and !$GeckoCodes -and $saved -and $saved.PSObject.Properties['SplitScreen8'] -and $saved.SplitScreen8) {
+} elseif (!$SplitScreen8 -and !$RetroRewind -and !$ItemFever -and !$GeckoCodes -and $saved -and $saved.PSObject.Properties['SplitScreen8'] -and $saved.SplitScreen8) {
     $SplitScreen8 = $saved.SplitScreen8
-} elseif (!$SplitScreen8 -and !$RetroRewind -and !$ItemFever -and !$FormulaKart -and !$InsaneKart -and !$GeckoCodes -and $interactive) {
+} elseif (!$SplitScreen8 -and !$RetroRewind -and !$ItemFever -and !$GeckoCodes -and $interactive) {
     $SplitScreen8 = Read-Host 'MKWii 8P Splitscreen release folder (the unzipped mkwii-8p-splitscreen-1.2.0) to build it instead, or Enter to skip'
 }
-if ($SplitScreen8 -and ($RetroRewind -or $ItemFever -or $FormulaKart -or $InsaneKart)) {
-    throw 'One checkout builds one mod: pass only one of -RetroRewind, -ItemFever, -FormulaKart, -SplitScreen8, -InsaneKart (use a second clone for another, or -NoRetroRewind / -NoItemFever / -NoFormulaKart / -NoSplitScreen8 / -NoInsaneKart).'
+if ($SplitScreen8 -and ($RetroRewind -or $ItemFever)) {
+    throw 'One checkout builds one mod: pass only one of -RetroRewind, -ItemFever, -SplitScreen8 (use a second clone for another, or -NoRetroRewind / -NoItemFever / -NoSplitScreen8).'
 }
 if ($SplitScreen8) { $SplitScreen8 = Resolve-SplitScreen8Release $SplitScreen8 }
 
-# Insane Kart Wii: the folder holding IKWv3\, or IKWv3\ itself; returns IKWv3\ (what
-# Build-MKW100.ps1 -InsaneKart takes). Its Riivolution XML is IKWv3\Binaries\boot.thfs.
-function Resolve-InsaneKartPack([string]$Path) {
-    $Path = [IO.Path]::GetFullPath($Path.Trim('"'))
-    foreach ($candidate in @((Join-Path $Path 'IKWv3'), $Path)) {
-        if ((Test-Path -LiteralPath (Join-Path $candidate 'Binaries\Code.pul')) -and
-            (Test-Path -LiteralPath (Join-Path $candidate 'Binaries\boot.thfs'))) {
-            return $candidate
-        }
-    }
-    throw "Not an Insane Kart Wii download (needs IKWv3\Binaries\Code.pul and IKWv3\Binaries\boot.thfs): $Path"
-}
-
-if ($NoInsaneKart) {
-    $InsaneKart = ''
-} elseif (!$InsaneKart -and !$RetroRewind -and !$ItemFever -and !$FormulaKart -and !$SplitScreen8 -and !$GeckoCodes -and $saved -and $saved.PSObject.Properties['InsaneKart'] -and $saved.InsaneKart) {
-    $InsaneKart = $saved.InsaneKart
-} elseif (!$InsaneKart -and !$RetroRewind -and !$ItemFever -and !$FormulaKart -and !$SplitScreen8 -and !$GeckoCodes -and $interactive) {
-    $InsaneKart = Read-Host 'Insane Kart Wii folder (the unzipped download) to build it instead, or Enter to skip'
-}
-if ($InsaneKart -and ($RetroRewind -or $ItemFever -or $FormulaKart -or $SplitScreen8)) {
-    throw 'One checkout builds one mod: pass only one of -RetroRewind, -ItemFever, -FormulaKart, -SplitScreen8, -InsaneKart (use a second clone for another, or -NoRetroRewind / -NoItemFever / -NoFormulaKart / -NoSplitScreen8 / -NoInsaneKart).'
-}
-if ($InsaneKart) { $InsaneKart = Resolve-InsaneKartPack $InsaneKart }
-
 if ($NoGeckoCodes) {
     $GeckoCodes = ''
-} elseif (!$GeckoCodes -and !$RetroRewind -and !$ItemFever -and !$FormulaKart -and !$SplitScreen8 -and !$InsaneKart -and $saved -and $saved.PSObject.Properties['GeckoCodes'] -and $saved.GeckoCodes) {
+} elseif (!$GeckoCodes -and !$RetroRewind -and !$ItemFever -and !$SplitScreen8 -and $saved -and $saved.PSObject.Properties['GeckoCodes'] -and $saved.GeckoCodes) {
     $GeckoCodes = $saved.GeckoCodes
 }
-if ($GeckoCodes -and ($RetroRewind -or $ItemFever -or $FormulaKart -or $SplitScreen8 -or $InsaneKart)) {
-    throw 'One checkout builds one mod: -GeckoCodes goes with none of -RetroRewind, -ItemFever, -FormulaKart, -SplitScreen8, -InsaneKart (use a second clone, or -NoRetroRewind and the like).'
+if ($GeckoCodes -and ($RetroRewind -or $ItemFever -or $SplitScreen8)) {
+    throw 'One checkout builds one mod: -GeckoCodes goes with none of -RetroRewind, -ItemFever, -SplitScreen8 (use a second clone, or -NoRetroRewind and the like).'
 }
 if ($GeckoCodes) {
     $GeckoCodes = [IO.Path]::GetFullPath($GeckoCodes.Trim('"'))
@@ -219,16 +160,14 @@ if ($NoItemFeverItems -or !$RetroRewind) {
 }
 if ($ItemFeverItems) { $ItemFeverItems = Resolve-ItemFeverPack $ItemFeverItems }
 
-[pscustomobject]@{ InstallRoot = $InstallRoot; RetroRewind = $RetroRewind; ItemFever = $ItemFever; ItemFeverItems = $ItemFeverItems; FormulaKart = $FormulaKart; SplitScreen8 = $SplitScreen8; InsaneKart = $InsaneKart; GeckoCodes = $GeckoCodes } |
+[pscustomobject]@{ InstallRoot = $InstallRoot; RetroRewind = $RetroRewind; ItemFever = $ItemFever; ItemFeverItems = $ItemFeverItems; SplitScreen8 = $SplitScreen8; GeckoCodes = $GeckoCodes } |
     ConvertTo-Json | Set-Content -LiteralPath $OptionsFile -Encoding UTF8
 
 $buildArgs = @{ InstallRoot = $InstallRoot; Jobs = $Jobs; AllowSourceDependencies = $AllowSourceDependencies; PreflightOnly = $PreflightOnly }
 if ($RetroRewind) { $buildArgs.RetroRewind = $RetroRewind }
 if ($ItemFever) { $buildArgs.ItemFever = $ItemFever }
 if ($ItemFeverItems) { $buildArgs.ItemFeverItems = $ItemFeverItems }
-if ($FormulaKart) { $buildArgs.FormulaKart = $FormulaKart }
 if ($SplitScreen8) { $buildArgs.SplitScreen8 = $SplitScreen8 }
-if ($InsaneKart) { $buildArgs.InsaneKart = $InsaneKart }
 if ($GeckoCodes) { $buildArgs.GeckoCodes = $GeckoCodes }
 & (Join-Path $Repo 'Build-MKW100.ps1') @buildArgs
 if ($LASTEXITCODE -ne 0) { throw 'Build failed; see build-logs.' }
@@ -390,34 +329,11 @@ if ($ItemFever) {
         -Destination (Join-Path $stageIf 'riivolution') -Force
 }
 
-if ($FormulaKart) {
-    # The fkw\ folder mirrored like a pack (the build's overlay root is "fkw" beside the exe), and
-    # the XML beside it as in the download (recomp.yml: ../riivolution/fkw.xml).
-    $stageFkw = Join-Path $Repo 'play-fkw'
-    Install-ModProduct -Name 'Formula Kart Wii' -Stage $stageFkw -Pack (Join-Path $FormulaKart 'fkw') -Players 100 -ConfigKey '' -ExeName 'FormulaKartWii.exe'
-    New-Item -ItemType Directory -Force (Join-Path $stageFkw 'riivolution') | Out-Null
-    Copy-Item -LiteralPath (Join-Path $FormulaKart 'riivolution\fkw.xml') -Destination (Join-Path $stageFkw 'riivolution') -Force
-}
-
 if ($SplitScreen8) {
     # The pack the build made in the checkout (Code.pul, the menu archives generated from your disc,
     # the XML), mirrored like a pack: the overlay root is "SplitScreen8" beside the exe.
     $stageSs8 = Join-Path $Repo 'play-ss8'
     Install-ModProduct -Name 'MKWii 8P Splitscreen' -Stage $stageSs8 -Pack (Join-Path $Repo 'PulsarPacks\completed\SplitScreen8\SplitScreen8') -Players 12 -ConfigKey '' -ExeName 'SplitScreen8.exe'
-}
-
-if ($InsaneKart) {
-    # IKWv3\ mirrored like a pack (its XML, Binaries\boot.thfs, comes along). IKW's own code writes
-    # its save to IKWv3\save\IKWSave<n>, so that folder is a real copy here, not a link that would
-    # write into the download.
-    $stageIkw = Join-Path $Repo 'play-ikw'
-    Install-ModProduct -Name 'Insane Kart Wii' -Stage $stageIkw -Pack $InsaneKart -Players 100 -ConfigKey '' -ExeName 'InsaneKartWii.exe'
-    $ikwSave = Join-Path $stageIkw 'IKWv3\save'
-    $existing = Get-Item -LiteralPath $ikwSave -Force -ErrorAction SilentlyContinue
-    if ($existing -and $existing.LinkType) {
-        [IO.Directory]::Delete($ikwSave, $false)   # the link only
-        Copy-Item -LiteralPath (Join-Path $InsaneKart 'save') -Destination $ikwSave -Recurse
-    }
 }
 
 if ($GeckoCodes) {
@@ -437,8 +353,6 @@ if ($GeckoCodes) {
 $launchers = if ($RetroRewind -and $ItemFeverItems) { 'Play-MKW100.cmd or Play-RetroRewindItemFever.cmd' }
              elseif ($RetroRewind) { 'Play-MKW100.cmd or Play-RetroRewind.cmd' }
              elseif ($ItemFever) { 'Play-MKW100.cmd or Play-ItemFever.cmd' }
-             elseif ($FormulaKart) { 'Play-MKW100.cmd or Play-FormulaKart.cmd' }
              elseif ($SplitScreen8) { 'Play-MKW100.cmd or Play-SplitScreen8.cmd' }
-             elseif ($InsaneKart) { 'Play-MKW100.cmd or Play-InsaneKart.cmd' }
              elseif ($GeckoCodes) { 'Play-MKW100.cmd or Play-GeckoCodes.cmd' } else { 'Play-MKW100.cmd' }
 Write-Host "Installed. Run $launchers. Settings and saves are kept on updates (Update-MKW100.cmd). Your own Mii: My-Mii.cmd."

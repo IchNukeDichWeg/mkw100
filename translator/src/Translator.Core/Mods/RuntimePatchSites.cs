@@ -6,8 +6,7 @@ using Translator.Core.Parsing.Kamek;
 namespace Translator.Core.Mods;
 
 /// <summary>
-/// mkw100: game instructions a Kamek module rewrites while running (Insane Kart Wii's
-/// KamekRuntimeWrite: Write32/Write16/Write8 store a value, flush the data cache and invalidate the
+/// mkw100: game instructions a Kamek module rewrites while running (KamekRuntimeWrite: Write32/Write16/Write8 store a value, flush the data cache and invalidate the
 /// instruction cache; Branch encodes a b/bl and calls Write32). A recompiled game can't take code
 /// written at run time, so each such address is translated with every word the module can write
 /// there and picks one at run time from guest memory (FunctionTranslator, MKW100_RuntimeWord).
@@ -35,7 +34,7 @@ public static class RuntimePatchSites
     /// <summary>
     /// Sites the module writes a computed value to, where the game's instruction is one whose low
     /// half is an immediate (li/addi, cmpwi/cmplwi, ori): translated with the immediate read from
-    /// guest memory at run time (IKW's battle time, coin and balloon counts). Empty for the base game.
+    /// guest memory at run time. Empty for the base game.
     /// </summary>
     public static IReadOnlySet<uint> Immediates { get; set; } = new HashSet<uint>();
 
@@ -120,7 +119,7 @@ public static class RuntimePatchSites
             }
         }
 
-        // bl, or b (a tail call into the helper, as IKW's boot hooks make).
+        // bl, or b (a tail call into the helper, as boot hooks make).
         uint? CallTarget(int offset)
         {
             var w = Word(offset);

@@ -21,6 +21,7 @@
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
 #include "guest_abi/wide_bytes.h"
+#include "hle/base_skins.h"
 #include "hle/chaos.h"
 #include "hle/knockout.h"
 #include "memory.h"
@@ -86,11 +87,14 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
     gFieldRollState = kFieldRollSeed ^ BootRace::RaceNumberMix();
     if (gFieldRollState == 0) gFieldRollState = 1;  // it would stay 0
     if (kScaleItemLimits && players > kItemStockPlayers) {
+        // Everybody a custom character past 4096 racers: their models need the room (an item takes about 3 KB), and 60% of the items
+        // is still far more than are ever out at once. With only one item in the boxes the others get less anyway, below.
+        const uint32_t share = players > 4096 && BaseSkins::Everybody() && Chaos::OnlyItem() < 0 ? 60 : 100;
         for (uint32_t i = 0; i < kItemObjKinds; ++i) {
             const uint32_t address = kItemObjProperties + i * kItemObjStride + kItemObjLimit;
             const uint32_t stock = Memory::Read32(address);
             if (!KeepsStockLimit(i)) {
-                Memory::Write32(address, (stock * players + kItemStockPlayers - 1) / kItemStockPlayers);
+                Memory::Write32(address, (stock * players * share / 100 + kItemStockPlayers - 1) / kItemStockPlayers);
             }
             RT_LOGF("item-limits", "%u players: item object %u limit %u -> %u\n", players, i, stock, Memory::Read32(address));
         }

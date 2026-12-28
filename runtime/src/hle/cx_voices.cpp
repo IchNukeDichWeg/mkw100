@@ -161,6 +161,15 @@ CxvFolder CxvReadFolder() {
 const CxvArchive& CxvStock() { static const CxvArchive archive = CxvReadArchive(); return archive; }
 const CxvFolder& CxvOwn() { static const CxvFolder folder = CxvReadFolder(); return folder; }
 
+// A folder with few characters needs little of the pool: twice what its files have, so clips that may still be heard never fill it.
+uint32_t CxvNeeds() {
+    uint64_t bytes = 0;
+    std::error_code ec;
+    for (const auto* voices : {&CxvOwn().waves, &CxvOwn().banks})
+        for (const auto& [key, voice] : *voices) if (const auto size = cxv_fs::file_size(voice.path, ec); !ec) bytes += size;
+    return uint32_t(std::clamp<uint64_t>((bytes * 2 + 0xFFFFF) & ~uint64_t(0xFFFFF), 3u << 20, kCxvPoolSize));
+}
+
 bool CxvOn() { return CxVoices::PoolSize() != 0; }
 
 // The pool: clips one after the other, round and round. One that may still be heard is stepped over.
@@ -184,10 +193,11 @@ uint32_t CxvFrame() {
 
 uint32_t CxvPlace(uint32_t size, uint32_t frame) {
     size = (size + 63) & ~31u;
-    if (size > kCxvPoolSize / 4) return 0;
+    const uint32_t pool = CxVoices::PoolSize();
+    if (size > pool / 4) return 0;
     uint32_t at = g_cxvNext;
     for (int turns = 0; turns < 2;) {
-        if (at + size > kCxvPoolSize) { at = 0; ++turns; continue; }
+        if (at + size > pool) { at = 0; ++turns; continue; }
         uint32_t past = 0;
         std::vector<uint32_t> old;
         for (const auto& [address, key] : g_cxvAt) {
@@ -238,7 +248,7 @@ CxvBytes CxvCut(const CxvVoice& voice, uint32_t sound, uint32_t& wavesAt) {
     const size_t table = archive + Cxv32(head, archive + 0x10), data = archive + Cxv32(head, archive + 0x18), row = table + 12 + 12 * size_t(wave);
     if (wave >= Cxv32(head, table + 8) || row + 12 > head.size()) return {};
     const uint32_t offset = Cxv32(head, row + 4), length = Cxv32(head, row + 8);
-    if (length < 0x40 || length > kCxvPoolSize / 4) return {};
+    if (length < 0x40 || length > CxVoices::PoolSize() / 4) return {};
     const CxvBytes clip = CxvRead(voice.path, data + offset, length);
     if (clip.size() != length || Cxv32(clip, 0) != 0x52574156) return {};  // RWAV
     CxvBytes out(head.begin(), head.begin() + size);
@@ -282,7 +292,7 @@ CxvClip CxvGet(const std::string& key, const CxvVoice& voice, int sound) {
     } else {
         std::error_code ec;
         const auto size = cxv_fs::file_size(voice.path, ec);
-        if (!ec && size < kCxvPoolSize / 4) data = CxvRead(voice.path, 0, size_t(size));
+        if (!ec && size < CxVoices::PoolSize() / 4) data = CxvRead(voice.path, 0, size_t(size));
         wavesAt = Cxv32(data, 0) == 0x52424E4B ? Cxv32(data, 8) : 0;  // RBNK
         if (Cxv32(data, wavesAt) != 0x52574152 || wavesAt == 0) data.clear();
     }
@@ -376,7 +386,7 @@ uint32_t CxVoices::PoolSize() {
         if (BaseSkins::VoiceFolder().empty() || CxvOwn().waves.empty() || CxvStock().sounds.empty()) return 0u;
         RT_LOGF("cx-voices", "%zu voice files, %zu banks, %zu silent characters; %zu stock voices\n", CxvOwn().waves.size(), CxvOwn().banks.size(),
                 CxvOwn().silent.size(), CxvStock().sounds.size());
-        return kCxvPoolSize;
+        return CxvNeeds();
     }();
     return size;
 }

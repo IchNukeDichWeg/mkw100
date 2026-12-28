@@ -135,6 +135,17 @@ MixedBytes MixedJoin(const MixedBytes& kart, const MixedBytes& driver) {
         MixedNode part = node;
         if (swap) {
             const auto other = std::find_if(theirs.begin(), theirs.end(), [&](const MixedNode& n) { return n.name == node.name; });
+            if (other == theirs.end() && node.name == "IKParam.ikp") {
+                // King Boo has no limbs, and his files no such part. The kart's own names bones he does not have, so the game must not
+                // find it: the first letter of its name goes.
+                const size_t names = MixedRead32(kart, 4) + 12 * size_t(MixedRead32(kart, MixedRead32(kart, 4) + 8));
+                out[names + (MixedRead32(kart, node.at) & 0xFFFFFF)] = 'x';
+                ++taken;
+                out.resize((out.size() + 31) & ~size_t(31), 0);
+                MixedWrite32(out, node.at + 4, uint32_t(out.size()));
+                MixedWrite32(out, node.at + 8, 0);
+                continue;
+            }
             if (other == theirs.end()) throw std::runtime_error("a driver's file has no " + node.name);
             from = &driver;
             part = *other;

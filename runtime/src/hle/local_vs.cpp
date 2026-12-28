@@ -416,34 +416,59 @@ void KoKeep(const std::vector<uint32_t>& kept) {
 }
 bool UnlocksEnabled() { return !BootRace::Scripted() && local_vs_detail::unlocks.load(); }
 uint32_t SeriesId() { return local_vs_detail::seriesId.load(); }
+// The racer count, first on the page and the plainest thing on it (the user, 28.12.2026: "given its the key feature i think it should be
+// clearest"): a large light field to type in, - and +, and buttons for the usual counts.
+} // namespace LocalVs
+void ItemSlots_DrawSettings();  // item_slots.cpp: "Item odds"
+namespace LocalVs {
+static void DrawRacerCount() {
+    using namespace local_vs_detail;
+    static int typed = 0;
+    static bool typing = false;
+    if (!typing) typed = desiredCount.load();
+    ImGui::PushID("racers");
+    ImGui::SetWindowFontScale(1.6f);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Racers");
+    ImGui::SameLine();
+    const float side = ImGui::GetFrameHeight();
+    if (ImGui::Button("-", ImVec2(side, side)) && desiredCount.load() > 1) SetDesiredCount(typed = desiredCount.load() - 1);
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(ImGui::CalcTextSize("0000000").x + 2 * ImGui::GetStyle().FramePadding.x);
+    ImGui::PushStyleColor(ImGuiCol_FrameBg, ImVec4(0.96f, 0.96f, 0.96f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.05f, 0.05f, 0.05f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0.95f, 0.75f, 0.10f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_TextSelectedBg, ImVec4(0.55f, 0.75f, 1.0f, 1.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 2.0f);
+    ImGui::InputInt("##count", &typed, 0, 0, ImGuiInputTextFlags_AutoSelectAll);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor(4);
+    // It counts once Enter is pressed or the field is left (5000 is not 5, 50 and 500 first), also by closing the page.
+    const bool active = ImGui::IsItemActive();
+    if (typing && !active) SetDesiredCount(typed);
+    typing = active;
+    ImGui::SameLine();
+    if (ImGui::Button("+", ImVec2(side, side)) && desiredCount.load() < MaxSetting()) SetDesiredCount(typed = desiredCount.load() + 1);
+    ImGui::SetWindowFontScale(1.0f);
+    bool first = true;
+    for (const int count : {12, 24, 50, 100, 255, 500, 1000, 2000, 5000, 10000}) {
+        if (count > MaxSetting()) break;
+        if (!first) ImGui::SameLine();
+        first = false;
+        const bool chosen = desiredCount.load() == count;
+        if (chosen) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+        const std::string label = count < 1000 ? std::to_string(count) : std::to_string(count / 1000) + ",000";
+        if (ImGui::Button(label.c_str())) SetDesiredCount(typed = count);
+        if (chosen) ImGui::PopStyleColor();
+    }
+    if (desiredCount.load() > MaxRacers()) ImGui::Text("Up to %d. More than %d: from the next start of the game.", MaxSetting(), MaxRacers());
+    else ImGui::Text("Type any number up to %d. From the next VS race or cup you start.", MaxSetting());
+    ImGui::PopID();
+}
 void DrawSettings() {
     using namespace local_vs_detail;
-    int count = desiredCount.load();
-    ImGui::SetNextItemWidth(240);
-    if (ImGui::SliderInt("Racers", &count, 1, MaxSetting(), "%d", ImGuiSliderFlags_AlwaysClamp)) {
-        SetDesiredCount(count);
-    }
-    if (count > MaxRacers()) ImGui::Text("More than %d racers: from the next start of the game.", MaxRacers());
-    if (!RuntimeProduct::IsRetroRewind()) ImGui::TextUnformatted("Ctrl+click types a number.");
-    {
-        static const char* const modes[] = {"auto", "save", "full"};
-        static const char* const names[] = {"Automatic", "Save memory", "Full"};
-        static int mode = [] {
-            const std::string set = RuntimeConfigFile::Get().localVsGraphicsMemory.value_or("auto");
-            return set == "save" ? 1 : set == "full" ? 2 : 0;
-        }();
-        ImGui::SetNextItemWidth(160);
-        if (ImGui::Combo("Graphics memory", &mode, names, 3)) RuntimeConfigFile::WriteSetting("local_vs", "graphics_memory", RuntimeConfigFile::FormatString(modes[mode]));
-        ImGui::TextUnformatted("Save: up to 2.5 GB less in the biggest races, less smooth in small ones. Automatic: only\n"
-                               "past 2048 racers on a PC with less than 24 GB. From the next start of the game.");
-    }
-    ImGui::TextUnformatted("Applies when starting a new single-player VS series.");
-    int gpRaces = int(Netplay::GpRacesSetting());
-    ImGui::SetNextItemWidth(240);
-    if (ImGui::SliderInt("Online friend room GP races", &gpRaces, 1, int(Netplay::kWfcGpRacesMax), "%d", ImGuiSliderFlags_AlwaysClamp)) {
-        Netplay::SetGpRacesSetting(uint32_t(gpRaces));
-    }
-    ImGui::TextUnformatted("When you host a friend room: from its next GP (racers and laps go with it too).");
+    DrawRacerCount();
+    ImGui::Separator();
     int lapCount = laps.load();
     if (!RuntimeProduct::IsRetroRewind()) {
         // The slider is 2 pixels a lap, so 1 and 2 were hard to hit (it seemed to start at 3):
@@ -545,6 +570,18 @@ void DrawSettings() {
         RuntimeConfigFile::WriteSetting("local_vs", "unlock_all", all ? "true" : "false");
     }
     ImGui::TextUnformatted("Reopen character selection after changing unlocks.");
+    {
+        static const char* const modes[] = {"auto", "save", "full"};
+        static const char* const names[] = {"Automatic", "Save memory", "Full"};
+        static int mode = [] {
+            const std::string set = RuntimeConfigFile::Get().localVsGraphicsMemory.value_or("auto");
+            return set == "save" ? 1 : set == "full" ? 2 : 0;
+        }();
+        ImGui::SetNextItemWidth(160);
+        if (ImGui::Combo("Graphics memory", &mode, names, 3)) RuntimeConfigFile::WriteSetting("local_vs", "graphics_memory", RuntimeConfigFile::FormatString(modes[mode]));
+        ImGui::TextUnformatted("Save: up to 2.5 GB less in the biggest races, less smooth in small ones. Automatic: only\n"
+                               "past 2048 racers on a PC with less than 24 GB. From the next start of the game.");
+    }
     bool half = thirtyFps.load();
     if (ImGui::Checkbox("30 FPS rendering (experimental, next race)", &half)) {
         thirtyFps = half;
@@ -560,6 +597,12 @@ void DrawSettings() {
         KartWorkers::SetAllowed(cores);
         RuntimeConfigFile::WriteSetting("local_vs", "several_cores", cores ? "true" : "false");
     }
+    int gpRaces = int(Netplay::GpRacesSetting());
+    ImGui::SetNextItemWidth(240);
+    if (ImGui::SliderInt("Online friend room GP races", &gpRaces, 1, int(Netplay::kWfcGpRacesMax), "%d", ImGuiSliderFlags_AlwaysClamp)) {
+        Netplay::SetGpRacesSetting(uint32_t(gpRaces));
+    }
+    ImGui::TextUnformatted("When you host a friend room: from its next GP (racers and laps go with it too).");
     if (ImGui::Button("Finish race / battle now (debug)")) finishRaceNow = true;
     ImGui::SameLine();
     ImGui::TextUnformatted("ends the race with everyone in their current place");

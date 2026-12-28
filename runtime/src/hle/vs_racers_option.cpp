@@ -26,7 +26,9 @@
 #include "memory.h"
 #include "runtime_log.h"
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <string>
 
@@ -65,7 +67,7 @@ constexpr float kOkScaleY = 0.85f;               // with the drop, keeps OK clea
 constexpr uint32_t kLabelText = ArrayOverflow::kMenuText;
 constexpr char kLabel[] = "Racers";
 constexpr uint32_t kHelpText = kLabelText + 0x40;
-constexpr char kHelp[] = "Set the number of racers.";
+constexpr char kHelp[] = "Set the number of racers. Hold to go faster.";
 
 // The page the row goes on; the two rules pages differ only in these.
 struct RacersPage {
@@ -207,7 +209,48 @@ void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option) {
     *ctx = entry;
 }
 
+// Held left or right goes faster (the user, 28.12.2026): the game repeats the press, and from the kFaster-th repeat on the
+// row goes on in tens, later in hundreds and thousands, on round numbers, and stops at its end. A single press is 1, as before.
+constexpr uint32_t kUpDownOption = 0x204, kUpDownCount = 0x208;
+constexpr int64_t kRepeatMs = 130;               // a repeat comes sooner after the one before than a finger does
+constexpr uint32_t kFaster = 8;
+
+// False: the row is at its end and stays there.
+bool StepRow(uint32_t control, bool up) {
+    static uint32_t held = 0, last = 0;
+    static bool lastUp = false;
+    static int64_t before = 0;
+    bool ours = false;
+    for (const auto& r : gRows) ours |= r.row != 0 && r.row == control;
+    if (!ours) return true;
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    held = control == last && up == lastUp && now - before < kRepeatMs ? held + 1 : 0;
+    last = control;
+    lastUp = up;
+    before = now;
+    if (held == 0) return true;
+    const int32_t count = int32_t(Memory::Read32(control + kUpDownCount)), value = int32_t(Memory::Read32(control + kUpDownOption)) + 1;
+    if (value == (up ? count : 1)) return false;
+    const uint32_t speed = held / kFaster;
+    int32_t step = speed == 0 ? 1 : speed == 1 ? 10 : speed <= 3 ? 100 : 1000;
+    while (step > 1 && step * 5 > count) step /= 10;  // at most 24 racers: always 1
+    const int32_t next = std::clamp(up ? (value / step + 1) * step : (value - 1) / step * step, 1, count);
+    // The game's own code adds or takes 1 and does the rest.
+    Memory::Write32(control + kUpDownOption, uint32_t(next - 1 + (up ? -1 : 1)));
+    return true;
+}
+
 } // namespace
+
+// UpDownControl's handlers of right and left (control, hud slot).
+extern "C" void UpDown_RightPress_8063fb64(CpuContext* ctx) {
+    if (StepRow(ctx->gpr[3], true)) MKW_GUEST_NEXT(8063FB64)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8063FB64, UpDown_RightPress_8063fb64, "UpDown_RightPress_8063fb64");
+extern "C" void UpDown_LeftPress_8063fc90(CpuContext* ctx) {
+    if (StepRow(ctx->gpr[3], false)) MKW_GUEST_NEXT(8063FC90)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8063FC90, UpDown_LeftPress_8063fc90, "UpDown_LeftPress_8063fc90");
 
 extern "C" void VsSettings_Ctor_806284c8(CpuContext* ctx) {
     const uint32_t page = ctx->gpr[3];

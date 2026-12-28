@@ -323,13 +323,12 @@ bool PastTwelve(bool combinedSite) {
 
 // A Boo Mushroom's ghost (u8 [12] at +0xC0234) or a Boo's (+0xC03A0), as +0x589C0.
 bool IsGhost(uint32_t racer) {
-    const uint32_t offset = ModBuild::ItemFeverOffset();
-    for (const uint32_t table : {0x818C0234u, 0x818C03A0u}) {
-        const uint32_t shadow = racer < 12 ? 0 : ShadowOfRacerTable(table);
-        if (racer >= 12 && !shadow) continue;
-        if (Memory::Read8(racer < 12 ? table + offset + racer : shadow + racer - 12)) return true;
+    static const uint32_t mushroom = ShadowOfRacerTable(0x818C0234), boo = ShadowOfRacerTable(0x818C03A0);
+    if (racer >= 12) {  // asked for every pair of karts
+        return (mushroom && Memory::Read8(mushroom + racer - 12)) || (boo && Memory::Read8(boo + racer - 12));
     }
-    return false;
+    const uint32_t offset = ModBuild::ItemFeverOffset();
+    return Memory::Read8(0x818C0234 + offset + racer) || Memory::Read8(0x818C03A0 + offset + racer);
 }
 
 // r3: Kart::Collision (its Kart::Link at +4), r4: the other kart's Kart::Link.

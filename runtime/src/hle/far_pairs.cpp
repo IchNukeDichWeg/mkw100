@@ -64,6 +64,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <optional>
 #include <string_view>
@@ -105,12 +106,29 @@ bool Pair_Position(uint32_t players, uint32_t racer, PairPoint& at) {
 }
 
 constexpr float kStands = 5.0f;        // slower than this a kart stands
-constexpr uint8_t kStuckAfter = 60;    // frames it has stood
 constexpr uint8_t kFreeAfter = 120;    // frames it has to drive then
 constexpr float kRoom = 120.0f;        // karts on the start grid are 150 or more apart, karts inside each other less than 100
 constexpr float kClose = 250.0f;
-constexpr uint32_t kMany = 6;          // others within kClose: a crowd
-constexpr uint32_t kFew = 2;           // no crowd any more
+// MKW100_TEST_CROWD_SIZES=<many>,<few>,<stuck>,<alone> tries other ones.
+struct CrowdSizes {
+    uint32_t many = 6;    // others within kClose: a crowd
+    uint32_t few = 2;     // no crowd any more
+    uint32_t stuck = 60;  // frames a kart in a crowd has stood
+    uint32_t alone = 60;  // and one with fewer others; both at most 255
+};
+const CrowdSizes& Crowd_Sizes() {
+    static const CrowdSizes sizes = [] {
+        CrowdSizes s;
+        if (const char* v = std::getenv("MKW100_TEST_CROWD_SIZES")) {
+            const int read = std::sscanf(v, "%u,%u,%u,%u", &s.many, &s.few, &s.stuck, &s.alone);
+            s.stuck = std::clamp(s.stuck, 1u, 255u);
+            s.alone = std::clamp(s.alone, 1u, 255u);
+            RT_LOGF("far-pairs", "test: %d crowd sizes read: many %u, few %u, stuck %u, alone %u\n", read, s.many, s.few, s.stuck, s.alone);
+        }
+        return s;
+    }();
+    return sizes;
+}
 // The push apart. Driving is about 80 units a frame, so kPush bends a kart's way by three degrees.
 constexpr float kCrawls = 20.0f;       // slower than this in the thick of a crowd: a jam
 constexpr uint8_t kCrawlAfter = 40;    // frames of that
@@ -133,7 +151,7 @@ LocalVs::CrowdRule Crowd_Rule() {
 }
 
 struct CrowdKart {
-    uint8_t stood = 0;     // frames in a row, up to kStuckAfter
+    uint8_t stood = 0;     // frames in a row, up to CrowdSizes::alone
     uint8_t toDrive = 0;   // frames left to drive after having been stuck
     bool through = false;  // passes through others like it
     bool packed = false;   // in a crowd, or at the edge of one, a frame ago
@@ -174,13 +192,14 @@ CrowdCounts g_crowdCounts;
 MKW_SAVE_STATE(g_crowdCounts);
 
 // From GO on (before it everybody stands), once a frame for a kart: true while it is stuck.
-// `crawls`: in the thick of a crowd crawling is enough.
-bool Crowd_Stuck(CrowdKart& c, uint32_t pointers, bool crawls) {
+// In the thick of a crowd crawling is enough for the push apart.
+bool Crowd_Stuck(CrowdKart& c, uint32_t pointers, bool push) {
+    const bool crawls = push && c.packed;
     const uint32_t movement = Memory::Read32(pointers + 0x28);
     if (!Pair_InRam(movement)) return false;
     const float speed = std::abs(Memory::ReadFloat32(movement + 0x20));
     g_crowdCounts.standing += speed < kStands;
-    const uint8_t after = crawls ? kCrawlAfter : kStuckAfter;
+    const uint8_t after = crawls ? kCrawlAfter : uint8_t(c.packed ? Crowd_Sizes().stuck : Crowd_Sizes().alone);
     if (speed < (crawls ? kCrawls : kStands)) {
         if (c.stood < after) ++c.stood;
         if (c.stood >= after) c.toDrive = kFreeAfter;
@@ -212,9 +231,10 @@ void Crowd_Count() {
         if (d2 < kRoom * kRoom) a.room = b.room = false;
         if (a.through && b.through && d2 < kSolid * kSolid) a.apart = b.apart = false;
     });
-    Crowd_Pairs(kClose, [](NearKart& a, NearKart& b, float) {
-        if (a.others >= kMany) b.edge = true;
-        if (b.others >= kMany) a.edge = true;
+    const uint32_t many = Crowd_Sizes().many;
+    Crowd_Pairs(kClose, [many](NearKart& a, NearKart& b, float) {
+        if (a.others >= many) b.edge = true;
+        if (b.others >= many) a.edge = true;
     });
 }
 
@@ -414,7 +434,7 @@ void FarPairs_Frame(CpuContext* ctx, uint32_t mgr) {
         if (away && !hits) passThrough(unit);
         if (!crowd) continue;
         CrowdKart& c = g_crowd[i];
-        if ((racing && Crowd_Stuck(c, pointers, push && c.packed)) || away) c.through = true;
+        if ((racing && Crowd_Stuck(c, pointers, push)) || away) c.through = true;
         c.packed = false;
         if (d2 > (D + 200) * (D + 200)) continue;
         const uint32_t position = Memory::Read32(Memory::Read32(pointers + 0x4C));
@@ -438,11 +458,11 @@ void FarPairs_Frame(CpuContext* ctx, uint32_t mgr) {
     for (const NearKart& k : g_near) {
         CrowdKart& c = g_crowd[k.kart];
         if (k.unit == 65535) continue;  // away: done above
-        const bool packed = k.edge || k.others >= kMany;
+        const bool packed = k.edge || k.others >= Crowd_Sizes().many;
         c.packed = packed;
         if (racing && packed && !push) c.through = true;
         if (!c.through) continue;
-        const bool free = push ? k.apart : !packed && k.room && k.others <= kFew;
+        const bool free = push ? k.apart : !packed && k.room && k.others <= Crowd_Sizes().few;
         if (c.toDrive == 0 && free) { c.through = false; continue; }
         ++g_crowdNow;
         if (!k.hits) passThrough(k.unit);

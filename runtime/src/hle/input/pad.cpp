@@ -5,6 +5,7 @@
 #include "memory.h"
 #include "hle/controller_status_contract.h"
 #include "input_bindings.h"
+#include "local_vs.h"
 #include "runtime_log.h" // R26_PAD_TRACE
 #include "wiimote_host.h"
 #include "motion_trick.h"
@@ -193,7 +194,7 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
         }
         if (at < steps.size()) {
             const Step& step = steps[at];
-            if (reads == 0 && !step.word.empty()) RT_LOGF("menu-keys", "%s\n", step.word.c_str());
+            if (reads == 0 && !step.word.empty()) RT_LOGF("menu-keys", "%s: %d racers wanted\n", step.word.c_str(), LocalVs::WantedCount());
             if (reads < step.hold) {
                 PADStatus& pad = statuses[0];
                 switch (step.key) {

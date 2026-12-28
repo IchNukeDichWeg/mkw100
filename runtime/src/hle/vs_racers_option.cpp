@@ -224,7 +224,7 @@ void ShowCount(CpuContext* ctx, const RacersRow& row) {
 // is pressed: from 507 left goes to 500, right to 550. One pair of arrows only: stick and D-pad give a row nothing but left and right, so
 // a second pair for single racers could only be used with a pointer; single numbers are F10's.
 constexpr uint32_t kUpDownOption = 0x204, kUpDownCount = 0x208;
-constexpr int64_t kRepeatMs = 130;               // a repeat comes sooner after the one before than a finger does
+constexpr int64_t kRepeatMs = 350;               // held, the game takes a step about every 200 ms
 
 int32_t RoundCount(int32_t value, bool up, int32_t most) {
     int32_t before = 1;

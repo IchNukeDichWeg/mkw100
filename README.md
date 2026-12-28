@@ -79,7 +79,7 @@ Each stage reads a `MyStuff\` folder next to its executable (`play\MyStuff\`, `p
 
 ### Updating
 
-Run `git pull` and `git submodule update --init`, then run **Install-MKW100.cmd** again. It remembers your choices, rebuilds what changed and keeps your settings and saves. Once you add Retro Rewind, keep building it in that checkout (the installer does this for you). Switching it off and on again forces a full rebuild. `-NoRetroRewind` turns it off.
+Run **Update-MKW100.cmd**. It shows what is new, asks, copies your settings and saves to `play\backups`, then downloads and builds the new version. **Previous-Version.cmd** brings back the one you had. (By hand: `git pull`, `git submodule update --init`, then **Install-MKW100.cmd**.) If your folder is on the old `racers-10k` branch, see [INSTALL.md](INSTALL.md#updating-later). The installer remembers your choices, rebuilds what changed and keeps your settings and saves. Once you add Retro Rewind, keep building it in that checkout (the installer does this for you). Switching it off and on again forces a full rebuild. `-NoRetroRewind` turns it off.
 
 ### Item Fever
 

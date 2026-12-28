@@ -4,7 +4,15 @@ You can build MKW100 with Gecko codes you already have: PAL Mario Kart Wii codes
 on a Wii or in Dolphin. The game with your codes is a separate one in `play-gecko\`. Your normal game in
 `play\` doesn't change, and nothing is on unless you ask for it.
 
-## Adding codes
+## Picking codes from a list
+
+Double-click **Pick-GeckoCodes.cmd** and open the list you downloaded (**python** must be installed). It
+shows every code, says which can't be used and why, and builds the game with the ones you tick. Next time
+the same codes are ticked again. The picked codes are kept in `GeckoCodes\picked\my-codes.txt`.
+
+MKW100 downloads no codes itself: they belong to the people who wrote them.
+
+## Adding codes by hand
 
 1. Put your codes in a text file, or put several files in one folder. A folder named `GeckoCodes` in the
    checkout is a good place: git ignores it. **python** must be on PATH.

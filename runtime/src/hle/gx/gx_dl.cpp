@@ -3,11 +3,16 @@
 #include "gx_cp_decode.h"
 #include "gx_dl_cache.h"
 #include "runtime_config.h"
+#include "runtime_log.h"
 #include "isa/big_endian.h"
 
+#include <algorithm>
+#include <array>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <utility>
 #include <vector>
 
 // mkw100: the game thread's display-list layout cache checks a list against an XXH3 digest too.
@@ -1352,8 +1357,77 @@ extern "C" void GxNotifyDisplayListMemoryWrite(uint32_t addr, uint32_t size) {
     GxGuestWrite::NotifyWrite(addr, size);
 }
 
+// MKW100_TRACE_WINDMILL=1 (tests, Moo Moo Meadows): with 504 racers the windmill's sails showed other models' textures now and
+// then (28.12.2026). Logs each draw of the sails' shape (windmill.brres, polygon0, known by its first bytes) that is new in some
+// way or not drawn with their own texture kazari_01 (256x512, CMPR): the texture the game's G3DState believes is loaded, the one
+// really bound when the draw runs, the model matrix (two windmills or two angles show here) and the calling functions.
+namespace {
+constexpr uint8_t kSailShape[] = {0x98, 0x00, 0x05, 0x0B, 0x00, 0x06, 0x0C, 0x00, 0x03, 0x01, 0x00, 0x01, 0x02, 0x00, 0x02};
+constexpr uint32_t kG3dTexObjs = 0x802B80C0;  // G3DState's copy of the 8 loaded GXTexObjs, then a byte of valid bits
+
+struct SailDraw {
+    uint32_t number, matrices, g3dImage, g3dValid;
+    std::array<uint32_t, 8> callers;
+    std::array<float, 12> matrix;
+};
+
+} // namespace
+
+// On the game thread for a direct call; from gx_fifo.cpp on the GX worker for a list called through the FIFO, which has no callers
+// to show and may read the guest's values a little late.
+void TraceSailDraw(uint32_t listAddr, uint32_t nbytes) {
+    static const bool on = std::getenv("MKW100_TRACE_WINDMILL") != nullptr;
+    if (!on || nbytes < sizeof(kSailShape)) return;
+    const void* list = GuestToHostPtr(listAddr, nbytes);
+    if (list == nullptr || std::memcmp(list, kSailShape, sizeof(kSailShape)) != 0) return;
+    static std::atomic<uint32_t> draws{0};
+    SailDraw draw{};
+    draw.number = ++draws;
+    draw.g3dImage = 0x80000000u | ((Memory::Read32(kG3dTexObjs + 12) & 0x00FFFFFFu) << 5);
+    draw.g3dValid = Memory::Read8(kG3dTexObjs + 256) & 1u;
+    uint32_t stride = 0;
+    if (ApiVtxArray(GX_POS_MTX_ARRAY, draw.matrices, stride) && Memory::Contains(draw.matrices, 48)) {
+        for (uint32_t i = 0; i < 12; ++i) {
+            const uint32_t bits = Memory::Read32(draw.matrices + 4 * i);
+            std::memcpy(&draw.matrix[i], &bits, sizeof(bits));
+        }
+    }
+    if (const CpuContext* cpu = GxWorker::OnWorker() ? nullptr : TryGetCpuContext()) {
+        draw.callers[0] = cpu->lr;
+        uint32_t sp = cpu->gpr[1];
+        for (size_t i = 1; i < draw.callers.size(); ++i) {
+            if (!Memory::Contains(sp, 8)) break;
+            sp = Memory::Read32(sp);
+            if (!Memory::Contains(sp, 8)) break;
+            draw.callers[i] = Memory::Read32(sp + 4);
+        }
+    }
+    GxWorker::Run([draw] {
+        const auto& bound = g_boundTexMaps[0];  // what the draw uses: this runs right before it
+        const bool own = bound.width == 256 && bound.height == 512 && bound.format == 14;
+        static std::vector<std::pair<uint32_t, uint32_t>> seen;  // matrix buffer, one of the callers
+        const std::pair<uint32_t, uint32_t> kind{draw.matrices, draw.callers[3]};
+        const bool isNew = seen.size() < 64 && std::find(seen.begin(), seen.end(), kind) == seen.end();
+        if (isNew) seen.push_back(kind);
+        static uint32_t wrong = 0, lines = 0;
+        wrong += !own;
+        if (own && !isNew && draw.number > 60 && draw.number % 600 != 0) return;
+        if (lines >= 4000) return;
+        ++lines;
+        const auto& m = draw.matrix;
+        const auto& c = draw.callers;
+        RT_LOGF("windmill",
+                "draw %u: %s, bound %08X %ux%u format %u, G3DState %08X valid %u; matrix buffer %08X: %.3f %.3f %.3f %.0f / "
+                "%.3f %.3f %.3f %.0f / %.3f %.3f %.3f %.0f; from %08X %08X %08X %08X %08X %08X %08X %08X; %u wrong so far\n",
+                draw.number, own ? "own texture" : "OTHER TEXTURE", bound.dataAddr, uint32_t(bound.width), uint32_t(bound.height),
+                bound.format, draw.g3dImage, draw.g3dValid, draw.matrices, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8],
+                m[9], m[10], m[11], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], wrong);
+    });
+}
+
 extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes) {
     if (nbytes == 0 || listAddr == 0) return;
+    if (!GxWorker::OnWorker()) TraceSailDraw(listAddr, nbytes);
     // Only a descriptor load in the list changes the descriptor; unreadable lists count as one.
     // With [video] gx_follow_layout (default on) the game thread follows the load instead
     // (GameVtxApplyDisplayList), unless it cannot.

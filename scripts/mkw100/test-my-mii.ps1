@@ -81,6 +81,13 @@ New-Item -ItemType Directory $other | Out-Null
 [IO.File]::WriteAllText((Join-Path $play 'UserData\Config.toml'), "[paths]`nnand_root = `"$($other.Replace('\','/'))`"`n")
 Run ($common + @('-File', $two, '-Import', '1'))
 Check ($status -eq 1 -and $text -match 'left alone' -and @(Get-ChildItem $other).Count -eq 0) "another program's saves are left alone"
+# The same behind a link: the settings name the game's own folder, which leads to Dolphin's.
+$linked = Join-Path $Work 'play-linked'
+New-Item -ItemType Directory (Join-Path $linked 'UserData') | Out-Null
+New-Item -ItemType Junction -Path (Join-Path $linked 'UserData\NAND') -Target $other | Out-Null
+[IO.File]::WriteAllText((Join-Path $linked 'portable.txt'), '')
+Run @('-NoSearch', '-Stage', $linked, '-File', $two, '-Import', '1')
+Check ($status -eq 1 -and $text -match 'left alone' -and @(Get-ChildItem $other).Count -eq 0) "another program's saves behind a link are left alone"
 
 if ($Database) {
     $hash = (Get-FileHash -LiteralPath $Database).Hash

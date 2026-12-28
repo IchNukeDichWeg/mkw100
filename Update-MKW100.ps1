@@ -93,7 +93,7 @@ if ($branch -eq 'racers-10k') {
 
 $oldName = Get-VersionName $old
 $newName = Get-VersionName $new
-$stages = @(Get-PlayStages $Repo)
+$stages = @(Get-PlayStages $Repo | Where-Object { !(Test-Retired $_) })
 $installed = @($stages | ForEach-Object { Get-StageVersion $_ })
 $sourceNew = $old -ne $new
 # Same source, but the game was not built from it (an update that was cut short, say).
@@ -126,6 +126,11 @@ if ($sourceNew) {
     if ($entries.Count -gt 25) { Write-Host "  ... and $($entries.Count - 25) more" }
 } elseif ($buildOld) {
     Write-Host 'The newest source is here, but the game in the play folder was not built from it.'
+}
+$races = @($stages | Where-Object { @(Get-ChildItem -LiteralPath (Join-Path $_ 'UserData\SaveStates') -Filter '*.mkwstate' -File -ErrorAction SilentlyContinue).Count -gt 0 })
+if ($races.Count -gt 0) {
+    Write-Host ''
+    Write-Host 'You have a race saved to disk (F6). Only the version that saved it can go on with it: finish it before you update.' -ForegroundColor Yellow
 }
 if ($CheckOnly) { exit 0 }
 

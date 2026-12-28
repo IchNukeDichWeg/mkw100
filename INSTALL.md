@@ -90,6 +90,7 @@ Close the game, then double-click **Update-MKW100.cmd**. It shows what is new an
 
 - Your settings and saves stay. Copies of them go to `play\backups` first (the last three are kept).
 - The version you had is kept too: **Previous-Version.cmd** switches back to it, and forward again.
+- Did you save a race to disk (F6)? Finish it first: only the version that saved it can go on with it.
 - F10 → Version and the second line of the log say which version you have.
 
 **Coming from the racers-10k branch?** It is finished, and `git pull` there brings nothing new any more. Everything in it is now in the main version. Open PowerShell in that `mkw100` folder once and run:

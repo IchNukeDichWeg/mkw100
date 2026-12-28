@@ -77,7 +77,7 @@ function Import-Mii($Mii) {
     foreach ($folder in $stages) {
         $name = Split-Path -Leaf $folder
         $nand = Get-StageNand $folder
-        if (!(Test-Inside $nand $folder)) { "${name}: left alone, its saves are in another program's folder ($nand)"; continue }
+        if (!(Test-ReallyInside (Join-Path $nand $DatabaseInNand) $folder)) { "${name}: left alone, its saves are in another program's folder ($nand)"; continue }
         try {
             [Mkw100.MiiFiles]::Import((Join-Path $nand $DatabaseInNand), $Mii)
             "${name}: done"

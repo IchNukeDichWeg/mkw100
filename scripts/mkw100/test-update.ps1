@@ -37,7 +37,7 @@ foreach ($file in @('Update-MKW100.ps1', 'scripts\mkw100\stage-files.ps1', 'scri
     New-Item -ItemType Directory -Force (Split-Path -Parent (Join-Path $seed $file)) | Out-Null
     Copy-Item -LiteralPath (Join-Path $Source $file) -Destination (Join-Path $seed $file)
 }
-Put (Join-Path $seed '.gitignore') "/play/`n/fail`n"
+Put (Join-Path $seed '.gitignore') "/play/`n/play-*/`n/fail`n"
 Put (Join-Path $seed 'Install-MKW100.ps1') @'
 param([int]$Jobs = 0)
 $ErrorActionPreference = 'Stop'
@@ -51,6 +51,7 @@ Save-PreviousVersion $play 'WiiCompiled.exe' $new
 Copy-Item $new (Join-Path $play 'WiiCompiled.exe') -Force
 [IO.File]::WriteAllText((Join-Path $play 'portable.txt'), '')
 [IO.File]::WriteAllText((Join-Path $play 'version.txt'), (& git -C $PSScriptRoot log -1 --abbrev=7 --format=%cs-%h))
+Get-RetiredNotes $PSScriptRoot | ForEach-Object { Write-Host $_ }
 '@
 Put (Join-Path $seed 'game.txt') 'one'
 Git-In $seed @('add', '-A') | Out-Null
@@ -71,6 +72,18 @@ Put (Join-Path $play 'old.dll') 'dll'
 Put (Join-Path $play 'UserData\Config.toml') "[paths]`nnand_root = `"$($play.Replace('\','/'))/UserData/NAND`"`n"
 Put (Join-Path $play 'UserData\NAND\title\rksys.dat') 'save'
 Put (Join-Path $play 'riivolution\save\rr.dat') 'rrsave'
+Put (Join-Path $play 'UserData\SaveStates\race.mkwstate') 'race'
+# A game MKW100 no longer builds, with its own save and a link to the player's download.
+$retired = Join-Path $player 'play-ikw'
+$download = Join-Path $Work 'download'
+Put (Join-Path $download 'track.szs') 'track'
+Put (Join-Path $retired 'OldMod.exe') 'mod'
+Put (Join-Path $retired 'portable.txt') ''
+Put (Join-Path $retired 'UserData\NAND\title\rksys.dat') 'modsave'
+New-Item -ItemType Directory (Join-Path $retired 'pack') | Out-Null
+New-Item -ItemType Junction -Path (Join-Path $retired 'pack\Tracks') -Target $download | Out-Null
+function Get-Sums([string]$Folder) { return (@(Get-ChildItem -LiteralPath $Folder -Recurse -File | Sort-Object FullName | ForEach-Object { $_.FullName + (Get-FileHash -LiteralPath $_.FullName).Hash + $_.LastWriteTimeUtc.Ticks }) -join ';') }
+$retiredBefore = Get-Sums $retired
 
 Put (Join-Path $seed 'game.txt') 'two'
 Git-In $seed @('commit', '-q', '-am', 'Two is better') | Out-Null
@@ -78,6 +91,7 @@ Git-In $seed @('push', '-q', 'origin', 'main') | Out-Null
 
 Run $update @('-CheckOnly')
 Check ($status -eq 0 -and $text -match 'Two is better' -and $text -match 'racers-10k is finished') 'check only: says what is new'
+Check ($text -match 'race saved to disk') 'check only: warns about a saved race'
 Check ((Git-In $player @('branch', '--show-current')) -eq 'racers-10k' -and !(Test-Path (Join-Path $play 'backups'))) 'check only: changes nothing'
 
 Put (Join-Path $player 'game.txt') 'mine'
@@ -92,6 +106,7 @@ Remove-Item (Join-Path $player 'fail')
 Check ((Git-In $player @('branch', '--show-current')) -eq 'main') 'moved to main'
 Run $update @('-Yes')
 Check ($status -eq 0 -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq 'two') 'second try after a failed build works'
+Check (($text -replace '\s+', ' ') -match 'The game in play-ikw was not updated' -and $text -match 'OldMod\.exe') 'a game no longer built: one line says so'
 Check ([IO.File]::ReadAllText((Join-Path $play 'previous\WiiCompiled.exe')) -eq 'zero' -and (Test-Path (Join-Path $play 'previous\old.dll'))) 'the old version is kept'
 $backup = @(Get-ChildItem (Join-Path $play 'backups') -Directory | Sort-Object Name)[-1].FullName
 Check ([IO.File]::ReadAllText((Join-Path $backup 'UserData\NAND\title\rksys.dat')) -eq 'save' -and [IO.File]::ReadAllText((Join-Path $backup 'riivolution\save\rr.dat')) -eq 'rrsave' -and (Test-Path (Join-Path $backup 'UserData\Config.toml'))) 'saves and settings are copied'
@@ -114,6 +129,7 @@ for ($i = 3; $i -le 6; ++$i) {
 }
 Check ($status -eq 0 -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq '6' -and [IO.File]::ReadAllText((Join-Path $play 'previous\WiiCompiled.exe')) -eq '5') 'several updates on main'
 Check (@(Get-ChildItem (Join-Path $play 'backups') -Directory).Count -eq 3) 'three copies of the saves are kept'
+Check ((Get-Sums $retired) -eq $retiredBefore -and [IO.File]::ReadAllText((Join-Path $download 'track.szs')) -eq 'track') 'a game no longer built: nothing in its folder changed'
 
 Put (Join-Path $player 'own.txt') 'own'
 Git-In $player @('add', 'own.txt') | Out-Null

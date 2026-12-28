@@ -145,7 +145,7 @@ $openFile.Add_Click({
 })
 $build.Add_Click({
     $other = @()
-    foreach ($name in @('RetroRewind', 'ItemFever', 'FormulaKart', 'SplitScreen8', 'InsaneKart')) {
+    foreach ($name in @('RetroRewind', 'ItemFever', 'SplitScreen8')) {
         if ($saved -and $saved.PSObject.Properties[$name] -and $saved.$name) { $other += $name }
     }
     if ($other.Count -gt 0 -and !$NoBuild) {

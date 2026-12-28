@@ -8,6 +8,21 @@ function Get-PlayStages([string]$Repo) {
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'portable.txt') } | ForEach-Object { $_.FullName })
 }
 
+# Play folders of games that MKW100 no longer builds. Installing and updating never change, copy or
+# delete anything in them.
+$RetiredStages = @('play-ikw', 'play-fkw')
+function Test-Retired([string]$Stage) { return (Split-Path -Leaf $Stage) -in $RetiredStages }
+
+# One line for each of them that is there, for the end of an installation.
+function Get-RetiredNotes([string]$Repo) {
+    foreach ($stage in @(Get-PlayStages $Repo | Where-Object { Test-Retired $_ })) {
+        $exe = @(Get-ChildItem -LiteralPath $stage -Filter '*.exe' -File)
+        if ($exe.Count -eq 0) { continue }
+        $name = Split-Path -Leaf $stage
+        "The game in $name was not updated: MKW100 no longer builds it. It stays as it is, with its saves; start it with $name\$($exe[0].Name)."
+    }
+}
+
 # A game running from one of these folders, or nothing.
 function Get-RunningGames([string[]]$Stages) {
     $roots = @($Stages | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') + '\' })
@@ -104,16 +119,31 @@ function Test-Inside([string]$Path, [string]$Folder) {
     return ([IO.Path]::GetFullPath($Path).TrimEnd('\') + '\').StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
 }
 
+# Whether a file inside $Folder is really there: not by a link that leads to another program's files.
+function Test-ReallyInside([string]$Path, [string]$Folder) {
+    if (!(Test-Inside $Path $Folder)) { return $false }
+    $root = [IO.Path]::GetFullPath($Folder).TrimEnd('\')
+    for ($at = [IO.Path]::GetFullPath($Path).TrimEnd('\'); $at.Length -gt $root.Length; $at = Split-Path -Parent $at) {
+        $item = Get-Item -LiteralPath $at -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    }
+    return $true
+}
+
 # Copies settings and saves of a stage to <Stage>\backups\<time> and keeps the newest $Keep of them.
 # Returns the folder, or $null when there is nothing to copy.
 function Backup-Stage([string]$Stage, [int]$Keep = 3) {
-    $items = @('UserData\Config.toml', 'UserData\Miis', 'riivolution\save', 'IKWv3\save')
+    $items = @('UserData\Config.toml', 'UserData\Miis', 'riivolution\save')
     $nand = Get-StageNand $Stage
     if (Test-Inside $nand $Stage) { $items += $nand.Substring([IO.Path]::GetFullPath($Stage).TrimEnd('\').Length + 1) }
     else { Write-Warning "The saves of $(Split-Path -Leaf $Stage) are in another folder and are not copied: $nand" }
     $items = @($items | Where-Object { Test-Path -LiteralPath (Join-Path $Stage $_) })
     if ($items.Count -eq 0) { return $null }
     $root = Join-Path $Stage 'backups'
+    # What a copy that was cut short left behind.
+    foreach ($rest in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.partial$' -and !$_.LinkType })) {
+        Remove-Item -LiteralPath $rest.FullName -Recurse -Force
+    }
     $name = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
     $partial = Join-Path $root "$name.partial"
     foreach ($item in $items) {

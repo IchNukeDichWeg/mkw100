@@ -24,17 +24,18 @@ namespace SaveStateDisk {
 
 // What the file is of. In front, so that a list of files does not have to read them whole.
 struct About {
-    uint64_t build = 0;                  // ThisBuild()
+    uint64_t build = 0;                  // ThisBuild(); stays the first one, so that other builds can tell
+    uint64_t system = 0;                 // Windows' own files, whose addresses the stacks have: another number after an update
     int64_t time = 0;                    // seconds since 1970
     std::string race;                    // when it began and what it is: the file's name
     bool automatic = false;              // with " auto" behind it, so that it never replaces one the player made
     uint32_t frame = 0, course = 0, racers = 0;
     std::vector<std::string> arguments;  // that start the race
     RaceRecorder::Kept video;
-    template <class See> void SaveStateFields(See&& see) { see(build, time, race, automatic, frame, course, racers, arguments, video); }
+    template <class See> void SaveStateFields(See&& see) { see(build, system, time, race, automatic, frame, course, racers, arguments, video); }
 };
 
-// The program file's content, as a number.
+// The program file's content, as a number; 0 if it could not be read, which fits nothing.
 uint64_t ThisBuild();
 
 // Both hand on 4 MB at a time and need no more memory than that.
@@ -73,8 +74,9 @@ public:
     Reader(const Reader&) = delete;
     Reader& operator=(const Reader&) = delete;
 
-    // Reads what the file is of. False: it is none, or it was not finished.
+    // Reads what the file is of. False, and Error says why: it is none, it was not finished, or another build made it.
     bool Open(const std::filesystem::path& path);
+    bool OtherBuild() const { return otherBuild_; }
     const About& Of() const { return about_; }
     // Reads all of it once: whether it is as it was written. Then it is where Open left it.
     bool Check();
@@ -90,6 +92,7 @@ private:
     std::unique_ptr<File> file_;
     About about_;
     std::string error_;
+    bool otherBuild_ = false;
     uint64_t size_ = 0, sum_ = 0, aboutSize_ = 0, read_ = 0;
     size_t at_ = 0, filled_ = 0;
 };

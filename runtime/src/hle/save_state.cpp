@@ -136,7 +136,7 @@ std::string g_saveStateReport;             // of the last work, for the log
 bool g_saveStateRacing = false;
 uint32_t g_saveStateRaceinfo = 0, g_saveStateFrame = 0;
 std::string g_saveStateMessage;
-double g_saveStateMessageUntil = 0;
+double g_saveStateMessageUntil = 0, g_saveStateMessageSeconds = 2.5;
 bool g_saveStateMessageNew = false;
 
 bool SaveStateEmpty(const uint8_t* page) {
@@ -492,6 +492,15 @@ std::vector<HostContext::Place> SaveStatePlaces() {
     return places;
 }
 
+// Windows' own files that the stacks have addresses of, as a number. After an update they are others, and the code at those addresses too.
+uint64_t SaveStateSystem() {
+    uint64_t sum = 1;
+    for (const HostContext::Place& place : HostContext::Places()) {
+        if (place.stamp != 0 && place.name != "program") sum = (sum ^ place.stamp ^ place.size) * 0x100000001B3ull;
+    }
+    return sum;
+}
+
 // The same variable has the same one in every run of a build.
 std::vector<std::string> SaveStateKeys(const std::vector<SaveState::Detail::Variable>& variables) {
     std::map<std::string, uint32_t> seen;
@@ -610,6 +619,8 @@ void SaveStateWriteFile() {
         const uint32_t racedata = Memory::Read32(kSaveStateRacedata);
         SaveStateDisk::About of;
         of.build = SaveStateDisk::ThisBuild();
+        if (of.build == 0) return SaveStateFail("the game cannot read its own program file");
+        of.system = SaveStateSystem();
         of.time = int64_t(std::time(nullptr));
         of.race = g_saveStateRace;
         of.automatic = automatic;
@@ -634,6 +645,9 @@ void SaveStateWriteFile() {
     } catch (const std::bad_alloc&) {
         SaveStateDrop();  // the parts may have the wrong one
         g_saveStateFailed = "not enough memory";
+    } catch (const std::exception& e) {  // such as a folder's name Windows does not take; the race goes on
+        SaveStateDrop();
+        SaveStateFail(e.what());
     }
 }
 
@@ -672,8 +686,12 @@ const char* SaveStateMakeReady() {
     if (const char* const why = GuestFiberManager::SaveStateMakeRoom(g_saveStateReady.threads, g_saveStateMainTop, places)) return why;
     g_saveStateMoves = HostContext::MovesBetween(g_saveStateReady.places, places);
     for (const HostContext::Place& place : g_saveStateReady.places) {
-        if (std::none_of(places.begin(), places.end(), [&](const HostContext::Place& p) { return p.name == place.name && p.stamp == place.stamp; })) {
+        // An address in it would lead somewhere else, and the game would crash.
+        if (std::none_of(places.begin(), places.end(), [&](const HostContext::Place& p) {
+                return p.name == place.name && p.stamp == place.stamp && (p.size == place.size || place.name.starts_with("stack "));
+            })) {
             RT_LOGF("save-state", "not there any more, or another one: %s\n", place.name.c_str());
+            return "the game's memory is laid out in another way";
         }
     }
     if (HostContext::Moved(uintptr_t(g_saveStateReady.cpu), g_saveStateMoves) != reinterpret_cast<uintptr_t>(g_currentCpuContext)) {
@@ -709,7 +727,7 @@ void SaveStatePictures() {
     }
 }
 
-void SaveStateReadFile() {
+void SaveStatePutFile() {
     const auto start = std::chrono::steady_clock::now();
     g_saveStateFailed = nullptr;
     g_saveStateLoaded = false;
@@ -765,6 +783,15 @@ void SaveStateReadFile() {
     g_saveStateReady = {};
 }
 
+void SaveStateReadFile() {
+    try {
+        SaveStatePutFile();
+    } catch (const std::exception& e) {  // as above: part of the race is another one's by now
+        ShowRuntimeFatalPopup("the saved race could not be loaded", std::string(e.what()) + ". The file is as it was: close other programs and try again.");
+        std::_Exit(1);
+    }
+}
+
 // The race just begins as it would without the file.
 void SaveStateStartOver() {
     g_saveStateReader.reset();
@@ -798,10 +825,13 @@ void SaveStateBegin(uint32_t raceinfo) {
 
 // --- On the main thread
 
-void SaveStateSay(const char* text, const char* why = nullptr) {
+void SaveStateSay(const char* text, const char* why = nullptr, double seconds = 2.5) {
+    g_saveStateMessageSeconds = seconds;
     g_saveStateMessage = why != nullptr ? std::string(text) + ": " + why : std::string(text);
     g_saveStateMessageNew = true;
 }
+
+void SaveStateSayStartsOver(const char* why) { SaveStateSay("The race starts from the beginning. The saved one cannot go on", why, 15.0); }
 
 // Why there will be none, or null.
 const char* SaveStateRefusal(SaveStateWish wish) {
@@ -843,7 +873,8 @@ void SaveStateAfter() {
         RT_LOGF("save-state", "not done: %s\n", g_saveStateFailed);
         if (SaveStateTalks()) std::printf("[save-state] FAIL: not done: %s\n", g_saveStateFailed);
         std::fflush(stdout);
-        SaveStateSay(g_saveStateGoesOn ? "Cannot go on with the saved race" : "Cannot save the race", g_saveStateFailed);
+        if (g_saveStateGoesOn) SaveStateSayStartsOver(g_saveStateFailed);
+        else SaveStateSay("Cannot save the race", g_saveStateFailed);
         g_saveStateGoesOn = false;
         return;
     }
@@ -869,13 +900,20 @@ void SaveStateGrant() {
     g_saveStateWaited = 0;
     g_saveStateFileWork = wish == SaveStateWish::SaveFile || wish == SaveStateWish::LoadFile;
     if (g_saveStateFileWork) g_saveStateLastFile = std::chrono::steady_clock::now();  // the next automatic one: also after a failure
-    if (why == nullptr && wish == SaveStateWish::LoadFile) why = SaveStateMakeReady();
+    if (why == nullptr && wish == SaveStateWish::LoadFile) {
+        try {
+            why = SaveStateMakeReady();
+        } catch (const std::exception&) {
+            why = "not enough memory";
+        }
+    }
     if (why != nullptr) {
         if (wish == SaveStateWish::LoadFile) SaveStateStartOver();
         g_saveStateAutomatic = false;
         RT_LOGF("save-state", "cannot %s: %s\n", load ? "load" : "save", why);
         if (SaveStateTalks()) std::printf("[save-state] FAIL: cannot %s: %s\n", load ? "load" : "save", why);
-        SaveStateSay(load ? "Cannot load the race" : "Cannot save the race", why);
+        if (wish == SaveStateWish::LoadFile) SaveStateSayStartsOver(why);
+        else SaveStateSay(load ? "Cannot load the race" : "Cannot save the race", why);
         return;
     }
     if (wish == SaveStateWish::LoadFile) {
@@ -892,6 +930,7 @@ void SaveStateGrant() {
         return;
     }
     if (GuestFiberManager::SaveStateBeside(wish == SaveStateWish::SaveFile ? SaveStateWriteFile : SaveStateTakeAll)) SaveStateAfter();
+    else SaveStateSay("Cannot save the race", "not enough memory");
 }
 
 // The automatic saves: every so many minutes of real time while the race runs.
@@ -1000,9 +1039,10 @@ std::vector<std::string> SaveState::Continue(std::string_view file) {
         auto reader = std::make_unique<SaveStateDisk::Reader>();
         const std::string name = RuntimeConfigFile::PathToUtf8(path.filename());
         if (!reader->Open(path)) {
-            why = "The saved race cannot be used: " + reader->Error() + " (" + name + ").";
-        } else if (reader->Of().build != SaveStateDisk::ThisBuild()) {
-            why = "This race was saved by another build of the game. Only the build that saved a race can go on with it (" + name + ").";
+            why = reader->OtherBuild() ? "This race was saved by another build of the game. Only the build that saved a race can go on with it (" + name + ")."
+                                       : "The saved race cannot be used: " + reader->Error() + " (" + name + ").";
+        } else if (reader->Of().system != SaveStateSystem()) {
+            why = "Windows was updated after this race was saved, so the game cannot go on with it (" + name + ").";
         } else if (!reader->Check()) {  // the next one is the one before it
             why = "The saved race cannot be used: " + reader->Error() + " (" + name + ").";
         } else {
@@ -1020,7 +1060,7 @@ void SaveState::DrawHud() {
     const double now = ImGui::GetTime();
     if (g_saveStateMessageNew) {
         g_saveStateMessageNew = false;
-        g_saveStateMessageUntil = now + 2.5;
+        g_saveStateMessageUntil = now + g_saveStateMessageSeconds;
     }
     if (now >= g_saveStateMessageUntil || g_saveStateMessage.empty()) return;
     const ImGuiViewport* const view = ImGui::GetMainViewport();

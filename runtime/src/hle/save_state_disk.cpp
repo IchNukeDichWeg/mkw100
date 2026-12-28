@@ -291,26 +291,35 @@ bool SaveStateDisk::Reader::Open(const std::filesystem::path& path) {
         return false;
     }
     StateHeader header{};
-    if (!Fill() || filled_ < kStateHeaderSize) return false;
+    error_ = "it is no save state, or it was not finished";
+    size_t first = 0;
+    if (!file_->Read(first) || first < kStateHeaderSize) return false;
     std::memcpy(&header, file_->piece, sizeof header);
-    if (std::memcmp(header.magic, kStateMagic, sizeof header.magic) != 0) {
-        error_ = "it is no save state, or it was not finished";
-        return false;
-    }
+    if (std::memcmp(header.magic, kStateMagic, sizeof header.magic) != 0) return false;
     if (header.version != kStateVersion) {
-        error_ = "another version of the game made it";
+        otherBuild_ = true;
+        error_ = "another build of the game made it";
         return false;
     }
+    error_ = "the file is damaged";
     size_ = header.size;
     sum_ = header.sum;
     aboutSize_ = header.aboutSize;
-    if (aboutSize_ > size_ || aboutSize_ > (uint64_t(16) << 20) || !Start()) return false;
+    if (aboutSize_ < sizeof about_.build || aboutSize_ > size_ || aboutSize_ > (uint64_t(16) << 20) || !Start()) return false;
     std::vector<uint8_t> bytes(static_cast<size_t>(aboutSize_));
     if (!Bytes(bytes.data(), bytes.size())) return false;
+    // Before the rest is read: what a file has in it may be different in every build.
+    std::memcpy(&about_.build, bytes.data(), sizeof about_.build);
+    if (about_.build != ThisBuild() || about_.build == 0) {
+        otherBuild_ = true;
+        error_ = "another build of the game made it";
+        return false;
+    }
     SaveState::Detail::In in{bytes.data(), bytes.size()};
     SaveState::Detail::Read(in, about_);
-    if (!in.good || in.left != 0) error_ = "another version of the game made it";
-    return error_.empty();
+    if (!in.good || in.left != 0) return false;
+    error_.clear();
+    return true;
 }
 
 bool SaveStateDisk::Reader::Check() {
@@ -367,21 +376,20 @@ bool SaveStateDisk::Reader::Block(std::vector<uint8_t>& bytes) {
 std::vector<std::filesystem::path> SaveStateDisk::Files(const std::filesystem::path& folder, std::string& why) {
     std::vector<std::pair<int64_t, std::filesystem::path>> files;
     bool otherBuild = false;
+    std::string unusable;
     std::error_code error;
     for (std::filesystem::directory_iterator file(folder, error), end; !error && file != end; file.increment(error)) {
         const std::filesystem::path& path = file->path();
         // One with ".part" at the end is complete if the game ended just before it got its name.
         if (path.extension() != kStateEnding && !(path.extension() == ".part" && path.stem().extension() == kStateEnding)) continue;
         Reader reader;
-        if (!reader.Open(path)) continue;
-        if (reader.Of().build != ThisBuild()) {
-            otherBuild = true;
-        } else {
-            files.emplace_back(reader.Of().time, path);
-        }
+        if (reader.Open(path)) files.emplace_back(reader.Of().time, path);
+        else if (reader.OtherBuild()) otherBuild = true;
+        else unusable = reader.Error() + " (" + RuntimeConfigFile::PathToUtf8(path.filename()) + ")";
     }
     if (files.empty()) {
         why = otherBuild ? "The saved races were made by another build of the game. Only the build that saved a race can go on with it."
+              : !unusable.empty() ? "The saved race cannot be used: " + unusable + "."
                          : "There is no saved race in " + RuntimeConfigFile::PathToUtf8(folder) + ".";
     }
     std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.first > b.first; });

@@ -17,6 +17,8 @@ as it did the first time, which takes as long as then, and then goes on from the
 
 - **Only the build of the game that saved a race can go on with it.** After an update the game says so and does nothing to the file. Finish a
   long race before you update.
+- **A Windows update can end it too.** The saved race has addresses in Windows' own files. If those files are others now, the game says so instead
+  of going on. Finish a long race before you let Windows restart for updates.
 - **The last good save is safe.** A new one is written under another name (`.part`), checked to be complete, and only then takes the place of the
   last one, which stays as "... (before).mkwstate". Automatic saves (" auto" in the name) never replace one you made with F6. When
   the newest file is damaged, `Continue-Race.cmd` takes the one before it.

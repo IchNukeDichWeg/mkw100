@@ -1481,14 +1481,15 @@ struct ModelDraw {
 };
 } // namespace
 
-void TraceModelDraw(uint32_t listAddr) {
+// As TraceSailDraw: from gx_fifo.cpp (fromFifo) for a list called through the FIFO, on the GX worker and without callers.
+void TraceModelDraw(uint32_t listAddr, bool fromFifo) {
     const ModelTrace& trace = Models();
-    if (trace.file == nullptr || GxWorker::OnWorker()) return;
+    if (trace.file == nullptr || GxWorker::OnWorker() != fromFifo) return;
     const uint32_t info = Memory::Read32(0x809BD730);  // Raceinfo: the race's frame +0x20
     if (!Memory::IsObjectRam(info)) return;
     const uint32_t frame = Memory::Read32(info + 0x20);
     if (frame < trace.first || (frame - trace.first) % trace.every != 0 || (frame - trace.first) / trace.every >= trace.frames) return;
-    static std::unordered_map<uint32_t, std::string> names;  // game thread; an element stays where it is
+    static thread_local std::unordered_map<uint32_t, std::string> names;  // an element stays where it is
     auto known = names.find(listAddr);
     if (known == names.end()) known = names.emplace(listAddr, ModelName(listAddr)).first;
     ModelDraw draw{};
@@ -1504,7 +1505,7 @@ void TraceModelDraw(uint32_t listAddr) {
         draw.hash = 2166136261u;
         for (uint32_t i = 0; i < 48 && Memory::Contains(draw.matrices + 4 * i, 4); ++i) draw.hash = (draw.hash ^ Memory::Read32(draw.matrices + 4 * i)) * 16777619u;
     }
-    if (const CpuContext* cpu = TryGetCpuContext()) {
+    if (const CpuContext* cpu = fromFifo ? nullptr : TryGetCpuContext()) {
         draw.callers[0] = cpu->lr;
         uint32_t sp = cpu->gpr[1];
         for (size_t i = 1; i < draw.callers.size(); ++i) {
@@ -1530,7 +1531,7 @@ void TraceModelDraw(uint32_t listAddr) {
 
 extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes) {
     if (nbytes == 0 || listAddr == 0) return;
-    TraceModelDraw(listAddr);
+    if (!GxWorker::OnWorker()) TraceModelDraw(listAddr, false);
     if (!GxWorker::OnWorker()) TraceSailDraw(listAddr, nbytes);
     // Only a descriptor load in the list changes the descriptor; unreadable lists count as one.
     // With [video] gx_follow_layout (default on) the game thread follows the load instead

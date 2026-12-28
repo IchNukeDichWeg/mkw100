@@ -313,6 +313,7 @@ void EnsureAuroraFrameForFifo();
 bool ApiVtxArray(uint32_t attr, uint32_t& base, uint32_t& stride);
 // MKW100_TRACE_WINDMILL=1 (gx_dl.cpp).
 void TraceSailDraw(uint32_t listAddr, uint32_t nbytes);
+void TraceModelDraw(uint32_t listAddr, bool fromFifo);
 
 GXColor DecodeGxColor(uint32_t colorWord);
 void WriteGuestFloat(uint32_t addr, float value, const char* label = nullptr);

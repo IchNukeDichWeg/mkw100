@@ -7,6 +7,18 @@ measurements behind it are in [past-255.md](past-255.md).
 The build raises the base game's cap to 1024 racers (`PlayerSlots::kMaxPlayers`). Up to 255 racers
 it behaves exactly like main: the 12- and 255-racer reference races give main's hashes.
 
+## Reference races on the real start grid (28.12)
+
+With `MKW100_TEST_ROAD_GRID=1`, items on, the lists `real` of the test scripts; 1 and 6 kart threads give the same hashes on both builds.
+The branch differs from main because more hit items may be out at once and the item odds and points have changed.
+
+| Racers | main (1f14be3) | racers-10k-with-main (03d39f4) |
+|---|---|---|
+| 24 | `01df1ad64e7f9a07` / `2c5d83b4003d20fe` | `78af69e9de1f2550` / `23426a75f1c22b24` |
+| 255 | `a7d203cea9b171a6` / `d7b191d57df5e5e1` | `1ebbd6c8aed623e3` / `568969031aaa2dd4` |
+
+All hashes further down come from the old test grid (karts past the first places all on one spot) unless they say otherwise.
+
 ## Results (headless VS, course 0x08, CPU racers)
 
 The two-race rows run `run-1k.ps1 -Series 2` (`MKW100_TEST_SERIES`, `--race-auto`): racer 0 is a

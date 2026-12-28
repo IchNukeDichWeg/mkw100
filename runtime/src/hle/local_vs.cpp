@@ -33,6 +33,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <charconv>
+#include <climits>
 #include <stdexcept>
 #include <string_view>
 #include <numeric>
@@ -84,7 +85,9 @@ constexpr int kMaxLapKoPerLap = 25;
 std::atomic<int> lapKoPerLap{0};
 std::atomic<int> cpuTier{0};   // this race: 1 Very Hard, 2 Impossible, from the CPU row (PrepareRace)
 std::atomic<int> bootTier{0};  // --race-very-hard / --race-impossible; Initialize runs after arguments and must not clear it
-std::atomic<uint32_t> scoring{uint32_t(LocalVs::Scoring::ClassicSpread)};
+std::atomic<uint32_t> scoring{uint32_t(LocalVs::Scoring::Steps)};
+std::atomic<bool> minimap{true};     // [local_vs] minimap
+std::atomic<bool> megaCloud{false};  // [local_vs] mega_cloud (thunder_cloud.cpp)
 // Generous by default: with Even at 255 racers the top 21 got first-place items and the top ~42
 // the two weakest rows (user report); Generous gives the first row to the top 2.
 std::atomic<uint32_t> itemDistribution{uint32_t(LocalVs::ItemDistribution::Generous)};
@@ -92,8 +95,8 @@ std::atomic<uint32_t> itemCycler{uint32_t(LocalVs::ItemCycler::Off)};
 constexpr std::array<const char*,3> cyclerKeys{{"off","debug","infinite"}};
 constexpr std::array<const char*,3> cyclerNames{{"Off","Debug (items used up)","Infinite"}};
 // Config.toml values for the two balancing options, in enum order.
-constexpr std::array<const char*,3> scoringKeys{{"classic_spread","classic_top12","linear"}};
-constexpr std::array<const char*,3> scoringNames{{"Classic, spread over the field","Classic, top 12 only","Linear (N..1, +3/+1 for 1st/2nd)"}};
+constexpr std::array<const char*,4> scoringKeys{{"steps","classic_spread","classic_top12","linear"}};
+constexpr std::array<const char*,4> scoringNames{{"Simple steps","Classic, spread over the field","Classic, top 12 only","Linear (N..1, +3/+1 for 1st/2nd)"}};
 constexpr std::array<const char*,4> itemKeys{{"even","generous","tight","classic_top11"}};
 constexpr std::array<const char*,4> itemNames{{"Even","Generous","Tight","Classic top 11"}};
 // The game's 12-player VS points (row 12 of the u8[12][12] table at 0x80890030).
@@ -205,6 +208,8 @@ void Initialize() {
     local_vs_detail::impossibleBoost = std::clamp(int(c.localVsImpossibleBoost.value_or(80)), 0, local_vs_detail::kMaxCpuBoost);
     local_vs_detail::lapKoPerLap = std::clamp(int(c.localVsLapKoPerLap.value_or(0)), 0, local_vs_detail::kMaxLapKoPerLap);
     local_vs_detail::speedometer = c.localVsSpeedometer.value_or(true);
+    local_vs_detail::minimap = c.localVsMinimap.value_or(true);
+    local_vs_detail::megaCloud = c.localVsMegaCloud.value_or(false);
     local_vs_detail::scoring = local_vs_detail::ParseKey(c.localVsScoring, local_vs_detail::scoringKeys);
     local_vs_detail::itemDistribution = c.localVsItemDistribution
         ? local_vs_detail::ParseKey(c.localVsItemDistribution, local_vs_detail::itemKeys)
@@ -219,14 +224,53 @@ int LapKoPerLap() { return local_vs_detail::lapKoPerLap.load(); }
 int CpuSpeedBoost(int tier) { return tier >= 2 ? local_vs_detail::impossibleBoost.load() : local_vs_detail::veryHardBoost.load(); }
 ItemCycler CurrentItemCycler() { return ItemCycler(local_vs_detail::itemCycler.load()); }
 ItemDistribution CurrentItemDistribution() { return ItemDistribution(local_vs_detail::itemDistribution.load()); }
+bool ShowMinimap() { return local_vs_detail::minimap.load(); }
+static bool MegaCloudGame() {  // Retro Rewind, Insane Kart Wii and others have one of their own
+    const ModBuild::Kind kind = ModBuild::Current();
+    return (kind == ModBuild::Kind::None || kind == ModBuild::Kind::GeckoCodes) && !RuntimeProduct::IsRetroRewind();
+}
+bool MegaCloud() { return local_vs_detail::megaCloud.load() && MegaCloudGame() && !Netplay::Active(); }
+// Clean steps from last place (0 points) up: +1 a place, then +2, then +3, then +5 within the top group (3% of the field, at least 3), and
+// the winner 10 ahead of 2nd. The parts with +1, +2 and +3 are as equal as they can be with a multiple of 10 for the winner; of two equally
+// good ways the one with more points. 24 racers: 60, 50, 45, 40 ...; 255: 540, 530, 525, 520 ...; 10,000: 20,900, 20,890 ...
+namespace {
+struct StepParts { int count = 0, top = 0, threes = 0, twos = 0, ones = 0; };
+StepParts SplitSteps(int count) {
+    StepParts best;
+    best.count = count;
+    best.top = std::max(3, (count * 3 + 50) / 100);
+    const int steps = count - best.top - 1, base = 10 + 5 * (best.top - 1);
+    const int threes = steps / 3, twos = (steps - threes) / 2, ones = steps - threes - twos;
+    std::array<int, 3> bestKey{{INT_MAX, 0, 0}};
+    for (int a = std::max(1, threes - 5); a <= threes + 5; ++a) {
+        for (int b = std::max(1, twos - 10); b <= twos + 10; ++b) {
+            const int c = steps - a - b, first = base + 3 * a + 2 * b + c;
+            if (c < 1 || first % 10 != 0) continue;
+            const int da = std::abs(a - threes), db = std::abs(b - twos), dc = std::abs(c - ones);
+            const std::array<int, 3> key{{std::max({da, db, dc}), da + db + dc, -first}};
+            if (key < bestKey) { bestKey = key; best.threes = a; best.twos = b; best.ones = c; }
+        }
+    }
+    return best;
+}
+} // namespace
+static uint32_t StepPoints(uint32_t place, uint32_t count) {
+    thread_local StepParts parts;  // the split is worked out once for each racer count
+    if (parts.count != int(count)) parts = SplitSteps(int(count));
+    const int behind = int(count - place), low = std::min(behind, parts.ones + parts.twos + parts.threes);
+    const int one = std::min(low, parts.ones), two = std::min(low - one, parts.twos);
+    return uint32_t(one + 2 * two + 3 * (low - one - two) + 5 * (behind - low) + (place == 1 ? 5 : 0));
+}
 uint32_t PointsFor(uint32_t place, uint32_t count) {
     using namespace local_vs_detail;
     if (place<1 || place>count) return 0;
+    if (Scoring(scoring.load()) == Scoring::Steps && count > 12) return StepPoints(place, count);
     switch (Scoring(scoring.load())) {
     case Scoring::Linear:
         return count-place+1+(place==1 ? 3 : place==2 ? 1 : 0);
     case Scoring::ClassicTop12:
         return place<=classicPoints.size() ? classicPoints[place-1] : 0;
+    case Scoring::Steps:  // up to 12 racers: the game's own points
     case Scoring::ClassicSpread:
     default: {
         // The 12-player curve stretched over the field (1st..last -> 15..0) and scaled by
@@ -529,6 +573,11 @@ void DrawSettings() {
         resultsScroll = roll;
         RuntimeConfigFile::WriteSetting("local_vs", "results_scroll", roll ? "true" : "false");
     }
+    bool map = minimap.load();
+    if (ImGui::Checkbox("Show the minimap", &map)) {
+        minimap = map;
+        RuntimeConfigFile::WriteSetting("local_vs", "minimap", map ? "true" : "false");
+    }
     bool total = racerTotal.load();
     if (ImGui::Checkbox("Show the racer count under your place", &total)) {
         racerTotal = total;
@@ -616,6 +665,14 @@ void DrawSettings() {
         instantBoxes = boxes;
         RuntimeConfigFile::WriteSetting("local_vs", "instant_boxes", boxes ? "true" : "false");
     }
+    if (LocalVs::MegaCloudGame()) {
+        bool cloud = megaCloud.load();
+        if (ImGui::Checkbox("Thunder Cloud makes you giant", &cloud)) {
+            megaCloud = cloud;
+            RuntimeConfigFile::WriteSetting("local_vs", "mega_cloud", cloud ? "true" : "false");
+        }
+        ImGui::TextUnformatted("When it strikes, whoever holds it gets a Mega Mushroom instead of being small. Offline.");
+    }
     {
         static constexpr const char* kDifficulties[] = {"Rules page", "Easy", "Normal", "Hard", "Very Hard", "Impossible"};
         int difficulty = cpuDifficulty.load();
@@ -652,6 +709,7 @@ void DrawSettings() {
     }
     {
         const uint32_t n = std::max(13, LocalVs::DesiredCount());
+        if (score == int(LocalVs::Scoring::Steps)) ImGui::TextUnformatted("From the back: +1 a place, then +2, then +3, +5 at the top. 1st gets 10 more than 2nd.");
         ImGui::Text("At %u racers: 1st %u, 2nd %u, 3rd %u, middle %u, last %u.", n, LocalVs::PointsFor(1,n),
                     LocalVs::PointsFor(2,n), LocalVs::PointsFor(3,n), LocalVs::PointsFor((n+1)/2,n), LocalVs::PointsFor(n,n));
     }
@@ -2177,7 +2235,16 @@ extern "C" void LocalVs_ComputeGpRank_8052daf0(CpuContext* ctx) {
     if (count <= 12 || player < 0x80000000u) { MKW_GUEST_NEXT(8052DAF0)(ctx); return; }
     const uint32_t best = std::max<uint32_t>(LocalVs::PointsFor(1, count) * 4, 1);
     const uint32_t total = Memory::Read16(player + 0xDA);
-    Memory::Write16(player + 0xDA, uint16_t(std::min<uint32_t>(total * 60 / best, 60)));
+    uint32_t whole = total;
+    if (total == LocalVs::kFieldFull) {  // more than the field holds (4 wins of 10,000 racers are 83,600): the number kept for this slot
+        const uint32_t racedata = Memory::Read32(MKW_GADDR(809BD728));
+        for (uint32_t slot = 0; slot < 12; ++slot) {
+            if (player != local_vs_detail::Player(racedata + 0x20, slot) && player != local_vs_detail::Player(racedata + 0xC10, slot)) continue;
+            whole = std::max(total, slot < LocalVs::awardTotals.size() ? LocalVs::awardTotals[slot] : LocalVs::SeriesTotal(slot, total));
+            break;
+        }
+    }
+    Memory::Write16(player + 0xDA, uint16_t(std::min<uint32_t>(whole * 60 / best, 60)));
     MKW_GUEST_NEXT(8052DAF0)(ctx);
     Memory::Write16(player + 0xDA, uint16_t(total));
 }

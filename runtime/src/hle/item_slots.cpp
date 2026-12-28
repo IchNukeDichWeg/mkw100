@@ -327,7 +327,7 @@ extern "C" void ItemSlotTable_Remap_807bad20(CpuContext* ctx) {
     // Thunder Cloud, the one item that hurts its holder, forward too (2nd of 24 got the 12-player
     // 3rd-place odds). There a position's cloud weight is the lower of its Generous and its Even
     // row's: never more than Even gives, never more than before, and the first four of 24 get none.
-    const bool stingyCloud = distribution == LocalVs::ItemDistribution::Generous;
+    const bool stingyCloud = distribution == LocalVs::ItemDistribution::Generous && !LocalVs::MegaCloud();  // a good item then
     for (uint32_t position = 0; position < count; ++position) {
         const uint32_t row = LocalVs::ItemRowFor(position, count, rows, distribution);
         for (uint32_t i = 0; i < rowBytes; ++i) {

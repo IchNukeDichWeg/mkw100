@@ -64,7 +64,9 @@ struct RuntimeUserConfig {
     std::optional<uint32_t> localVsImpossibleBoost;      // (80)
     std::optional<uint32_t> localVsLapKoPerLap;          // 0: Retro Rewind's setting, else 1..25
     std::optional<bool> localVsImpossibleCpus;
-    std::optional<std::string> localVsScoring;           // "classic_spread", "classic_top12", "linear"
+    std::optional<std::string> localVsScoring;           // "steps" (default), "classic_spread", "classic_top12", "linear"
+    std::optional<bool> localVsMinimap;                  // show the minimap (default true)
+    std::optional<bool> localVsMegaCloud;                // base game, offline: a Thunder Cloud makes its holder giant (default false)
     std::optional<std::string> localVsItemDistribution;  // "even", "generous", "tight", "classic_top11"
     std::optional<std::string> localVsItemOddsYou, localVsItemOddsCpu;  // "bullet:3,star:0.5:1:4" (item_slots.cpp)
     std::optional<std::string> localVsItemCycler;        // "off", "debug", "infinite"
@@ -565,6 +567,8 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsImpossibleBoost = FindConfigUint(document, "local_vs", "impossible_boost");
     config.localVsLapKoPerLap = FindConfigUint(document, "local_vs", "lap_ko_per_lap");
     config.localVsImpossibleCpus = FindConfigValue<bool>(document, "local_vs", "impossible_cpus");
+    config.localVsMinimap = FindConfigValue<bool>(document, "local_vs", "minimap");
+    config.localVsMegaCloud = FindConfigValue<bool>(document, "local_vs", "mega_cloud");
     config.localVsScoring = FindConfigValue<std::string>(document, "local_vs", "scoring");
     config.localVsItemDistribution = FindConfigValue<std::string>(document, "local_vs", "item_distribution");
     config.localVsItemOddsYou = FindConfigValue<std::string>(document, "local_vs", "item_odds_you");

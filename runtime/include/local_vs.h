@@ -78,7 +78,11 @@ int BootLaps();
 int BootCpuTier();
 void ResetBootOptions();
 // Expanded (13+) offline VS balancing, F10 and Config.toml [local_vs] scoring / item_distribution.
-enum class Scoring : uint32_t { ClassicSpread, ClassicTop12, Linear };
+enum class Scoring : uint32_t { Steps, ClassicSpread, ClassicTop12, Linear };
+// F10 "Show the minimap" ([local_vs] minimap, default on); display only.
+bool ShowMinimap();
+// F10 "Your own Thunder Cloud makes you giant" ([local_vs] mega_cloud, default off): on, offline, and no mod that may have its own.
+bool MegaCloud();
 enum class ItemDistribution : uint32_t { Even, Generous, Tight, ClassicTop11 };
 ItemDistribution CurrentItemDistribution();
 // Debug item cycler (runtime/src/hle/item_cycler.cpp), any offline race.

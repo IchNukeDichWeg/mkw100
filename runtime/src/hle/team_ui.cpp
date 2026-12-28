@@ -315,6 +315,16 @@ void TeamUiMapTrace(uint32_t marker) {
             TeamUiInRam(chara) ? Memory::Read8(chara + kPaneAlpha) : 0);
 }
 
+// CtrlRace2DMap::OnUpdate(this): F10 "Show the minimap" off hides the whole map with its markers (UIControl +0x80, any value but 0, also
+// stops the drawing of what is in it). The game itself only writes 0 or 1 there, so a 2 is ours to take back.
+extern "C" void TeamUi_MapUpdate_807eab3c(CpuContext* ctx) {
+    const uint32_t hidden = ctx->gpr[3] + kMarkerHidden;
+    if (!LocalVs::ShowMinimap()) Memory::Write8(hidden, 2);
+    else if (Memory::Read8(hidden) == 2) Memory::Write8(hidden, 0);
+    MKW_GUEST_NEXT(807EAB3C)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807EAB3C, TeamUi_MapUpdate_807eab3c, "TeamUi_MapUpdate_807eab3c");
+
 // CtrlRace2DMapCharacter::OnUpdate(this)
 extern "C" void TeamUi_MapCharacterUpdate_807eb250(CpuContext* ctx) {
     const uint32_t marker = ctx->gpr[3];

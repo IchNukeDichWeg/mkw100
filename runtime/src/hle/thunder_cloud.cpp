@@ -32,6 +32,8 @@
 #include "abi_bridge.h"
 #include "guest_abi/player_slots.h"
 #include "guest_function_imports.h"
+#include "hle/teams.h"
+#include "local_vs.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -211,3 +213,18 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
 }
 
 } // namespace ThunderCloud
+
+// The strike of a Thunder Cloud on the kart that holds it (Kart::Link*), when its time is up: ObjKumo has let go of the kart by now. The
+// game leaves out a kart that can't be hit and shrinks the others (Kart::Movement 0x805805EC). With "Thunder Cloud makes you giant" (F10,
+// off by default, base game, offline) the kart gets the Mega Mushroom's effect instead, as from the item (Item::Player::ActivateMega).
+// Not in a Bullet Bill, a cannon or Lakitu's hands: nothing happens there. A bump still passes the cloud on, for everybody.
+extern "C" void ThunderCloud_Strike_807987ec(CpuContext* ctx) {
+    if (!LocalVs::MegaCloud()) { MKW_GUEST_NEXT(807987EC)(ctx); return; }
+    const uint32_t pointers = Memory::Read32(ctx->gpr[3]), state = Memory::IsObjectRam(pointers) ? Memory::Read32(pointers + 4) : 0;
+    if (!Memory::IsObjectRam(state)) return;
+    const bool busy = (Memory::Read32(state + 4) & 0x10u) != 0 || (Memory::Read32(state + 8) & 0x11Fu) != 0 || (Memory::Read32(state + 0xC) & 0x0A0C6000u) != 0;
+    static uint32_t strikes = 0;
+    if ((++strikes & (strikes - 1)) == 0) RT_LOGF("thunder-cloud", "strike %u: %s\n", strikes, busy ? "the kart can't take it now" : "giant");
+    if (!busy) InvokeIndirectCpu(0x807986B4, ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807987EC, ThunderCloud_Strike_807987ec, "ThunderCloud_Strike_807987ec");

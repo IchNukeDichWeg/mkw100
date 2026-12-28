@@ -62,7 +62,9 @@ void SetDesiredCount(int count);
 void KoKeep(const std::vector<uint32_t>& kept);
 // [local_vs] laps (F10): laps for offline GP and VS races, 1..9; 0 keeps the game's 3 (race_laps.cpp).
 int Laps();
-// [local_vs] crowd (F10): past 255 racers, what karts in a crowd near the camera do (far_pairs.cpp).
+// [local_vs] crowd (F10): what karts in a crowd near the camera do (far_pairs.cpp), in races of kCrowdRacers and more. With fewer, all
+// karts are solid everywhere.
+constexpr uint32_t kCrowdRacers = 1000;
 enum class CrowdRule { Push, Through, Solid };
 CrowdRule Crowd();
 CrowdRule CrowdRuleOf(std::string_view name);  // "push", "through" or "solid"; the default for anything else

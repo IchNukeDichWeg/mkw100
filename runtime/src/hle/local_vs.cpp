@@ -68,7 +68,7 @@ std::atomic<int> startPosition{0};
 // The place it gives you in the series' first race (PrepareRace; AfterInitRace puts you there), 0: the
 // game's own grid.
 uint32_t firstRaceStart = 0;
-// [local_vs] crowd: past 255 racers, karts in a crowd (far_pairs.cpp). Passing through stays the default until the push is measured.
+// [local_vs] crowd: from 1,000 racers on, karts in a crowd (far_pairs.cpp). Passing through stays the default until the push is measured.
 constexpr LocalVs::CrowdRule kCrowdDefault = LocalVs::CrowdRule::Through;
 constexpr std::array<const char*, 3> kCrowdNames = {"push", "through", "solid"};  // by CrowdRule
 std::atomic<LocalVs::CrowdRule> crowd{kCrowdDefault};
@@ -613,9 +613,10 @@ void DrawSettings() {
         crowd = CrowdRule(crowdRule);
         RuntimeConfigFile::WriteSetting("local_vs", "crowd", RuntimeConfigFile::FormatString(kCrowdNames[size_t(crowdRule)]));
     }
-    ImGui::TextUnformatted("Past 255 racers, offline. Push apart: they bump, and pass through each other only in");
-    ImGui::TextUnformatted("a jam. Drive through: wherever they are packed tight. Always solid: a jam can hold you");
-    ImGui::TextUnformatted("for good. Stars, megas and Bullet Bills always hit. Applies at once.");
+    ImGui::Text("Only with %u racers or more, offline. With fewer, karts always bump.", kCrowdRacers);
+    ImGui::TextUnformatted("Push apart: they bump, and pass through each other only in a jam. Drive through:");
+    ImGui::TextUnformatted("wherever they are packed tight. Always solid: a jam can hold you for good. Stars,");
+    ImGui::TextUnformatted("megas and Bullet Bills always hit. Applies at once.");
     bool careful = carefulCpus.load();
     if (ImGui::Checkbox("Computer racers drive more carefully", &careful)) {
         carefulCpus = careful;

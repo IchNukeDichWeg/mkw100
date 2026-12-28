@@ -671,6 +671,7 @@ measured. `"push"`: passing through is for karts in a jam (standing for 60 frame
 crowd) and for those that come from far away; they are moved apart sideways, at most 4 units a frame, only on a floor and only where 130 units to
 that side there is one, and are solid from 150 units on. Each CPU also goes to a lane of its own over the next route points, 150
 units a point (`FarPairs_Lane`; near the camera or not, no search). `"solid"`: always solid. The old `crowd_through = false` counts as solid.
+All three only from 1,000 racers on (`LocalVs::kCrowdRacers`).
 `MKW100_TEST_CROWD=push|through|solid`, `MKW100_TEST_LANES=0`. `[far-pairs] crowd` in the log, every 600 frames of the race: how many
 karts near the camera are inside each other (less than 100 units apart), how many times, for how long, and how many stand.
 
@@ -742,11 +743,15 @@ grass (DK Summit, DS Peach Gardens, Rainbow Road) give the same race to the bit.
 `MKW100_TEST_GRID_COUNTS=<racers>,...` lays the grids of these fields too and logs them. Races of the CPU-driven tests stand on the block grid and are
 the same as before.
 
-## Far-pair kart collision skip, on past 255 (22.12)
+## Far-pair kart collision skip, on from 1,000 racers (22.12, limit moved 28.12)
+
+**From 1,000 racers on since 28.12. (not built or run yet), past 255 before.** With 256 to 999 racers all karts are solid now, near and far from the
+camera, and "Karts in a crowd" does nothing. At 512 the skip had saved nothing measurable, and karts had 0 to 2 others close by outside
+the start. So every hash below for 256 to 999 racers is of the old rule; `MKW100_TEST_FAR_PAIRS=3000` gives that one back, to compare.
 
 **Results past 255 racers change on purpose.** Two karts that are both more than 3000 units from
 every camera no longer test each other for kart-to-kart collision (`far_pairs.cpp`; how it works and
-what it saves: [fps-limits.md](fps-limits.md)). It is on by default past 255 racers and off online,
+what it saves: [fps-limits.md](fps-limits.md)). It is on by default (see above for how many racers) and off online,
 where every PC must simulate the same race. Up to 255 racers nothing changes.
 
 The hashes recorded in this file past 255 racers were made without it. To compare with them, set

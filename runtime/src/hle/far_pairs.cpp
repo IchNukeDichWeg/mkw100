@@ -8,7 +8,7 @@
 // far: this check is also what makes those hit, and far CPUs' stars did not (r1k-star-w45). Kart-vs-kart is the one cost that grows with the square of the racer
 // count (fps-limits.md), and at large counts most pairs are far from the camera.
 //
-// On by default (distance 3000) in races of more than 255, where it saves 8-10% of the game
+// On by default (distance 3000) in races of LocalVs::kCrowdRacers (1,000) and more; until 28.12.2026 past 255. It saves 8-10% of the game
 // thread at 1024 (nothing measurable at 512). MKW100_TEST_FAR_PAIRS=0 turns it off; any other value sets the distance and
 // applies past 12. Never online: each PC's camera differs, so lockstep peers would skip
 // different pairs and desync.
@@ -26,7 +26,8 @@
 // a start; in the jam above 5 to 14 (Tests: MKW100_TEST_POSITIONS). It turns solid again once at most kFew are that close and none
 // is within kRoom, where karts would be inside each other. A kart that comes near the camera, or has stood for a second (the player's
 // too: then until it has driven for two seconds), is treated the same. Karts push each other from about 200 units on. Two karts pass
-// through each other only if both are like that; everybody else is solid. Only where far pairs are skipped: past 255, offline.
+// through each other only if both are like that; everybody else is solid. Only where far pairs are skipped: from 1,000 racers on, offline.
+// With fewer, every kart is solid, near and far, so none can arrive inside another (the user, 28.12.2026).
 //
 // With computer racers on the same line that can last for the whole race: a train of karts inside each other (the user, 28.12.2026).
 // So the F10 setting "Karts in a crowd" ([local_vs] crowd) has three ways:
@@ -79,7 +80,7 @@ float Pair_Distance(uint32_t racers) {
     if (Netplay::Active()) return 0.0f;
     if (RaceStudio::NoBumps()) return 1.0f;  // everybody is farther away than that
     if (v) return racers > 12 ? float(std::atof(v)) : 0.0f;
-    return racers > 255 ? 3000.0f : 0.0f;
+    return racers >= LocalVs::kCrowdRacers ? 3000.0f : 0.0f;
 }
 
 // 1 for a kart that passes through others (far from every camera, or in a crowd), by its unit in the EntityManager's pool
@@ -338,7 +339,7 @@ double FarPairs_Lane(uint32_t tracker, double place) {
     constexpr float kLaneStep = 150.0f, kShare = 0.8f;
     if (off || !WideBytes::Enabled() || Netplay::Active() || Crowd_Rule() != LocalVs::CrowdRule::Push) return place;
     const uint32_t rd = Memory::Read32(0x809BD728);
-    if (!Pair_InRam(rd) || WideBytes::Read(rd + 0x24) <= 255) return place;
+    if (!Pair_InRam(rd) || Pair_Distance(WideBytes::Read(rd + 0x24)) <= 0) return place;  // the same races as the rest
     const uint32_t raceinfo = Memory::Read32(0x809BD730);
     if (!Pair_InRam(raceinfo) || Memory::Read32(raceinfo + 0x28) < 2) return place;  // on the grid: start_route.cpp says where to
     const float own = Memory::ReadFloat32(tracker + 0x28), half = Memory::ReadFloat32(tracker + 0x24);

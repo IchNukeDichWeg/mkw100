@@ -760,7 +760,7 @@ extern "C" void KartLoops_GetPlayer_80590100(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x80590100, KartLoops_GetPlayer_80590100, "KartLoops_GetPlayer_80590100");
 
 // AI::EnemyRouteHolder: the place across the road that no other racer heading for the same route point has.
-double FarPairs_Lane(uint32_t tracker, double place);  // far_pairs.cpp: a lane of its own past 255 racers
+double FarPairs_Lane(uint32_t tracker, double place);  // far_pairs.cpp: a lane of its own from 1,000 racers on
 extern "C" void KartLoops_RoutePlace_8073c394(CpuContext* ctx) {
     const uint32_t tracker = ctx->gpr[4];
     if (!KartLoops_RoutePlace(ctx)) MKW_GUEST_NEXT(8073C394)(ctx);

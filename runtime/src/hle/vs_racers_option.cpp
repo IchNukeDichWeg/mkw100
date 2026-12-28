@@ -203,9 +203,10 @@ void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option) {
     ctx->gpr[3] = info; Call(ctx, kTextInfoInit);
     Memory::Write32(info, option + 1);
     // This start is made for fewer (LocalVs::PlanStart); F10 says the same.
-    const char* const later = int(option) >= LocalVs::MaxRacers() ? " (after restart)" : "";
+    const std::string count = std::to_string(option + 1);
+    const std::string text = int(option) >= LocalVs::MaxRacers() ? count + " (restart)" : "Racers: " + count;  // the box holds 16 letters
     // The race count's value message reads "Races: N"; this row says "Racers: N" (a runtime label).
-    const uint32_t value = CustomMessages::LabelBmg(kRacersValueSlot, "Racers: " + std::to_string(option + 1) + later, kValueBmg);
+    const uint32_t value = CustomMessages::LabelBmg(kRacersValueSlot, text, kValueBmg);
     ctx->gpr[1] = sp; ctx->gpr[3] = textControl; ctx->gpr[4] = value ? value : kValueBmg; ctx->gpr[5] = info;
     Call(ctx, kSetMessage);
     *ctx = entry;

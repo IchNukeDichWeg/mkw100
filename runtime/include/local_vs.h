@@ -63,6 +63,8 @@ void KoKeep(const std::vector<uint32_t>& kept);
 // [local_vs] laps (F10): laps for offline GP and VS races, 1..9; 0 keeps the game's 3 (race_laps.cpp).
 int Laps();
 bool CrowdThrough();  // past 255 racers: karts in a jam near the camera pass through each other (far_pairs.cpp)
+bool CarefulCpus();  // computer racers fall off and get stuck less (cpu_way.cpp)
+void CarefulCpusThisRun();  // --race-careful-cpus
 bool PlaceSound();  // the sound when a player's place changes, in any race (rank_sound_pitch.cpp)
 void SetBootLaps(int laps);  // --race-laps, for this run only
 // The results after the race roll by themselves from your place up to the winner ([local_vs] results_scroll, F10; --race-results=scroll for

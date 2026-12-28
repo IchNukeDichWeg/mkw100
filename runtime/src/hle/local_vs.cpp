@@ -67,6 +67,7 @@ std::atomic<int> startPosition{0};
 // game's own grid.
 uint32_t firstRaceStart = 0;
 std::atomic<bool> crowdThrough{true};  // [local_vs] crowd_through: past 255 racers, karts in a jam pass through each other
+std::atomic<bool> carefulCpus{false};  // [local_vs] careful_cpus: computer racers fall off and get stuck less, offline (cpu_way.cpp)
 std::atomic<bool> resultsScroll{false};  // [local_vs] results_scroll: the results roll up to the winner by themselves
 std::atomic<bool> racerTotal{false};  // [local_vs] racer_total: past 255 racers, the count under your place
 std::atomic<bool> placeSound{true};  // [local_vs] place_sound: the sound when your place changes (rank_sound_pitch.cpp)
@@ -150,10 +151,6 @@ void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
         seriesCharacter[firstCpu + i] = uint8_t(rivals[i].character);
         seriesVehicle[firstCpu + i] = uint8_t(rivals[i].vehicle / 3);  // which one of its weight class
     }
-    seriesId.fetch_add(1);
-}
-constexpr std::array<const char*,24> names{{"Mario","Baby Peach","Waluigi","Bowser","Baby Daisy","Dry Bones","Baby Mario","Luigi","Toad","Donkey Kong","Yoshi","Wario","Baby Luigi","Toadette","Koopa Troopa","Daisy","Peach","Birdo","Diddy Kong","King Boo","Bowser Jr.","Dry Bowser","Funky Kong","Rosalina"}};
-uint32_t Player(uint32_t scenario, uint32_t id) {
     for (uint32_t i = firstCpu; i < racers && i < seriesCharacter.size(); ++i) {  // F10: every racer a custom character
         const auto look = BaseSkins::EveryoneLook(i - firstCpu, racers, firstCpu);
         if (!look) break;
@@ -161,6 +158,10 @@ uint32_t Player(uint32_t scenario, uint32_t id) {
         seriesCharacter[i] = uint8_t(look->character);
         seriesVehicle[i] = uint8_t(look->vehicle / 3);
     }
+    seriesId.fetch_add(1);
+}
+constexpr std::array<const char*,24> names{{"Mario","Baby Peach","Waluigi","Bowser","Baby Daisy","Dry Bones","Baby Mario","Luigi","Toad","Donkey Kong","Yoshi","Wario","Baby Luigi","Toadette","Koopa Troopa","Daisy","Peach","Birdo","Diddy Kong","King Boo","Bowser Jr.","Dry Bowser","Funky Kong","Rosalina"}};
+uint32_t Player(uint32_t scenario, uint32_t id) {
     return PlayerSlots::PlayerAddress(Memory::Read32(MKW_GADDR(809BD728)), scenario, id);
 }
 uint32_t RaceCount() {
@@ -194,6 +195,7 @@ void Initialize() {
     local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
     local_vs_detail::startPosition = std::clamp(int(c.localVsStartPosition.value_or(0)), 0, local_vs_detail::kRandomStart);
     local_vs_detail::crowdThrough = c.localVsCrowdThrough.value_or(true);
+    if (c.localVsCarefulCpus.value_or(false)) local_vs_detail::carefulCpus = true;  // --race-careful-cpus may have set it
     if (c.localVsResultsScroll.value_or(false)) local_vs_detail::resultsScroll = true;  // --race-results may have set it
     local_vs_detail::racerTotal = c.localVsRacerTotal.value_or(false);
     local_vs_detail::placeSound = c.localVsPlaceSound.value_or(true);
@@ -372,6 +374,8 @@ uint32_t LocalPlayers() {
     return humans;
 }
 bool CrowdThrough() { return local_vs_detail::crowdThrough.load(); }
+bool CarefulCpus() { return local_vs_detail::carefulCpus.load(); }
+void CarefulCpusThisRun() { local_vs_detail::carefulCpus = true; }
 bool PlaceSound() { return local_vs_detail::placeSound.load(); }
 
 // SectionMgr (0x809C1E38) +0x98 -> +0x124, low byte.
@@ -519,6 +523,13 @@ void DrawSettings() {
     }
     ImGui::TextUnformatted("Past 255 racers, offline: only where they are packed tight. Stars, megas and");
     ImGui::TextUnformatted("Bullet Bills always hit. Off: a jam can hold you for good. Applies at once.");
+    bool careful = carefulCpus.load();
+    if (ImGui::Checkbox("Computer racers drive more carefully", &careful)) {
+        carefulCpus = careful;
+        RuntimeConfigFile::WriteSetting("local_vs", "careful_cpus", careful ? "true" : "false");
+    }
+    ImGui::TextUnformatted("They fall off the road and get stuck at walls less often. Any race, offline.");
+    ImGui::TextUnformatted("Applies at once.");
     bool varied = diversity.load();
     if (ImGui::Checkbox("Varied CPU characters, karts and bikes", &varied)) {
         diversity = varied;

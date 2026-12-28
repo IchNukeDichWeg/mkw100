@@ -139,6 +139,9 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `knockout` | 0 to 600 s | 0 | every so many seconds the racers at the back go out, see below |
 | `knockout_racers` | 0 to 5000 | 0 | how many at a time; 0 is a tenth of the field, which makes ten rounds |
 | `knockout_me` | 0, 1 | 1 | 0: you cannot be sent out before the last knockout |
+| `knockout_fall` | 0, 1 | 0 | elimination: whoever falls off is out, and the last one driving wins. Also together with `knockout`. With `knockout_me:0` you stay in |
+| `knockout_hit` | 0, 1, 2 | 0 | whoever is hit is out: 1 by anything (items, stars, giants, things on the course), 2 only by an explosion |
+| `mega_swap` | 0 to 120 s | 0 | you and the others take turns as giants, that many seconds each, you first: a Mega Mushroom for the one side, half size for the other |
 | `random_hits` | 0, 1 | 0 | every hit does something else |
 | `go` | 0, 1 | 0 | you never stop accelerating |
 
@@ -146,9 +149,6 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 each round. A line at the top of the screen says how many are left, how many go next and when, and for three seconds after a round how many went; it is red for the last five seconds and while you are one of them. It is on recorded videos too (`video_caption.cpp`). If you go out, the camera follows the leader (V changes
 that) until the race is over. The last knockout ends the race: whoever is ahead then has won. Places at the end: the later out, the better. Somebody who drives all
 laps before that ends the race as usual, so set enough laps; the start window says about how many. With 1024 racers and `knockout:30,knockout_racers:100` there are 11 rounds in 5:30.
-| `knockout_fall` | 0, 1 | 0 | elimination: whoever falls off is out, and the last one driving wins. Also together with `knockout`. With `knockout_me:0` you stay in |
-| `knockout_hit` | 0, 1, 2 | 0 | whoever is hit is out: 1 by anything (items, stars, giants, things on the course), 2 only by an explosion |
-| `mega_swap` | 0 to 120 s | 0 | you and the others take turns as giants, that many seconds each, you first: a Mega Mushroom for the one side, half size for the other |
 Item boxes go by the place among those still in, so the back of what is left gets lightning, stars and Bullet Bills as the back of the whole field did.
 For Grand Prix and VS, offline.
 

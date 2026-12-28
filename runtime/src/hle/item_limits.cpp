@@ -17,8 +17,9 @@
 // shell, +0x3C blooper, +0x40 POW), and DecideItem (0x807BB42C) leaves the item out until it is 0. The race's
 // start sets them to 1800, 1800, 900 and 1200 frames, and whoever uses a lightning, blooper or POW sets its
 // timer again, for everybody (the blue shell's is only set at the start). It also leaves an item out once as
-// many are held or out as its limit. CanItemNotBeObtained (0x807BB380) is not part of a pull: only the online
-// item events call it, so its longer wait below does nothing offline.
+// many are held or out as its limit. CanItemNotBeObtained (0x807BB380: timer above 300, or above 0) is not part
+// of a pull: only the item events of other consoles ask it (0x80796CA0, 0x8065E0A0), which no race of ours has,
+// online ones neither. Until 28.12.2026 a longer wait stood there, compared the wrong way round; it never ran.
 //
 // Offline the human racers pull these four at the game's own rate again (28.12.2026: past 12 racers the player
 // almost never got one): no redone roll, timers of their own that only the start and human racers set, and a
@@ -46,11 +47,11 @@
 
 namespace {
 
-// Toggle for the whole change; off runs the game's own limits and cooldown at every player count.
+// Toggle for the whole change; off runs the game's own limits at every player count.
 constexpr bool kScaleItemLimits = true;
 // Toggle: past 12 players a pulled field-hitting item (blue shell, lightning, blooper, POW) is kept
 // with probability sqrt(12 / players), otherwise the roll is redone (up to 4 times). Every one of
-// them hits most of a 100-kart field, so their per-pull rate drops too, not only their cooldown.
+// them hits most of a 100-kart field.
 // 100-racer oracle race: 14 of 648 pulls (2.2%) -> 8 of 662 (1.2%).
 constexpr bool kRarerFieldItems = true;
 constexpr uint32_t kItemStockPlayers = 12;
@@ -60,10 +61,8 @@ constexpr uint32_t kItemObjStride = 0x74;
 constexpr uint32_t kItemObjLimit = 0x4;
 constexpr uint32_t kItemObjKinds = 15;
 constexpr uint32_t kItemTable = 0x809C36A0;         // by ItemId, stride 0x1C: ItemObjId +0x4, how many +0x8
-constexpr uint32_t kItemCooldownFrames = 300;       // the game's own constant in 0x807BB380
 
-// ItemObjId: 5 blue shell, 6 lightning, 10 blooper, 11 POW. Their cooldown timers are
-// ItemSlotData +0x34 +0x38 +0x3C +0x40, the order 0x807BB380 reads them in.
+// ItemObjId: 5 blue shell, 6 lightning, 10 blooper, 11 POW. Their timers: kFieldItemTimers.
 constexpr bool IsFieldItem(uint32_t id) { return id == 5 || id == 6 || id == 10 || id == 11; }
 
 // Item Fever reworks the Thunder Cloud (ItemObjId 14) with its own per-cloud data, made for the
@@ -200,23 +199,6 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
     MKW_GUEST_NEXT(80790FB8)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80790FB8, ItemObjProperties_ComputeCapacities_80790fb8, "ItemObjProperties_ComputeCapacities_80790fb8");
-
-// bool ItemSlotData::CanItemNotBeObtained(this, ItemObjId id, bool useCooldown). Only the game's own online item events call it
-// (RKNet::ITEMHandler 0x8065E0A0, ObjHolder::ProcessRecvEVENT 0x80796CA0), so it does nothing in an offline race. The game's own
-// answer is "timer above 300"; this one is "timer below the longer wait", the wrong way round. Left as it is: online stays unchanged.
-extern "C" void ItemSlot_CanItemNotBeObtained_807bb380(CpuContext* ctx) {
-    const uint32_t players = ItemPlayerCount();
-    const uint32_t id = ctx->gpr[4];
-    if (!kScaleItemLimits || players <= kItemStockPlayers || (ctx->gpr[5] & 0xFF) == 0 || !IsFieldItem(id)) {
-        MKW_GUEST_NEXT(807BB380)(ctx);
-        return;
-    }
-    const uint32_t timer = id == 6 ? 0x34 : id == 5 ? 0x38 : id == 10 ? 0x3C : 0x40;
-    const int32_t frames = static_cast<int32_t>(Memory::Read32(ctx->gpr[3] + timer));
-    const int32_t cooldown = static_cast<int32_t>(kItemCooldownFrames * players / kItemStockPlayers);
-    ctx->gpr[3] = frames < cooldown ? 1 : 0;
-}
-REGISTER_NATIVE_WRAPPER_AS(0x807BB380, ItemSlot_CanItemNotBeObtained_807bb380, "ItemSlot_CanItemNotBeObtained_807bb380");
 
 namespace {
 // ItemId (not ItemObjId): 7 blue shell, 8 lightning, 12 blooper, 13 POW.

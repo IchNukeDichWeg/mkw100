@@ -282,6 +282,31 @@ RaceDisplay::ItemWarning::~ItemWarning() {
     Memory::Write8(m_control + kDisplayHidden, 1);
 }
 
+// Effects::Player::UpdateInkEffect(this): the Blooper's ink on the screen (+0x2AC, only the local player has it) starts when the kart of
+// its Kart::Link (+0x118) is inked, thicker the better its racer (+0x12E) is placed. While another racer is filmed: that one's.
+extern "C" void RaceDisplay_Ink_8069fcf0(CpuContext* ctx) {
+    const uint32_t effects = ctx->gpr[3];
+    const int shown = TvCamera::Shown();
+    if (shown <= 0 || Memory::Read32(effects + 0x2AC) == 0 || WideBytes::Read(effects + 0x12E) != 0) {
+        MKW_GUEST_NEXT(8069FCF0)(ctx);
+        return;
+    }
+    const uint32_t manager = Memory::Read32(0x809C18F8), karts = DisplayRam(manager) ? Memory::Read32(manager + 0x20) : 0;
+    const uint32_t kart = DisplayRam(karts) ? Memory::Read32(karts + 4 * uint32_t(shown)) : 0, was = Memory::Read32(effects + 0x118);
+    if (!DisplayRam(kart)) {
+        MKW_GUEST_NEXT(8069FCF0)(ctx);
+        return;
+    }
+    const uint8_t before = Memory::Read8(effects + 0x95);
+    Memory::Write32(effects + 0x118, kart);
+    WideBytes::Write(effects + 0x12E, uint32_t(shown));
+    MKW_GUEST_NEXT(8069FCF0)(ctx);
+    Memory::Write32(effects + 0x118, was);
+    WideBytes::Write(effects + 0x12E, 0);
+    if (before == 0 && Memory::Read8(effects + 0x95) != 0) RT_LOGF("race-display", "ink on the screen: racer %d is filmed\n", shown);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8069FCF0, RaceDisplay_Ink_8069fcf0, "RaceDisplay_Ink_8069fcf0");
+
 // WipeControl::OnUpdate(this): the screen goes black when the local player's kart falls off the course and is put back
 // (Kart state +0x90, -1: no). Not while another racer is filmed.
 extern "C" void RaceDisplay_RespawnWipe_80651d8c(CpuContext* ctx) {

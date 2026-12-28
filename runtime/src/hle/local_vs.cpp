@@ -154,6 +154,13 @@ void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
 }
 constexpr std::array<const char*,24> names{{"Mario","Baby Peach","Waluigi","Bowser","Baby Daisy","Dry Bones","Baby Mario","Luigi","Toad","Donkey Kong","Yoshi","Wario","Baby Luigi","Toadette","Koopa Troopa","Daisy","Peach","Birdo","Diddy Kong","King Boo","Bowser Jr.","Dry Bowser","Funky Kong","Rosalina"}};
 uint32_t Player(uint32_t scenario, uint32_t id) {
+    for (uint32_t i = firstCpu; i < racers && i < seriesCharacter.size(); ++i) {  // F10: every racer a custom character
+        const auto look = BaseSkins::EveryoneLook(i - firstCpu, racers, firstCpu);
+        if (!look) break;
+        seriesRivals = true;
+        seriesCharacter[i] = uint8_t(look->character);
+        seriesVehicle[i] = uint8_t(look->vehicle / 3);
+    }
     return PlayerSlots::PlayerAddress(Memory::Read32(MKW_GADDR(809BD728)), scenario, id);
 }
 uint32_t RaceCount() {

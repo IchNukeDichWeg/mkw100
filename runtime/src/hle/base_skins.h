@@ -30,10 +30,11 @@ bool OnLoadKartArchive(CpuContext* ctx);
 // --race-skins=rr|cx:all: every computer racer is one of the folder's characters, each as often as the others and always on the
 // same vehicle. The nth computer racer's stock character and vehicle (nullopt when that is off, or the folder has none).
 struct Look { uint32_t character, vehicle; };
-std::optional<Look> EveryoneLook(uint32_t computerRacer);
+std::optional<Look> EveryoneLook(uint32_t computerRacer, uint32_t racers, uint32_t players);  // players: how many people race, in the first slots
 
 // With :all, the racer's own head for the minimap (a GXTexObj*), or 0. `racer` counts from 0, the players included.
 // The first player has a skin of their own (--race-own-skin): the item rain drops no Bullet Bills then, which would hide it.
+bool Everybody();   // --race-skins=cx:all
 bool HasOwnSkin();
 
 // The folder with the custom voices (empty: not in this run), and the custom character a racer is, "fk-23", or empty (cx_voices.cpp).
@@ -45,6 +46,7 @@ void OnNewScene();
 
 // With :all, the racer wears a skin with the light driver model (kart_lod.cpp).
 bool LightDriver(uint32_t racer);
+bool FullDriver(uint32_t racer);  // one whose light driver is faulty in the file
 extern uint32_t g_resultRacer;  // whose results row is being filled (netplay.cpp)
 extern uint32_t g_showPicture;  // what MiiGroup::GetMiiTexObj gives while a head is set, 0 otherwise (mii_racers.cpp)
 

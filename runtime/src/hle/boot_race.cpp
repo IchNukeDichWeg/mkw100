@@ -248,7 +248,7 @@ void SetUpMenuScenario(uint32_t course) {
         }
         if (i >= g_locals && i - g_locals < rivals.size()) racer = Racer{rivals[i - g_locals].character, rivals[i - g_locals].vehicle};
         if (i >= g_locals && !Netplay::Active()) {  // --race-skins=cx:all
-            if (const auto look = BaseSkins::EveryoneLook(i - g_locals)) racer = Racer{look->character, look->vehicle};
+            if (const auto look = BaseSkins::EveryoneLook(i - g_locals, g_players, g_locals)) racer = Racer{look->character, look->vehicle};
         }
         if (i < g_racerOverrides.size() && g_racerOverrides[i]) racer = *g_racerOverrides[i];
         Memory::Write32(player + kPlayerKartOffset, racer.kart);

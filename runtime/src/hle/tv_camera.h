@@ -20,6 +20,7 @@ bool ParseArgument(std::string_view arg);  // --race-camera=you|leader|crowd|tv 
 // Any thread.
 void Set(int view);
 int Current();
+void DrawSettings();  // when it changes over, for the leader's view; until the game is closed (race_studio.cpp's panel)
 
 // Game thread.
 void RaceFrame(uint32_t raceinfo);  // once a race step: who is shown (race_oracle.cpp)

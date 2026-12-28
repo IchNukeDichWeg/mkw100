@@ -169,7 +169,7 @@ extern "C" void DriverController_CreateModelDirectors_807d21f8(CpuContext* ctx) 
     const uint32_t handle = ctx->gpr[6];
     if (Memory::IsObjectRam(handle)) {
         const uint32_t racer = WideBytes::Read(handle + KartLod_HandleRacer);
-        if ((racer < KartLod_Racers && g_lowDetail[racer]) || BaseSkins::LightDriver(racer)) Memory::Write8(ctx->gpr[3] + KartLod_DriverCpuModel, 1);
+        if ((racer < KartLod_Racers && g_lowDetail[racer] && !BaseSkins::FullDriver(racer)) || BaseSkins::LightDriver(racer)) Memory::Write8(ctx->gpr[3] + KartLod_DriverCpuModel, 1);
     }
     MKW_GUEST_NEXT(807D21F8)(ctx);
 }

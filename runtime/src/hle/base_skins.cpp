@@ -41,6 +41,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "hle/my_stuff.h"
 #include "local_vs.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
@@ -95,9 +96,9 @@ constexpr uint32_t kMostFiles = 255;    // different skins in memory
 constexpr uint32_t kMostFilesEnds = 360;  // with fewer racers in full detail there is room for more
 constexpr const char* kDiscPrefix = "/mkw100/skins/";
 
-enum Source : int { kOff = 0, kRetroRewind = 1, kCharacterExpansion = 2 };
-constexpr std::array<const char*, 3> kKeys{{"off", "retro_rewind", "character_expansion"}};
-constexpr std::array<const char*, 3> kNames{{"Off", "Retro Rewind", "Character Expansion"}};
+enum Source : int { kOff = 0, kRetroRewind = 1, kCharacterExpansion = 2, kEverybody = 3 /* the same folder, --race-skins=cx:all */ };
+constexpr std::array<const char*, 4> kKeys{{"off", "retro_rewind", "character_expansion", "character_expansion_all"}};
+constexpr std::array<const char*, 4> kNames{{"Off", "Retro Rewind", "Character Expansion", "Character Expansion, every racer"}};
 constexpr std::array<const char*, 3> kStages{{"", "play-rr", "play-rr-cx"}};
 
 int ParseSource(const std::string& value) {
@@ -123,7 +124,11 @@ int BootSource() {
             const std::string s = v;
             return s == "rr" ? int(kRetroRewind) : s == "cx" ? int(kCharacterExpansion) : int(kOff);
         }
-        return ConfiguredSource();
+        const int configured = ConfiguredSource();
+        if (configured != kEverybody) return configured;
+        g_everyone = true;
+        g_mostSkinned = 10240;
+        return int(kCharacterExpansion);
     }();
     return source;
 }
@@ -239,16 +244,39 @@ std::map<std::string, std::vector<uint8_t>> g_inUse;
 uint32_t g_filesInUse = 0, g_lastRacer = 0, g_wearing = 0;
 
 // --race-skins=cx:all: the folder's characters, in the order they are dealt.
-struct Dealt { uint32_t character, vehicle; uint8_t skin; std::string head; };
+struct Dealt { uint32_t character, vehicle; uint8_t skin; std::string head; bool full = false; };
+// Files of Character Expansion whose light driver is not that character (the author left the one of the game's own driver, or of
+// another, in the file), by name and size: another version of the file is taken as good. They get their full driver, and are left out
+// of races with no room for that.
+struct WrongLight { std::string_view head; uint32_t size; };
+constexpr std::array<WrongLight, 98> kWrongLight{{
+    {"wl-1",114602}, {"bds-1",157942}, {"bmr-1",233493}, {"fk-1",215419}, {"bmr-2",198399}, {"ys-2",207383}, {"pc-2",358001},
+    {"mr-3",182845}, {"bmr-3",194942}, {"nk-3",200765}, {"fk-3",194594}, {"mr-4",133126}, {"ka-4",154802}, {"jr-4",213866},
+    {"rs-4",217599}, {"bds-5",176843}, {"ys-5",182329}, {"kt-5",118891}, {"kp-6",191732}, {"ds-6",314272}, {"pc-6",194842},
+    {"dd-6",178743}, {"jr-6",157688}, {"dk-7",168519}, {"wr-7",175464}, {"nk-7",158230}, {"ds-7",163573}, {"bk-7",183954},
+    {"rs-7",195912}, {"mr-8",183525}, {"ko-8",139787}, {"dd-8",165697}, {"kt-8",186374}, {"fk-8",197395}, {"kp-9",184309},
+    {"ka-9",206813}, {"bk-9",225140}, {"mr-10",197841}, {"nk-10",141379}, {"fk-10",195162}, {"mr-11",113929}, {"ka-11",129425},
+    {"ys-11",102760}, {"ds-11",204082}, {"dd-11",188824}, {"kt-11",174836}, {"fk-11",254295}, {"mr-12",164881}, {"kp-12",166059},
+    {"bmr-12",175015}, {"lg-12",141855}, {"blg-12",174244}, {"ds-12",302499}, {"fk-12",190935}, {"bmr-13",145569}, {"ca-13",129235},
+    {"kt-13",124197}, {"rs-13",195305}, {"bpc-14",131170}, {"wl-14",174082}, {"kp-14",192740}, {"bmr-14",185962}, {"lg-14",198261},
+    {"dk-14",171545}, {"wr-14",157582}, {"fk-14",192177}, {"mr-15",149915}, {"kp-15",136107}, {"bds-15",182241}, {"ys-15",175736},
+    {"wl-16",199448}, {"kp-16",153574}, {"bds-16",297717}, {"dk-16",167385}, {"wr-16",137632}, {"jr-16",168440}, {"fk-16",231516},
+    {"rs-16",190607}, {"ko-17",174398}, {"dk-17",213612}, {"ds-17",160566}, {"fk-17",198251}, {"wr-18",152670}, {"lg-19",209693},
+    {"wr-19",212943}, {"mr-20",180607}, {"mr-21",168038}, {"lg-21",188005}, {"wr-21",147102}, {"fk-21",149466}, {"mr-22",145447},
+    {"lg-22",176433}, {"wr-22",228557}, {"fk-22",159057}, {"mr-23",186301}, {"wl-23",122143}, {"fk-24",178338}, {"mr-25",110279},
+}};
+constexpr uint32_t kMostWithFullDrivers = 4096;  // racers
 std::vector<Dealt> g_dealt;
 uint32_t g_firstDealt = 1;                 // the first computer racer
 std::string g_own;                         // --race-own-skin: "fk-23", or empty
 std::map<std::string, uint32_t> g_headPictures;  // this scene's: "fk-23" -> GXTexObj (0: none)
 
-void DealAll() {
-    static bool done = false;
-    if (done) return;
-    done = true;
+void DealAll(bool fullDrivers) {
+    static int done = -1;
+    if (done == int(fullDrivers)) return;
+    done = int(fullDrivers);
+    g_dealt.clear();
+    uint32_t leftOut = 0;
     const fs::path folder = SourceFolder(BootSource());
     if (folder.empty()) return;
     std::map<std::string, uint32_t> karts, characters;
@@ -271,12 +299,22 @@ void DealAll() {
         found[{number, character->second}].push_back({uint64_t(entry.file_size(ec)), kart->second});
     }
     for (auto& [who, files] : found) {
-        // One of the smaller third of its files, in turn, so there are many vehicles.
+        // One of the smaller third of its files, in turn, so there are many vehicles. The same one with and without those left out.
         std::sort(files.begin(), files.end(), [](const File& a, const File& b) { return a.size != b.size ? a.size < b.size : a.vehicle < b.vehicle; });
-        const File& file = files[g_dealt.size() % ((files.size() + 2) / 3)];
-        g_dealt.push_back({who.second, file.vehicle, uint8_t(who.first), names[who.second] + "-" + std::to_string(who.first)});
+        const File& file = files[(g_dealt.size() + leftOut) % ((files.size() + 2) / 3)];
+        const std::string head = names[who.second] + "-" + std::to_string(who.first);
+        const std::string archive = GuestString(Memory::Read32(kKartNames + file.vehicle * 4), 32) + "-" + head + ".szs";
+        const auto mine = MyStuff::ActiveFolder();  // a corrected copy there takes the file's place
+        const bool full = std::any_of(kWrongLight.begin(), kWrongLight.end(), [&](const WrongLight& w) { return w.head == head && w.size == file.size; }) &&
+                          !(mine && fs::exists(*mine / archive, ec));
+        if (full && !fullDrivers) {
+            ++leftOut;
+            continue;
+        }
+        g_dealt.push_back({who.second, file.vehicle, uint8_t(who.first), head, full});
     }
-    RT_LOGF("base-skins", "everybody: %zu characters from %s\n", g_dealt.size(), folder.string().c_str());
+    RT_LOGF("base-skins", "everybody: %zu characters from %s, %zu of them with the full driver, %u left out\n", g_dealt.size(), folder.string().c_str(),
+            size_t(std::count_if(g_dealt.begin(), g_dealt.end(), [](const Dealt& d) { return d.full; })), leftOut);
 }
 
 const Dealt* DealtTo(uint32_t racer) {
@@ -440,9 +478,10 @@ bool BaseSkins::OnLoadKartArchive(CpuContext* ctx) {
     return true;
 }
 
-std::optional<BaseSkins::Look> BaseSkins::EveryoneLook(uint32_t computerRacer) {
+std::optional<BaseSkins::Look> BaseSkins::EveryoneLook(uint32_t computerRacer, uint32_t racers, uint32_t players) {
     if (!g_everyone || !g_active) return std::nullopt;
-    DealAll();
+    DealAll(racers <= kMostWithFullDrivers);
+    g_firstDealt = players;
     if (g_dealt.empty()) return std::nullopt;
     const Dealt& dealt = g_dealt[computerRacer % g_dealt.size()];
     return Look{dealt.character, dealt.vehicle};
@@ -496,8 +535,16 @@ std::string BaseSkins::VoiceOf(uint32_t racer) {
     const Dealt* dealt = DealtTo(racer);
     return dealt != nullptr ? dealt->head : std::string{};
 }
+bool BaseSkins::Everybody() { return g_active && g_everyone; }
 bool BaseSkins::HasOwnSkin() { return g_active && !g_own.empty(); }
-bool BaseSkins::LightDriver(uint32_t racer) { return DealtTo(racer) != nullptr; }
+bool BaseSkins::LightDriver(uint32_t racer) {
+    const Dealt* dealt = DealtTo(racer);
+    return dealt != nullptr && !dealt->full;
+}
+bool BaseSkins::FullDriver(uint32_t racer) {
+    const Dealt* dealt = DealtTo(racer);
+    return dealt != nullptr && dealt->full;
+}
 
 // DriverController::CreateModelDirectors for a dealt racer (kart_lod.cpp sets +0xA8, "build model_cpu"): the folder's files have no
 // "model_cpu", and the game falls back to "model". Their "model_lod" is the same kind of thing: the driver in one piece, one bone.
@@ -576,7 +623,8 @@ REGISTER_NATIVE_WRAPPER_AS(0x80011938, BaseSkins_Snprintf_80011938, "BaseSkins_S
 
 void BaseSkins::DrawSetting() {
     if (RuntimeProduct::IsRetroRewind()) return;
-    if (g_chosen.load() < 0) g_chosen = BootSource();
+    const int booted = BootSource() == kCharacterExpansion && g_everyone ? int(kEverybody) : BootSource();
+    if (g_chosen.load() < 0) g_chosen = booted;
     int choice = g_chosen.load();
     ImGui::SetNextItemWidth(240);
     if (ImGui::Combo("CPU character skins (needs restart)", &choice, kNames.data(), int(kNames.size()))) {
@@ -585,13 +633,16 @@ void BaseSkins::DrawSetting() {
     }
     if (choice == kOff) {
         ImGui::TextUnformatted("CPUs use the game's 24 looks. Skins come from a Retro Rewind or Character Expansion folder.");
-    } else if (const uint32_t count = CountSkins(choice); count == 0) {
-        ImGui::Text("No %s folder found: set [paths] %s in Config.toml.", kNames[choice],
+    } else if (const uint32_t count = CountSkins(choice == kEverybody ? int(kCharacterExpansion) : choice); count == 0) {
+        ImGui::Text("No %s folder found: set [paths] %s in Config.toml.", kNames[choice == kEverybody ? int(kCharacterExpansion) : choice],
                     choice == kRetroRewind ? "skins_retro_rewind" : "skins_character_expansion");
+    } else if (choice == kEverybody) {
+        ImGui::Text("%u skin archives. All computer racers are custom characters, with their own", count);
+        ImGui::TextUnformatted("heads and voices. In a big race each has a simple model far away.");
     } else {
         ImGui::Text("%u skin archives. CPUs past 12 with a skin keep full-detail models.", count);
     }
-    if (choice != BootSource()) {
+    if (choice != booted) {
         ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Close and start the game again: skins load only at start.");
     }
 }

@@ -438,6 +438,7 @@ void RaceStudio::DrawPanel() {
             }
             ImGui::EndCombo();
         }
+        TvCamera::DrawSettings();
         RaceDisplay::DrawSetting();
         ImGui::TextUnformatted("Offline only. A race with this help is not a clean result.");
     }

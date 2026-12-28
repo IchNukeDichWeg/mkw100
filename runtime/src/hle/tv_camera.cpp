@@ -21,6 +21,8 @@
 #include "memory.h"
 #include "runtime_log.h"
 
+#include <imgui.h>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -239,6 +241,20 @@ uint32_t TvRaceCamera() {
 const char* TvCamera::Name(int view) { return kTvNames[size_t(std::clamp(view, 0, kViews - 1))]; }
 void TvCamera::Set(int view) { g_tvView = std::clamp(view, 0, kViews - 1); }
 int TvCamera::Current() { return g_tvView; }
+
+void TvCamera::DrawSettings() {
+    if (Current() != kLeader) return;
+    const auto seconds = [](const char* label, int least, int most, std::atomic<uint32_t>& steps) {
+        int value = int(steps.load() / 60);
+        ImGui::SetNextItemWidth(260);
+        if (ImGui::SliderInt(label, &value, least, most, value == 0 ? "Off" : "%d s", ImGuiSliderFlags_AlwaysClamp)) steps = uint32_t(value) * 60;
+    };
+    seconds("Stay with one who lost the lead", 0, 60, g_tvStay);
+    seconds("Back to you every", 0, 120, g_tvOwnEvery);
+    if (g_tvOwnEvery == 0) return;
+    if (g_tvOwnFor == 0) g_tvOwnFor = 5 * 60;
+    seconds("... for", 1, 60, g_tvOwnFor);
+}
 
 int TvCamera::ByWord(std::string_view word) {
     const auto it = std::find(kTvWords.begin(), kTvWords.end(), word);

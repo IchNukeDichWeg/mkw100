@@ -68,7 +68,10 @@ std::atomic<int> startPosition{0};
 // The place it gives you in the series' first race (PrepareRace; AfterInitRace puts you there), 0: the
 // game's own grid.
 uint32_t firstRaceStart = 0;
-std::atomic<bool> crowdThrough{true};  // [local_vs] crowd_through: past 255 racers, karts in a jam pass through each other
+// [local_vs] crowd: past 255 racers, karts in a crowd (far_pairs.cpp). Passing through stays the default until the push is measured.
+constexpr LocalVs::CrowdRule kCrowdDefault = LocalVs::CrowdRule::Through;
+constexpr std::array<const char*, 3> kCrowdNames = {"push", "through", "solid"};  // by CrowdRule
+std::atomic<LocalVs::CrowdRule> crowd{kCrowdDefault};
 std::atomic<bool> carefulCpus{false};  // [local_vs] careful_cpus: computer racers fall off and get stuck less, offline (cpu_way.cpp)
 std::atomic<bool> resultsScroll{false};  // [local_vs] results_scroll: the results roll up to the winner by themselves
 std::atomic<bool> racerTotal{false};  // [local_vs] racer_total: past 255 racers, the count under your place
@@ -199,7 +202,8 @@ void Initialize() {
     local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
     local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
     local_vs_detail::startPosition = std::clamp(int(c.localVsStartPosition.value_or(0)), 0, local_vs_detail::kRandomStart);
-    local_vs_detail::crowdThrough = c.localVsCrowdThrough.value_or(true);
+    local_vs_detail::crowd = c.localVsCrowd ? CrowdRuleOf(*c.localVsCrowd)
+        : c.localVsCrowdThrough.value_or(true) ? local_vs_detail::kCrowdDefault : CrowdRule::Solid;
     if (c.localVsCarefulCpus.value_or(false)) local_vs_detail::carefulCpus = true;  // --race-careful-cpus may have set it
     if (c.localVsResultsScroll.value_or(false)) local_vs_detail::resultsScroll = true;  // --race-results may have set it
     local_vs_detail::racerTotal = c.localVsRacerTotal.value_or(false);
@@ -420,7 +424,11 @@ uint32_t LocalPlayers() {
     for (uint32_t i = 0; i < 4; ++i) humans += Memory::Read32(local_vs_detail::Player(rd + 0xC10, i) + 0x10) == 0;
     return humans;
 }
-bool CrowdThrough() { return local_vs_detail::crowdThrough.load(); }
+CrowdRule Crowd() { return local_vs_detail::crowd.load(); }
+CrowdRule CrowdRuleOf(std::string_view name) {
+    for (size_t i = 0; i < local_vs_detail::kCrowdNames.size(); ++i) if (name == local_vs_detail::kCrowdNames[i]) return CrowdRule(i);
+    return local_vs_detail::kCrowdDefault;
+}
 std::vector<uint32_t> PlayerCharacters() {
     const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
     std::vector<uint32_t> characters(std::clamp<uint32_t>(LocalPlayers(), 1, 4), 0xFF);
@@ -599,13 +607,15 @@ void DrawSettings() {
         RuntimeConfigFile::WriteSetting("local_vs", "place_sound", sound ? "true" : "false");
     }
     ImGui::TextUnformatted("In a big race it plays all the time. Any race, applies at once.");
-    bool through = crowdThrough.load();
-    if (ImGui::Checkbox("Karts in a jam drive through each other", &through)) {
-        crowdThrough = through;
-        RuntimeConfigFile::WriteSetting("local_vs", "crowd_through", through ? "true" : "false");
+    int crowdRule = int(crowd.load());
+    const char* const crowdRules[] = {"Push apart", "Drive through each other", "Always solid"};  // by CrowdRule
+    if (ImGui::Combo("Karts in a crowd", &crowdRule, crowdRules, 3)) {
+        crowd = CrowdRule(crowdRule);
+        RuntimeConfigFile::WriteSetting("local_vs", "crowd", RuntimeConfigFile::FormatString(kCrowdNames[size_t(crowdRule)]));
     }
-    ImGui::TextUnformatted("Past 255 racers, offline: only where they are packed tight. Stars, megas and");
-    ImGui::TextUnformatted("Bullet Bills always hit. Off: a jam can hold you for good. Applies at once.");
+    ImGui::TextUnformatted("Past 255 racers, offline. Push apart: they bump, and pass through each other only in");
+    ImGui::TextUnformatted("a jam. Drive through: wherever they are packed tight. Always solid: a jam can hold you");
+    ImGui::TextUnformatted("for good. Stars, megas and Bullet Bills always hit. Applies at once.");
     bool careful = carefulCpus.load();
     if (ImGui::Checkbox("Computer racers drive more carefully", &careful)) {
         carefulCpus = careful;

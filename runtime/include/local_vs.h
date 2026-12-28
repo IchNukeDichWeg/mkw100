@@ -62,7 +62,10 @@ void SetDesiredCount(int count);
 void KoKeep(const std::vector<uint32_t>& kept);
 // [local_vs] laps (F10): laps for offline GP and VS races, 1..9; 0 keeps the game's 3 (race_laps.cpp).
 int Laps();
-bool CrowdThrough();  // past 255 racers: karts in a jam near the camera pass through each other (far_pairs.cpp)
+// [local_vs] crowd (F10): past 255 racers, what karts in a crowd near the camera do (far_pairs.cpp).
+enum class CrowdRule { Push, Through, Solid };
+CrowdRule Crowd();
+CrowdRule CrowdRuleOf(std::string_view name);  // "push", "through" or "solid"; the default for anything else
 std::vector<uint32_t> PlayerCharacters();  // of the human racers, 1 to 4, as the menus have them
 bool CarefulCpus();  // computer racers fall off and get stuck less (cpu_way.cpp)
 void CarefulCpusThisRun();  // --race-careful-cpus

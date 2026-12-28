@@ -54,7 +54,8 @@ struct RuntimeUserConfig {
     std::optional<uint32_t> localVsStartPosition;        // your grid position in race 1: 0 last, 65535 random
     std::map<std::string, int> chaos;                   // [chaos]: the chaos options by name (hle/chaos.h)
     std::optional<bool> localVsCarefulCpus;              // computer racers drive more carefully, offline (default false; cpu_way.cpp)
-    std::optional<bool> localVsCrowdThrough;             // past 255 racers: karts in a jam pass through each other (default true)
+    std::optional<std::string> localVsCrowd;             // past 255 racers: karts in a crowd "push", "through", "solid" (LocalVs::CrowdRule)
+    std::optional<bool> localVsCrowdThrough;             // before 28.12.2026: false was "solid"
     std::optional<bool> localVsResultsScroll;            // past 12 racers: the results roll up to the winner by themselves (default false)
     std::optional<bool> localVsRacerTotal;               // past 255 racers: the count under your place (default false)
     std::optional<std::string> localVsViewLabel;         // "with", "instead", "off": whose view it is while the camera films another racer (hle/race_display.h)
@@ -552,6 +553,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsLaps = FindConfigUint(document, "local_vs", "laps");
     config.localVsStartPosition = FindConfigUint(document, "local_vs", "start_position");
     config.localVsCarefulCpus = FindConfigValue<bool>(document, "local_vs", "careful_cpus");
+    config.localVsCrowd = FindConfigValue<std::string>(document, "local_vs", "crowd");
     config.localVsCrowdThrough = FindConfigValue<bool>(document, "local_vs", "crowd_through");
     if (document.contains("chaos") && document.at("chaos").is_table()) {
         for (const auto& [name, value] : document.at("chaos").as_table()) {

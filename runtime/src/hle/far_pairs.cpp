@@ -26,9 +26,19 @@
 // a start; in the jam above 5 to 14 (Tests: MKW100_TEST_POSITIONS). It turns solid again once at most kFew are that close and none
 // is within kRoom, where karts would be inside each other. A kart that comes near the camera, or has stood for a second (the player's
 // too: then until it has driven for two seconds), is treated the same. Karts push each other from about 200 units on. Two karts pass
-// through each other only if both are like that; everybody else is solid. The F10 setting "Karts in a jam drive through each other" ([local_vs] crowd_through, on by
-// default) and MKW100_TEST_CROWD=0 turn this off. Only where far pairs
-// are skipped: past 255, offline.
+// through each other only if both are like that; everybody else is solid. Only where far pairs are skipped: past 255, offline.
+//
+// With computer racers on the same line that can last for the whole race: a train of karts inside each other (the user, 28.12.2026).
+// So the F10 setting "Karts in a crowd" ([local_vs] crowd) has three ways:
+//  - "push" (LocalVs::CrowdRule::Push): passing through is only for a jam (a kart that has stood for a second, or crawled for
+//    kCrawlAfter frames in the thick of a crowd, until it has driven for two seconds) and for karts that come from far away. Those are
+//    moved apart sideways, at most kPush units a frame, never up and never to where there is no floor, and are solid once no
+//    other such kart is within kSolid. A dense crowd that drives bumps as usual. The computer racers also keep lanes of their own
+//    across the road (FarPairs_Lane), so that they do not come as one block.
+//  - "through": as described above.
+//  - "solid": always solid near the camera.
+// MKW100_TEST_CROWD=push|through|solid (or 0, as solid) overrides it; MKW100_TEST_LANES=0 leaves out the lanes. The [far-pairs] log
+// counts the karts inside each other near the camera and how long that lasts, in the first two ways.
 //
 // So whom the camera films decides a little how a race goes: the same race filmed from another view (tv_camera.cpp) goes another way.
 // --race-same-in-every-view measures from the player's kart and from the leader's instead of from the camera, whatever is filmed: for a
@@ -38,11 +48,13 @@
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
+#include "kart_workers.h"
 #include "local_vs.h"
 #include "memory.h"
 #include "netplay.h"
 #include "hle/knockout.h"
 #include "hle/race_studio.h"
+#include "hle/start_grid.h"
 #include "hle/tv_camera.h"
 #include "runtime_log.h"
 #include "save_state.h"
@@ -52,6 +64,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -97,11 +110,37 @@ constexpr float kRoom = 120.0f;        // karts on the start grid are 150 or mor
 constexpr float kClose = 250.0f;
 constexpr uint32_t kMany = 6;          // others within kClose: a crowd
 constexpr uint32_t kFew = 2;           // no crowd any more
+// The push apart. Driving is about 80 units a frame, so kPush bends a kart's way by three degrees.
+constexpr float kCrawls = 20.0f;       // slower than this in the thick of a crowd: a jam
+constexpr uint8_t kCrawlAfter = 40;    // frames of that
+constexpr float kApart = 180.0f;       // so far apart they are moved
+constexpr float kSolid = 150.0f;       // and from here on they are solid again
+constexpr float kPush = 4.0f;          // units a frame at most
+constexpr float kReach = 130.0f;       // so far to the side there has to be a floor
+constexpr uint32_t kLookAgain = 8;     // frames that answer holds
+constexpr uint32_t kMostLooks = 48;    // sides looked at in a frame
+constexpr float kInside = 100.0f;      // karts nearer than this are inside each other
+
+LocalVs::CrowdRule Crowd_Rule() {
+    static const std::optional<LocalVs::CrowdRule> test = []() -> std::optional<LocalVs::CrowdRule> {
+        const char* v = std::getenv("MKW100_TEST_CROWD");
+        if (v == nullptr) return std::nullopt;
+        if (v[0] == '0') return LocalVs::CrowdRule::Solid;
+        return LocalVs::CrowdRuleOf(v);
+    }();
+    return test ? *test : LocalVs::Crowd();
+}
 
 struct CrowdKart {
     uint8_t stood = 0;     // frames in a row, up to kStuckAfter
     uint8_t toDrive = 0;   // frames left to drive after having been stuck
     bool through = false;  // passes through others like it
+    bool packed = false;   // in a crowd, or at the edge of one, a frame ago
+    uint8_t sides = 0;     // there is a floor on its left (1), right (2)
+    uint8_t looked[2] = {};  // frames that answer still holds, by side
+    uint32_t seen = 0;     // the last frame it was near a camera, and where it was then
+    float x = 0, z = 0;
+    uint32_t inside = 0;   // frames in a row inside another kart
 };
 struct NearKart {
     uint32_t kart, unit;
@@ -110,19 +149,40 @@ struct NearKart {
     uint32_t others = 0;   // within kClose
     bool room = true;      // none within kRoom
     bool edge = false;     // within kClose of a kart in a crowd
+    // For the push apart:
+    bool through = false;  // CrowdKart::through before this frame's answer
+    bool apart = true;     // no other one that passes through is within kSolid
+    uint32_t physics = 0;  // 0: not to be moved (in the air, at Lakitu's, in a cannon, hits)
+    float dirX = 0, dirZ = 0;  // the way it drives, 0 if it hardly moves
+    float push = 0;        // to its right
 };
 std::vector<CrowdKart> g_crowd;  // by kart
 std::vector<NearKart> g_near;    // this frame's karts near a camera
 uint32_t g_crowdNow = 0;
-MKW_SAVE_STATE(g_crowd, g_near, g_crowdNow);
+uint32_t g_crowdFrame = 0;       // counts FarPairs_Frame
+MKW_SAVE_STATE(g_crowd, g_near, g_crowdNow, g_crowdFrame);
+
+// For the log, since its last line.
+struct CrowdCounts {
+    uint32_t inside = 0, standing = 0, near = 0;  // karts, summed up over the frames
+    uint32_t times = 0, longest = 0, long2 = 0;   // times a kart was inside others: how many, the longest, those over two seconds
+    uint64_t frames = 0;                          // and how long together
+    uint32_t pushed = 0, noFloor = 0, looks = 0;
+};
+CrowdCounts g_crowdCounts;
+MKW_SAVE_STATE(g_crowdCounts);
 
 // From GO on (before it everybody stands), once a frame for a kart: true while it is stuck.
-bool Crowd_Stuck(CrowdKart& c, uint32_t pointers) {
+// `crawls`: in the thick of a crowd crawling is enough.
+bool Crowd_Stuck(CrowdKart& c, uint32_t pointers, bool crawls) {
     const uint32_t movement = Memory::Read32(pointers + 0x28);
     if (!Pair_InRam(movement)) return false;
-    if (std::abs(Memory::ReadFloat32(movement + 0x20)) < kStands) {
-        if (c.stood < kStuckAfter) ++c.stood;
-        if (c.stood == kStuckAfter) c.toDrive = kFreeAfter;
+    const float speed = std::abs(Memory::ReadFloat32(movement + 0x20));
+    g_crowdCounts.standing += speed < kStands;
+    const uint8_t after = crawls ? kCrawlAfter : kStuckAfter;
+    if (speed < (crawls ? kCrawls : kStands)) {
+        if (c.stood < after) ++c.stood;
+        if (c.stood >= after) c.toDrive = kFreeAfter;
     } else {
         c.stood = 0;
         if (c.toDrive > 0) --c.toDrive;
@@ -130,27 +190,106 @@ bool Crowd_Stuck(CrowdKart& c, uint32_t pointers) {
     return c.toDrive > 0;
 }
 
-// Counts the karts close to each kart in g_near (sorted by x for it).
+// Every two karts of g_near (sorted by x) less than `most` apart.
+template <class Visit>
+void Crowd_Pairs(float most, Visit&& visit) {
+    for (size_t i = 0; i < g_near.size(); ++i) {
+        NearKart& a = g_near[i];
+        for (size_t k = i + 1; k < g_near.size() && g_near[k].x - a.x < most; ++k) {
+            NearKart& b = g_near[k];
+            const float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d2 = dx * dx + dy * dy + dz * dz;
+            if (d2 < most * most) visit(a, b, d2);
+        }
+    }
+}
+
+// Counts the karts close to each kart in g_near (sorts it by x).
 void Crowd_Count() {
     std::sort(g_near.begin(), g_near.end(), [](const NearKart& a, const NearKart& b) { return a.x < b.x; });
-    const auto pairs = [](auto&& visit) {
-        for (size_t i = 0; i < g_near.size(); ++i) {
-            NearKart& a = g_near[i];
-            for (size_t k = i + 1; k < g_near.size() && g_near[k].x - a.x < kClose; ++k) {
-                NearKart& b = g_near[k];
-                const float dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, d2 = dx * dx + dy * dy + dz * dz;
-                if (d2 < kClose * kClose) visit(a, b, d2);
-            }
-        }
-    };
-    pairs([](NearKart& a, NearKart& b, float d2) {
+    Crowd_Pairs(kClose, [](NearKart& a, NearKart& b, float d2) {
         ++a.others; ++b.others;
         if (d2 < kRoom * kRoom) a.room = b.room = false;
+        if (a.through && b.through && d2 < kSolid * kSolid) a.apart = b.apart = false;
     });
-    pairs([](NearKart& a, NearKart& b, float) {
+    Crowd_Pairs(kClose, [](NearKart& a, NearKart& b, float) {
         if (a.others >= kMany) b.edge = true;
         if (b.others >= kMany) a.edge = true;
     });
+}
+
+// Its Kart::Physics (position at +0x68) if the push apart may move this kart: on a floor, not at Lakitu's or in a cannon. Else 0.
+uint32_t Crowd_Physics(uint32_t pointers) {
+    const uint32_t state = Memory::Read32(pointers + 4);
+    if (!Pair_InRam(state) || (Memory::Read32(state + 4) & 0x40010) != 0x40000 || (Memory::Read32(state + 8) & 0x10) != 0) return 0;
+    const uint32_t body = Memory::Read32(pointers + 8), holder = Pair_InRam(body) ? Memory::Read32(body + 0x90) : 0;
+    const uint32_t physics = Pair_InRam(holder) ? Memory::Read32(holder + 4) : 0;
+    return Pair_InRam(physics) ? physics : 0;
+}
+
+// Moves the karts that pass through each other apart, across their way: each takes half of what is missing to kApart, at most kPush.
+void Crowd_PushApart(CpuContext* ctx) {
+    Crowd_Pairs(kApart, [](NearKart& a, NearKart& b, float) {
+        if (!a.through || !b.through) return;
+        if (a.dirX * b.dirX + a.dirZ * b.dirZ < 0.5f) return;  // one of them stands, or their ways cross: that ends by itself
+        const float wayX = a.dirX + b.dirX, wayZ = a.dirZ + b.dirZ, length = std::hypot(wayX, wayZ);
+        const float rightX = -wayZ / length, rightZ = wayX / length;
+        const float dx = b.x - a.x, dz = b.z - a.z;
+        const float across = dx * rightX + dz * rightZ, along = (dx * wayX + dz * wayZ) / length;
+        if (along * along >= kApart * kApart) return;
+        const float missing = std::sqrt(kApart * kApart - along * along) - std::abs(across);
+        if (missing <= 0) return;
+        // Side by side to a unit: the lower number goes left, so that both sides are the same in every run.
+        const bool right = std::abs(across) >= 1.0f ? across > 0 : b.kart > a.kart;
+        const float half = 0.5f * missing;
+        a.push += right ? -half : half;
+        b.push += right ? half : -half;
+    });
+    uint32_t looks = kMostLooks;
+    std::optional<KartScratch::Kept> kept;  // the game does not ask about these places
+    for (NearKart& k : g_near) {
+        if (k.push == 0 || k.physics == 0) continue;
+        CrowdKart& c = g_crowd[k.kart];
+        const uint32_t side = k.push > 0 ? 1 : 0;
+        const float rightX = -k.dirZ, rightZ = k.dirX;
+        if (c.looked[side] == 0) {
+            if (looks == 0) continue;
+            --looks;
+            ++g_crowdCounts.looks;
+            if (!kept) kept.emplace();
+            const float reach = side ? kReach : -kReach;
+            float floor;
+            const bool there = StartGrid::FloorBelow(ctx, k.x + reach * rightX, k.y + 80.0f, k.z + reach * rightZ, 260.0f, floor);
+            c.sides = uint8_t((c.sides & ~(1u << side)) | (uint32_t(there) << side));
+            c.looked[side] = kLookAgain;
+        }
+        if ((c.sides >> side & 1) == 0) { ++g_crowdCounts.noFloor; continue; }
+        const float push = std::clamp(k.push, -kPush, kPush);
+        // The game's own collision with walls comes after this, as for a kart that drives there.
+        Memory::WriteFloat32(k.physics + 0x68, Memory::ReadFloat32(k.physics + 0x68) + push * rightX);
+        Memory::WriteFloat32(k.physics + 0x70, Memory::ReadFloat32(k.physics + 0x70) + push * rightZ);
+        ++g_crowdCounts.pushed;
+    }
+}
+
+// How many karts are inside each other now, and for how long each has been.
+void Crowd_CountInside() {
+    static std::vector<uint8_t> inside;
+    inside.assign(g_crowd.size(), 0);
+    Crowd_Pairs(kInside, [](NearKart& a, NearKart& b, float) {
+        if (a.unit != 65535 && b.unit != 65535 && g_farUnits[a.unit] && g_farUnits[b.unit]) inside[a.kart] = inside[b.kart] = 1;
+    });
+    CrowdCounts& n = g_crowdCounts;
+    n.near += uint32_t(g_near.size());
+    for (size_t i = 0; i < g_crowd.size(); ++i) {
+        CrowdKart& c = g_crowd[i];
+        if (inside[i]) { ++c.inside; ++n.inside; continue; }
+        if (c.inside == 0) continue;
+        ++n.times;
+        n.frames += c.inside;
+        n.longest = std::max(n.longest, c.inside);
+        n.long2 += c.inside > 120;
+        c.inside = 0;
+    }
 }
 
 uint32_t Pair_Unit(uint32_t pointers) {
@@ -185,10 +324,33 @@ void FarPairs_Reset() {
 void FarPairs_NewRace() {
     FarPairs_Reset();
     g_crowd.assign(PlayerSlots::kMaxPlayers, CrowdKart{});
+    g_crowdFrame = 0;
+    g_crowdCounts = {};
+}
+
+// From kart_loops.cpp's wrapper of 0x8073C394, which a CPU asks at each route point how far from the middle of the road to drive.
+// The game knows twelve places across the road and leaves a CPU where it is if all are taken, as they always are in a big field. It
+// also cuts that distance to the road's width at each point, so a narrow stretch brings all onto the same line, and they stayed there.
+// Here a CPU that was left where it is goes on towards a lane of its own, a share of the road's width, kLaneStep units a route point.
+// `tracker`: AI::ENPTController, the racer at +0x30, half the width at +0x24, its distance at +0x28.
+double FarPairs_Lane(uint32_t tracker, double place) {
+    static const bool off = [] { const char* v = std::getenv("MKW100_TEST_LANES"); return v && v[0] == '0'; }();
+    constexpr float kLaneStep = 150.0f, kShare = 0.8f;
+    if (off || !WideBytes::Enabled() || Netplay::Active() || Crowd_Rule() != LocalVs::CrowdRule::Push) return place;
+    const uint32_t rd = Memory::Read32(0x809BD728);
+    if (!Pair_InRam(rd) || WideBytes::Read(rd + 0x24) <= 255) return place;
+    const uint32_t raceinfo = Memory::Read32(0x809BD730);
+    if (!Pair_InRam(raceinfo) || Memory::Read32(raceinfo + 0x28) < 2) return place;  // on the grid: start_route.cpp says where to
+    const float own = Memory::ReadFloat32(tracker + 0x28), half = Memory::ReadFloat32(tracker + 0x24);
+    if (float(place) != own) return place;  // the game found it a free place
+    // Racers one after the other get lanes far from each other: steps of the golden ratio, in whole numbers.
+    const uint32_t lane = Memory::Read32(tracker + 0x30) * 2654435769u >> 16;
+    const float goal = half * kShare * (float(lane) / 32767.5f - 1.0f);
+    return double(own + std::clamp(goal - own, -kLaneStep, kLaneStep));
 }
 
 // From far_cpu.cpp's Kart::Manager::Update wrapper, before the karts update.
-void FarPairs_Frame(uint32_t mgr) {
+void FarPairs_Frame(CpuContext* ctx, uint32_t mgr) {
     FarPairs_Reset();
     if (!Pair_InRam(mgr)) return;
     const uint32_t rd = Memory::Read32(0x809BD728);
@@ -199,8 +361,9 @@ void FarPairs_Frame(uint32_t mgr) {
     const uint32_t players = Memory::Read32(mgr + 0x20);
     const uint32_t count = WideBytes::Read(mgr + 0x24);
     const uint32_t screens = std::clamp<uint32_t>(LocalVs::LocalPlayers(), 1, 4);
-    static const bool crowdOff = [] { const char* v = std::getenv("MKW100_TEST_CROWD"); return v && v[0] == '0'; }();
-    const bool crowd = !crowdOff && LocalVs::CrowdThrough() && !g_crowd.empty();
+    const LocalVs::CrowdRule rule = Crowd_Rule();
+    const bool crowd = rule != LocalVs::CrowdRule::Solid && !g_crowd.empty(), push = crowd && rule == LocalVs::CrowdRule::Push;
+    ++g_crowdFrame;
     const uint32_t raceinfo = Memory::Read32(0x809BD730);
     const bool racing = Pair_InRam(raceinfo) && Memory::Read32(raceinfo + 0x28) >= 2;
     // Without bumps everybody is far anyway.
@@ -250,25 +413,48 @@ void FarPairs_Frame(uint32_t mgr) {
         if (away && !hits) passThrough(unit);
         if (!crowd) continue;
         CrowdKart& c = g_crowd[i];
-        if ((racing && Crowd_Stuck(c, pointers)) || away) c.through = true;
+        if ((racing && Crowd_Stuck(c, pointers, push && c.packed)) || away) c.through = true;
+        c.packed = false;
         if (d2 > (D + 200) * (D + 200)) continue;
         const uint32_t position = Memory::Read32(Memory::Read32(pointers + 0x4C));
         if (!Pair_InRam(position)) continue;
         g_near.push_back({i, away ? 65535 : unit, Memory::ReadFloat32(position), Memory::ReadFloat32(position + 4),
                           Memory::ReadFloat32(position + 8), hits});
+        if (!push) continue;
+        NearKart& k = g_near.back();
+        k.through = c.through && !hits;
+        k.physics = racing && k.through ? Crowd_Physics(pointers) : 0;
+        for (uint8_t& frames : c.looked) if (frames > 0) --frames;
+        const bool known = c.seen + 1 == g_crowdFrame;
+        const float dx = k.x - c.x, dz = k.z - c.z, step = std::hypot(dx, dz);
+        if (known && step > kStands && step < 400.0f) { k.dirX = dx / step; k.dirZ = dz / step; }
+        if (!known) c.looked[0] = c.looked[1] = 0;
+        c.seen = g_crowdFrame;
+        c.x = k.x;
+        c.z = k.z;
     }
     if (crowd) Crowd_Count();
     for (const NearKart& k : g_near) {
         CrowdKart& c = g_crowd[k.kart];
         if (k.unit == 65535) continue;  // away: done above
         const bool packed = k.edge || k.others >= kMany;
-        if (racing && packed) c.through = true;
+        c.packed = packed;
+        if (racing && packed && !push) c.through = true;
         if (!c.through) continue;
-        if (c.toDrive == 0 && !packed && k.room && k.others <= kFew) { c.through = false; continue; }
+        const bool free = push ? k.apart : !packed && k.room && k.others <= kFew;
+        if (c.toDrive == 0 && free) { c.through = false; continue; }
         ++g_crowdNow;
         if (!k.hits) passThrough(k.unit);
     }
+    if (push && racing) Crowd_PushApart(ctx);
+    if (crowd && racing) Crowd_CountInside();
     if (++frame % 600 == 0) {
+        if (const CrowdCounts& n = g_crowdCounts; crowd && racing) {
+            RT_LOGF("far-pairs", "crowd (%s), a frame: %.1f karts near, %.1f inside others, %.1f of all standing; %u times inside others were over, %.0f frames on average, the longest %u, %u of more than 120; %u pushes, %u not made without a floor, %u looks\n",
+                    push ? "push" : "through", n.near / 600.0, n.inside / 600.0, n.standing / 600.0, n.times,
+                    n.times ? double(n.frames) / n.times : 0.0, n.longest, n.long2, n.pushed, n.noFloor, n.looks);
+        }
+        g_crowdCounts = {};
         RT_LOGF("far-pairs", "karts %u, far %zu; past 3000/6000/10000/20000: %u/%u/%u/%u; pair checks %llu, skipped %llu (%.1f%%); %llu left out of the search; %u of %zu near ones in a crowd\n",
                 seen, g_farSet.size(), past[0], past[1], past[2], past[3], (unsigned long long)g_pairCalls,
                 (unsigned long long)g_pairSkipped, g_pairCalls ? 100.0 * double(g_pairSkipped) / double(g_pairCalls) : 0.0,

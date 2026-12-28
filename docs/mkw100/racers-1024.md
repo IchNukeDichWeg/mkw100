@@ -649,7 +649,7 @@ told by its density: how many other karts are within 250 units of one (from the 
 | 10240 with all bumping off, frames 5,400 to 9,900 | 4 to 14 | 8 to 22 | 32 to 89% |
 
 A kart with six or more others that close, and every kart that close to such a one, passes through others until at most two are left and
-none is within 120 units (`far_pairs.cpp`; F10, "Karts in a jam drive through each other", `[local_vs] crowd_through`, on by default; `MKW100_TEST_CROWD=0` turns it off in tests). Karts in a star, a mega mushroom or a Bullet Bill
+none is within 120 units (`far_pairs.cpp`; F10, "Karts in a crowd: Drive through each other", `[local_vs] crowd`; `MKW100_TEST_CROWD=0` turns it off in tests). Karts in a star, a mega mushroom or a Bullet Bill
 hit as always. Not run yet at 10240.
 
 1536 racers on the last grid places of 10240, Rainbow Road, the player in the middle of them (j0/j1), to race frame 1800:
@@ -661,6 +661,18 @@ hit as always. Not run yet at 10240.
 | build x24 | 0.158 to 0.299 | 882 | 24% |
 
 512 racers, two laps on DS Yoshi Falls: about the same share of near karts standing as before (12%). 12 and 255 racers keep main's hashes.
+
+**Push apart instead (28.12., not built or run yet).** The rule above ends for a kart only when at most two others are within 250 units, which
+karts on the same line never reach: a train of karts inside each other can last the whole race. Two causes in the game's own driver
+(`AI::ENPTController`, 0x8073CF00 and 0x8073C394): at each route point a CPU's distance from the middle of the road is cut to the width there, so
+one narrow stretch puts all on one line; and it only changes to another of twelve places across the road if one is free, which in a big field
+none is. "Karts in a crowd" (F10; `[local_vs] crowd`) has three ways now. `"through"`, the rule above, is the default until the new one is
+measured. `"push"`: passing through is for karts in a jam (standing for 60 frames, or below 20 units a frame for 40 in the thick of a
+crowd) and for those that come from far away; they are moved apart sideways, at most 4 units a frame, only on a floor and only where 130 units to
+that side there is one, and are solid from 150 units on. Each CPU also goes to a lane of its own over the next route points, 150
+units a point (`FarPairs_Lane`; near the camera or not, no search). `"solid"`: always solid. The old `crowd_through = false` counts as solid.
+`MKW100_TEST_CROWD=push|through|solid`, `MKW100_TEST_LANES=0`. `[far-pairs] crowd` in the log, every 600 frames of the race: how many
+karts near the camera are inside each other (less than 100 units apart), how many times, for how long, and how many stand.
 
 **The first whole race at 10240** (rr10240-b, 23.12, build x23, Rainbow Road, one lap, recorded; Dry Bowser on the Piranha Prowler, driven by
 the CPU from the last place): 11,092 frames in 3 hours 24 minutes, 0.9 a second. All 10240 racers have a time and a place, none out of

@@ -164,14 +164,14 @@ void FarCpu::SetDrawDistance(uint32_t units) {
 
 // Kart::Manager::Update (0x8058FFE8), once a frame before the karts: which CPU racers keep their
 // sound logic, and the far distance of their clipping.
-void FarPairs_Frame(uint32_t mgr);  // far_pairs.cpp
+void FarPairs_Frame(CpuContext* ctx, uint32_t mgr);  // far_pairs.cpp
 bool KartLoops_Update(CpuContext* ctx);  // kart_loops.cpp: the karts on several threads
 
 extern "C" void FarCpu_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
     const FarCpuConfig& c = FarCpu_Settings();
     const uint32_t mgr = ctx->gpr[3];
     const uint32_t rd = Memory::Read32(FarCpu_Racedata);
-    FarPairs_Frame(mgr);
+    FarPairs_Frame(ctx, mgr);
     const bool race = FarCpu_InRam(mgr) && FarCpu_InRam(rd) && WideBytes::Read(rd + FarCpu_RacerCount) > 12;
     const uint32_t count = race ? std::min<uint32_t>(WideBytes::Read(mgr + 0x24), FarCpu_Racers) : 0;
     const bool fewer = FarCpu_DrawLimit(count);

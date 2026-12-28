@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <vector>
 
 namespace {
@@ -34,6 +35,21 @@ namespace {
 constexpr uint32_t kCarHit = 0x1BD, kCarFrames = 0x1C0, kCarTurn = 0x204, kCarFlight = 0x208, kCarLanded = 0x220;
 constexpr float kCarFlightFresh = 200.0f / 3.0f, kCarTurnFresh = 390.0f / kCarFlightFresh;  // as 0x806D7EA4 works them out
 constexpr uint32_t kCarFramesMost = 216000;  // an hour; a tumble takes a few seconds
+
+// Tests: the class and kind of the cars that went off, and the first racer's place.
+uint32_t g_bombClass = 0, g_bombKind = 0;
+bool CarFirstRacer(float& x, float& z) {
+    uint32_t p = Memory::Read32(0x809C18F8);  // Kart::Manager*, first kart, its parts, body, physics holder, physics
+    for (const uint32_t next : {0x20u, 0x0u, 0x0u, 0x8u, 0x90u, 0x4u}) p = Memory::IsObjectRam(p) ? Memory::Read32(p + next) : 0;
+    if (!Memory::IsObjectRam(p)) return false;
+    x = Memory::ReadFloat32(p + 0x68);
+    z = Memory::ReadFloat32(p + 0x70);
+    return true;
+}
+uint32_t CarRaceFrame() {
+    const uint32_t raceinfo = Memory::Read32(0x809BD730);
+    return raceinfo ? Memory::Read32(raceinfo + 0x20) : 0;
+}
 
 bool CarValueOk(float value, float least, float most) { return std::isfinite(value) && value >= least && value <= most; }
 
@@ -58,12 +74,56 @@ extern "C" void HighwayCar_Tumble_806d827c(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806D827C, HighwayCar_Tumble_806d827c, "HighwayCar_Tumble_806d827c");
 
+// 0x806D7F58(car): a bomb car goes off. MKW100_TRACE_EFFECTS=1 (tests): when, and how far from the first racer.
+extern "C" void HighwayCar_Explode_806d7f58(CpuContext* ctx) {
+    static const bool trace = std::getenv("MKW100_TRACE_EFFECTS") != nullptr;
+    const uint32_t car = ctx->gpr[3];
+    const bool starts = trace && Memory::Read8(car + kCarHit) == 0;
+    MKW_GUEST_NEXT(806D7F58)(ctx);
+    if (!starts) return;
+    g_bombClass = Memory::Read32(car);
+    g_bombKind = Memory::Read32(car + 0x154);
+    float x = 0, z = 0;
+    if (!CarFirstRacer(x, z)) return;
+    RT_LOGF("highway-car", "bomb car (class 0x%08X, kind %u) goes off at race frame %u, %.0f from the first racer\n", g_bombClass, g_bombKind, CarRaceFrame(),
+            std::hypot(Memory::ReadFloat32(car + 0x30) - x, Memory::ReadFloat32(car + 0x38) - z));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806D7F58, HighwayCar_Explode_806d7f58, "HighwayCar_Explode_806d7f58");
+
+// MKW100_TEST_BOMB_CAR=1 (tests): from race frame 600 on, a bomb car 2,500 to 6,000 units ahead of the first racer goes off, once in 5 s.
+static void HighwayCar_TestBomb(CpuContext* ctx, uint32_t manager) {
+    static const bool on = std::getenv("MKW100_TEST_BOMB_CAR") != nullptr;
+    static float lastX = 0, lastZ = 0;
+    static uint32_t lastFrame = 0;
+    if (!on) return;
+    float x = 0, z = 0;
+    const uint32_t frame = CarRaceFrame(), cars = Memory::Read32(manager + 0xD8), count = Memory::Read32(manager + 0xEC);
+    if (g_bombClass == 0 || !CarFirstRacer(x, z)) return;
+    const float dx = x - lastX, dz = z - lastZ, speed = std::hypot(dx, dz);
+    lastX = x;
+    lastZ = z;
+    if (frame < 600 || frame < lastFrame + 300 || speed < 20.0f) return;
+    for (uint32_t i = 0; i < count && i < 64; ++i) {
+        const uint32_t car = Memory::Read32(cars + 4 * i);
+        if (Memory::Read32(car) != g_bombClass || Memory::Read32(car + 0x154) != g_bombKind || Memory::Read8(car + kCarHit) != 0) continue;
+        const float cx = Memory::ReadFloat32(car + 0x30) - x, cz = Memory::ReadFloat32(car + 0x38) - z, away = std::hypot(cx, cz);
+        if (away < 2500.0f || away > 6000.0f || cx * dx + cz * dz < 0.9f * away * speed) continue;
+        lastFrame = frame;
+        const CpuContext kept = *ctx;
+        ctx->gpr[3] = car;
+        InvokeIndirectCpu(0x806D7F58, ctx);
+        *ctx = kept;
+        return;
+    }
+}
+
 // HighwayManager 0x806D50AC(this): +0x100 racers, +0x120 s32 timers[racers].
 extern "C" void HighwayManager_Touched_806d50ac(CpuContext* ctx) {
     const uint32_t manager = ctx->gpr[3], timers = Memory::Read32(manager + 0x120);
     const uint32_t racers = std::min<uint32_t>(Memory::Read32(manager + 0x100), ArrayOverflow::kMaxPlayers);
     static std::vector<int32_t> before;
     before.clear();
+    HighwayCar_TestBomb(ctx, manager);
     for (uint32_t i = 12; i < racers; ++i) before.push_back(int32_t(Memory::Read32(timers + 4 * i)));
     MKW_GUEST_NEXT(806D50AC)(ctx);
     for (uint32_t i = 12; i < racers; ++i) {

@@ -232,6 +232,25 @@ void TracePull(CpuContext* ctx, uint32_t position, bool human) {
     RT_LOGF("item-pull", "%u: %s, place %u, item %u%s\n", ++pulls, human ? "human" : "computer", position, item,
             room ? "" : " (no room)");
 }
+// MKW100_TEST_ODDS=<n> (tests): rolls each of a person's pulls, and every 50th of the others, n times and counts the items; changes the race.
+template <typename Decide>
+void TraceOdds(CpuContext* ctx, uint32_t position, bool person, const Decide& decide) {
+    static const int rolls = [] { const char* v = std::getenv("MKW100_TEST_ODDS"); return v ? std::atoi(v) : 0; }();
+    static uint32_t others = 0;
+    if (rolls <= 0 || (!person && ++others % 50 != 0)) return;
+    const CpuContext kept = *ctx;
+    std::array<int, 32> count{};
+    for (int i = 0; i < rolls; ++i) {
+        decide();
+        ++count[ctx->gpr[3] & 31];
+        *ctx = kept;
+    }
+    std::string text;
+    for (size_t i = 0; i < count.size(); ++i) {
+        if (count[i] != 0) text += " " + std::to_string(i) + ":" + std::to_string(count[i]);
+    }
+    RT_LOGF("item-odds", "%s, place %u, %d rolls:%s\n", person ? "human" : "computer", position, rolls, text.c_str());
+}
 } // namespace
 
 // ItemSlotData::DecideItem(this, boxType, position, isHuman, hasTriple, Item::Player*) -> ItemId. The course objects that drop
@@ -242,7 +261,7 @@ extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
     const CpuContext entry = *ctx;
     const uint32_t position = WideBytes::Racer(entry.gpr[5]);
     const bool human = gHumanRacers != 0 && (entry.gpr[6] & 0xFF) != 0 && entry.gpr[8] != 0;
-    {
+    const auto decide = [&] {
         const RollOdds odds(entry.gpr[3], human);
         ItemSlot_Decide(ctx);
         const uint32_t item = Chaos::ItemFor(ctx->gpr[3]);
@@ -256,7 +275,9 @@ extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
                 ItemSlot_Decide(ctx);
             }
         }
-    }
+    };
+    TraceOdds(ctx, position, entry.gpr[8] != 0 && (entry.gpr[6] & 0xFF) != 0, decide);
+    decide();
     TracePull(ctx, position, entry.gpr[8] != 0 && (entry.gpr[6] & 0xFF) != 0);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807BB42C, ItemSlot_DecideItem_807bb42c, "ItemSlot_DecideItem_807bb42c");

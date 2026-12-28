@@ -1627,6 +1627,8 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
     const int last = int(count - kRows);
     const uint32_t moved = uint32_t(std::clamp(int(offset) + step, 0, last));
     if (moved == offset) return;
+    static const bool logRows = std::getenv("MKW100_TEST_RESULTS_DPAD") != nullptr;
+    if (logRows && rollDone) RT_LOGF("local-vs", "results: row %u to %u of %u\n", offset, moved, count);
     offset = moved;
     if (testHold && int(offset) == last) RT_LOGF("local-vs", "results: last row after %.1f s of holding\n", Seconds(heldSince, frameTime));
     if (standingsPage) FillStandingsRows(ctx, saved, pg, StandingsByTotal());

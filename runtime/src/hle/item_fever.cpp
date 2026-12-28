@@ -703,6 +703,90 @@ extern "C" void RrItemFever_SuitContact_818f3824(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x818F3824, RrItemFever_SuitContact_818f3824, "RrItemFever_SuitContact_818f3824");
 
+// Items on the road (Item Rain, Loot Party, dropped items) for racers 12+. Item Fever's per-frame pickup
+// (module +0x7AAA8) goes over its 19 kinds of ground items and looks for a racer 0..11 on each. Racers 12+
+// are looked at after it, by the same rules, and pick up through Item Fever's own call (+0x7A5A0, its
+// guard and tables past 12). A racer 12+ leaves two kinds alone, as before: the Boo (22), whose hand-over
+// keeps its state for racers 0..11, and the explosive shell (62), whose blast keeps a sound per racer 0..11.
+namespace {
+void GroundItemsPast12(CpuContext* ctx, bool combinedSite) {
+    if (!PastTwelve(combinedSite)) return;
+    const uint32_t offset = ModBuild::ItemFeverOffset();
+    const uint32_t code = 0x81800000 + offset;
+    const uint32_t manager = Memory::Read32(0x809C18F8);  // Kart::Manager
+    const uint32_t count = Memory::Read8(manager + 0x24);
+    const uint32_t busy = ShadowOfRacerTable(0x818CD314);     // u8: picked something up this frame
+    const uint32_t squashed = ShadowOfRacerTable(0x818CF9D0); // u32 (racers 0..11 are asked the same)
+    if (!busy || !squashed) return;
+    for (uint32_t i = 0; i + 12 < count; ++i) Memory::Write8(busy + i, 0);  // as its memset for 0..11
+    const uint32_t ground = 0x818C9A24 + offset, kinds = code + 0x9E730;
+
+    struct Kart { uint8_t racer; float x, y, z; };
+    static std::vector<Kart> karts;
+    karts.clear();
+    auto remove = [&](uint32_t item) {
+        Memory::Write8(item, 0);
+        for (const uint32_t model : {Memory::Read32(item + 0x14), Memory::Read32(item + 0x18)}) {
+            if (model) BooCall(ctx, Memory::Read32(Memory::Read32(model) + 0xC), model, 0);  // hide it
+        }
+    };
+    for (uint32_t k = 0; k < 19; ++k) {
+        const uint32_t kind = kinds + 0x20 * k, id = Memory::Read32(kind);
+        if (id == 22 || id == 62) continue;
+        const float reach = GuestFloat(kind + 0x10);  // squared
+        const uint32_t first = Memory::Read16(ground + 2 * k), places = Memory::Read16(ground + 0x28 + 2 * k);
+        for (uint32_t n = 0; n < places; ++n) {
+            const uint32_t item = ground + 0x50 + 84 * (first + n);
+            if (!Memory::Read8(item) || Memory::Read8(item + 0x38)) continue;  // no item, or still in the air
+            if (karts.empty()) {
+                for (uint32_t p = 12; p < count; ++p) {
+                    const uint32_t kart = BooCall(ctx, 0x80590100, manager, p);  // GetKartPlayer
+                    if (!kart) continue;
+                    if (Memory::Read32(squashed + 4 * (p - 12))) continue;
+                    if (BooCall(ctx, code + 0x58A24, p) & 0xFF) continue;  // a Boo's ghost
+                    if (BooCall(ctx, code + 0x20E24, p) & 0xFF) continue;  // a Bullet Bill
+                    const uint32_t at = BooCall(ctx, 0x8059020C, kart);   // GetKartPosition
+                    karts.push_back({uint8_t(p), GuestFloat(at), GuestFloat(at + 4), GuestFloat(at + 8)});
+                }
+                if (karts.empty()) return;
+            }
+            const float x = GuestFloat(item + 8), y = GuestFloat(item + 0xC), z = GuestFloat(item + 0x10);
+            const uint32_t owner = Memory::Read8(item + 0x20), age = Memory::Read32(item + 0x1C);
+            const bool rained = Memory::Read8(item + 0x45) != 0;
+            for (const Kart& kart : karts) {
+                // Its own item only after a while: 60 frames, or what a rained one says.
+                if (kart.racer == owner && age < (rained ? Memory::Read32(item + 0x50) : 60u)) continue;
+                const float dx = kart.x - x, dy = kart.y - y, dz = kart.z - z;
+                if (!(dx * dx + dy * dy + dz * dz < reach)) continue;
+                const CpuContext saved = *ctx;
+                ctx->gpr[3] = kart.racer;
+                ctx->gpr[4] = kind;
+                ctx->gpr[5] = Memory::Read8(item + 0x21);
+                InvokeIndirectCpu(code + 0x7A5A0, ctx);
+                const bool taken = ctx->gpr[3] != 0;
+                *ctx = saved;
+                if (!taken) continue;
+                RT_LOGF("item-fever", "ground: racer %u picks up item %u\n", kart.racer, id);
+                remove(item);
+                break;
+            }
+        }
+    }
+}
+} // namespace
+
+extern "C" void ItemFever_GroundItems_8187aaa8(CpuContext* ctx) {
+    MKW_GUEST_NEXT(8187AAA8)(ctx);
+    GroundItemsPast12(ctx, false);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8187AAA8, ItemFever_GroundItems_8187aaa8, "ItemFever_GroundItems_8187aaa8");
+
+extern "C" void RrItemFever_GroundItems_8193aaa8(CpuContext* ctx) {
+    MKW_GUEST_NEXT(8193AAA8)(ctx);
+    GroundItemsPast12(ctx, true);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8193AAA8, RrItemFever_GroundItems_8193aaa8, "RrItemFever_GroundItems_8193aaa8");
+
 extern "C" void ItemFever_SuitOn_81832cac(CpuContext* ctx) {
     MKW_GUEST_NEXT(81832CAC)(ctx);
     SuitOwnModel(ctx, false);

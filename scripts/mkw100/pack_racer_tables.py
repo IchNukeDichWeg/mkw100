@@ -87,6 +87,7 @@ NOT_RACER_PARAMS = {
     0x3bbb8: {3},  # an item object (0x3f8e4's first loop, its only caller), looked up in that registry
     0x3d3cc: {3},  # an ice block's slot (0..5, from 0xa2e64 or a slot loop), every caller
     0x3d7e8: set(range(3, 11)),  # the same slot, a stack buffer, a position and a Kart::Player (both callers)
+    0x7a3ac: {3},  # an item id (is there room for one more), its caller 0x7a5a0 passes the item picked up
     0x32838: set(range(3, 11)),  # a setting read (0x1607c on the settings at 0xa5afc, r4 = 0): no parameters
 }
 # Racer-indexed accesses to game arrays MKW100 sizes for every racer, each checked by hand; they count
@@ -121,6 +122,7 @@ GAME_ARRAY_SITES = {
     # 0x32b14 / 0x32bc8 (a racer's effects paused / resumed): the effect manager's Effects::Player array
     # (+0x68), below the manager's count (FORCE_RAISE 0x32b50 / 0x32bf8).
     0x32b68, 0x32c10,
+    0x7a614,  # 0x7a5a0 (a racer picks up an item from the road): its Item::Player, below the count
     0x7dea0,  # 0x7de60 (a frozen racer's effects): the same array (FORCE_RAISE 0x7de60)
     # 0x330a0 (a racer uses the Penguin Suit): Racedata's player entry (is the user a local player); its
     # `mulli 0xF0` at 0x331e4 is a player-slot site. Kept at 12, racers 12+ never put the suit on.
@@ -134,6 +136,7 @@ OWN_MEMBERS_ONLY = {
     0xbdbd4,  # 4 each; member +0x4 (loop pointer; 0x558c8, 0x561ac, 0x562f8), ends at 0xbdc04
     0xbdc04,  # 0x8C each; members +0x2, +0x4 (0x55c34), +0x8C (loop pointer)
     0xbe304,  # 0x40 each; members +0x1 (0x562f8, 0x56584), +0x40 (loop pointer)
+    0xcd324,  # u8 each: the boost of a mushroom picked up in a spin; +0x1 is 0x7cc00's loop pointer (reset)
 }
 # Tables in the module's initialised data shadowed all the same, checked by hand: Item Fever's race
 # reset writes every element (the shadow takes that value when a race starts, ReadyRacerTables).

@@ -237,7 +237,11 @@ void SetUpMenuScenario(uint32_t course) {
     }
     uint32_t cpu = 0;  // the varied roster's CPUs so far
     std::vector<Rivals::Pick> rivals;  // --race-rivals
-    if (!Netplay::Active() && g_players > g_locals) rivals = Rivals::DealForStartedRace(g_players - g_locals);
+    if (!Netplay::Active() && g_players > g_locals) {
+        std::vector<uint32_t> humans;
+        for (uint32_t i = 0; i < g_locals; ++i) humans.push_back(i < g_racerOverrides.size() && g_racerOverrides[i] ? g_racerOverrides[i]->character : 0xFF);
+        rivals = Rivals::DealForStartedRace(g_players - g_locals, humans);
+    }
     for (uint32_t i = 0; i < std::max(g_players, kPlayerCount); ++i) {
         const uint32_t player = PlayerSlots::PlayerAddress(racedata, scenario, i);
         Racer racer = g_diverseRoster ? SelectDiverseRacer(i) : kRacers[i % kRacers.size()];

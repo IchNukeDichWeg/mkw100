@@ -96,7 +96,8 @@ uint32_t Members(uint32_t team);
 
 // A new series of `racers`: shuffle racers into Count() teams and pick the colour order.
 // `repeatable` uses a fixed seed (test modes).
-void NewSeries(uint32_t racers, bool repeatable);
+// `menu`: for the team screen, before the computer racers are dealt (rivals.h: kinds that are teams).
+void NewSeries(uint32_t racers, bool repeatable, bool menu = false);
 // Teams in play for this race: a Team VS race of more than 12 racers (OnInitRace).
 bool Active();
 // The team of racer `player`, kNoTeam when teams are off. Assigns lazily (headless races start

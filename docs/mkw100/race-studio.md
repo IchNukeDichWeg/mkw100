@@ -39,6 +39,12 @@ start grid; with `, together` at the end each kind stands in one block, the firs
 For races from the game's menus the same is in F10, VS, "Choose who the computer racers are" (`rivals` under `[local_vs]` in Config.toml), from the next series on:
 Grand Prix, VS and battle, offline.
 
+**Teams with their own characters and vehicles** (more than 12 racers): put a colour behind each kind, `1000 Mario for red, 1000 Luigi on Mach Bike for green`. The
+numbers are the team sizes. Kinds with the same colour are one team, `any light for blue` takes the characters of one weight, and the word `teams` at the end gives every kind a
+colour by itself. You are in the team with your character, else in the first. It is a team race then: names and map in the team's colour, teams in the results. In F10 it is
+"Each has a team" under the same setting, for Team VS from the menus; there the colour you chose for yourself counts first. The game's own option is a fourth part, the colour's
+number: `--race-teams --race-rivals=0:any:1000:1,7:22:1000:4` (1 red, 2 orange, 3 yellow, 4 green, 5 blue, 6 purple, 7 pink, 8 cyan, 9 lime, 10 brown, 11 white, 12 magenta).
+
 **Their looks** (`-Looks`): `usual`, `cx` (Character Expansion) or `rr` (Retro Rewind). The other racers then wear custom characters from the folder of that mod,
 which has to be there: a `play-rr-cx` or `play-rr` folder next to the game's, or `skins_character_expansion` / `skins_retro_rewind` under `[paths]` in Config.toml. Off
 unless you ask for it, as these files have no simple models for racers far away: they cost frame rate. Past 255 racers, 255 of them get one, spread

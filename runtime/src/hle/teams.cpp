@@ -14,6 +14,7 @@
 #include "abi_bridge.h"
 #include "boot_race.h"
 #include "guest_function_imports.h"
+#include "hle/rivals.h"
 #include "local_vs.h"
 #include "guest_abi/player_slots.h"
 #include "runtime_config.h"
@@ -257,6 +258,8 @@ void OnInitRace(uint32_t racedata) {
         const bool sized = g_teamOf.size() == local_vs_detail::RaceCount();
         if (fresh && sized && g_menuDealt.exchange(false)) fresh = false;  // shown on the team screen
         fresh = fresh || !sized;
+        // The team screen came before the racers were dealt.
+        if (Memory::Read8(racedata + kTeamsRaceNumber) == 0 && !Rivals::TeamColours(local_vs_detail::RaceCount(), false).empty()) fresh = true;
     }
     if (fresh) {
         NewSeries(local_vs_detail::RaceCount(), BootRace::Scripted());
@@ -398,7 +401,7 @@ void DealForMenu(uint32_t racers, bool redeal) {
         sized = g_teamOf.size() == racers;
     }
     if (!redeal && g_menuDealt.load() && sized) return;  // already shown for this series
-    NewSeries(racers, BootRace::Scripted());
+    NewSeries(racers, BootRace::Scripted(), true);
     g_menuDealt = true;
     Log("team screen", {});
 }
@@ -415,7 +418,24 @@ void SetCount(uint32_t teams) {
     RuntimeConfigFile::WriteSetting("local_vs", "teams", std::to_string(g_count.load()));
 }
 
-void NewSeries(uint32_t racers, bool repeatable) {
+void NewSeries(uint32_t racers, bool repeatable, bool menu) {
+    // Teams made of the kinds of computer racers (rivals.h).
+    if (const std::vector<uint8_t> colours = racers > kMaxTeams ? Rivals::TeamColours(racers, menu) : std::vector<uint8_t>{}; !colours.empty()) {
+        std::lock_guard guard(g_lock);
+        g_standings.clear();
+        g_teamOf.assign(racers, 0);
+        g_colour.fill(0);
+        std::array<uint8_t, kMaxTeams> teamOf{};
+        teamOf.fill(uint8_t(kNoTeam));
+        uint32_t teams = 0;
+        for (uint32_t i = 0; i < racers; ++i) {
+            uint8_t& team = teamOf[colours[i] % kMaxTeams];
+            if (team == kNoTeam) { team = uint8_t(teams); g_colour[teams++] = uint8_t(colours[i] % kMaxTeams); }
+            g_teamOf[i] = team;
+        }
+        g_inPlay = teams;
+        return;
+    }
     // Custom: one team per colour with a size; else Count() teams, or teams of TeamSize().
     std::vector<uint32_t> customColours, weights;
     if (CustomSizes()) {

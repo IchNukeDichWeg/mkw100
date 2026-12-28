@@ -150,7 +150,7 @@ void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
         seriesCharacter[i] = bag[--left];
         seriesVehicle[i] = uint8_t(random() % 12);
     }
-    const std::vector<Rivals::Pick> rivals = Rivals::DealForMenuRace(racers > firstCpu ? racers - firstCpu : 0, uint32_t(random()));
+    const std::vector<Rivals::Pick> rivals = Rivals::DealForMenuRace(racers > firstCpu ? racers - firstCpu : 0, uint32_t(random()), LocalVs::PlayerCharacters());
     seriesRivals = !rivals.empty();
     for (uint32_t i = 0; i < rivals.size() && firstCpu + i < seriesCharacter.size(); ++i) {
         seriesCharacter[firstCpu + i] = uint8_t(rivals[i].character);
@@ -421,6 +421,12 @@ uint32_t LocalPlayers() {
     return humans;
 }
 bool CrowdThrough() { return local_vs_detail::crowdThrough.load(); }
+std::vector<uint32_t> PlayerCharacters() {
+    const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
+    std::vector<uint32_t> characters(std::clamp<uint32_t>(LocalPlayers(), 1, 4), 0xFF);
+    for (uint32_t i = 0; rd != 0 && i < characters.size(); ++i) characters[i] = Memory::Read32(local_vs_detail::Player(rd + 0xC10, i) + 0xC);
+    return characters;
+}
 bool CarefulCpus() { return local_vs_detail::carefulCpus.load(); }
 void CarefulCpusThisRun() { local_vs_detail::carefulCpus = true; }
 bool PlaceSound() { return local_vs_detail::placeSound.load(); }
@@ -755,6 +761,7 @@ void DrawSettings() {
             if (by == 0) Teams::SetTeamSize(0);
             if (by == 1) Teams::SetTeamSize(std::max(size, 4));
         }
+        if (Rivals::TeamsInMenuRaces()) ImGui::TextWrapped("The teams are those chosen under \"Choose who the computer racers are\"; the next settings do not count then.");
         ImGui::SetNextItemWidth(280);
         if (by == 0) {
             if (ImGui::Combo("Team count", &teams, teamNames.data(), int(teamNames.size()))) Teams::SetCount(uint32_t(teams) + 2);

@@ -101,32 +101,48 @@ function Find-Entry([string[]]$names, [string]$text, [string]$what) {
     throw "No $what '$text'. Start-Race.cmd -List shows them all."
 }
 
+# Team colours in the game's order (runtime/src/hle/teams.cpp), and the order in which kinds without one get theirs (rivals.cpp).
+$teamColours = 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'cyan', 'lime', 'brown', 'white', 'magenta'
+$teamOrder = 0, 4, 2, 3, 1, 5, 6, 7, 8, 9, 10, 11
+$anyOf = 'any light', 'any medium', 'any heavy'                                                   # characters -2, -3, -4
+function Get-Weight([int]$character) { if ($character -ge 0) { $weights[$character] } elseif ($character -le -2) { -2 - $character } else { -1 } }  # -1: any
+function Get-Who([int]$character) { if ($character -ge 0) { $characters[$character] } elseif ($character -le -2) { $anyOf[-2 - $character] } else { 'any' } }
 function Find-Vehicle([string]$text) {
     $k = ($text -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
     foreach ($i in $pal.Keys) { if (($pal[$i] -replace '[^A-Za-z0-9]', '').ToLowerInvariant() -eq $k) { return $i } }
     Find-Entry $vehicleNames $text 'vehicle'
 }
 # '500 Bowser on Bowser Bike, 500 any on Quacker, together' as a list of kinds (-1: any) and whether each starts in one block.
+# '1000 Mario for red, 1000 any light for green': teams, a colour each (team -1: none).
 function Read-Rivals([string]$text) {
-    $kinds = @(); $together = $false
+    $kinds = @(); $together = $false; $teams = $false
     foreach ($one in ($text -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
         if ($one -eq 'together') { $together = $true; continue }
+        if ($one -eq 'teams') { $teams = $true; continue }
+        $team = -1
+        if ($one -match '^(.+?)\s+for\s+(?:the\s+)?(?:team\s+)?([a-z]+)(?:\s+team)?$') {
+            $one = $Matches[1]; $team = [array]::IndexOf($teamColours, $Matches[2].ToLowerInvariant()); $teams = $true
+            if ($team -lt 0) { throw "Rivals: no team colour '$($Matches[2])'. They are: $($teamColours -join ', ')." }
+        }
         if ($one -notmatch '^(?:(\d+)\s*%?\s+)?(.+?)(?:\s+(?:on|in)\s+(?:the\s+)?(.+))?$') { throw "Rivals: '$one' is not like '500 Bowser on Wario Bike'." }
         $many = if ($Matches[1]) { [int]$Matches[1] } else { 1 }; $who = $Matches[2]; $what = $Matches[3]
         if ($many -lt 1 -or $many -gt 10240) { throw 'Rivals: 1 to 10240 of each.' }
-        $character = if ($who -match '^(any|anybody|all)$') { -1 } else { try { Find-Entry $characters $who 'character' } catch { if ($who -notmatch 's$') { throw }; Find-Entry $characters $who.TrimEnd('s') 'character' } }
+        $character = if ($who -match '^(any|anybody|all)$') { -1 } elseif ($who -match '^(?:any |all )?(light|medium|heavy|heavies)(?:weights?| ones?)?$') { -2 - [array]::IndexOf(@('light', 'medium', 'heavy'), ($Matches[1].ToLowerInvariant() -replace "ies$", "y")) } else { try { Find-Entry $characters $who 'character' } catch { if ($who -notmatch 's$') { throw }; Find-Entry $characters $who.TrimEnd('s') 'character' } }
         $vehicle = if (!$what -or $what -match '^(any|anything|all)$') { -1 } else { Find-Vehicle $what }
-        if (!$AnyVehicle -and $character -ge 0 -and $vehicle -ge 0 -and $vehicle % 3 -ne $weights[$character]) {
-            throw "$($characters[$character]) is $($classes[$weights[$character]]) and cannot drive the $($vehicleNames[$vehicle]) ($($classes[$vehicle % 3]))."
+        if (!$AnyVehicle -and $character -ne -1 -and $vehicle -ge 0 -and $vehicle % 3 -ne (Get-Weight $character)) {
+            throw "$(Get-Who $character) is $($classes[(Get-Weight $character)]) and cannot drive the $($vehicleNames[$vehicle]) ($($classes[$vehicle % 3]))."
         }
-        $kinds += [pscustomobject]@{ many = $many; character = $character; vehicle = $vehicle }
+        $kinds += [pscustomobject]@{ many = $many; character = $character; vehicle = $vehicle; team = $team }
+    }
+    if ($teams) {
+        foreach ($k in $kinds) { if ($k.team -lt 0) { $k.team = @(@($teamOrder | Where-Object { @($kinds.team) -notcontains $_ }) + 0)[0] } }
     }
     if (!$kinds.Count -or $kinds.Count -gt 12) { throw "Rivals: 'varied', 'standard', or 1 to 12 kinds like '500 Bowser on Bowser Bike, 500 Wario on Wario Bike'." }
     [pscustomobject]@{ kinds = $kinds; together = $together }
 }
 function Write-Rivals($mix) {
     $t = @($mix.kinds | ForEach-Object {
-        "$($_.many) $(if ($_.character -lt 0) { 'any' } else { $characters[$_.character] })$(if ($_.vehicle -ge 0) { " on $($vehicles[$_.vehicle])" })" })
+        "$($_.many) $(Get-Who $_.character)$(if ($_.vehicle -ge 0) { " on $($vehicles[$_.vehicle])" })$(if ($_.team -ge 0) { " for $($teamColours[$_.team])" })" })
     if ($mix.together) { $t += 'together' }
     $t -join ', '
 }
@@ -135,7 +151,7 @@ function Count-Rivals($mix, [int]$racers) {
     $all = ($mix.kinds | Measure-Object many -Sum).Sum; $left = $racers; $i = 0
     $t = @($mix.kinds | ForEach-Object { $n = [Math]::Floor($_.many * $racers / $all); $left -= $n; [pscustomobject]@{ at = $i++; n = $n; cut = ($_.many * $racers) % $all; kind = $_ } })
     foreach ($k in ($t | Sort-Object @{ Expression = 'cut'; Descending = $true }, at)) { if ($left -gt 0) { $k.n++; $left-- } }
-    ($t | ForEach-Object { "$($_.n) $(if ($_.kind.character -lt 0) { 'of any character' } else { $characters[$_.kind.character] })$(if ($_.kind.vehicle -ge 0) { " on $($vehicleNames[$_.kind.vehicle])" })" }) -join ', '
+    ($t | ForEach-Object { "$($_.n) $(if ($_.kind.character -eq -1) { 'of any character' } else { Get-Who $_.kind.character })$(if ($_.kind.vehicle -ge 0) { " on $($vehicleNames[$_.kind.vehicle])" })$(if ($_.kind.team -ge 0) { " ($($teamColours[$_.kind.team]))" })" }) -join ', '
 }
 
 if ($List) {
@@ -230,9 +246,13 @@ function Get-Options {
            "--race-roster=$(if ($c.rivals -eq 'standard') { 'standard' } else { 'varied' })", "--race-player=0:$($c.character):$($c.vehicle)", "--race-start=$place")
     if ($c.driver -eq 'computer') { $o += '--race-cpu' }
     if ($c.rivals -notin 'varied', 'standard') {
-        $mix = Read-Rivals $c.rivals; $id = { param($n) if ($n -lt 0) { 'any' } else { "$n" } }
-        $t = @($mix.kinds | ForEach-Object { "$(& $id $_.character):$(& $id $_.vehicle):$($_.many)" }); if ($mix.together) { $t += 'together' }
+        $mix = Read-Rivals $c.rivals; $id = { param($n) if ($n -le -2) { ('light', 'medium', 'heavy')[-2 - $n] } elseif ($n -lt 0) { 'any' } else { "$n" } }
+        $t = @($mix.kinds | ForEach-Object { "$(& $id $_.character):$(& $id $_.vehicle):$($_.many)$(if ($_.team -ge 0) { ":$($_.team + 1)" })" }); if ($mix.together) { $t += 'together' }
         $o += "--race-rivals=$($t -join ',')"
+        if (@($mix.kinds.team | Select-Object -Unique).Count -gt 1) {
+            if ($c.racers -le 12) { throw 'Teams of your own need more than 12 racers.' }
+            $o += '--race-teams'
+        }
     }
     $gift = $gifts | Where-Object { $_[0] -eq $c.giveme } | Select-Object -First 1
     if (!$gift) { throw "No items '$($c.giveme)' to give. Start-Race.cmd -List shows them all." }
@@ -442,18 +462,20 @@ function Show-Choices {
     Set-Note
 }
 # Who the other racers are: up to eight kinds, each with how many, a character and a vehicle.
+function Get-Picked($list) { if ($list.SelectedIndex -gt $characters.Count) { $characters.Count - 1 - $list.SelectedIndex } else { $list.SelectedIndex - 1 } }  # -1: any, -2 to -4: any of a weight
 function New-RivalsWindow {
-    $w = New-Object Windows.Forms.Form -Property @{ Text = 'The other racers'; ClientSize = '640,392'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; StartPosition = 'CenterParent'; Font = $f.Font }
-    $w.Controls.Add((New-Object Windows.Forms.Label -Property @{ Location = '16,12'; Size = '608,44'; Text = 'How many of each. They always fill the whole field, so 1 and 1 is half and half. 0: not there.' }))
-    $mix = try { Read-Rivals $script:mix } catch { [pscustomobject]@{ kinds = @([pscustomobject]@{ many = 1; character = 3; vehicle = 23 }, [pscustomobject]@{ many = 1; character = 11; vehicle = 26 }); together = $false } }
+    $w = New-Object Windows.Forms.Form -Property @{ Text = 'The other racers'; ClientSize = '760,392'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; StartPosition = 'CenterParent'; Font = $f.Font }
+    $w.Controls.Add((New-Object Windows.Forms.Label -Property @{ Location = '16,12'; Size = '728,44'; Text = 'How many of each. They fill the whole field: 1 and 1 is half and half. Same colour, same team (more than 12 racers). You are in the team with your character, else in the first.' }))
+    $mix = try { Read-Rivals $script:mix } catch { [pscustomobject]@{ kinds = @([pscustomobject]@{ many = 1; character = 3; vehicle = 23; team = -1 }, [pscustomobject]@{ many = 1; character = 11; vehicle = 26; team = -1 }); together = $false } }
     $rows = foreach ($i in 0..([Math]::Max(8, $mix.kinds.Count) - 1)) {
-        $y = 60 + 32 * $i; $kind = if ($i -lt $mix.kinds.Count) { $mix.kinds[$i] } else { [pscustomobject]@{ many = 0; character = -1; vehicle = -1 } }
+        $y = 60 + 32 * $i; $kind = if ($i -lt $mix.kinds.Count) { $mix.kinds[$i] } else { [pscustomobject]@{ many = 0; character = -1; vehicle = -1; team = -1 } }
         $many = New-Object Windows.Forms.NumericUpDown -Property @{ Minimum = 0; Maximum = 10240; Location = "16,$y"; Width = 80; Value = $kind.many }
-        $who = New-List (@('Any character') + $characters); $who.Location = "106,$y"; $who.Width = 190; $who.SelectedIndex = $kind.character + 1
+        $who = New-List (@('Any character') + $characters + @('Any light one', 'Any medium one', 'Any heavy one')); $who.Location = "106,$y"; $who.Width = 190; $who.SelectedIndex = $(if ($kind.character -le -2) { $characters.Count - 1 - $kind.character } else { $kind.character + 1 })
         $what = New-List @(); $what.Location = "306,$y"; $what.Width = 318
-        $row = [pscustomobject]@{ many = $many; who = $who; what = $what; ids = @() }
+        $side = New-List (@('No team') + $teamColours); $side.Location = "634,$y"; $side.Width = 110; $side.SelectedIndex = $kind.team + 1
+        $row = [pscustomobject]@{ many = $many; who = $who; what = $what; side = $side; ids = @() }
         $fill = {
-            param($r, [int]$pick) $size = if ($r.who.SelectedIndex -gt 0) { $weights[$r.who.SelectedIndex - 1] } else { -1 }
+            param($r, [int]$pick) $size = Get-Weight (Get-Picked $r.who)
             $r.ids = @(-1) + @(0..35 | Where-Object { $size -lt 0 -or $_ % 3 -eq $size }); $r.what.Items.Clear()
             foreach ($id in $r.ids) { [void]$r.what.Items.Add($(if ($id -lt 0) { 'Any vehicle' } else { $vehicleNames[$id] })) }
             $r.what.SelectedIndex = [Math]::Max([array]::IndexOf($r.ids, $pick), 0)
@@ -461,17 +483,18 @@ function New-RivalsWindow {
         & $fill $row $kind.vehicle
         $who.Tag = @{ row = $row; fill = $fill }
         $who.add_SelectedIndexChanged({ $t = $this.Tag; & $t.fill $t.row $t.row.ids[$t.row.what.SelectedIndex]; if ($t.row.many.Value -eq 0) { $t.row.many.Value = 1 } })
-        $w.Controls.AddRange(@($many, $who, $what)); $row
+        $w.Controls.AddRange(@($many, $who, $what, $side)); $row
     }
     $y = 60 + 32 * @($rows).Count + 6
     $block = New-Object Windows.Forms.CheckBox -Property @{ Text = 'Each kind starts together, the first in front'; Location = "16,$y"; Size = '380,28'; Checked = $mix.together }
-    $ok = New-Object Windows.Forms.Button -Property @{ Text = 'OK'; Location = "424,$y"; Size = '96,30'; DialogResult = 'OK' }
-    $no = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Location = "528,$y"; Size = '96,30'; DialogResult = 'Cancel' }
-    $w.Controls.AddRange(@($block, $ok, $no)); $w.AcceptButton = $ok; $w.CancelButton = $no; $w.ClientSize = "640,$($y + 44)"
+    $ok = New-Object Windows.Forms.Button -Property @{ Text = 'OK'; Location = "544,$y"; Size = '96,30'; DialogResult = 'OK' }
+    $no = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Location = "648,$y"; Size = '96,30'; DialogResult = 'Cancel' }
+    $w.Controls.AddRange(@($block, $ok, $no)); $w.AcceptButton = $ok; $w.CancelButton = $no; $w.ClientSize = "760,$($y + 44)"
     [pscustomobject]@{ form = $w; rows = @($rows); block = $block }
 }
 function Read-RivalsWindow($w) {
-    $kinds = @($w.rows | Where-Object { $_.many.Value -gt 0 } | ForEach-Object { [pscustomobject]@{ many = [int]$_.many.Value; character = $_.who.SelectedIndex - 1; vehicle = $_.ids[$_.what.SelectedIndex] } })
+    $kinds = @($w.rows | Where-Object { $_.many.Value -gt 0 } | ForEach-Object { [pscustomobject]@{ many = [int]$_.many.Value; character = Get-Picked $_.who; vehicle = $_.ids[$_.what.SelectedIndex]; team = $_.side.SelectedIndex - 1 } })
+    if (@($kinds | Where-Object { $_.team -ge 0 }).Count) { foreach ($k in $kinds) { if ($k.team -lt 0) { $k.team = @(@($teamOrder | Where-Object { @($kinds.team) -notcontains $_ }) + 0)[0] } } }
     if ($kinds.Count) { Write-Rivals ([pscustomobject]@{ kinds = $kinds; together = $w.block.Checked }) }
 }
 function Select-Rivals {

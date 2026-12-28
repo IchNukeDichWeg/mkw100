@@ -4,7 +4,7 @@
 // music (.brstm), kart and character archives, sound banks.
 //
 // dvd.cpp applies the folder at DVDInit, after the Riivolution overlays (Retro Rewind, Item Fever,
-// Insane Kart Wii, Formula Kart Wii, 8P) and the CPU skins, so My Stuff wins over all of them. Each
+// 8P) and the CPU skins, so My Stuff wins over all of them. Each
 // file is matched two ways:
 //   - by path: MyStuff\Race\Course\castle_course.szs replaces /Race/Course/castle_course.szs only;
 //   - by name: any other file (MyStuff\castle_course.szs, or one in a folder that is no disc path)

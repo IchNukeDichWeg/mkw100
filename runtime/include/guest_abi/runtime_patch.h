@@ -2,8 +2,8 @@
 
 #include <cstdint>
 
-// mkw100: game instructions a mod rewrites while running (translator Mods.RuntimePatchSites,
-// Insane Kart Wii). Translated code at such a site reads the word guest memory holds there and runs
+// mkw100: game instructions a mod rewrites while running (translator Mods.RuntimePatchSites).
+// Translated code at such a site reads the word guest memory holds there and runs
 // the variant compiled for it; recomp_mod_loader.cpp keeps the words the mod may write there.
 extern "C" uint32_t MKW100_RuntimeWord(uint32_t address);
 // After a call into a module hook that returns to LR + K (translator Mods.LrAdjustingHooks): the

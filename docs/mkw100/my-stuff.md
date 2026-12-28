@@ -17,9 +17,7 @@ Code: `runtime/src/hle/my_stuff.cpp` (setting, folder), `ApplyMyStuff` in
 | Retro Rewind | `play-rr\MyStuff\` |
 | Item Fever | `play-if\MyStuff\` |
 | Retro Rewind + Item Fever items | `play-rr-if\MyStuff\` |
-| Formula Kart Wii | `play-fkw\MyStuff\` |
 | 8P Splitscreen | `play-ss8\MyStuff\` |
-| Insane Kart Wii | `play-ikw\MyStuff\` |
 
 Make the folder if it isn't there. `[paths] my_stuff = "..."` in the stage's
 `UserData\Config.toml` names another folder (relative paths are relative to that file). The
@@ -28,7 +26,7 @@ environment variable `MKW100_MY_STUFF` overrides both: a folder, or `0` for off 
 ## How files are matched
 
 The game's file table is built once, at start (`DVDInit`): the disc, then each mod's Riivolution
-overlay (Retro Rewind's `RetroRewind6\`, Item Fever, FKW, IKW's `IKWv3\`, 8P), then the base game's
+overlay (Retro Rewind's `RetroRewind6\`, Item Fever, 8P), then the base game's
 CPU skins. My Stuff is applied **last**, so the order is **My Stuff > mod > disc**.
 
 Each file in My Stuff (subfolders included) is matched:
@@ -92,8 +90,7 @@ changes (new files, the switch) apply from the next start.
   disc's course music names for their tracks: name the `.brstm` the way the mod does (its `strm`
   folder, Retro Rewind's My Stuff conventions). Music fast-lap versions are separate files
   (`_n` / `_f`, `_N` / `_F`).
-- **Files a mod reads from the SD card** (save data, Insane Kart Wii's SD files, a pack's own
-  settings) don't go through the disc table and can't be replaced this way.
+- **Files a mod reads from the SD card** (save data, a pack's own settings) don't go through the disc table and can't be replaced this way.
 - **Online.** Every player in a room needs the same files: a different track file desyncs a
   lockstep race. Don't use My Stuff tracks online unless everyone has them.
 - **Changes while running.** The table is built once at start.

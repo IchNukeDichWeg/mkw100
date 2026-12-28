@@ -59,7 +59,7 @@ public sealed class KamekPulFile
     }
 
     // A combined Code.pul starts with one big-endian size per chunk: four (P, E, J, K), or five when
-    // a pack also ships a chunk for the demo disc (Insane Kart Wii; its fifth chunk is never selected).
+    // a pack also ships a chunk for the demo disc (the fifth chunk is never selected).
     private static bool TryParseCombined(byte[] data, out KamekPulFile file)
         => TryParseCombined(data, 4, out file) || TryParseCombined(data, 5, out file);
 

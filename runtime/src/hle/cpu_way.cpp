@@ -35,6 +35,7 @@
 #include "runtime_log.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -195,7 +196,11 @@ std::vector<Count> g_counts;
 std::vector<StartGrid::Place> g_second;   // where each racer was a second ago
 std::vector<uint8_t> g_fell;
 uint32_t g_falls = 0, g_stood = 0, g_steered = 0, g_backs = 0;
-MKW_SAVE_STATE(g_counts, g_second, g_fell, g_falls, g_stood, g_steered, g_backs);
+// Why they fell: what happened in the two seconds before, the first that is true.
+enum FallWhy { kFellHit, kFellAir, kFellSteered, kFellSlow, kFellOther, kFallWhys };
+std::array<uint32_t, kFallWhys> g_why{};
+std::vector<uint32_t> g_lastHit, g_lastFloor, g_lastSteer;
+MKW_SAVE_STATE(g_counts, g_second, g_fell, g_falls, g_stood, g_steered, g_backs, g_why, g_lastHit, g_lastFloor, g_lastSteer);
 
 void CountDrivers(uint32_t racedata, uint32_t karts, uint32_t holder, uint32_t racers, uint32_t frame) {
     for (uint32_t i = 0; i < racers; ++i) {
@@ -204,7 +209,16 @@ void CountDrivers(uint32_t racedata, uint32_t karts, uint32_t holder, uint32_t r
         if (k.state == 0) continue;
         const uint32_t point = k.tracker ? std::min<uint32_t>(Memory::Read8(k.tracker + 0xA), 255) : 255;
         const bool fell = (Memory::Read32(k.state + 4) & kWithLakitu) != 0;
-        if (fell && !g_fell[i]) { ++g_falls; ++g_counts[point].falls; }
+        const uint32_t kart = Memory::Read32(karts + 4 * i), damage = Memory::Read32(Memory::Read32(kart) + 0x2C);
+        if (Ram(damage) && Memory::Read32(damage + 0x1C) != 0xFFFFFFFF) g_lastHit[i] = frame;
+        if ((Memory::Read32(k.state + 4) & kOnFloor) != 0) g_lastFloor[i] = frame;
+        if (fell && !g_fell[i]) {
+            ++g_falls;
+            ++g_counts[point].falls;
+            const uint32_t floor = g_lastFloor[i];  // the last moment it could still steer
+            ++g_why[g_lastHit[i] != 0 && g_lastHit[i] + 120 >= floor ? kFellHit : floor + 150 < frame ? kFellAir
+                    : g_lastSteer[i] != 0 && g_lastSteer[i] + 60 >= floor ? kFellSteered : Flat(PlaceOf(k), g_second[i]) < kSlow ? kFellSlow : kFellOther];
+        }
         g_fell[i] = fell;
         if (frame % 60 != i % 60) continue;
         const StartGrid::Place at = PlaceOf(k);
@@ -214,6 +228,8 @@ void CountDrivers(uint32_t racedata, uint32_t karts, uint32_t holder, uint32_t r
     if (frame % 1800 != 0) return;
     RT_LOGF("drivers", "frame %u: %u racers, careful %d: %u falls, %u seconds standing; %u steered back, %u sent back with Lakitu\n", frame, racers,
             int(LocalVs::CarefulCpus()), g_falls, g_stood, g_steered, g_backs);
+    RT_LOGF("drivers", "why they fell: %u hit just before, %u long in the air, %u steered back in vain, %u slow, %u none of these\n", g_why[kFellHit],
+            g_why[kFellAir], g_why[kFellSteered], g_why[kFellSlow], g_why[kFellOther]);
     for (const bool falls : {true, false}) {
         std::vector<std::pair<uint32_t, uint32_t>> worst;
         for (uint32_t p = 0; p < g_counts.size(); ++p) worst.push_back({falls ? g_counts[p].falls : g_counts[p].stood, p});
@@ -264,6 +280,7 @@ void SteerBack(CpuContext* ctx, uint32_t racedata, uint32_t karts, uint32_t hold
         Memory::WriteFloat32(k.tracker + 0x1C, middle.z);
         Memory::WriteFloat32(k.tracker + 0x28, 0.0f);
         ++g_steered;
+        g_lastSteer[i] = frame;
     }
 }
 } // namespace cpu_way
@@ -291,6 +308,8 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
         cw::g_counts.assign(256, {});
         cw::g_second.assign(racers, {});
         cw::g_fell.assign(racers, 0);
+        cw::g_why = {};
+        for (auto* one : {&cw::g_lastHit, &cw::g_lastFloor, &cw::g_lastSteer}) one->assign(racers, 0);
         cw::g_steerFrom.assign(racers, {});
         cw::g_steerFrame.assign(racers, 0);
         if (!cw::LoadPoints()) cw::g_points.clear();

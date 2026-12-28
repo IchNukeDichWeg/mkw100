@@ -82,6 +82,22 @@ uint32_t ItemPlayerCount() {
 
 } // namespace
 
+// How many items may be out or held in the whole race, all kinds together: 30 in the game, for 12 racers. With more, no box gives triple
+// shells or bananas (Item::SlotData::DecideItem leaves out items 16 to 18), and the oldest item of each kind that has lain for 5 seconds goes
+// (Item::Obj::TryDisappearDueToExcess). A big field is over 30 a second after the first boxes: 3 triples in 3,756 boxes with 1,024 racers.
+// So it grows with the field like the limits of each kind. Item::Manager +0x42C is the count minus this number (item_fever.cpp).
+// MKW100_TEST_ITEMS_OUT=30 is the game's own, to compare.
+int32_t ItemLimits_ItemsOut(int32_t stock) {
+    static const int32_t test = [] {
+        const char* text = std::getenv("MKW100_TEST_ITEMS_OUT");
+        return text == nullptr ? 0 : int32_t(std::strtol(text, nullptr, 0));
+    }();
+    if (test > 0) return test;
+    const uint32_t players = ItemPlayerCount();
+    return !kScaleItemLimits || players <= kItemStockPlayers || stock <= 0 ? stock : int32_t(uint32_t(stock) * players / kItemStockPlayers);
+}
+extern bool g_itemsOutUnscaled;
+
 // Item::ObjProperties::ComputeCapacities. The Item::Manager constructor (0x807992D8) copies every
 // race's properties fresh from StaticR (0x80790AFC) and then calls this, so the limits read here
 // are always the stock ones.
@@ -166,7 +182,11 @@ uint32_t NextFieldRoll() {
 void KartLoops_Decides(bool on);  // kart_loops.cpp: the roulette looks at all karts
 static void ItemSlot_Decide(CpuContext* ctx) {
     KartLoops_Decides(true);
+    // Items for everybody (chaos options) come while Item::Manager::Update runs, between its writing the number with 30 and the wrapper's correction.
+    const uint32_t manager = g_itemsOutUnscaled ? Memory::Read32(0x809C3618) : 0, out = manager != 0 ? Memory::Read32(manager + 0x42C) : 0;
+    if (manager != 0) Memory::Write32(manager + 0x42C, out + uint32_t(30 - ItemLimits_ItemsOut(30)));
     MKW_GUEST_NEXT(807BB42C)(ctx);
+    if (manager != 0) Memory::Write32(manager + 0x42C, out);
     KartLoops_Decides(false);
 }
 
@@ -192,6 +212,7 @@ extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
     static const bool logged = std::getenv("MKW100_TEST_ITEM_PULLS") != nullptr;  // tests: which place gets what
     const uint32_t place = ctx->gpr[5];
     ItemSlot_DecideForRace(ctx);
-    if (logged) RT_LOGF("item-pulls", "race frame %u: place %u of %u: item %u\n", Memory::Read32(Memory::Read32(0x809BD730) + 0x20), place, Knockout::StillIn(ItemPlayerCount()), ctx->gpr[3]);
+    if (logged) RT_LOGF("item-pulls", "race frame %u: place %u of %u: item %u (%d items over the limit)\n", Memory::Read32(Memory::Read32(0x809BD730) + 0x20), place, Knockout::StillIn(ItemPlayerCount()), ctx->gpr[3],
+                        int32_t(Memory::Read32(Memory::Read32(0x809C3618) + 0x42C)));
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807BB42C, ItemSlot_DecideItem_807bb42c, "ItemSlot_DecideItem_807bb42c");

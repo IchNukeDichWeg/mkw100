@@ -164,8 +164,8 @@ stay on the road; now lightning, POW Blocks, Bloopers, Mega and Golden Mushrooms
 racer, gets it as the game does it with mushrooms and stars: at once. Only a Golden Mushroom and a blue shell go into the hand, if it is empty; otherwise the Golden
 Mushroom is one boost and the blue shell is lost. A Mega Mushroom or Bullet Bill goes into the hand if the kart can't take it at that moment.
 Item rain drops all fifteen kinds. A Thunder Cloud can't lie on the road: it comes down on the racer closest to where it would fall, and nobody ever drops one.
-Each kind keeps its limit, with two more of these seven, and they are gone after 20 seconds, as item boxes give no lightning while all there may be lie around. With more than
-30 items out in the whole race the game clears whatever has lain for 5 seconds anyway, oldest first, these like all others.
+Each kind keeps its limit, with two more of these seven, and they are gone after 20 seconds, as item boxes give no lightning while all there may be lie around. When all there
+may be of a kind are out, the game takes away the oldest that has lain for 5 seconds.
 `landing_items.cpp` has the details. For Grand Prix, VS and battle, offline.
 
 **The start grid for other sizes.** Karts bigger than usual stand that much farther apart at the start (`size` 300: three times, with `size_mix` twice more, as

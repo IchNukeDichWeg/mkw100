@@ -88,6 +88,10 @@ if(MKW_SETUP_VERSION)
     set_property(SOURCE "${MKW_RUNTIME_SOURCE_DIR}/game/setup_version.cpp" APPEND PROPERTY
         COMPILE_DEFINITIONS "MKW_SETUP_VERSION=\"${MKW_SETUP_VERSION}\"")
 endif()
+if(MKW100_VERSION)
+    set_property(SOURCE "${MKW_RUNTIME_SOURCE_DIR}/game/setup_version.cpp" APPEND PROPERTY
+        COMPILE_DEFINITIONS "MKW100_VERSION=\"${MKW100_VERSION}\"")
+endif()
 mkw_runtime_link_dependencies(mkw_game_data PRIVATE)
 set_target_properties(mkw_game_data PROPERTIES UNITY_BUILD OFF)
 mkw_apply_common_compile_options(mkw_game_data)

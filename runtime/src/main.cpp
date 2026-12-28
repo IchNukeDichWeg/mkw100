@@ -181,6 +181,7 @@ private:
 } // namespace
 
 extern const char* const kMkwSetupVersion;
+extern const char* const kMkw100Version;
 
 namespace {
 
@@ -469,6 +470,8 @@ void InitializeProcessTranscript(int argc, char** argv) {
         std::lock_guard<std::mutex> lock(state.fileMutex);
         state.file << "[runtime] WiiCompiled "
                    << (setupVersion.empty() ? "version unknown" : setupVersion) << "\n";
+        state.file << "[runtime] MKW100 "
+                   << (*kMkw100Version ? kMkw100Version : "version unknown") << "\n";
         state.file << "[runtime] process transcript started\n";
         state.file << "[runtime] pid=" << pid << "\n";
         state.file << "[runtime] argv=";

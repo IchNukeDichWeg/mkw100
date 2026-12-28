@@ -1,0 +1,129 @@
+# Shared by Install-MKW100.ps1, Update-MKW100.ps1 and previous-version.ps1: what belongs to the program
+# in a play folder (a "stage"), and what is the player's. Dot-source it; it does nothing by itself.
+# Saves, settings and recordings are never part of a version: they stay in UserData when versions change.
+
+# The play folders of this checkout that hold a game.
+function Get-PlayStages([string]$Repo) {
+    return @(Get-ChildItem -LiteralPath $Repo -Directory -Filter 'play*' -ErrorAction SilentlyContinue |
+        Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'portable.txt') } | ForEach-Object { $_.FullName })
+}
+
+# A game running from one of these folders, or nothing.
+function Get-RunningGames([string[]]$Stages) {
+    $roots = @($Stages | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') + '\' })
+    return @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+        $path = $null
+        try { $path = $_.Path } catch { }
+        $path -and @($roots | Where-Object { $path.StartsWith($_, [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+    })
+}
+
+$VersionFolders = @('rank_icons', 'mkw100_assets', 'wii_bootstrap')
+
+function Get-VersionFiles([string]$Folder) {
+    return @(Get-ChildItem -LiteralPath $Folder -File -Force | Where-Object {
+        $_.Extension -in @('.exe', '.dll') -or $_.Name -in @('dsp_coef.bin', 'version.txt') })
+}
+
+function Copy-Version([string]$From, [string]$To) {
+    New-Item -ItemType Directory -Force $To | Out-Null
+    # The exe last: a copy that was cut short has none and is not offered.
+    $files = Get-VersionFiles $From
+    foreach ($file in @($files | Where-Object { $_.Extension -ne '.exe' }) + @($files | Where-Object { $_.Extension -eq '.exe' })) {
+        if ($file.Extension -eq '.exe') {
+            foreach ($name in $VersionFolders) {
+                $folder = Join-Path $From $name
+                if (Test-Path -LiteralPath $folder) { Copy-Item -LiteralPath $folder -Destination $To -Recurse -Force }
+            }
+        }
+        Copy-Item -LiteralPath $file.FullName -Destination $To -Force
+    }
+}
+
+# Deletes one of our own folders inside a stage; refuses anything else.
+function Remove-StageFolder([string]$Stage, [string]$Name) {
+    if ($Name -notmatch '^(previous|previous\.new|previous\.old)$') { throw "Not a version folder: $Name" }
+    $path = Join-Path $Stage $Name
+    if (!(Test-Path -LiteralPath $path)) { return }
+    if ((Get-Item -LiteralPath $path -Force).LinkType) { throw "$path is a link; not touching it." }
+    Remove-Item -LiteralPath $path -Recurse -Force
+}
+
+# Copies the game in $Stage to $Stage\previous before $NewExe replaces it. Installing the same exe
+# again keeps the older one that is there.
+function Save-PreviousVersion([string]$Stage, [string]$ExeName, [string]$NewExe) {
+    $current = Join-Path $Stage $ExeName
+    if (!(Test-Path -LiteralPath $current)) { return }
+    if ((Get-FileHash -LiteralPath $current).Hash -eq (Get-FileHash -LiteralPath $NewExe).Hash) { return }
+    Remove-StageFolder $Stage 'previous.new'
+    Copy-Version $Stage (Join-Path $Stage 'previous.new')
+    Remove-StageFolder $Stage 'previous'
+    Rename-Item -LiteralPath (Join-Path $Stage 'previous.new') -NewName 'previous'
+}
+
+# Swaps the game in $Stage with the one in $Stage\previous, so doing it twice changes nothing.
+function Switch-Version([string]$Stage) {
+    $previous = Join-Path $Stage 'previous'
+    if (!@(Get-ChildItem -LiteralPath $previous -Filter '*.exe' -File -ErrorAction SilentlyContinue)) { throw "No earlier version in $Stage." }
+    Remove-StageFolder $Stage 'previous.new'
+    Copy-Version $Stage (Join-Path $Stage 'previous.new')
+    # A version.txt or exe the earlier version does not have must not stay behind.
+    foreach ($file in Get-VersionFiles $Stage) {
+        if ($file.Extension -ne '.dll') { Remove-Item -LiteralPath $file.FullName -Force }
+    }
+    Copy-Version $previous $Stage
+    Remove-StageFolder $Stage 'previous.old'
+    Rename-Item -LiteralPath $previous -NewName 'previous.old'
+    Rename-Item -LiteralPath (Join-Path $Stage 'previous.new') -NewName 'previous'
+    Remove-StageFolder $Stage 'previous.old'
+}
+
+function Get-StageVersion([string]$Folder) {
+    $file = Join-Path $Folder 'version.txt'
+    if (!(Test-Path -LiteralPath $file)) { return '' }
+    $text = ([IO.File]::ReadAllText($file)).Trim()
+    if ($text -match '^[0-9A-Za-z.\-]{1,60}$') { return $text }
+    return ''
+}
+
+# The NAND folder (saves) a stage uses, from its Config.toml; the installer's default without one.
+function Get-StageNand([string]$Stage) {
+    $default = Join-Path $Stage 'UserData\NAND'
+    $config = Join-Path $Stage 'UserData\Config.toml'
+    if (!(Test-Path -LiteralPath $config)) { return $default }
+    $match = [regex]::Match([IO.File]::ReadAllText($config), '(?m)^\s*nand_root\s*=\s*(?:"((?:[^"\\]|\\.)*)"|''([^'']*)'')')
+    if (!$match.Success) { return $default }
+    $value = if ($match.Groups[1].Success) { $match.Groups[1].Value -replace '\\(.)', '$1' } else { $match.Groups[2].Value }
+    if (!$value) { return $default }
+    if (![IO.Path]::IsPathRooted($value)) { $value = Join-Path (Split-Path -Parent $config) $value }
+    return [IO.Path]::GetFullPath($value)
+}
+
+function Test-Inside([string]$Path, [string]$Folder) {
+    $root = [IO.Path]::GetFullPath($Folder).TrimEnd('\') + '\'
+    return ([IO.Path]::GetFullPath($Path).TrimEnd('\') + '\').StartsWith($root, [StringComparison]::OrdinalIgnoreCase)
+}
+
+# Copies settings and saves of a stage to <Stage>\backups\<time> and keeps the newest $Keep of them.
+# Returns the folder, or $null when there is nothing to copy.
+function Backup-Stage([string]$Stage, [int]$Keep = 3) {
+    $items = @('UserData\Config.toml', 'UserData\Miis', 'riivolution\save', 'IKWv3\save')
+    $nand = Get-StageNand $Stage
+    if (Test-Inside $nand $Stage) { $items += $nand.Substring([IO.Path]::GetFullPath($Stage).TrimEnd('\').Length + 1) }
+    else { Write-Warning "The saves of $(Split-Path -Leaf $Stage) are in another folder and are not copied: $nand" }
+    $items = @($items | Where-Object { Test-Path -LiteralPath (Join-Path $Stage $_) })
+    if ($items.Count -eq 0) { return $null }
+    $root = Join-Path $Stage 'backups'
+    $name = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
+    $partial = Join-Path $root "$name.partial"
+    foreach ($item in $items) {
+        $target = Join-Path $partial $item
+        New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
+        Copy-Item -LiteralPath (Join-Path $Stage $item) -Destination $target -Recurse -Force
+    }
+    Rename-Item -LiteralPath $partial -NewName $name
+    # Only folders with our own kind of name are ever deleted.
+    $all = @(Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$' -and !$_.LinkType } | Sort-Object Name -Descending)
+    foreach ($old in @($all | Select-Object -Skip $Keep)) { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
+    return (Join-Path $root $name)
+}

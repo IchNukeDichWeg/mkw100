@@ -73,6 +73,8 @@ namespace AxDspHle {
 void SetMixWorkerEnabled(bool enabled);
 }
 
+extern const char* const kMkw100Version;  // game/setup_version.cpp
+
 namespace settings_overlay {
 namespace {
 
@@ -1809,6 +1811,14 @@ void DrawTopBar() {
         ImGui::EndMenu();
     }
 
+    if (*kMkw100Version) {
+        // Which version this is, for bug reports; also the second line of the log.
+        if (ImGui::BeginMenu("Version")) {
+            ImGui::Text("MKW100 %s", kMkw100Version);
+            ImGui::TextDisabled("Update-MKW100.cmd in the mkw100 folder looks for a newer one.");
+            ImGui::EndMenu();
+        }
+    }
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, viewport->Size.y * 0.75f));
     if (ImGui::BeginMenu("Controller settings")) {
         DrawControllerSettings();

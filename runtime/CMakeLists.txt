@@ -69,6 +69,8 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$" AND
     message(FATAL_ERROR "MKW_X86_CPU_PROFILE must be v2 or v3 (got '${MKW_X86_CPU_PROFILE}')")
 endif()
 
+# Day and commit of the MKW100 checkout a build was made from, e.g. 2026-12-28-1a2b3c4 (Build-MKW100.ps1).
+set(MKW100_VERSION "" CACHE STRING "MKW100 version recorded in the runtime log and shown in F10")
 set(MKW_SETUP_VERSION "" CACHE STRING "WiiCompiled version recorded in the runtime log")
 
 option(MKW_PLATFORM_TESTS_ONLY "Build host-platform tests without graphics dependencies or game assets" OFF)

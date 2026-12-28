@@ -401,6 +401,7 @@ try {
     # exe files differ): git's ids of the folders that make the exe, so a docs-only commit keeps it.
     # A checkout with changes there (line endings aside) gets no id: netplay then compares the exe.
     $sourceId = ''
+    $versionName = ''
     $codePaths = @('Build-MKW100.ps1','aurora-main','patches','projects','runtime','translator')
     $gitTool = Get-Command git.exe -ErrorAction SilentlyContinue
     if ($gitTool) {
@@ -410,6 +411,10 @@ try {
         $trees = (& $gitTool.Source -C $Repo ls-tree HEAD -- @codePaths 2>$null | Out-String).Trim()
         & $gitTool.Source -C $Repo diff --quiet --ignore-cr-at-eol --ignore-submodules=dirty HEAD -- @codePaths 2>&1 | Out-Null
         $clean = $LASTEXITCODE -eq 0
+        # The version shown in the log and F10, and kept beside the staged game (play\version.txt).
+        $versionName = (& $gitTool.Source -C $Repo log -1 --abbrev=7 '--format=%cs-%h' 2>$null | Out-String).Trim()
+        if ($versionName -notmatch '^\d{4}-\d\d-\d\d-[0-9a-f]+$') { $versionName = '' }
+        elseif (-not $clean) { $versionName += '-changed' }
         $ErrorActionPreference = $savedPreference
         if ($clean -and $trees) {
             $bytes = [Text.Encoding]::UTF8.GetBytes(($trees -replace "`r", ''))
@@ -425,7 +430,7 @@ try {
         -CxxCompiler (Join-Path $bin 'x86_64-w64-mingw32-clang++.exe') `
         -ResourceCompiler (Join-Path $bin 'x86_64-w64-mingw32-windres.exe') `
         -DependenciesDirectory (Join-Path $Repo 'Dependencies') -NativePrebuiltDirectory $prebuilt `
-        -AdditionalArguments @('-DMKW_TRANSLATED_COMPILE_JOBS=4','-DMKW_X86_CPU_PROFILE=v3',('-DMKW_AURORA_DIR=' + $auroraDir.Replace('\','/')),('-DMKW100_SOURCE_ID=' + $sourceId))
+        -AdditionalArguments @('-DMKW_TRANSLATED_COMPILE_JOBS=4','-DMKW_X86_CPU_PROFILE=v3',('-DMKW_AURORA_DIR=' + $auroraDir.Replace('\','/')),('-DMKW100_SOURCE_ID=' + $sourceId),('-DMKW100_VERSION=' + $versionName))
     InvokeTool $cmake $configure '06_configure'
     $targets = @('WiiCompiled') + $(if ($ModPack) { @('RetroRewind') } else { @() })
     InvokeTool $cmake (@('--build',$NativeBuild,'--target') + $targets + @('--parallel',"$threads")) '07_compile'
@@ -434,6 +439,7 @@ try {
     $sha = (Get-FileHash -LiteralPath $builtExe -Algorithm SHA256).Hash.ToLowerInvariant()
     @('BUILD_SUCCESS',('Executable: '+$builtExe),('SHA256: '+$sha),'Build cache is retained for all future changes') |
         Set-Content -LiteralPath $BuildMarker -Encoding UTF8
+    [IO.File]::WriteAllText((Join-Path $NativeBuild 'version.txt'), $versionName)
     Record ('BUILD SUCCESS. New executable SHA256 ' + $sha)
     PackageBuildEvidence
     # The installer reads the exit code. Without this it would get the one left by the git check above,

@@ -2058,8 +2058,8 @@ public sealed partial class PpcLifter
                     };
                 }
 
-                // mkw100: `bl over; .string "..."; over: mflr rX` (Pulsar packs' inline strings,
-                // Insane Kart Wii): the bl only puts the data's address in LR, it is no call; the
+                // mkw100: `bl over; .string "..."; over: mflr rX` (Pulsar packs' inline strings):
+                // the bl only puts the data's address in LR, it is no call; the
                 // code after the data continues the same routine and never returns here. Every bl
                 // target is a function of its own, so tail-call it with LR set (the data after the
                 // bl is then never run). translate-mod lists these bl sites (BlOverDataSites).

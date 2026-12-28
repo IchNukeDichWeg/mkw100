@@ -1960,7 +1960,7 @@ int RunTranslateModCore(string? outputDirectoryOverride)
     selected = LowMemoryVeneerFolder.Fold(selected,
         address => baseManifest.Sections.Any(s => s.Executable && address >= s.GuestStart && address < s.GuestEnd),
         moduleGuestBase, message => Console.WriteLine($"[translator] {message}"));
-    // mkw100: game instructions the module rewrites at run time (Insane Kart Wii's
+    // mkw100: game instructions the module rewrites at run time (Kamek's
     // KamekRuntimeWrite) are translated with every word it can write there. A no-op conditional
     // write per site makes the containing game function an overlay of this mod, retranslated with
     // the site's variants (FunctionTranslator); the runtime is told which words may be written.
@@ -1977,7 +1977,7 @@ int RunTranslateModCore(string? outputDirectoryOverride)
         // An address also written with computed values is an immediate site when its known words
         // only differ in the immediate (it then reads the immediate at run time instead).
         // Likewise any site whose words are all the game's instruction with another immediate
-        // (a constant the scan saw on one path may stand for a computed one, IKW's battle time).
+        // (a constant the scan saw on one path may stand for a computed one).
         var immediates = (scan.ImmediateSites ?? new HashSet<uint>())
             .Concat(sites.Keys)
             .Where(address => InBaseCode(address) && BaseWord(address) is { } original &&

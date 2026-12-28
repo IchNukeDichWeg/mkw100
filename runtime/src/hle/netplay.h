@@ -129,7 +129,7 @@ bool PanelOpenRequested();
 // menu and open the panel; after a race of the room the game goes back to the main menu and the room.
 uint32_t RouteSection(uint32_t id);
 constexpr uint32_t kRouteHold = 0xFFFFFFFF;  // RouteSection: skip this SetNextSection (stay on the page)
-// SectionMgr::RequestSceneChange (insane_kart.cpp's wrapper): true once after a held SetNextSection,
+// SectionMgr::RequestSceneChange (netplay.cpp's wrapper): true once after a held SetNextSection,
 // whose page then asks for the change; skipping it too keeps the page (wfc6-fixes: the change went
 // ahead with no next section and the game panicked loading it).
 bool TakeHeldSceneChange();

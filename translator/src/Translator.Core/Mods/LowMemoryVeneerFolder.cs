@@ -3,7 +3,7 @@ using Translator.Core.Parsing.Kamek;
 namespace Translator.Core.Mods;
 
 /// <summary>
-/// mkw100: a pack may plant a branch veneer in non-executable memory (Insane Kart Wii: `b module`
+/// mkw100: a pack may plant a branch veneer in non-executable memory (`b module`
 /// at 0x800009C8 in the OS low-memory globals, `blr` after it) and hook base code with plain
 /// `b 0x800009C8` instruction writes, its module code "returning" with `b 0x800009CC`. On a Wii
 /// that runs; the recomp only runs translated functions, and there is none in low memory. This

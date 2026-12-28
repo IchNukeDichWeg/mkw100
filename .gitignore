@@ -102,13 +102,11 @@ output.txt
 /install-rrif.txt
 /build-logs-rrplain.txt
 /build-logs-ifplain.txt
-/play-fkw/
 /play-rr/
 /play-if/
-/play-fkw-handmade/
 /perf-results/
 /play-ss8/
 /build-8p-*.log
-/play-ikw/
+/play-*/
 /play-gecko/
 /GeckoCodes/

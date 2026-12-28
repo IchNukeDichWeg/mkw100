@@ -211,6 +211,7 @@ void ItemSlots_DrawSettings() {
         thisRun = g_oddsThisRun[kOddsYou] || g_oddsThisRun[kOddsCpu];
     }
     const bool usual = odds[kOddsYou] == UsualOdds() && odds[kOddsCpu] == UsualOdds();
+    static constexpr ImVec4 kFieldItemColour(1.0f, 0.75f, 0.45f, 1.0f);
     static const bool show = [] { const char* v = std::getenv("MKW100_TEST_SHOW"); return v != nullptr && std::string_view(v) == "odds"; }();
     if (show) ImGui::SetNextItemOpen(true);  // for a picture (settings_overlay.cpp)
     const bool open = ImGui::CollapsingHeader(usual ? "Item odds###itemodds" : "Item odds (your own)###itemodds");
@@ -218,7 +219,12 @@ void ItemSlots_DrawSettings() {
     if (!open) return;
     ImGui::PushID("itemodds");
     ImGui::Indent();
-    ImGui::TextUnformatted("1 = as usual, 2 = about twice as often, 0 = never. Offline, from the next race.");
+    ImGui::TextUnformatted("1 = its usual rate, 2 = about twice that, 0 = never. Offline, from the next race.");
+    ImGui::TextUnformatted("The usual rate is not the same for you and computer racers, so 1 and 1 does not mean equal:");
+    ImGui::PushStyleColor(ImGuiCol_Text, kFieldItemColour);
+    ImGui::TextUnformatted("* hits many or everybody: past 12 racers computer racers get it far less often, or it would never stop.");
+    ImGui::PopStyleColor();
+    ImGui::TextUnformatted("The other items: yours follow \"Item distribution\" above, computer racers always use Even.");
     ImGui::TextUnformatted("They multiply what the game's item choice (Recommended, Frantic, Basic) and Item distribution give.");
     ImGui::TextUnformatted("An item stays out of the places that never get it.");
     if (thisRun) ImGui::TextUnformatted("This run was started with odds of its own (--item-odds): those count until you close the game.");
@@ -267,7 +273,11 @@ void ItemSlots_DrawSettings() {
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
-            ImGui::TextUnformatted(kOddsItems[i].name);
+            if (const std::string_view key = kOddsItems[i].key; key == "blueshell" || key == "lightning" || key == "blooper" || key == "pow") {
+                ImGui::TextColored(kFieldItemColour, "%s *", kOddsItems[i].name);  // item_limits.cpp, kRarerFieldItems
+            } else {
+                ImGui::TextUnformatted(kOddsItems[i].name);
+            }
             ImGui::PushID(int(i));
             if (byPart) {
                 for (int part = 0; part < 3; ++part) changed |= field(10 * whose + part, odds[size_t(whose)][i][size_t(part)]);

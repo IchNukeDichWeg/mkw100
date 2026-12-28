@@ -196,6 +196,9 @@ PASSED_ON_SAFE = {
     # (is it a ghost, its own guard) and to 0x75758. Kept at 12, the cloud vanished on reaching a racer 12+.
     0x4c76c: 'the thrown cloud: its target only goes to 0x58a20, which has its own guard',
     0x4c788: 'the thrown cloud: its target goes to 0x75758, raised with it',
+    # 0x9021c (a cloud comes down for a racer, Item Rain): 0x770d4 (compares the clouds' owners), 0x8f798 and
+    # Item::Manager's own spawn, and the number stored per cloud; its tables go by the cloud's slot.
+    0x9025c: 'a rained cloud: every use of the racer it comes down for is safe past 12',
     # 0x75758 (that racer gets the cloud): 0x654bc, 0x74fb4 and 0x58a20 (their own guards), 0x770d4 (compares
     # the clouds' owners) and Item::Manager's own spawn (0x8079A298) for the racer.
     0x75768: 'the thrown cloud: every use of the racer it reaches is safe past 12',

@@ -22,6 +22,7 @@
 #include "save_state.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -774,10 +775,100 @@ void GroundItemsPast12(CpuContext* ctx, bool combinedSite) {
 }
 } // namespace
 
+// Item Rain (module +0x465FC) rains around racers 0..11: each has a stream that lets an item fall now and
+// then (+0x447A4: racer r3, its Kart::Player r4). Past 12 racers the streams stay 12, so no more items fall
+// than in a race of 12, but each goes round its racers in turn (stream 3: racers 3, 15, 27, ...). A
+// human's stream stays with that human.
+namespace {
+bool RainTest() {
+    static const bool on = [] {
+        const char* v = std::getenv("MKW100_TEST_ITEM_RAIN");
+        return v && *v && *v != '0';
+    }();
+    return on;
+}
+
+std::array<uint8_t, 12> g_rainTurn{};
+MKW_SAVE_STATE(g_rainTurn);
+
+// Can an item fall for this racer now: the checks +0x465FC makes for racers 0..11 (Kart::Status flags).
+bool RainReaches(uint32_t kart) {
+    const uint32_t status = Memory::Read32(kart + 0x20);
+    if (!status) return true;
+    return !(Memory::Read32(status + 4) & 0x10) && !(Memory::Read32(status + 8) & 0x2) &&
+           !(Memory::Read32(status + 0xC) & 0x86000);
+}
+
+void SpreadRain(CpuContext* ctx, bool combinedSite) {
+    const uint32_t stream = ctx->gpr[3] & 0xFF;
+    if (!PastTwelve(combinedSite) || stream >= 12) return;
+    const uint32_t racedata = Memory::Read32(0x809BD728), raceinfo = Memory::Read32(0x809BD730);
+    const uint32_t manager = Memory::Read32(0x809C18F8);  // Kart::Manager
+    if (!racedata || !raceinfo || !manager) return;
+    if (Memory::Read32(racedata + 0xF0 * stream + 0x38) == 0) return;  // a human
+    const uint32_t count = Memory::Read8(manager + 0x24), infos = Memory::Read32(raceinfo + 0xC);
+    const uint32_t turns = (count - stream + 11) / 12;  // racers stream, stream + 12, ... below count
+    for (uint32_t tried = 0; infos && tried < turns; ++tried) {
+        const uint32_t turn = g_rainTurn[stream] % turns, racer = stream + 12 * turn;
+        g_rainTurn[stream] = uint8_t((turn + 1) % turns);
+        const uint32_t kart = BooCall(ctx, 0x80590100, manager, racer);  // GetKartPlayer
+        const uint32_t info = Memory::Read32(infos + 4 * racer);
+        if (!kart || !info || !RainReaches(kart)) continue;
+        ctx->gpr[3] = racer;
+        ctx->gpr[4] = kart;
+        ctx->gpr[5] = Memory::Read8(info + 0x20);
+        break;
+    }
+}
+
+void RainStream(CpuContext* ctx, void (*next)(CpuContext*), bool combinedSite) {
+    if (!BooSite(combinedSite)) return next(ctx);  // another mod's code at this address
+    SpreadRain(ctx, combinedSite);
+    if (RainTest()) RT_LOGF("item-fever", "rain: an item is due near racer %u\n", ctx->gpr[3] & 0xFF);
+    next(ctx);
+}
+
+// MKW100_TEST_ITEM_RAIN=1: Item Rain on, as from Item Fever's menu (setting page 0, row 5), for the module's
+// own checks only: the setting itself is put back, so nothing of it reaches the save.
+void RainSetting(CpuContext* ctx, void (*next)(CpuContext*), bool combinedSite) {
+    uint32_t setting = 0;
+    if (RainTest() && BooSite(combinedSite)) {
+        const uint32_t settings = Memory::Read32(0x818A5AFC + ModBuild::ItemFeverOffset());
+        const uint32_t file = settings ? Memory::Read32(settings + 0x40) : 0;
+        if (file) setting = file + Memory::Read32(file + 0x10) + 0x14 + 5;
+    }
+    if (!setting) return next(ctx);
+    const uint8_t before = Memory::Read8(setting);
+    Memory::Write8(setting, 1);
+    next(ctx);
+    Memory::Write8(setting, before);
+}
+} // namespace
+
+extern "C" void ItemFever_RainStream_818447a4(CpuContext* ctx) { RainStream(ctx, MKW_GUEST_NEXT(818447A4), false); }
+REGISTER_NATIVE_WRAPPER_AS(0x818447A4, ItemFever_RainStream_818447a4, "ItemFever_RainStream_818447a4");
+extern "C" void RrItemFever_RainStream_819047a4(CpuContext* ctx) { RainStream(ctx, MKW_GUEST_NEXT(819047A4), true); }
+REGISTER_NATIVE_WRAPPER_AS(0x819047A4, RrItemFever_RainStream_819047a4, "RrItemFever_RainStream_819047a4");
+
+// The rain's own check (+0x40890), the ground items' (+0x40BE4) and the item boxes' (+0x41000).
+extern "C" void ItemFever_RainOn_81840890(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81840890), false); }
+REGISTER_NATIVE_WRAPPER_AS(0x81840890, ItemFever_RainOn_81840890, "ItemFever_RainOn_81840890");
+extern "C" void RrItemFever_RainOn_81900890(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81900890), true); }
+REGISTER_NATIVE_WRAPPER_AS(0x81900890, RrItemFever_RainOn_81900890, "RrItemFever_RainOn_81900890");
+extern "C" void ItemFever_RainGround_81840be4(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81840BE4), false); }
+REGISTER_NATIVE_WRAPPER_AS(0x81840BE4, ItemFever_RainGround_81840be4, "ItemFever_RainGround_81840be4");
+extern "C" void RrItemFever_RainGround_81900be4(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81900BE4), true); }
+REGISTER_NATIVE_WRAPPER_AS(0x81900BE4, RrItemFever_RainGround_81900be4, "RrItemFever_RainGround_81900be4");
+extern "C" void ItemFever_RainBoxes_81841000(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81841000), false); }
+REGISTER_NATIVE_WRAPPER_AS(0x81841000, ItemFever_RainBoxes_81841000, "ItemFever_RainBoxes_81841000");
+extern "C" void RrItemFever_RainBoxes_81901000(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81901000), true); }
+REGISTER_NATIVE_WRAPPER_AS(0x81901000, RrItemFever_RainBoxes_81901000, "RrItemFever_RainBoxes_81901000");
+
 // A thrown Thunder Cloud reaches a racer (module +0x75758, r3 the racer): its check for racers 0..11 is
 // raised in array-sites.txt; here only the log of who got the cloud.
 namespace {
-void ThrownCloud(CpuContext* ctx, void (*next)(CpuContext*)) {
+void ThrownCloud(CpuContext* ctx, void (*next)(CpuContext*), bool combinedSite) {
+    if (!BooSite(combinedSite)) return next(ctx);  // another mod's code at this address
     const uint32_t racer = ctx->gpr[3] & 0xFF;
     next(ctx);
     const uint32_t slot = BooCall(ctx, 0x81800000 + ModBuild::ItemFeverOffset() + 0x770D4, racer);
@@ -786,10 +877,10 @@ void ThrownCloud(CpuContext* ctx, void (*next)(CpuContext*)) {
 }
 } // namespace
 
-extern "C" void ItemFever_ThrownCloud_81875758(CpuContext* ctx) { ThrownCloud(ctx, MKW_GUEST_NEXT(81875758)); }
+extern "C" void ItemFever_ThrownCloud_81875758(CpuContext* ctx) { ThrownCloud(ctx, MKW_GUEST_NEXT(81875758), false); }
 REGISTER_NATIVE_WRAPPER_AS(0x81875758, ItemFever_ThrownCloud_81875758, "ItemFever_ThrownCloud_81875758");
 
-extern "C" void RrItemFever_ThrownCloud_81935758(CpuContext* ctx) { ThrownCloud(ctx, MKW_GUEST_NEXT(81935758)); }
+extern "C" void RrItemFever_ThrownCloud_81935758(CpuContext* ctx) { ThrownCloud(ctx, MKW_GUEST_NEXT(81935758), true); }
 REGISTER_NATIVE_WRAPPER_AS(0x81935758, RrItemFever_ThrownCloud_81935758, "RrItemFever_ThrownCloud_81935758");
 
 extern "C" void ItemFever_GroundItems_8187aaa8(CpuContext* ctx) {

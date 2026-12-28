@@ -133,7 +133,8 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `everyone_again` | 0 to 120 s | 0 | and again after so many seconds |
 | `everyone_who` | 0 to 3 | 0 | who gets it: 0 everybody, 1 the light characters, 2 the medium ones, 3 the heavy ones |
 | `items_every` | 0 to 600 s | 0 | an item for everybody every so many seconds, as from an item box: the roulette spins, with the odds of your place. Nothing for those who still hold one. A big field gets them within one second |
-| `item_rain` | 0 to 60 a second | 0 | items fall round you, or round the racer on camera (not with `--race-same-in-every-view`), from under the ceiling where there is one |
+| `item_rain` | 0 to 60 a second | 0 | items fall round you, or round the racer on camera (not with `--race-same-in-every-view`), from under the ceiling where there is one. Eleven kinds; megas, Golden Mushrooms, Bullet Bills and blue shells are gone once they touch the road, and the first three do nothing to a kart that touches them in the air. `all_land` changes that |
+| `all_land` | 0, 1 | 0 | every item can lie on the road, see below. Not in modded games: Retro Rewind, Insane Kart Wii and Item Fever keep their own way |
 | `lightning` | 0 to 600 s | 0 | lightning for everybody every so many seconds. The last racer who is not you sends it, so it can hit you; stars and Bullet Bills are safe as always |
 | `lightning_length` | 10 to 2000 % | 100 | how long lightning keeps karts small, also from item boxes. 100 is the game's own time, longest for those in front. Thunder clouds stay as they are |
 | `explosions` | 10 to 2000 % | 100 | Bob-ombs and blue shells: the fireball and what it hits |
@@ -157,6 +158,14 @@ that) until the race is over. The last knockout ends the race: whoever is ahead 
 laps before that ends the race as usual, so set enough laps; the start window says about how many. With 1024 racers and `knockout:30,knockout_racers:100` there are 11 rounds in 5:30.
 Item boxes go by the place among those still in, so the back of what is left gets lightning, stars and Bullet Bills as the back of the whole field did.
 For Grand Prix and VS, offline.
+
+**Every item on the road** (`all_land`). A racer who is hit drops what it holds. In the game only shells, bananas, mushrooms, stars, fake boxes and Bob-ombs
+stay on the road; now lightning, POW Blocks, Bloopers, Mega and Golden Mushrooms, Bullet Bills and blue shells do too. Whoever drives over one, you or a computer
+racer, gets it as the game does it with mushrooms and stars: at once. Only a Golden Mushroom and a blue shell go into the hand, if it is empty; otherwise the Golden
+Mushroom is one boost and the blue shell is lost. A Mega Mushroom or Bullet Bill goes into the hand if the kart can't take it at that moment.
+Item rain drops all fifteen kinds. A Thunder Cloud can't lie on the road: it comes down on the racer closest to where it would fall, and nobody ever drops one.
+Each kind keeps its limit, with two more of these seven, and they are gone after 20 seconds, as item boxes give no lightning while all there may be lie around.
+`landing_items.cpp` has the details. For Grand Prix, VS and battle, offline.
 
 **The start grid for other sizes.** Karts bigger than usual stand that much farther apart at the start (`size` 300: three times, with `size_mix` twice more, as
 some karts then are twice that big), and farther from the edges of the road. If the field does not fit like that, they stand as far apart as they can, down to the usual

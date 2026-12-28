@@ -23,6 +23,7 @@
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "hle/knockout.h"
+#include "hle/landing_items.h"
 #include "hle/netplay.h"
 #include "hle/race_moments.h"
 #include "hle/start_grid.h"
@@ -68,6 +69,7 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"go", 0, 1, 0, "You never stop accelerating", ""},
     {"items_every", 0, 600, 0, "An item for everybody, every, seconds", "As from an item box, for all with empty hands. 0: only from item boxes."},
     {"item_rain", 0, 60, 0, "Item rain, items a second", "They fall around you, or around the racer on camera."},
+    {"all_land", 0, 1, 0, "Every item can lie on the road", "Racers who are hit drop lightning, POW, Blooper, mega, Bullet Bill and the like too, and whoever drives over one gets it. Item rain drops all of them. Not in modded games."},
     {"lightning", 0, 600, 0, "Lightning for everybody, every, seconds", "The racer in last place sends it, or the one before you if that is you. 0: only from item boxes."},
     {"lightning_length", 10, 2000, 100, "Lightning lasts %", "How long everybody stays small. From item boxes too; thunder clouds stay as they are."},
     {"explosions", 10, 2000, 100, "Size of explosions %", "Bob-ombs and blue shells: the fireball and what it hits."},
@@ -229,11 +231,18 @@ bool ChaosBlueShell(CpuContext* ctx, uint32_t manager, uint32_t raceinfo) {
 void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
     struct Drop { uint32_t object, share; };  // Item::ItemObjId, share of 100
     constexpr std::array<Drop, 11> kDrops{{{3, 20}, {2, 17}, {0, 12}, {8, 10}, {4, 10}, {1, 9}, {7, 9}, {9, 5}, {12, 4}, {13, 2}, {5, 2}}};
+    // Of these, blue shells, megas, Golden Mushrooms and Bullet Bills are gone once they touch the road, and only a blue shell does anything to
+    // a kart before that. With all_land they stay (landing_items.cpp), and the missing kinds come too: lightning, Blooper, POW, Thunder Cloud.
+    constexpr std::array<Drop, 15> kAllDrops{{{3, 16}, {2, 13}, {0, 9}, {8, 10}, {4, 10}, {1, 7}, {7, 7}, {9, 5}, {12, 5}, {13, 5}, {5, 3}, {6, 2}, {10, 3}, {11, 2}, {14, 3}}};
     uint32_t pick = ChaosRandom() % 100, object = 3;
-    for (const Drop& drop : kDrops) {
-        if (pick < drop.share) { object = drop.object; break; }
-        pick -= drop.share;
-    }
+    const auto choose = [&](const auto& drops) {
+        for (const Drop& drop : drops) {
+            if (pick < drop.share) { object = drop.object; return; }
+            pick -= drop.share;
+        }
+    };
+    if (LandingItems::On()) choose(kAllDrops);
+    else choose(kDrops);
     if (object == 13 && BaseSkins::HasOwnSkin()) object = 3;  // no Bullet Bill
     if (const int shown = TvCamera::Shown(); shown > 0 && !FarPairs_SameInEveryView()) player = Memory::Read32(manager + 0x14) + uint32_t(shown) * kChaosItemPlayerSize;
     const uint32_t pointers = Memory::Read32(player);
@@ -244,6 +253,10 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
     const float fx = Memory::ReadFloat32(holder + 0x9C + 0x08), fz = Memory::ReadFloat32(holder + 0x9C + 0x28);  // forward
     const float ahead = ChaosBetween(1000, 9000), aside = ChaosBetween(-3500, 3500);
     const float x = Memory::ReadFloat32(physics + 0x68) + fx * ahead + fz * aside, z = Memory::ReadFloat32(physics + 0x70) + fz * ahead - fx * aside;
+    if (object == 14) {  // no item that can lie anywhere: it comes down on whoever is there
+        LandingItems::CloudFrom(ctx, manager, g_chaosCount, x, z);
+        return;
+    }
     const float y = Memory::ReadFloat32(physics + 0x6C);
     float height = 250.0f;
     while (height < 1800.0f && !StartGrid::Meets(ctx, x, y + height + 150.0f, z, 60.0f)) height += 100.0f;
@@ -391,6 +404,7 @@ void Chaos::RacerFrame(CpuContext* ctx, uint32_t player) {
             g_chaosCount = Memory::IsObjectRam(racedata) ? WideBytes::Read(racedata + 0x24) : 0;
         }
         else if (again != 0 && frame >= g_chaosEffect + again) g_chaosEffect = frame;
+        LandingItems::Frame(ctx, manager);
         if (ChaosIs(kLightning) && frame >= g_chaosStrike + uint32_t(g_chaos[kLightning]) * 60) {
             g_chaosStrike = frame;
             ChaosStrike(ctx, raceinfo);

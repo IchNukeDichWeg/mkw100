@@ -24,6 +24,7 @@
 #include "hle/base_skins.h"
 #include "hle/chaos.h"
 #include "hle/knockout.h"
+#include "hle/landing_items.h"
 #include "memory.h"
 #include "recomp_mod_loader.h"
 #include "runtime_log.h"
@@ -130,6 +131,7 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
         const uint32_t address = kItemObjProperties + 9 * kItemObjStride + kItemObjLimit;
         if (Memory::Read32(address) < bombs) Memory::Write32(address, bombs);
     }
+    LandingItems::OnItemProperties(kItemObjProperties);
     MKW_GUEST_NEXT(80790FB8)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80790FB8, ItemObjProperties_ComputeCapacities_80790fb8, "ItemObjProperties_ComputeCapacities_80790fb8");

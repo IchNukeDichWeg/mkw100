@@ -1121,7 +1121,7 @@ def build(plans: list[Plan], game: Game) -> tuple[bytes, dict]:
     module += bytes(4) + MAGIC + b"00000000"
     routines = [(p, line, words) for p in plans for line, words in p.routines]
     # Routines are only reached through the runtime: a branch to each, never run, makes the translator
-    # see them (fkw_to_kamek.py does the same).
+    # see them.
     seeds_at = len(module)
     module += bytes(8 * len(routines))
 

@@ -340,8 +340,8 @@ public sealed class ArrayOverflowSites
             fail("unexpected lifted form");
         var field = (int)((word >> 23) & 7);
         var ra = (int)((word >> 16) & 31);
-        // A pack that already raised the bound past the site's value keeps its own (Insane Kart Wii
-        // writes cmplwi 255 at the lap-count sites).
+        // A pack that already raised the bound past the site's value keeps its own (cmplwi 255
+        // at the lap-count sites).
         var bound = Math.Max(site.Stride, (int)(word & 0xFFFF));
         return new IrInstruction[]
         {

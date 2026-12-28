@@ -65,9 +65,7 @@ The first build takes a while: it translates the game, builds aurora (the graphi
 | `play-rr\` | `RetroRewind.exe` with its own `UserData`, plus `RetroRewind6\`, a folder of links to your pack. Retro Rewind's own save lives in `play-rr\riivolution\save`, so your Dolphin or WheelWizard save is left alone. |
 | `play-if\` | `ItemFever.exe` built from Item Fever, with its own `UserData`, `ItemFever\` (links to your pack) and `riivolution\ItemFever.xml` |
 | `play-rr-if\` | Experimental: `RetroRewindItemFever.exe` built from Retro Rewind with Item Fever's items, with its own `UserData`, `RetroRewind6\` (links) and `ItemFeverItems\` (Item Fever's item files, merged from your download) |
-| `play-fkw\` | `FormulaKartWii.exe` built from Formula Kart Wii, with its own `UserData`, `fkw\` (links to your download) and `riivolution\fkw.xml` |
 | `play-ss8\` | `SplitScreen8.exe` built from MKWii 8P Splitscreen, with its own `UserData` and `SplitScreen8\` (links to the pack the build made in the checkout) |
-| `play-ikw\` | `InsaneKartWii.exe` built from Insane Kart Wii, with its own `UserData` and `IKWv3\` (links to your download, its `save\` copied) |
 | `play-gecko\` | `GeckoCodes.exe`: the base game with your own Gecko codes built in, with its own `UserData` |
 | `install-options.json` | Your WiiCompiled folder and mod choice, reused on the next run |
 
@@ -105,16 +103,6 @@ Play with **Play-RetroRewindItemFever.cmd**. It lives in `play-rr-if\`, so `play
 
 Item Fever's licence allows personal, non-commercial play and forbids redistributing it, modified or not, without the author's written permission. What the installer makes (`play-rr-if\`, its executable and its `ItemFeverItems\` folder) contains both mods: keep it for yourself and don't share it. Anyone else needs their own downloads of both mods and runs the installer themselves.
 
-### Formula Kart Wii
-
-A checkout can also build **Formula Kart Wii** (offline, PAL; [source](https://github.com/CLF78/FormulaKartWii)): 50-lap races, its item system and two-digit lap counter, up to 255 racers. FKW is a Riivolution patch, not a Pulsar pack: the build runs its one-time patcher over your download and translates the result (`scripts/mkw100/fkw_to_kamek.py`, so **python** must be on PATH). Unzip the FKW download anywhere and pass the folder that holds `fkw\` and `riivolution\`:
-
-```powershell
-./Install-MKW100.ps1 -InstallRoot 'D:\Games\WiiCompiled' -FormulaKart 'D:\Mods\FKW'
-```
-
-Play with **Play-FormulaKart.cmd**. It lives in `play-fkw\` with its own `UserData`. Like the other mods it uses the mod executable, so it takes the checkout's one mod slot; `-NoFormulaKart` turns it off. The options FKW reads during races are in F10 → **Formula Kart** and under `[formula_kart]` in `play-fkw\UserData\Config.toml`: `green_shell` (`"blue"`, or `"green"`, `"red"`, `"banana"`, `"fib"`, `"bomb"`, `"feather"`, `"pow"`), `better_items`, `bullet_thunderclouds`, `feather_cut_indicators`, `drift_bikes` (`"default"`, `"outside"`, `"inside"`), `drift_karts` (`"default"`, `"inside"`) and `race_music` (`"normal"`, `"accelerating"`). Its other options stay at its Riivolution defaults, and its online code stays unused. FKW has no licence: build it from your own download, and don't share a built copy.
-
 ### 8 Player Splitscreen
 
 A checkout can also build **MKWii 8P Splitscreen** by therenow9 ([source](https://github.com/therenow9/mkwii-8p-splitscreen), GPLv3): 5 to 8 local players on one screen (6 or 8 tiles) in VS and Battle, with MKW100's CPUs filling the field past 12: up to 128 racers with 5 to 8 players (eight views of a bigger field overflow the renderer's per-frame buffers), the usual 255 with 1 to 4. It uses the release's "Mario Kart Wii" build (the game plus the 8-player module, no Retro Rewind). Download the release zip (`mkwii-8p-splitscreen-1.2.0.zip`), unzip it anywhere and pass that folder; you don't need to run its setup. The build makes the character pages' extra controls from your own disc files (`scripts/mkw100/ss8_stage_pack.py`, so **python** must be on PATH):
@@ -124,16 +112,6 @@ A checkout can also build **MKWii 8P Splitscreen** by therenow9 ([source](https:
 ```
 
 Play with **Play-SplitScreen8.cmd**. It lives in `play-ss8\` with its own `UserData`. Players 1-4 are the GameCube rows in F10's controller page; players 5-8 are its "Wii Remote 1-4" rows (shown only in this build), where any gamepad plays as a Wii Remote with a Classic Controller, or a real Wii Remote on that channel. The main menu gets 5 to 8 Players buttons next to the game's own. Like the other mods it takes the checkout's one mod slot; `-NoSplitScreen8` turns it off.
-
-### Insane Kart Wii
-
-A checkout can also build **Insane Kart Wii 3.4.1** (offline, PAL): its tracks, characters, items and modes. Extract the IKW download (and its update zips, over it) anywhere and pass the folder that holds `IKWv3\`:
-
-```powershell
-./Install-MKW100.ps1 -InstallRoot 'D:\Games\WiiCompiled' -InsaneKart 'D:\Mods\Insane Kart Wii'
-```
-
-Play with **Play-InsaneKart.cmd**. It lives in `play-ikw\` with its own `UserData`; `IKWv3\` there links to your download, except `IKWv3\save\` (IKW's own save), which is a copy. It takes the checkout's one mod slot; `-NoInsaneKart` turns it off. The first start asks you to create a licence, as IKW does on a Wii (its save is `UserData\NAND\...\rksys.ikw`). MKW100 is measured on 3.4.1's code; another IKW version needs its addresses measured again (`docs/mkw100/insane-kart.md`) and won't start until then. IKW switches game code on and off while running (its menus, settings and modes); the build compiles every switch it can find in IKW's code with both states, and logs any it couldn't (`insane-kart` lines in `UserData\Logs`). Insane Kart Wii is all rights reserved: build it from your own download, and don't share a built copy. Details: `docs/mkw100/insane-kart.md`.
 
 ### Your own Gecko codes
 

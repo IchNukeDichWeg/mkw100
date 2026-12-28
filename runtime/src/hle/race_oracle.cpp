@@ -32,7 +32,6 @@
 #include "hle/knockout.h"
 #include "hle/race_moments.h"
 #include "hle/tv_camera.h"
-#include "hle/insane_kart.h"
 #include "hle/rr_item_fever.h"
 #include "hle/thunder_cloud.h"
 #include "hle/race_oracle.h"
@@ -108,7 +107,7 @@ const uint32_t kHostDelayMicros = [] {
 // lag was a missing save file: a fresh NAND has no rksys.dat and the boot race goes elsewhere.)
 const uint32_t kRetraceCountAddr = MKW_GADDR(80386BE4);
 // Luigi Circuit at 150cc finishes in about 2 min; 10 min means the race is stuck. Longer races
-// (Formula Kart Wii's 50 laps take about 25 min) set MKW100_TEST_FRAME_LIMIT.
+// (50 laps take about 25 min) set MKW100_TEST_FRAME_LIMIT.
 const uint32_t kFrameLimit = [] {
     const char* v = std::getenv("MKW100_TEST_FRAME_LIMIT");
     const long n = v ? std::atol(v) : 0;
@@ -348,7 +347,6 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     Netplay::TestWatchFast(ctx, Memory::Read32(raceinfo + kRaceinfoFrames));
     LocalVs::TestItems(ctx, raceinfo);
     ItemFever::RaceFrame(ctx, raceinfo);
-    InsaneKart::RaceFrame(raceinfo);
     RrItemFever::TestGiveItem(ctx, raceinfo);
     ThunderCloud::RaceFrame(ctx, raceinfo);
     StartRoute::RaceFrame(ctx, raceinfo);  // past 255 racers only

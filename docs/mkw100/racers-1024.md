@@ -70,7 +70,7 @@ values are kept beside the game's bytes:
   from that copy (one `EGG::Archive` mount more), and the four functions that free an archive
   (destructor, `ClearAll`, `Unmount`, `ClearArchive`) leave it to the last file still using it.
   With every racer on a different file there are at most about 360 vehicle and character pairs.
-- `clip_info_limit.cpp`: past 255 racers, `ClipInfoMgr` holds 512 + 12 per racer clip infos
+- `clip_info_limit.cpp`: past 12 racers (until 28.12.2026: past 255), `ClipInfoMgr` holds 512 + 12 per racer clip infos
   instead of 512. Every kart (`Kart::Player` +0x6C), every pooled item object (`Item::Obj` +0xA4,
   from each item's `InitSelf`; the pools grow by about 5.5 objects per racer) and every course
   object takes one at setup, and `ClipInfoMgr::Insert` (0x80787AB8) returns null once the 512 are

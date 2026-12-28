@@ -10,6 +10,7 @@
 // all the same, they are logged and the car goes on with those of a fresh hit.
 // The same writes hid a bomb car's explosion while its hit still counted: marked as hit by racer 12 it never goes off (0x806D7F58
 // returns at once), and racers 15 to 17 wrote into +0x1C0, so 0x806D8B5C took the orange ball (a model, +0xDC) away the next frame.
+// From about 80 racers up another fault did the same until 28.12.2026: clip_info_limit.cpp.
 //
 // Whoever touches a car is spared by all cars for the next 200 frames (OnCollision takes the car's soft reaction then), a rule of the
 // original game: HighwayManager keeps a timer per racer (+0x120, up to 600) and 0x806D50AC, once a frame, starts it again for

@@ -1600,6 +1600,7 @@
 0x81874FB4  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x81874FB4
 0x8187A4C8  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187A4A8
 0x8187DDD8  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187DDD8
+0x8187DE60  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187DE60
 0x8187DF54  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187DF4C
 0x8187E004  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187E004
 0x8187E0C4  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187E0BC
@@ -1609,6 +1610,7 @@
 0x8187E814  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187E79C
 0x8187E8C0  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187E838
 0x8187E924  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187E8EC
+0x8187E9B0  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187E950
 0x8187EB7C  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187EB20
 0x8187EC08  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187EBB8
 0x8187ED44  0  cmpimm  255  0x0  profile=item-fever  # racer < 12 in 0x8187ECB8

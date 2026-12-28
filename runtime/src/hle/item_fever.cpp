@@ -426,6 +426,139 @@ void SuitOwnModel(CpuContext* ctx, bool combinedSite) {
 }
 } // namespace
 
+// The Penguin Suit's contact past 12 racers. Item Fever's check (module +0x33824, once per wearer and
+// frame: manager r3, wearer r4, its position r5) looks for a racer to freeze among racers 0..11 only,
+// whoever wears the suit. The racers 12+ are looked at here, by the same rules: not on the wearer's
+// team, not already hit by it in the last 45 frames, free to be hit, not wearing a suit, not frozen,
+// and within the two karts' radii. The hit goes through the kart's own damage call, which Item
+// Fever's hook turns into the freeze (+0x7E950).
+namespace {
+// Frames left before a wearer can hit that racer again (wearer * 255 + racer).
+std::vector<uint8_t> g_suitPairs;
+MKW_SAVE_STATE(g_suitPairs);
+
+float SuitRadius(CpuContext* ctx, uint32_t code, uint32_t kart) {
+    const CpuContext saved = *ctx;
+    ctx->gpr[3] = kart;
+    InvokeIndirectCpu(code + 0x319A0, ctx);
+    const float radius = float(ctx->fpr[1].d);
+    *ctx = saved;
+    return radius;
+}
+
+void SuitContactPast12(CpuContext* ctx, bool combinedSite, uint32_t manager, uint32_t wearer, uint32_t at) {
+    if (!BooSite(combinedSite) || !manager || !at) return;
+    const uint32_t count = Memory::Read8(manager + 0x24);
+    if (count <= 12 || count > 255 || wearer >= count) return;
+    const uint32_t offset = ModBuild::ItemFeverOffset();
+    const uint32_t code = 0x81800000 + offset;
+    auto element = [&](uint32_t table, uint32_t size, uint32_t racer) {
+        return racer < 12 ? table + offset + racer * size : ShadowOfRacerTable(table) + (racer - 12) * size;
+    };
+    for (const uint32_t table : {0x818B0610u, 0x818B0910u, 0x818B0920u, 0x818B0938u, 0x818B1810u, 0x818B1840u,
+                                 0x818B1868u, 0x818B1900u, 0x818B1918u}) {
+        if (!ShadowOfRacerTable(table)) return;
+    }
+    if (g_suitPairs.size() != 255u * 255u) g_suitPairs.assign(255u * 255u, 0);
+
+    const float x = GuestFloat(at), y = GuestFloat(at + 4), z = GuestFloat(at + 8);
+    auto squaredDistance = [&](uint32_t position) {
+        const float dx = GuestFloat(position) - x, dy = GuestFloat(position + 4) - y, dz = GuestFloat(position + 8) - z;
+        return dx * dx + dy * dy + dz * dz;
+    };
+    float mine = 0.0f, extra = 0.0f;
+    bool measured = false;
+    for (uint32_t j = 12; j < count; ++j) {
+        if (j == wearer) continue;
+        uint8_t& left = g_suitPairs[wearer * 255u + j];
+        if (left) { --left; continue; }
+        const uint32_t kart = BooCall(ctx, 0x80590100, manager, j);  // Kart::Manager::GetKartPlayer
+        if (!kart) continue;
+        const uint32_t position = BooCall(ctx, 0x8059020C, kart);    // Kart::Link::GetKartPosition
+        const float distance = squaredDistance(position);
+        if (!(distance <= 2000.0f * 2000.0f)) continue;              // far beyond any two karts' radii
+        const uint32_t damage = Memory::Read32(kart + 0x48);
+        if (!damage) continue;
+        if (const uint32_t state = Memory::Read32(kart + 0x20)) {
+            if (Memory::Read32(state + 8) & 0x80000000u) continue;             // in a Star
+            if (Memory::Read32(state + 0xC) & (0x8000u | 0x08000000u)) continue; // Mega Mushroom, Bullet Bill
+        }
+        if (BooCall(ctx, code + 0x35CDC, wearer, j) & 0xFF) continue;  // same team
+        if (BooCall(ctx, code + 0x22808, j) & 0xFF) continue;
+        if (Memory::Read8(element(0x818B0910, 1, j))) continue;        // wears a suit itself
+        if (BooCall(ctx, code + 0x7DE1C, j) & 0xFF) continue;          // frozen
+        if (!measured) {
+            mine = SuitRadius(ctx, code, BooCall(ctx, 0x80590100, manager, wearer));
+            extra = GuestFloat(code + 0x99AD0);
+            measured = true;
+        }
+        const float reach = extra + mine + SuitRadius(ctx, code, kart);
+        if (distance > reach * reach) continue;
+
+        // The hit: kind 2 by the wearer, marked as a suit's (u8 at +0xB18FE) while it runs. It writes -1
+        // to its r7 when the kart did not take it.
+        const uint32_t frame = ctx->gpr[1] - 0x40;
+        Memory::Write32(frame, ctx->gpr[1]);
+        Memory::Write32(frame + 8, 0xFFFFFFFFu);
+        Memory::Write8(0x818B18FE + offset, 1);
+        {
+            const CpuContext saved = *ctx;
+            ctx->gpr[1] = frame;
+            ctx->gpr[3] = damage;
+            ctx->gpr[4] = 2;
+            ctx->gpr[5] = 0;
+            ctx->gpr[6] = 1;
+            ctx->gpr[7] = frame + 8;
+            ctx->gpr[8] = wearer;
+            ctx->gpr[9] = 0;
+            InvokeIndirectCpu(Memory::Read32(Memory::Read32(damage + 0xC) + 0xC), ctx);
+            *ctx = saved;
+        }
+        Memory::Write8(0x818B18FE + offset, 0);
+        if (Memory::Read32(frame + 8) == 0xFFFFFFFFu) continue;
+
+        left = 45;
+        RT_LOGF("item-fever", "penguin: racer %u hits racer %u\n", wearer, j);
+        // What the wearer gets for it: its pose, 67 frames more in the suit, its sparkles and sound.
+        Memory::Write8(element(0x818B0938, 1, wearer), 8);
+        const uint32_t worn = element(0x818B0920, 2, wearer);
+        const uint16_t frames = Memory::Read16(worn);
+        Memory::Write16(worn, frames > 67 ? uint16_t(frames - 67) : uint16_t(0));
+        BooCall(ctx, code + 0x33744, j);
+        if (Memory::Read32(element(0x818B1810, 4, wearer))) Memory::Write16(element(0x818B1840, 2, wearer), 26);
+        const uint32_t flash = element(0x818B1900, 2, wearer), step = element(0x818B1918, 1, wearer);
+        if (!Memory::Read16(flash) && !Memory::Read8(step)) {
+            Memory::Write8(step, 2);
+            Memory::Write16(flash, 30);
+        }
+        const uint32_t soundWait = element(0x818B1868, 2, wearer);
+        if (!Memory::Read16(soundWait)) {
+            const CpuContext saved = *ctx;
+            ctx->gpr[3] = wearer;
+            ctx->gpr[4] = 6817;
+            ctx->gpr[5] = element(0x818B0610, 32, wearer);
+            InvokeIndirectCpu(code + 0x32878, ctx);
+            *ctx = saved;
+            Memory::Write16(soundWait, 90);
+        }
+    }
+}
+} // namespace
+
+extern "C" void ItemFever_SuitContact_81833824(CpuContext* ctx) {
+    const uint32_t manager = ctx->gpr[3], wearer = ctx->gpr[4], at = ctx->gpr[5];
+    MKW_GUEST_NEXT(81833824)(ctx);
+    SuitContactPast12(ctx, false, manager, wearer, at);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x81833824, ItemFever_SuitContact_81833824, "ItemFever_SuitContact_81833824");
+
+extern "C" void RrItemFever_SuitContact_818f3824(CpuContext* ctx) {
+    const uint32_t manager = ctx->gpr[3], wearer = ctx->gpr[4], at = ctx->gpr[5];
+    MKW_GUEST_NEXT(818F3824)(ctx);
+    SuitContactPast12(ctx, true, manager, wearer, at);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x818F3824, RrItemFever_SuitContact_818f3824, "RrItemFever_SuitContact_818f3824");
+
 extern "C" void ItemFever_SuitOn_81832cac(CpuContext* ctx) {
     MKW_GUEST_NEXT(81832CAC)(ctx);
     SuitOwnModel(ctx, false);
@@ -810,6 +943,7 @@ void ItemFever::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     if (raceinfo != lastRaceinfo || frame < lastFrame) {
         ReadyRacerTables();
         LogRacerTables(0);
+        g_suitPairs.clear();
     }
     lastRaceinfo = raceinfo;
     lastFrame = frame;
@@ -837,6 +971,22 @@ void ItemFever::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
             InvokeIndirectCpu(code + 0x3E0C8, ctx);
             *ctx = saved;
             RT_LOGF("item-fever", "test: racer 0 froze racer %u\n", victim);
+        }
+    }
+    // MKW100_TEST_ICE=1: log each racer freezing and thawing (its frames left, u16 [12] at +0xCD3AC), hit by
+    // an ice ball or a Penguin Suit.
+    static const bool iceLog = std::getenv("MKW100_TEST_ICE") != nullptr;
+    if (iceLog && Memory::Read32(raceinfo + 0x28) == 2) {
+        static std::vector<uint8_t> icy(255, 0);
+        MKW_SAVE_STATE_OWN(icy);
+        if (frame < 2) std::fill(icy.begin(), icy.end(), 0);
+        const uint32_t table = 0x818CD3AC + ModBuild::ItemFeverOffset(), shadow = ShadowOfRacerTable(0x818CD3AC);
+        const uint32_t manager = Memory::Read32(0x809C18F8);
+        const uint32_t count = manager ? Memory::Read8(manager + 0x24) : 0;
+        for (uint32_t i = 0; i < count && i < 255 && shadow; ++i) {
+            const uint8_t now = (i < 12 ? Memory::Read16(table + 2 * i) : Memory::Read16(shadow + 2 * (i - 12))) != 0;
+            if (now != icy[i]) RT_LOGF("item-fever", "ice: frame %u racer %u %s\n", frame, i, now ? "frozen" : "thawed");
+            icy[i] = now;
         }
     }
     // MKW100_TEST_PENGUIN=1: log each racer's Penguin Suit going on and off (u8 [12] at +0xB0910, set

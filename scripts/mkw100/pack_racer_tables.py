@@ -121,6 +121,7 @@ GAME_ARRAY_SITES = {
     # 0x32b14 / 0x32bc8 (a racer's effects paused / resumed): the effect manager's Effects::Player array
     # (+0x68), below the manager's count (FORCE_RAISE 0x32b50 / 0x32bf8).
     0x32b68, 0x32c10,
+    0x7dea0,  # 0x7de60 (a frozen racer's effects): the same array (FORCE_RAISE 0x7de60)
     # 0x330a0 (a racer uses the Penguin Suit): Racedata's player entry (is the user a local player); its
     # `mulli 0xF0` at 0x331e4 is a player-slot site. Kept at 12, racers 12+ never put the suit on.
     0x331e8,
@@ -179,6 +180,10 @@ PASSED_ON_SAFE = {
     # notification)), or, hit by its own item, nowhere (0x3bb38 takes the item object). Its thaw and ice
     # block run in 0x3f8e4's racer loop, raised with it (LOOP_COUNTER_OK).
     0x3e0d0: 'the freeze: the victim goes to 0x3e164, whose racer uses are all past 12',
+    # 0x7e950 (the end of a hit by an ice ball or a Penguin Suit, called by the kart hit hook 0x74fd0): the
+    # racer hit goes to 0x7e21c, which starts its freeze (its own guard and every table past 12, and the
+    # per-frame passes 0x7e298 / 0x7e79c run every racer). Kept at 12, no racer 12+ ever froze.
+    0x7e9b0: 'the ice hit: the racer hit goes to 0x7e21c, whose racer uses are all past 12',
 }
 # Raised compares capped by hand at what another, linked compare reaches.
 RAISE_LIMIT = {
@@ -192,6 +197,9 @@ FORCE_RAISE = {
     # (as 0x5a510, GAME_ARRAY_SITES); `rlwinm 2, 22, 29` scales it, so the analysis does not see it.
     0x32b50: 'clamps a racer to the effect manager count (its Effects::Player array holds every racer)',
     0x32bf8: 'clamps a racer to the effect manager count (its Effects::Player array holds every racer)',
+    # 0x7de60 (a frozen racer's Effects::Player, null past 12): the same array, asked by every caller only
+    # for a racer whose freeze timer runs, so a racer of this race.
+    0x7de60: 'bounds a racer in the effect manager (its Effects::Player array holds every racer)',
 }
 # Racer loops whose counter the analysis cannot see as a racer, checked by hand: function -> counter
 # register, treated as a racer from the function's start (as a racer parameter).

@@ -27,7 +27,9 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <string>
 
 namespace {
 
@@ -103,6 +105,44 @@ void WarnPlay(CpuContext* ctx, float distance, const char* what) {
     if (distance < 6000.0f && (frames++ & 255) == 0) RT_LOGF("shell-warning", "a %s shell comes for racer %u\n", what, Netplay::LocalSlot());
 }
 
+// The sounds that share the beep's places: number and rank (0 to 127), the first to be pushed out first.
+// SoundPlayer: +0xC count and +0x10 first of the list by rank, +0x24 places. Sound: +0x10 player, +0x48 and +0x8C rank, +0x90 number, +0xF0 link.
+void WarnTracePlaces(uint32_t sound) {
+    static uint32_t player = 0;
+    if (sound != 0 && Memory::Contains(sound, 0x100)) player = Memory::Read32(sound + 0x10);
+    if (!Memory::Contains(player, 0x28)) return;
+    std::string text;
+    uint32_t link = Memory::Read32(player + 0x10);
+    for (uint32_t i = 0; i < 16 && link != player + 0x10 && Memory::Contains(link - 0xF0, 0x100); ++i) {
+        const uint32_t at = link - 0xF0;
+        char one[40];
+        std::snprintf(one, sizeof(one), " %X:%d+%d", Memory::Read32(at + 0x90), int(Memory::Read8(at + 0x8C)), int32_t(Memory::Read32(at + 0x48)));
+        text += one;
+        link = Memory::Read32(link);
+    }
+    RT_LOGF("shell-warning", "  %u of %u places:%s\n", Memory::Read32(player + 0xC), Memory::Read32(player + 0x24), text.c_str());
+    // The mixer's voices, lowest rank first: VoiceManager 0x802F12CC, list +8; voice: +0x8C and +0x90 channels, +0xA4 rank, +0x114 link.
+    text.clear();
+    uint32_t last = ~0u, same = 0, all = 0;
+    const auto flush = [&] {
+        if (same != 0) text += " " + std::to_string(int32_t(last)) + "x" + std::to_string(same);
+    };
+    link = Memory::Read32(0x802F12D4);
+    for (uint32_t i = 0; i < 256 && link != 0x802F12D4 && Memory::Contains(link - 0x114, 0x11C); ++i) {
+        const uint32_t at = link - 0x114, rank = Memory::Read32(at + 0xA4), channels = Memory::Read32(at + 0x8C) * Memory::Read32(at + 0x90);
+        if (rank != last) {
+            flush();
+            last = rank;
+            same = 0;
+        }
+        same += channels;
+        all += channels;
+        link = Memory::Read32(link);
+    }
+    flush();
+    RT_LOGF("shell-warning", "  %u voices, rank x number:%s\n", all, text.c_str());
+}
+
 // MKW100_TRACE_SOUND=1: what becomes of the beep. The handle (+0x8) holds the sound while it plays; a sound that is pushed out of its
 // place leaves it empty, and the next call starts it again.
 void WarnTrace(uint32_t warning, uint32_t before, float distance) {
@@ -115,7 +155,25 @@ void WarnTrace(uint32_t warning, uint32_t before, float distance) {
     if (before == 0 || after == 0 || calls % 30 == 0) {
         RT_LOGF("shell-warning", "call %u, distance %.0f: %s (so far %u starts, %u calls without a sound)\n", calls, double(distance),
                 after == 0 ? "NO SOUND" : before == 0 ? "starts" : "plays on", starts, silent);
+        WarnTracePlaces(after != 0 ? Memory::Read32(warning + 0x8) : 0);
     }
+}
+
+// The beeps share 8 places with items and with the star and mega music of every racer near by. That music starts at rank 100 and only
+// then goes down to 80 (a computer racer's), so in a big field, where more racers want it than there are places, it starts anew every
+// frame and pushed the beeps (90) out as often. Past 12 racers the beeps start, and stay, above everything.
+constexpr uint32_t kWarnSoundRank = 0x8C;
+constexpr uint8_t kWarnTopRank = 127;
+bool g_warnStarts = false;
+
+template <typename Next>
+void WarnKeepPlace(CpuContext* ctx, uint32_t warning, Next next) {
+    const bool many = WarnRacers() > 12;
+    g_warnStarts = many;
+    next(ctx);
+    g_warnStarts = false;
+    const uint32_t sound = many ? Memory::Read32(warning + 0x8) : 0;
+    if (sound != 0) Memory::Write8(sound + kWarnSoundRank, kWarnTopRank);
 }
 
 } // namespace
@@ -125,10 +183,23 @@ extern "C" void ShellWarning_PlayTargeted_806f7828(CpuContext* ctx) {
     if (g_warnRed && WarnOnlyBlue()) return;
     const uint32_t warning = ctx->gpr[3], before = Memory::Read32(warning + 0x8);
     const float distance = float(ctx->fpr[1].d);
-    MKW_GUEST_NEXT(806F7828)(ctx);
+    WarnKeepPlace(ctx, warning, MKW_GUEST_NEXT(806F7828));
     WarnTrace(warning, before, distance);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806F7828, ShellWarning_PlayTargeted_806f7828, "ShellWarning_PlayTargeted_806f7828");
+
+// The icon's own beep, 0x119.
+extern "C" void ShellWarning_PlayIcon_806f7aa8(CpuContext* ctx) {
+    WarnKeepPlace(ctx, ctx->gpr[3], MKW_GUEST_NEXT(806F7AA8));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806F7AA8, ShellWarning_PlayIcon_806f7aa8, "ShellWarning_PlayIcon_806f7aa8");
+
+// nw4r::snd::SoundPlayer::detail_Append(this, sound)
+extern "C" void ShellWarning_Append_800a38d0(CpuContext* ctx) {
+    if (g_warnStarts && ctx->gpr[4] != 0) Memory::Write8(ctx->gpr[4] + kWarnSoundRank, kWarnTopRank);
+    MKW_GUEST_NEXT(800A38D0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x800A38D0, ShellWarning_Append_800a38d0, "ShellWarning_Append_800a38d0");
 
 // Item::ObjKouraTogezo::Update(this)
 extern "C" void ShellWarning_Blue_807ad118(CpuContext* ctx) {

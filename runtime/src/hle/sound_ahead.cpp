@@ -2,8 +2,9 @@
 //
 // Every step it updates the sound actors of all karts, their drivers and their items one after the other. Each reads its kart's
 // position, state and wheels through up to five pointers in a row, and with 1024 racers none of that is in the processor's cache any
-// more, so most of the time is spent waiting. The actors come in the same order every step: the wrappers below remember where the
-// data of each one is and ask for that of the one kSoundAheadPlaces further on, then call the game's function as it is.
+// more, so most of the time is spent waiting. The actors come in the same order every step: the wrappers (that of the karts is in
+// far_cpu.cpp) remember where the data of each one is and ask for that of the one kSoundAheadPlaces further on, then call the
+// game's function as it is.
 //
 // They read guest memory and never write it. What they remember is only a hint: where it is out of date, that costs time.
 //

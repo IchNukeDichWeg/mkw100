@@ -21,6 +21,7 @@
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "local_vs.h"
+#include "rank_icons.h"
 #include "rr_ko_modes.h"
 #include "memory.h"
 #include "runtime_product.h"
@@ -165,10 +166,10 @@ REGISTER_NATIVE_WRAPPER_AS(0x80534CCC, RaceLaps_80534ccc, "RaceLaps_80534ccc");
 
 // CtrlRaceLap (the HUD lap counter, Init 0x807EF6E8, OnUpdate 0x807EF810) sets the frames of its two
 // number animations (this lap, and the race's laps) through 0x8063CB20; the frame is the number. The
-// game's lap_number has the digits 0..9 only, so past 9 laps a frame past them read whatever followed
+// game's lap_number has the digits 0..8 only, so past 8 laps a frame past them read whatever followed
 // (garbage texture: an unmapped read, then a panic). Retro Rewind's two-digit RRp_number (chosen past
-// 9 laps, the name at 0x808A9CC7) goes to 50. The frame is kept within the counter's numbers: past 9
-// laps the game's counter shows 9.
+// 9 laps, the name at 0x808A9CC7) goes to 50. The frame is kept within the counter's numbers; the
+// game's counter then gets a picture of the number itself (RankIcons::ShowLaps).
 // Called by the one wrapper of 0x8063CB20 (team_ui.cpp) before the game's function.
 void RaceLaps_ClampLapCounterFrame(CpuContext* ctx) {
     const uint32_t lr = ctx->lr;
@@ -176,8 +177,16 @@ void RaceLaps_ClampLapCounterFrame(CpuContext* ctx) {
         // 'R': Retro Rewind's RRp_number.
         const uint8_t counter = Memory::Read8(0x808A9CC7);
         const bool twoDigit = counter == 'R';
-        const double most = twoDigit ? 50.0 : 9.0;
+        const double most = twoDigit ? 50.0 : 8.0;
         if (lr == 0x807EF7A0) RT_LOGF("laps", "lap counter: %g laps, counter goes to %g\n", ctx->fpr[1].d, most);
         if (ctx->fpr[1].d > most) ctx->fpr[1].d = most;
     }
 }
+
+// CtrlRaceLap::OnUpdate(this): the lap shown is at +0x198.
+extern "C" void RaceLaps_LapCounter_807ef810(CpuContext* ctx) {
+    const uint32_t control = ctx->gpr[3];
+    MKW_GUEST_NEXT(807EF810)(ctx);
+    if (const uint32_t n = RaceLaps_Wanted(); n > 8) RankIcons::ShowLaps(ctx, control, Memory::Read8(control + 0x198), n);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807EF810, RaceLaps_LapCounter_807ef810, "RaceLaps_LapCounter_807ef810");

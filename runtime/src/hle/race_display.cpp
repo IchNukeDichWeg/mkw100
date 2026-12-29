@@ -136,6 +136,10 @@ extern "C" void RaceDisplay_ClockPlayerId_807f7e80(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807F7E80, RaceDisplay_ClockPlayerId_807f7e80, "RaceDisplay_ClockPlayerId_807f7e80");
 
+uint32_t RaceDisplay::ClockControl() {
+    return g_displayClock.raceinfo != 0 && g_displayClock.raceinfo == Memory::Read32(kDisplayRaceinfo) ? g_displayClock.control : 0;
+}
+
 void RaceDisplay::PlaceCounter(CpuContext* ctx, uint32_t control, uint32_t ownRacer) {
     if (Memory::Read8(control + kDisplayHudSlot) != 0) return;
     if (g_displayHiddenCounter == control) Memory::Write8(control + kDisplayHidden, 0);  // HidePlaceCounter hides it again

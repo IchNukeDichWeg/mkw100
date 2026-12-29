@@ -32,6 +32,7 @@ struct MomentText { const char* text; int64_t apart; };  // race frames
 constexpr std::array<MomentText, kMomentKinds> kMomentTexts{{{"Star", 180}, {"Mega Mushroom", 180}, {"Bullet Bill", 180}, {"Lightning", 300},
     {"Hit", 300}, {"Fell off", 180}, {"In first place", 1200}}};
 
+constexpr int64_t kMomentsFinishAfter = 30;  // the last one driving gets its place a little after its race has ended
 constexpr int64_t kMomentsPlaceEvery = 600;  // the place is compared with that of ten seconds ago
 
 struct Moments {
@@ -41,6 +42,7 @@ struct Moments {
     int lap = 0;
     uint32_t place = 0;
     int64_t placeFrame = 0;
+    int64_t finishAt = 0;  // the frame the player's race ended; 0 before
 };
 Moments g_moments;
 std::mutex g_momentsMutex;
@@ -116,6 +118,8 @@ void RaceMoments::RaceFrame(uint32_t raceinfo) {
     const uint32_t flags = Memory::Read32(player + 0x38);
     const bool out = Knockout::Out(own);
     if ((flags & 2) != 0) {
+        if (m.finishAt == 0) m.finishAt = frame;
+        if (!out && frame - m.finishAt < kMomentsFinishAfter) return;
         m.finished = true;
         if (out) return;  // knockout.cpp told it
         const uint32_t timer = Memory::Read32(player + 0x40);
@@ -164,7 +168,7 @@ void RaceMoments::RaceFrame(uint32_t raceinfo) {
         const uint32_t ranking = Memory::Read32(raceinfo + 0x18);
         const uint32_t first = Memory::IsObjectRam(ranking) ? WideBytes::Read(ranking) : racers;
         const uint32_t leader = first < racers ? Memory::Read32(players + 4 * first) : 0;
-        if (Memory::IsObjectRam(leader) && (Memory::Read32(leader + 0x38) & 2) != 0) {
+        if (Memory::IsObjectRam(leader) && !Knockout::Out(first) && (Memory::Read32(leader + 0x38) & 2) != 0) {
             m.winner = true;
             RaceRecorder::Moment("The winner is over the line");
         }

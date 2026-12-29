@@ -23,6 +23,8 @@ void RaceFrame(uint32_t raceinfo);               // once a race step, after TvCa
 void DrawHud();                                  // on the screen (settings_overlay.cpp); a video has it from race_recorder.h
 void DrawSetting();                              // in the race controls (F9)
 
+uint32_t ClockControl();                         // CtrlRaceTime of the first screen in this race, 0 before its first update
+
 // While a map marker is placed: the racer shown looks like the local player on the map, and the player's own like the others.
 class MapMarker {
 public:

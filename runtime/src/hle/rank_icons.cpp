@@ -18,6 +18,7 @@
 #include "rank_icons.h"
 #include "rank_compose.h"
 #include "save_state.h"
+#include "hle/race_display.h"
 
 #include "abi_bridge.h"
 #include "guest_abi/player_slots.h"
@@ -28,6 +29,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <condition_variable>
 #include <cstdlib>
@@ -274,6 +276,173 @@ uint32_t TableEntry(uint32_t control) {
 }
 } // namespace
 
+// The lap counter (Race_E.szs game_image_lap.brlyt): two texture patterns, group 0 this lap (pane race_null) and group 1 the race's
+// laps (lap_riight, at half size after a slash), with the digits 0 to 8, 64x64 RGB5A3 each. The clock's pattern has all ten. A number
+// past 8 is a picture of its own in entry 8, which the counter is then told to show; with two digits the pane is wider, and the
+// parts beside it make room. This lap's pane stays in the middle: the others hang on it, and the game puts it back to its own place.
+namespace {
+constexpr uint32_t kLapGroupSize = 0x44, kLapStock = 8, kLapDigit = 64, kLapPitch = 48;
+constexpr uint32_t kLapPlayAtFrame = 0x8063CB20;  // AnimationGroup::PlayAnimationAtFrameAndDisable(group, id, frame)
+constexpr uint32_t kLapGetPaneByName = 0x805E8368;  // Layout::GetPaneByName(layout, name)
+constexpr uint32_t kLapLayout = 0xA8;             // LayoutUIControl::layout
+constexpr uint32_t kLapPaneX = 0x2C, kLapPaneWidth = 0x4C;
+constexpr std::array<const char*, 4> kLapPanes{{"race_null", "slash", "lap_riight", "lap_text"}};
+
+struct LapCounter {
+    uint32_t control = 0;
+    std::array<uint32_t, 2> number{}, tpl{}, stock{};  // by group: the number shown (0: the counter's own picture), its picture's memory
+    std::array<uint32_t, 4> pane{};
+    std::array<float, 4> x{};                          // where the panes were
+    bool failed = false;
+};
+std::array<LapCounter, 4> g_lapCounters{};
+MKW_SAVE_STATE(g_lapCounters);
+
+// A pane of the control's layout by its name.
+uint32_t LapPane(CpuContext* ctx, uint32_t control, const char* name) {
+    const CpuContext saved = *ctx;
+    const uint32_t text = (saved.gpr[1] - 0x200) & ~0xFu;  // below the caller's stack
+    uint32_t i = 0;
+    do Memory::Write8(text + i, uint8_t(name[i])); while (name[i++] != 0);
+    ctx->gpr[1] = text - 0x80;
+    ctx->gpr[3] = control + kLapLayout;
+    ctx->gpr[4] = text;
+    InvokeIndirectCpu(kLapGetPaneByName, ctx);
+    const uint32_t pane = ctx->gpr[3];
+    *ctx = saved;
+    return RankInRam(pane) ? pane : 0;
+}
+
+// The table of pictures of a control's texture pattern.
+uint32_t LapTable(uint32_t control, uint32_t group) {
+    const uint32_t groups = Memory::Read32(control + kAnimator);
+    const uint32_t animations = RankInRam(groups) ? Memory::Read32(groups + group * kLapGroupSize + kAnimations) : 0;
+    const uint32_t transform = RankInRam(animations) ? Memory::Read32(animations + kTransform) : 0;
+    const uint32_t table = RankInRam(transform) ? Memory::Read32(transform + kTextureTable) : 0;
+    return RankInRam(table) ? table : 0;
+}
+
+// Where the texels of a 64x64 RGB5A3 picture are, 0 when it is something else.
+uint32_t LapTexels(uint32_t tpl) {
+    if (!RankInRam(tpl) || Memory::Read32(tpl) != 0x0020AF30) return 0;
+    const auto at = [tpl](uint32_t offset) { return offset >= 0x80000000u ? offset : tpl + offset; };  // bound: pointers
+    const uint32_t descriptors = at(Memory::Read32(tpl + 8));
+    if (!RankInRam(descriptors)) return 0;
+    const uint32_t header = at(Memory::Read32(descriptors));
+    if (!RankInRam(header) || Memory::Read32(header) != (kLapDigit << 16 | kLapDigit) || Memory::Read32(header + 4) != 5) return 0;
+    const uint32_t data = at(Memory::Read32(header + 8));
+    return RankInRam(data) ? data : 0;
+}
+
+struct LapTexel { uint32_t r, g, b, a; };  // 0..255
+LapTexel LapUnpack(uint32_t v) {
+    if (v & 0x8000) return {(v >> 10 & 31) * 255 / 31, (v >> 5 & 31) * 255 / 31, (v & 31) * 255 / 31, 255};
+    return {(v >> 8 & 15) * 17, (v >> 4 & 15) * 17, (v & 15) * 17, (v >> 12 & 7) * 255 / 7};
+}
+uint16_t LapPack(const LapTexel& t) {
+    const auto to = [](uint32_t v, uint32_t most) { return (v * most + 127) / 255; };
+    if (t.a >= 0xE0) return uint16_t(0x8000 | to(t.r, 31) << 10 | to(t.g, 31) << 5 | to(t.b, 31));
+    return uint16_t(to(t.a, 7) << 12 | to(t.r, 15) << 8 | to(t.g, 15) << 4 | to(t.b, 15));
+}
+
+uint32_t LapWidth(uint32_t number) { return number > 9 ? kLapDigit + kLapPitch : kLapDigit; }
+
+// The number's picture in `tpl`, bound as TPLBind does. False when the clock has no such digits.
+bool LapDraw(uint32_t tpl, uint32_t number, uint32_t clockTable) {
+    const uint32_t width = LapWidth(number);
+    std::vector<LapTexel> picture(size_t(width) * kLapDigit, LapTexel{});
+    const std::array<uint32_t, 2> digits{number > 9 ? number / 10 % 10 : number, number % 10};
+    for (uint32_t d = 0; d < (number > 9 ? 2u : 1u); ++d) {
+        const uint32_t texels = LapTexels(Memory::Read32(clockTable + 4 * digits[d]));
+        if (texels == 0) return false;
+        for (uint32_t y = 0; y < kLapDigit; ++y)
+            for (uint32_t x = 0; x < kLapDigit; ++x) {
+                const uint32_t block = y / 4 * (kLapDigit / 4) + x / 4;
+                const LapTexel t = LapUnpack(Memory::Read16(texels + 2 * (block * 16 + y % 4 * 4 + x % 4)));
+                LapTexel& to = picture[size_t(y) * width + d * kLapPitch + x];
+                if (t.a > to.a) to = t;  // a digit's empty edge does not cut into the one beside it
+            }
+    }
+    for (uint32_t i = 0; i < 0x40; i += 4) Memory::Write32(tpl + i, 0);
+    Memory::Write32(tpl, 0x0020AF30);
+    Memory::Write32(tpl + 0x04, 1);
+    Memory::Write32(tpl + 0x08, tpl + 0x0C);
+    Memory::Write32(tpl + 0x0C, tpl + 0x14);
+    Memory::Write32(tpl + 0x14, kLapDigit << 16 | width);
+    Memory::Write32(tpl + 0x18, 5);
+    Memory::Write32(tpl + 0x1C, tpl + 0x40);
+    Memory::Write32(tpl + 0x28, 1);
+    Memory::Write32(tpl + 0x2C, 1);
+    Memory::Write8(tpl + 0x14 + 0x23, 1);
+    uint32_t at = tpl + 0x40;
+    for (uint32_t by = 0; by < kLapDigit; by += 4)
+        for (uint32_t bx = 0; bx < width; bx += 4)
+            for (uint32_t y = by; y < by + 4; ++y)
+                for (uint32_t x = bx; x < bx + 4; ++x, at += 2) Memory::Write16(at, LapPack(picture[size_t(y) * width + x]));
+    GxGuestWrite::NotifyWrite(tpl, at - tpl);
+    return true;
+}
+} // namespace
+
+void ShowLaps(CpuContext* ctx, uint32_t control, uint32_t lap, uint32_t laps) {
+    LapCounter* counter = nullptr;
+    for (LapCounter& c : g_lapCounters) if (c.control == control) counter = &c;
+    if (counter == nullptr) {
+        for (LapCounter& c : g_lapCounters) if (c.control == 0 && counter == nullptr) counter = &c;
+        if (counter == nullptr) return;
+        *counter = LapCounter{};
+        counter->control = control;
+    }
+    LapCounter& c = *counter;
+    const std::array<uint32_t, 2> wanted{lap > kLapStock ? lap : 0, laps > kLapStock ? laps : 0};
+    if (c.failed || wanted == c.number) return;
+    const uint32_t clock = RaceDisplay::ClockControl();
+    if (clock == 0) return;  // its first update comes in this frame or the next
+    const uint32_t digits = LapTable(clock, 0);
+    const auto fail = [&c](const char* why) {
+        c.failed = true;
+        RT_LOGF("rank-icons", "lap counter: no use (%s), it stays at the game's own numbers\n", why);
+    };
+    if (digits == 0) return fail("the clock has no digits");
+    if (c.pane[0] == 0) {
+        for (uint32_t i = 0; i < 4; ++i) {
+            c.pane[i] = LapPane(ctx, control, kLapPanes[i]);
+            if (c.pane[i] == 0) return fail(kLapPanes[i]);
+            c.x[i] = std::bit_cast<float>(Memory::Read32(c.pane[i] + kLapPaneX));
+        }
+    }
+    for (uint32_t g = 0; g < 2; ++g) {
+        if (wanted[g] == c.number[g]) continue;
+        const uint32_t table = LapTable(control, g);
+        if (table == 0) return fail("it has no pictures");
+        const uint32_t entry = table + 4 * kLapStock;
+        if (c.stock[g] == 0) c.stock[g] = Memory::Read32(entry);
+        if (wanted[g] == 0) {
+            Memory::Write32(entry, c.stock[g]);
+        } else {
+            if (c.tpl[g] == 0 && (c.tpl[g] = AllocBuffer(ctx)) == 0) return fail("no memory");
+            if (!LapDraw(c.tpl[g], wanted[g], digits)) return fail("the clock's digits are not as expected");
+            Memory::Write32(entry, c.tpl[g]);
+            const CpuContext saved = *ctx;
+            ctx->gpr[3] = Memory::Read32(control + kAnimator) + g * kLapGroupSize;
+            ctx->gpr[4] = 0;
+            ctx->fpr[1].d = double(kLapStock);
+            InvokeIndirectCpu(kLapPlayAtFrame, ctx);
+            *ctx = saved;
+        }
+        c.number[g] = wanted[g];
+    }
+    const auto put = [&c](uint32_t i, uint32_t at, float value) { Memory::Write32(c.pane[i] + at, std::bit_cast<uint32_t>(value)); };
+    const float lapWidth = float(LapWidth(c.number[0])), lapsWidth = float(LapWidth(c.number[1]));
+    const float lapsMore = (lapsWidth - float(kLapDigit)) * 0.5f, lapMore = lapWidth - float(kLapDigit);  // the race's laps are at half size
+    put(0, kLapPaneWidth, lapWidth);
+    put(1, kLapPaneX, c.x[1] + lapMore * 0.5f);
+    put(2, kLapPaneWidth, lapsWidth);
+    put(2, kLapPaneX, c.x[2] + lapMore * 0.5f + lapsMore * 0.5f);
+    put(3, kLapPaneX, c.x[3] - lapMore * 0.5f);
+    RT_LOGF("rank-icons", "lap counter: %u of %u\n", lap, laps);
+}
+
 // A new race: its scene heaps hold none of our copies, and its counters are new. Split screen has
 // a counter per player, which share the copies (one set per race). Called from Raceinfo's
 // constructor: the Raceinfo address alone did not tell races apart, as a restarted scene (the
@@ -282,6 +451,7 @@ uint32_t TableEntry(uint32_t control) {
 // version number for texture palette", on the position counter).
 void NewRace() {
     g_counters.fill(IconCounter{});
+    g_lapCounters.fill(LapCounter{});
     g_slots.fill(IconSlot{});
 }
 

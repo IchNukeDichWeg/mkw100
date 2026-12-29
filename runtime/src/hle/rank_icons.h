@@ -17,6 +17,10 @@ bool Available(uint32_t place, uint32_t racers, bool showRacers = false);
 // the race scene's heap through `ctx` and restores it.
 bool Show(CpuContext* ctx, uint32_t control, uint32_t place, uint32_t racers, bool showRacers = false);
 
+// The race HUD lap counter `control` (CtrlRaceLap) shows `lap` of `laps` in a race of more than 8, the most its own pictures go to:
+// numbers put together from the race clock's digits. Once a frame, after the counter's own update.
+void ShowLaps(CpuContext* ctx, uint32_t control, uint32_t lap, uint32_t laps);
+
 // A race is being built (Raceinfo's constructor): forget the last race's buffers and counters,
 // which lived in its scene heaps.
 void NewRace();

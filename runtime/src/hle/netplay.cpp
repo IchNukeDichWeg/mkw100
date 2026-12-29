@@ -3039,6 +3039,23 @@ void NetplayRacerNameOnPane(CpuContext* ctx, uint32_t control, uint32_t pane, ui
     }
 }
 
+// The results name a player by the Mii of the licence. A race started from the command line (Start-Race.cmd) has no licence, and the
+// row stayed without a name (the Luigi race, 29.12.2026): the character's name then, as for a computer racer. FillName(row, player)
+// takes that one for a racer of type 1.
+void NetplayResultCharacterName(CpuContext* ctx, uint32_t control, uint32_t racer) {
+    constexpr uint32_t kResultPlayers = 0x28, kResultPlayerSize = 0xF0, kResultPlayerType = 0x10;
+    if (racer >= 4 || !BootRace::StartedInRace() || Netplay::Active()) return;
+    const uint32_t type = Memory::Read32(0x809BD728) + kResultPlayers + racer * kResultPlayerSize + kResultPlayerType;
+    if (Memory::Read32(type) != 0) return;
+    const CpuContext saved = *ctx;
+    Memory::Write32(type, 1);
+    ctx->gpr[3] = control;
+    ctx->gpr[4] = racer;
+    MKW_GUEST_NEXT(807F52F4)(ctx);
+    Memory::Write32(type, 0);
+    *ctx = saved;
+}
+
 // CtrlRaceResult::Fill(row, place, player): called directly by the leaderboard pages (GP/VS update and
 // total, WW update). It plays the orange "this is you" animation when that player's type is 0.
 extern "C" void Netplay_ResultFill_807f5fec(CpuContext* ctx) {
@@ -3050,6 +3067,7 @@ extern "C" void Netplay_ResultFill_807f5fec(CpuContext* ctx) {
         NetplayViewLog("result-fill", &viewLogCount, swap, 0);
         MKW_GUEST_NEXT(807F5FEC)(ctx);
     }
+    NetplayResultCharacterName(ctx, control, racer);
     NetplayResultName(ctx, control, racer);
 }
 
@@ -3058,6 +3076,7 @@ extern "C" void Netplay_ResultFill_807f5fec(CpuContext* ctx) {
 extern "C" void Netplay_ResultFillName_807f52f4(CpuContext* ctx) {
     const uint32_t control = ctx->gpr[3], racer = ctx->gpr[4];
     MKW_GUEST_NEXT(807F52F4)(ctx);
+    NetplayResultCharacterName(ctx, control, racer);
     NetplayResultName(ctx, control, racer);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807F52F4, Netplay_ResultFillName_807f52f4, "Netplay_ResultFillName_807f52f4");

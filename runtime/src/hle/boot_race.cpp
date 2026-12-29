@@ -467,6 +467,7 @@ bool ParseArgument(std::string_view arg) {
     return true;
 }
 
+bool StartedInRace() { return g_startedInRace; }
 bool Requested() {
     return g_course.has_value();
 }

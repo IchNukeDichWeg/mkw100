@@ -54,6 +54,9 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <mach-o/getsect.h>
+#include <mach-o/ldsyms.h>
 #endif
 
 namespace {
@@ -249,6 +252,16 @@ std::pair<uint8_t*, size_t> SaveStateProgramData() {
 }
 uint32_t SaveStateProgramOffset(const uint8_t* at) {
     return uint32_t(at - reinterpret_cast<const uint8_t*>(GetModuleHandleW(nullptr)));
+}
+#elif defined(__APPLE__)
+// Its segment __DATA, which has __bss and __common at the end. nm's addresses are these offsets + 0x100000000.
+std::pair<uint8_t*, size_t> SaveStateProgramData() {
+    unsigned long size = 0;
+    uint8_t* const data = getsegmentdata(&_mh_execute_header, "__DATA", &size);
+    return {data, data != nullptr ? size_t(size) & ~size_t(7) : 0};
+}
+uint32_t SaveStateProgramOffset(const uint8_t* at) {
+    return uint32_t(at - reinterpret_cast<const uint8_t*>(&_mh_execute_header));
 }
 #else
 std::pair<uint8_t*, size_t> SaveStateProgramData() { return {nullptr, 0}; }

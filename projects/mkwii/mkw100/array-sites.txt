@@ -3271,6 +3271,22 @@
 0x807F1E54  0  wtrunc  0  0x0  # racer rlwinm RaceBalloons::OnItemObjTargeting (blue shell target vs the local racer)
 # Menu GP of w15 (r1k-gp1024c): results rows past 255 showed the time of racer & 0xFF.
 0x807F5994  0  wtrunc  0  0x0  # racer rlwinm (scale2) CtrlRaceResult::FillFinishTime: Raceinfo players[racer]
+# The race display of the racer the camera films (race_display.cpp), any racer number.
+0x807EEE24  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceItemWindow::IsInactive (display)
+0x807EEEE8  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceItemWindow::HasStarted (display)
+0x807EEFA8  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceItemWindow::OnUpdate (display)
+0x807EF844  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceLap::OnUpdate (display)
+0x807EF870  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceLap::OnUpdate (display)
+0x807F4A3C  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceRankNum::OnUpdate (display)
+0x807F7E68  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::GetPlayerMaxLap (display)
+0x807F7EE0  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::OnUpdate (display)
+0x807F8014  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::OnUpdate (display)
+0x807F81B4  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::OnUpdate (display)
+0x807F81FC  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::OnUpdate (display)
+0x807F82C0  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::HasPlayerFinished (display)
+0x807F82E0  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::FillLapSplitTimer (display)
+0x807F83D4  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::IsPlayerLast (display)
+0x807F83F4  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceTime::FillFinishTimeTimer (display)
 # Menu GP of w30 (r1k-gp1024z): course objects sized their per-racer arrays with the racer count
 # read as a byte (new[](count), new[](count * 4)): 1024 & 0xFF = 0, so the arrays were empty and every
 # kart that touched the object wrote a flag (array[racer] = 1) or a word into the heap behind them, onto
@@ -3317,7 +3333,7 @@
 0x806B9550  0  wtrunc  0  0x0  # racer scale2 0x806b9514 (Effects::Mgr players[racer])
 # Maple Treeway (g0b-x24b) crashed in the leaves: these make one or two effects for every racer, and with a count of 0 the local
 # racer's was missing. 10240 for each of its 67 leaf objects would take about 170 MB, and only racers with a screen use theirs
-# (the chimney smoke goes by the id's low byte), so they read at most 256 (loadhook 2, cc200.cpp). The two cuts took racer 256
+# (racers past 256 get no chimney smoke: cc200.cpp), so they read at most 256 (loadhook 2, cc200.cpp). The two cuts took racer 256
 # for racer 0.
 0x806C07B4  0  loadhook  2  0x0  # count lbz 0x24 Objects::EffectSpawner::Update
 0x806C0978  0  loadhook  2  0x0  # count lbz 0x24 Objects::LeafEffect::__ct
@@ -3680,3 +3696,331 @@
 0x807A1FE4  0  scratch  0  0x0  # 809C4330 807A1ED8 0x807a1ed8
 0x8082B450  0  scratch  0  0x0  # 809C4330 8082B42C 0x8082b42c
 0x8082B474  0  scratch  0  0x0  # 809C4330 8082B42C 0x8082b42c
+# Racer ids that a wbyte load reads whole and the code then cuts for an index, a comparison or a call
+# (scripts/mkw100/racer_cuts.py, 29.12): racers 256, 512, ... acted on racer 0. Left out: online and battle
+# code, the start position table, the item hit mask and two camera arrays.
+0x8053B730  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8053b6f8
+0x80568D00  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Damage::ApplyChompDamage
+0x80568FEC  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Damage::ApplyCarDamage
+0x80569724  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805696cc
+0x805697CC  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Damage::ApplyThwompDamage
+0x80569914  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Damage::ApplySquishRespawnDamage
+0x805699D0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Damage::ApplyCarSquishDamage
+0x8056A018  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80569fb0
+0x8056A134  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8056a04c
+0x8056F5B8  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ProcessTriggers
+0x8056F6CC  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ProcessTriggers
+0x80570148  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x8057014C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570170  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570174  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805701AC  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805701B0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805701D4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805701D8  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805702E4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805702E8  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x8057030C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570310  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570348  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x8057034C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570370  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570374  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805704E0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805704E4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570508  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x8057050C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570544  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570548  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x8057056C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570570  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570670  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570674  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570698  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x8057069C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805706D4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805706D8  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805706FC  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570700  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805708BC  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x805708FC  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570A3C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570A40  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570A64  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570A68  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570AA0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570AA4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570AC8  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570ACC  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570C10  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570C14  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570C38  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570C3C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570C74  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570C78  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570C9C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80570CA0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckKartCollision
+0x80572214  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckObjectCollision
+0x80572238  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckObjectCollision
+0x80572270  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckObjectCollision
+0x80572294  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckObjectCollision
+0x80572880  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x805728A0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x805728D4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x805728F8  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x8057292C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x80572950  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x80572988  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x805729B0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x805729E8  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x80572A10  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x80572A4C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x80572A74  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::CheckItemCollision
+0x80573C48  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573C6C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573CA4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573CC8  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573D24  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573D28  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573D4C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573D50  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573D88  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573D8C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573DB0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80573DB4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Collision::ActivateOOB
+0x80578984  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::Update
+0x80578AE4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::Update
+0x80578B80  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::Update
+0x80578C18  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::Update
+0x80578D00  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::Update
+0x80578D64  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::Update
+0x8057911C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::Update
+0x80579204  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::Update
+0x80579268  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::Update
+0x80579B54  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80579a50
+0x80579B80  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80579a50
+0x80579FB0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80579f6c
+0x8057F0BC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8057f090
+0x8057F17C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8057f090
+0x8057F26C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8057f1d0
+0x8057F30C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8057f1d0
+0x8057F3A8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8057f1d0
+0x8057F5D4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::ActivateMushroom
+0x8057F718  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8057f630
+0x8057F77C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8057f630
+0x8057FA20  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::ActivateZipperBoost
+0x8057FABC  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::ActivateZipperBoost
+0x8057FC08  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8057fb6c
+0x8057FCA4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8057fb6c
+0x8057FED4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::TryStartJumpPad
+0x80580084  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::TryStartJumpPad
+0x80580158  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805800bc
+0x805801F4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805800bc
+0x80580330  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::ActivateStar
+0x8058045C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::ApplyShock
+0x80580664  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80580648
+0x80580D14  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80580cdc
+0x80580E24  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80580dc0
+0x805812A8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805810a8
+0x805812AC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805810a8
+0x805812D0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805810a8
+0x805812D4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805810a8
+0x8058130C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805810a8
+0x80581310  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805810a8
+0x80581334  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805810a8
+0x80581338  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805810a8
+0x80581D5C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::SomethingRespawnBoost
+0x80581DF4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::SomethingRespawnBoost
+0x80581FCC  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::SomethingRespawnBoost
+0x80582064  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::SomethingRespawnBoost
+0x805829B0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805828cc
+0x805829F8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805828cc
+0x80582AC0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805828cc
+0x80582B58  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805828cc
+0x80582C38  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805828cc
+0x80582CD0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805828cc
+0x80583464  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80583424
+0x80583B08  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::vf_0x2c
+0x805847A8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058473c
+0x80584810  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058473c
+0x8058495C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80584930
+0x80584B3C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::EnterCannon
+0x805868D0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::UpdateFromPseaVenice
+0x805874DC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805874c0
+0x80587650  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::UpdateSpecialFloor
+0x805876F0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::UpdateSpecialFloor
+0x8058778C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::UpdateSpecialFloor
+0x80587880  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::UpdateSpecialFloor
+0x805878E4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Movement::UpdateSpecialFloor
+0x8058928C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058926c
+0x805899F0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058998c
+0x80589A68  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058998c
+0x80589AAC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058998c
+0x80589AD0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058998c
+0x80589E98  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058998c
+0x80589ED4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058998c
+0x8058A1C8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80589f64
+0x8058BF00  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058be20
+0x8058C450  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058c3d8
+0x8058DB90  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058db54
+0x8058DBB0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8058db54
+0x80595120  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Status::UpdateCollisions
+0x80595144  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Status::UpdateCollisions
+0x8059517C  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Status::UpdateCollisions
+0x805951A0  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Status::UpdateCollisions
+0x805966E4  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Sub::Update
+0x80596704  0  wtrunc  0  0x0  # racer id read wide, cut again; Kart::Sub::Update
+0x80597A5C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80597a40
+0x80598444  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8059840c
+0x805985F0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8059840c
+0x80598610  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8059840c
+0x80598700  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80598630
+0x80598720  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80598630
+0x8059D5E0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8059d59c
+0x805A22B4  0  wtrunc  0  0x0  # racer id read wide, cut again; RaceCamera::Update
+0x805A22E8  0  wtrunc  0  0x0  # racer id read wide, cut again; RaceCamera::Update
+0x805A2840  0  wtrunc  0  0x0  # racer id read wide, cut again; RaceCamera::Update
+0x805A2868  0  wtrunc  0  0x0  # racer id read wide, cut again; RaceCamera::Update
+0x805A6764  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805a66d8
+0x805A6798  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805a66d8
+0x805AA758  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805aa710
+0x805AA778  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805aa710
+0x805AC160  0  wtrunc  0  0x0  # racer id read wide, cut again; AutoCameraMoverRace::OnAction2Start
+0x805AC180  0  wtrunc  0  0x0  # racer id read wide, cut again; AutoCameraMoverRace::OnAction2Start
+0x805AC6B4  0  wtrunc  0  0x0  # racer id read wide, cut again; AutoCameraMoverRace::OnAction5Start
+0x805AC6D4  0  wtrunc  0  0x0  # racer id read wide, cut again; AutoCameraMoverRace::OnAction5Start
+0x805AC99C  0  wtrunc  0  0x0  # racer id read wide, cut again; AutoCameraMoverRace::OnAction6Start
+0x805AC9BC  0  wtrunc  0  0x0  # racer id read wide, cut again; AutoCameraMoverRace::OnAction6Start
+0x805ACC88  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805acc34
+0x805ACCB0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805acc34
+0x805ADC20  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805adb40
+0x805ADC40  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x805adb40
+0x8068E2E4  0  wtrunc  0  0x0  # racer id read wide, cut again; Effects::Player::__ct
+0x8068E328  0  wtrunc  0  0x0  # racer id read wide, cut again; Effects::Player::__ct
+0x806B91FC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x806b9164
+0x806B9220  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x806b9164
+0x806B9248  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x806b9164
+0x806B9604  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x806b9594
+0x806B9628  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x806b9594
+0x806B9650  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x806b9594
+0x806C0654  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::EffectSpawner::OnCollision
+0x806C0A98  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::LeafEffect::OnCollision
+0x806C0AB8  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::LeafEffect::OnCollision
+0x806D7404  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::HighwayCar::OnCollision
+0x806DB88C  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::Kuribo::OnCollision
+0x806DB9F4  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::Kuribo::OnCollision
+0x806DDA20  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x806dd9d8
+0x80719084  0  wtrunc  0  0x0  # racer id read wide, cut again; Audio::SoundTriggerMgr::ApplyTrigger
+0x80719900  0  wtrunc  0  0x0  # racer id read wide, cut again; Audio::SoundTriggerMgr::ApplyTrigger_caseD_5
+0x8071E76C  0  wtrunc  0  0x0  # racer id read wide, cut again; Lakitu::Manager::DoEnableRespawnAction
+0x8071E7E8  0  wtrunc  0  0x0  # racer id read wide, cut again; Lakitu::Manager::ToggleVisible
+0x8071E864  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8071e82c
+0x80721EF4  0  wtrunc  0  0x0  # racer id read wide, cut again; Lakitu::Player::CreateEnableActions
+0x80721F10  0  wtrunc  0  0x0  # racer id read wide, cut again; Lakitu::Player::CreateEnableActions
+0x80721F2C  0  wtrunc  0  0x0  # racer id read wide, cut again; Lakitu::Player::CreateEnableActions
+0x80721F48  0  wtrunc  0  0x0  # racer id read wide, cut again; Lakitu::Player::CreateEnableActions
+0x80721F64  0  wtrunc  0  0x0  # racer id read wide, cut again; Lakitu::Player::CreateEnableActions
+0x80721FBC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80721f88
+0x80721FD8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80721f88
+0x80722030  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80721ffc
+0x80722088  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80722054
+0x807220A4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80722054
+0x807220C0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80722054
+0x807220DC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80722054
+0x807233E8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807233c0 (the screen's racer, compared with 0x807233F0)
+0x807233F0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807233c0
+0x80723CB4  0  wtrunc  0  0x0  # racer id read wide, cut again; Lakitu::Player::OnStartLap
+0x80726154  0  wtrunc  0  0x0  # racer id read wide, cut again; KartAIController::Init
+0x807262E8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807262d0
+0x80727CF8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80727cf8
+0x80727D50  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80727d50
+0x80729A00  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80729944
+0x8072B8BC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8072b874
+0x8072C9B0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8072c984
+0x8072EB00  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8072ea74
+0x8072EE0C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8072edcc
+0x8072F3A4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8072f328
+0x8072FD74  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8072fd38
+0x80730968  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807308dc
+0x807327C0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8073274c
+0x80732CFC  0  wtrunc  0  0x0  # racer id read wide, cut again; AI::Player::UpdateRealPlayerDriving
+0x807330C0  0  wtrunc  0  0x0  # racer id read wide, cut again; AI::Player::UpdatePostBattleDriving
+0x80733BE8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80733bcc
+0x80733C7C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80733c60
+0x80733DD4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80733db0
+0x80734174  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80734150
+0x80734248  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80734220
+0x80734844  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807347b8
+0x80734954  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807348c0
+0x807398E0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807398ac
+0x8073B83C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8073b830
+0x8073C610  0  wtrunc  0  0x0  # racer id read wide, cut again; AI::ENPTController::SetStartingENPT
+0x8073F1CC  0  wtrunc  0  0x0  # racer id read wide, cut again; AI::ParamActionCalculator::CalcGotWheelie
+0x8073F254  0  wtrunc  0  0x0  # racer id read wide, cut again; AI::ParamActionCalculator::CalcGotParamAction6
+0x8073F34C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8073f328
+0x8073F580  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8073f50c
+0x8073FC84  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8073fc40
+0x8073FD44  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8073fcd0
+0x8073FEE4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8073fd88
+0x80740310  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807401b4
+0x80741838  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80741804
+0x807419D4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80741998
+0x8074224C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807421fc
+0x80742318  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807422cc
+0x807423E4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80742398
+0x80742478  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80742398
+0x8074252C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807424e0
+0x80742F58  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80742e80
+0x80743550  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807434d0
+0x80743EA0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80743e80
+0x80749444  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::Poihana::OnCollision
+0x80754F94  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80754cd8
+0x80765900  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807658e0
+0x807673AC  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::Karehayama::OnNormalCollision
+0x807674E0  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::Karehayama::OnImperviousCollision
+0x80768BC4  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::Hanabi::Update
+0x80768CB4  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80768c18
+0x8076A594  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8076a56c
+0x8076A5A0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8076a56c
+0x80773E7C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80773dac
+0x80773ECC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80773dac
+0x80773F74  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80773dac
+0x8077410C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807740ec
+0x8077415C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807740ec
+0x80774228  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80774208
+0x80774F78  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80774f20
+0x80779798  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8077971c
+0x80779908  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8077971c
+0x8077E970  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::Woodbox::OnNormalCollision
+0x8077EA1C  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::Woodbox::OnImperviousCollision
+0x8078CFB0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8078cfa4
+0x8078D5E0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8078d4cc
+0x80799FEC  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::Manager::CreateItemDirect
+0x8079A18C  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::Manager::GenerateItemDirect
+0x807A93FC  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::GessoMgr::Update
+0x807AA75C  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::ObjKouraRed::SetInitialPosition
+0x807AAEB8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807aae78
+0x807AC348  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::ObjKouraTogezo::CalcTargetedPlayerId
+0x807AC768  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::ObjKouraTogezo::SetInitialPosition
+0x807AD6AC  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::ObjKouraTogezo::UpdateRouteFlying
+0x807AFB08  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::ObjKumo::Update
+0x807AFE5C  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::ObjKumo::Update
+0x807AFE84  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::ObjKumo::Update
+0x807AFEBC  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::ObjKumo::Update
+0x807AFEE4  0  wtrunc  0  0x0  # racer id read wide, cut again; Item::ObjKumo::Update
+0x807B0CD0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807b0b4c
+0x807B3894  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807b381c
+0x807BD470  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807bd374
+0x807C6F5C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807c6f3c
+0x807CB314  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807cb198
+0x807CBCC0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807cb530
+0x807CC7D8  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807cc174
+0x807CC7EC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807cc174
+0x807CC87C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807cc174
+0x807CF71C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807cf510
+0x807CFDA0  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x807cf9f0
+0x80828D84  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::Itembox::OnCollision
+0x8082DC40  0  wtrunc  0  0x0  # racer id read wide, cut again; Objects::Pylon01::OnCollision
+0x8087B298  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8087b228
+0x8087B2AC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8087b228
+0x80882C1C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80882be8

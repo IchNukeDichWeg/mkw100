@@ -53,17 +53,24 @@ struct RuntimeUserConfig {
     std::optional<uint32_t> localVsLaps;                 // 0: the game's 3, else 1..9
     std::optional<uint32_t> localVsStartPosition;        // your grid position in race 1: 0 last, 65535 random
     std::map<std::string, int> chaos;                   // [chaos]: the chaos options by name (hle/chaos.h)
-    std::optional<bool> localVsCrowdThrough;             // past 255 racers: karts in a jam pass through each other (default true)
+    std::optional<bool> localVsCarefulCpus;              // computer racers drive more carefully, offline (default false; cpu_way.cpp)
+    std::optional<std::string> localVsCrowd;             // from 1,000 racers on: karts in a crowd "push", "through", "solid" (LocalVs::CrowdRule)
+    std::optional<std::string> localVsItemsOut;          // how many items may be out at once: "original", "some", "field" (LocalVs::ItemsOut)
+    std::optional<bool> localVsCrowdThrough;             // before 28.12.2026: false was "solid"
     std::optional<bool> localVsResultsScroll;            // past 12 racers: the results roll up to the winner by themselves (default false)
     std::optional<bool> localVsRacerTotal;               // past 255 racers: the count under your place (default false)
+    std::optional<std::string> localVsViewLabel;         // "with", "instead", "off": whose view it is while the camera films another racer (hle/race_display.h)
     std::optional<bool> localVsPlaceSound;               // the sound when your place changes (default true)
     std::optional<uint32_t> localVsCpuDifficulty;        // 0: the rules page, 1..5 Easy..Impossible
     std::optional<uint32_t> localVsVeryHardBoost;        // CPU speed added above Hard (40)
     std::optional<uint32_t> localVsImpossibleBoost;      // (80)
     std::optional<uint32_t> localVsLapKoPerLap;          // 0: Retro Rewind's setting, else 1..25
     std::optional<bool> localVsImpossibleCpus;
-    std::optional<std::string> localVsScoring;           // "classic_spread", "classic_top12", "linear"
+    std::optional<std::string> localVsScoring;           // "steps" (default), "classic_spread", "classic_top12", "linear"
+    std::optional<bool> localVsMinimap;                  // show the minimap (default true)
+    std::optional<bool> localVsMegaCloud;                // base game, offline: a Thunder Cloud makes its holder giant (default false)
     std::optional<std::string> localVsItemDistribution;  // "even", "generous", "tight", "classic_top11"
+    std::optional<std::string> localVsItemOddsYou, localVsItemOddsCpu;  // "bullet:3,star:0.5:1:4" (item_slots.cpp)
     std::optional<std::string> localVsItemCycler;        // "off", "debug", "infinite"
     std::optional<uint32_t> localVsTeams;                // Team VS past 12: 2..8 teams
     std::optional<uint32_t> localVsTeamSize;             // 0: by team count, else racers per team
@@ -539,6 +546,9 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.myStuffFolder = FindConfigValue<std::string>(document, "paths", "my_stuff");
     config.localVsLaps = FindConfigUint(document, "local_vs", "laps");
     config.localVsStartPosition = FindConfigUint(document, "local_vs", "start_position");
+    config.localVsCarefulCpus = FindConfigValue<bool>(document, "local_vs", "careful_cpus");
+    config.localVsCrowd = FindConfigValue<std::string>(document, "local_vs", "crowd");
+    config.localVsItemsOut = FindConfigValue<std::string>(document, "local_vs", "items_out");
     config.localVsCrowdThrough = FindConfigValue<bool>(document, "local_vs", "crowd_through");
     if (document.contains("chaos") && document.at("chaos").is_table()) {
         for (const auto& [name, value] : document.at("chaos").as_table()) {
@@ -548,13 +558,18 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsResultsScroll = FindConfigValue<bool>(document, "local_vs", "results_scroll");
     config.localVsRacerTotal = FindConfigValue<bool>(document, "local_vs", "racer_total");
     config.localVsPlaceSound = FindConfigValue<bool>(document, "local_vs", "place_sound");
+    config.localVsViewLabel = FindConfigValue<std::string>(document, "local_vs", "view_label");
     config.localVsCpuDifficulty = FindConfigUint(document, "local_vs", "cpu_difficulty");
     config.localVsVeryHardBoost = FindConfigUint(document, "local_vs", "very_hard_boost");
     config.localVsImpossibleBoost = FindConfigUint(document, "local_vs", "impossible_boost");
     config.localVsLapKoPerLap = FindConfigUint(document, "local_vs", "lap_ko_per_lap");
     config.localVsImpossibleCpus = FindConfigValue<bool>(document, "local_vs", "impossible_cpus");
+    config.localVsMinimap = FindConfigValue<bool>(document, "local_vs", "minimap");
+    config.localVsMegaCloud = FindConfigValue<bool>(document, "local_vs", "mega_cloud");
     config.localVsScoring = FindConfigValue<std::string>(document, "local_vs", "scoring");
     config.localVsItemDistribution = FindConfigValue<std::string>(document, "local_vs", "item_distribution");
+    config.localVsItemOddsYou = FindConfigValue<std::string>(document, "local_vs", "item_odds_you");
+    config.localVsItemOddsCpu = FindConfigValue<std::string>(document, "local_vs", "item_odds_cpu");
     config.localVsItemCycler = FindConfigValue<std::string>(document, "local_vs", "item_cycler");
     config.localVsTeams = FindConfigUint(document, "local_vs", "teams");
     config.localVsTeamSize = FindConfigUint(document, "local_vs", "team_size");

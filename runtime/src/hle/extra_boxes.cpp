@@ -14,6 +14,7 @@
 #include "save_state.h"
 
 #include "abi_bridge.h"
+#include "boot_race.h"
 #include "guest_function_imports.h"
 #include "hle/chaos.h"
 #include "memory.h"
@@ -56,7 +57,7 @@ void RainReset() {
     std::fill(g_rain.begin(), g_rain.end(), RainBox{});
     g_rainFrame = g_rainNext = g_rainSent = g_rainTaken = 0;
     g_rainDue = 0;
-    g_rainRandom.seed(1);
+    g_rainRandom.seed(1 + BootRace::RaceNumber());
 }
 
 uint32_t g_boxesArray = 0;  // the array made last: the course file stays when a race is started again

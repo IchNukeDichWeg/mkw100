@@ -21,6 +21,7 @@
 //   into that holder each frame, and ControllerHolder::Update (0x80521198) skips the AI's update.
 // Every client does the same with the same states on the same frame, so the race stays identical.
 
+#include "hle/base_skins.h"
 #include "kart_workers.h"
 #include "netplay_protocol.h"
 
@@ -3042,6 +3043,7 @@ void NetplayRacerNameOnPane(CpuContext* ctx, uint32_t control, uint32_t pane, ui
 // total, WW update). It plays the orange "this is you" animation when that player's type is 0.
 extern "C" void Netplay_ResultFill_807f5fec(CpuContext* ctx) {
     const uint32_t control = ctx->gpr[3], racer = ctx->gpr[5];
+    BaseSkins::g_resultRacer = racer;
     {
         NetplayOwnTypeSwap swap;
         static uint32_t viewLogCount = 0;

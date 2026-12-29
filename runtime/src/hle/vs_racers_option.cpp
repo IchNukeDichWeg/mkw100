@@ -26,7 +26,9 @@
 #include "memory.h"
 #include "runtime_log.h"
 
+#include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <string>
 
@@ -65,7 +67,7 @@ constexpr float kOkScaleY = 0.85f;               // with the drop, keeps OK clea
 constexpr uint32_t kLabelText = ArrayOverflow::kMenuText;
 constexpr char kLabel[] = "Racers";
 constexpr uint32_t kHelpText = kLabelText + 0x40;
-constexpr char kHelp[] = "Set the number of racers.";
+constexpr char kHelp[] = "Set the number of racers. F10: any number.";
 
 // The page the row goes on; the two rules pages differ only in these.
 struct RacersPage {
@@ -86,7 +88,7 @@ bool gSettingHelp = false;    // game thread only: the row's help text is being 
 uint32_t gHelpMsgIndex = 0;
 // The row built on each rules page (VS and battle pages, single and multiplayer sections all exist
 // at once): handlers get their page in r3 and look its row up here. Game thread only.
-struct RacersRow { uint32_t page, row, text; };
+struct RacersRow { uint32_t page, row, text, shown; };  // shown: the TextControl the value was last set through
 std::array<RacersRow, 8> gRows{};
 RacersRow* RowOf(uint32_t page) {
     for (auto& r : gRows) if (r.page == page && page != 0) return &r;
@@ -97,9 +99,9 @@ void ForgetPage(uint32_t page) {
 }
 void RememberRow(uint32_t page, uint32_t row, uint32_t text) {
     ForgetPage(page);
-    for (auto& r : gRows) if (r.page == 0) { r = {page, row, text}; return; }
+    for (auto& r : gRows) if (r.page == 0) { r = {page, row, text, 0}; return; }
     for (size_t i = 1; i < gRows.size(); ++i) gRows[i - 1] = gRows[i];  // full: drop the oldest
-    gRows.back() = {page, row, text};
+    gRows.back() = {page, row, text, 0};
 }
 bool IsRow(uint32_t page, uint32_t control) { const RacersRow* r = RowOf(page); return r && control == r->row; }
 // The handler gets the value's inner TextControl (text +0x17C), so match the whole object.
@@ -162,9 +164,9 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind) {
     ctx->gpr[6] = Memory::Read32(kind.variants + kind.variantOffset); ctx->cr &= ~(1u << (31 - 6));
     Call(ctx, kSprintf);
 
-    const uint32_t count = uint32_t(LocalVs::MaxRacers());
+    const uint32_t count = uint32_t(LocalVs::MaxSetting());
     *ctx = base;
-    ctx->gpr[3] = row; ctx->gpr[4] = count; ctx->gpr[5] = uint32_t(LocalVs::DesiredCount() - 1);
+    ctx->gpr[3] = row; ctx->gpr[4] = count; ctx->gpr[5] = uint32_t(LocalVs::WantedCount() - 1);
     ctx->gpr[6] = strings + at.control; ctx->gpr[7] = strings + at.base; ctx->gpr[8] = variant;
     ctx->gpr[9] = strings + at.buttonR; ctx->gpr[10] = strings + at.right;
     Memory::Write32(sp + 8, strings + at.buttonL); Memory::Write32(sp + 12, strings + at.left);
@@ -187,7 +189,7 @@ uint32_t BuildRow(CpuContext* ctx, uint32_t page, const RacersPage& kind) {
     Memory::Write32(text + kTextHandlerField, Memory::Read32(page + kind.textHandler));
 
     ShiftTree(row, -kRowStep);
-    RT_LOGF("vs-racers", "racers row built: control %08X, %u options, value %d\n", row, count, LocalVs::DesiredCount());
+    RT_LOGF("vs-racers", "racers row built: control %08X, %u options, value %d\n", row, count, LocalVs::WantedCount());
     *ctx = entry;
     return row;
 }
@@ -200,14 +202,90 @@ void SetRowValue(CpuContext* ctx, uint32_t textControl, uint32_t option) {
     const uint32_t info = sp + 0x10;
     ctx->gpr[3] = info; Call(ctx, kTextInfoInit);
     Memory::Write32(info, option + 1);
+    // This start is made for fewer (LocalVs::PlanStart); F10 says the same.
+    const std::string count = std::to_string(option + 1);
+    const std::string text = int(option) >= LocalVs::MaxRacers() ? count + " (restart)" : "Racers: " + count;  // the box holds 16 letters
     // The race count's value message reads "Races: N"; this row says "Racers: N" (a runtime label).
-    const uint32_t value = CustomMessages::LabelBmg(kRacersValueSlot, "Racers: " + std::to_string(option + 1), kValueBmg);
+    const uint32_t value = CustomMessages::LabelBmg(kRacersValueSlot, text, kValueBmg);
     ctx->gpr[1] = sp; ctx->gpr[3] = textControl; ctx->gpr[4] = value ? value : kValueBmg; ctx->gpr[5] = info;
     Call(ctx, kSetMessage);
     *ctx = entry;
 }
 
+// The count may have been changed in F10 since the row was built.
+void ShowCount(CpuContext* ctx, const RacersRow& row) {
+    const uint32_t option = uint32_t(LocalVs::WantedCount() - 1);
+    if (row.shown == 0 || Memory::Read32(row.row + 0x204) == option) return;
+    Memory::Write32(row.row + 0x204, option);
+    SetRowValue(ctx, row.shown, option);
+}
+
+// The row's steps (the user, 28.12.2026: casual players never find F10 and would scroll forever): 1 to 12 one by one, then small steps
+// where most PCs still run well: 15, 18, 21, 24, 30, fives to 50, tens to 150, 25s to 250, then
+// fifties to 1000, hundreds to 2000, five hundreds to 10000, and the most there is. A count from F10 in between stays until an arrow
+// is pressed: from 507 left goes to 500, right to 550. One pair of arrows only: stick and D-pad give a row nothing but left and right, so
+// a second pair for single racers could only be used with a pointer; single numbers are F10's.
+constexpr uint32_t kUpDownOption = 0x204, kUpDownCount = 0x208;
+constexpr int64_t kRepeatMs = 350;               // held, the game takes a step about every 200 ms
+
+int32_t RoundCount(int32_t value, bool up, int32_t most) {
+    int32_t before = 1;
+    for (int32_t count = 1;;) {
+        if (up && count > value) return std::min(count, most);
+        if (!up && count >= value) return std::min(before, most);
+        before = count;
+        if (count >= most) return most;
+        count += count < 12 ? 1 : count < 24 ? 3 : count < 30 ? 6 : count < 50 ? 5 : count < 150 ? 10 : count < 250 ? 25 : count < 1000 ? 50 : count < 2000 ? 100 : 500;
+        count = std::min(count, most);
+    }
+}
+
+bool gStepping = false;  // game thread only: an arrow of the row was pressed (building the row calls the same handler)
+
+// An arrow of the row, by stick, D-pad or a click: one step of the list, done by the game's own code (next), which adds or takes 1.
+template <typename Next>
+void StepRow(CpuContext* ctx, bool up, bool click, Next next) {
+    const uint32_t control = ctx->gpr[3];
+    bool ours = false;
+    for (const auto& r : gRows) ours |= r.row != 0 && r.row == control;
+    if (!ours) return next(ctx);
+    static uint32_t last = 0;
+    static bool lastUp = false;
+    static int64_t before = 0;
+    const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const bool held = !click && control == last && up == lastUp && now - before < kRepeatMs;
+    last = control;
+    lastUp = up;
+    before = now;
+    const int32_t most = int32_t(Memory::Read32(control + kUpDownCount));
+    const uint32_t option = Memory::Read32(control + kUpDownOption);
+    const int32_t value = std::clamp(LocalVs::WantedCount(), 1, most);
+    const bool end = value == (up ? most : 1);
+    if (end && held) return;  // a single press goes on at the other end, as in the game's own rows
+    const uint32_t from = uint32_t(end ? value - 1 : RoundCount(value, up, most) - 1 + (up ? -1 : 1));
+    Memory::Write32(control + kUpDownOption, from);
+    gStepping = true;
+    next(ctx);
+    gStepping = false;
+    if (Memory::Read32(control + kUpDownOption) == from) Memory::Write32(control + kUpDownOption, option);  // still turning: not taken
+}
+
 } // namespace
+
+// UpDownControl's handlers of right and left (control, hud slot), and of a click (control, hud slot, 0 right, 1 left, below 0 the row).
+extern "C" void UpDown_RightPress_8063fb64(CpuContext* ctx) {
+    StepRow(ctx, true, false, [](CpuContext* c) { MKW_GUEST_NEXT(8063FB64)(c); });
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8063FB64, UpDown_RightPress_8063fb64, "UpDown_RightPress_8063fb64");
+extern "C" void UpDown_LeftPress_8063fc90(CpuContext* ctx) {
+    StepRow(ctx, false, false, [](CpuContext* c) { MKW_GUEST_NEXT(8063FC90)(c); });
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8063FC90, UpDown_LeftPress_8063fc90, "UpDown_LeftPress_8063fc90");
+extern "C" void UpDown_Click_8063f8f8(CpuContext* ctx) {
+    if (ctx->gpr[5] > 1) return MKW_GUEST_NEXT(8063F8F8)(ctx);
+    StepRow(ctx, ctx->gpr[5] == 0, true, [](CpuContext* c) { MKW_GUEST_NEXT(8063F8F8)(c); });
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8063F8F8, UpDown_Click_8063f8f8, "UpDown_Click_8063f8f8");
 
 extern "C" void VsSettings_Ctor_806284c8(CpuContext* ctx) {
     const uint32_t page = ctx->gpr[3];
@@ -282,7 +360,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80853028, VsSettings_CreateExternalControl_80853028
 // the license; the new row's option is the racer count minus one.
 extern "C" void VsSettings_OnUpDownChange_80853998(CpuContext* ctx) {
     if (IsRow(ctx->gpr[3], ctx->gpr[4])) {
-        LocalVs::SetDesiredCount(int(ctx->gpr[6]) + 1);
+        if (gStepping) LocalVs::SetDesiredCount(int(ctx->gpr[6]) + 1);  // not when the menu opens
         return;
     }
     MKW_GUEST_NEXT(80853998)(ctx);
@@ -292,6 +370,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80853998, VsSettings_OnUpDownChange_80853998, "VsSe
 // OnTextChange(page, textControl, option): the race count's looks the option up in its own table.
 extern "C" void VsSettings_OnTextChange_80853a10(CpuContext* ctx) {
     if (IsRowText(ctx->gpr[3], ctx->gpr[4])) {
+        RowOf(ctx->gpr[3])->shown = ctx->gpr[4];
         SetRowValue(ctx, ctx->gpr[4], ctx->gpr[5]);
         return;
     }
@@ -303,6 +382,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80853A10, VsSettings_OnTextChange_80853a10, "VsSett
 // one lookup answers "Set the number of racers.".
 extern "C" void VsSettings_OnUpDownSelect_80853988(CpuContext* ctx) {
     gSettingHelp = IsRow(ctx->gpr[3], ctx->gpr[4]);
+    if (gSettingHelp) ShowCount(ctx, *RowOf(ctx->gpr[3]));
     gHelpBmg = kVsPage.helpBmg;
     MKW_GUEST_NEXT(80853988)(ctx);
     gSettingHelp = false;
@@ -416,7 +496,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8083BF50, BattleSettings_CreateExternalControl_8083
 
 extern "C" void BattleSettings_OnUpDownChange_8083c848(CpuContext* ctx) {
     if (IsRow(ctx->gpr[3], ctx->gpr[4])) {
-        LocalVs::SetDesiredCount(int(ctx->gpr[6]) + 1);
+        if (gStepping) LocalVs::SetDesiredCount(int(ctx->gpr[6]) + 1);  // not when the menu opens
         return;
     }
     MKW_GUEST_NEXT(8083C848)(ctx);
@@ -425,6 +505,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8083C848, BattleSettings_OnUpDownChange_8083c848, "
 
 extern "C" void BattleSettings_OnTextChange_8083c8c0(CpuContext* ctx) {
     if (IsRowText(ctx->gpr[3], ctx->gpr[4])) {
+        RowOf(ctx->gpr[3])->shown = ctx->gpr[4];
         SetRowValue(ctx, ctx->gpr[4], ctx->gpr[5]);
         return;
     }
@@ -434,6 +515,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8083C8C0, BattleSettings_OnTextChange_8083c8c0, "Ba
 
 extern "C" void BattleSettings_OnUpDownSelect_8083c838(CpuContext* ctx) {
     gSettingHelp = IsRow(ctx->gpr[3], ctx->gpr[4]);
+    if (gSettingHelp) ShowCount(ctx, *RowOf(ctx->gpr[3]));
     gHelpBmg = kBattlePage.helpBmg;
     MKW_GUEST_NEXT(8083C838)(ctx);
     gSettingHelp = false;

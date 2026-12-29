@@ -46,6 +46,8 @@ void NotePads(const PADStatus*) {}
 
 namespace AutoDriver {
 void FillPad(PADStatus&, uint32_t) {}
+void FillLocalPads(PADStatus*) {}
+void MenuKeysDone() {}
 }
 
 namespace Netplay {

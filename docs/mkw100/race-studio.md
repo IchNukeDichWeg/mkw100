@@ -39,10 +39,23 @@ start grid; with `, together` at the end each kind stands in one block, the firs
 For races from the game's menus the same is in F10, VS, "Choose who the computer racers are" (`rivals` under `[local_vs]` in Config.toml), from the next series on:
 Grand Prix, VS and battle, offline.
 
+**Teams with their own characters and vehicles** (more than 12 racers): put a colour behind each kind, `1000 Mario for red, 1000 Luigi on Mach Bike for green`. The
+numbers are the team sizes. Kinds with the same colour are one team, `any light for blue` takes the characters of one weight, and the word `teams` at the end gives every kind a
+colour by itself. You are in the team with your character, else in the first. It is a team race then: names and map in the team's colour, teams in the results. In F10 it is
+"Each has a team" under the same setting, for Team VS from the menus; there the colour you chose for yourself counts first. The game's own option is a fourth part, the colour's
+number: `--race-teams --race-rivals=0:any:1000:1,7:22:1000:4` (1 red, 2 orange, 3 yellow, 4 green, 5 blue, 6 purple, 7 pink, 8 cyan, 9 lime, 10 brown, 11 white, 12 magenta).
+
 **Their looks** (`-Looks`): `usual`, `cx` (Character Expansion) or `rr` (Retro Rewind). The other racers then wear custom characters from the folder of that mod,
 which has to be there: a `play-rr-cx` or `play-rr` folder next to the game's, or `skins_character_expansion` / `skins_retro_rewind` under `[paths]` in Config.toml. Off
 unless you ask for it, as these files have no simple models for racers far away: they cost frame rate. Past 255 racers, 255 of them get one, spread
 over the field. F10 (VS, "CPU character skins") sets the same for every race.
+`everybody` (`--race-skins=cx:all`) makes every computer racer one of the custom characters, in any size of race, with their own heads on the minimap and in the
+results and their own voices; the folder's characters are dealt out in turn, so `-Rivals` does not apply. In a big race each has a simple model far away.
+`-OwnLook fk-23` (`--race-own-skin=fk-23`) gives you one yourself: the character and number are those of the file in the folder (`ma_bike-fk-23.szs` is Funky Kong
+number 23 on the Mach Bike), and the character and vehicle you pick have to be the file's.
+
+**Whom you see** (`-Camera leader`): `-CameraFrom 5` stays with you until five seconds after GO, `-CameraStay 8` is how long it stays with somebody who has lost the
+lead, and `-CameraBack 20:5` goes back to you every 20 seconds for 5, but not while the winner comes in. The F9 window has the last two for a race that is running.
 
 **"Unknown command-line option".** The message ("... only accepts --race[=<course id>], ...") means that the game is older than the window: after an update of the
 files, run `Install-MKW100.cmd` again, which rebuilds the game and keeps settings and saves. The window says so itself now.
@@ -66,7 +79,7 @@ finish. The same thing again within a few seconds is not told twice.
 
 What it passes to the game: `--race-studio` (a race to play or watch, not a test: it goes on to the results and the menus), `--race=<track>`,
 `--race-players=`, `--race-laps=`, `--race-roster=`, `--race-player=0:<character>:<vehicle>`, `--race-start=<place>`, `--race-cpu` (the
-game's own computer driver drives your racer; the camera and the display stay yours), `--race-record` (records this run without turning the setting on), `--race-results=scroll` (the results roll by themselves from your place up to the winner, or down to the last place if you won; F10 VS settings has it as a setting; a video goes on until they are there), `--race-camera=you|leader|crowd|tv`, `--race-skins=off|rr|cx`, `--race-rivals=<character>:<vehicle>:<share>,...` (the game's numbers or `any`, and `together`), `--chaos=<name>:<number>,...` and
+game's own computer driver drives your racer; the camera and the display stay yours unless `--race-camera` says otherwise), `--race-camera-from=5` (your own view until 5 seconds after GO, then the one chosen), `--item-odds=bullet:3,star:0.5` (item boxes give that item so many times as often, 0 to 100, in the places that can get it; three numbers, `star:0.5:1:4`, are for the front, middle and back third of the field; `--item-odds-you=` and `--item-odds-cpu=` are for human or computer racers only; F10 VS settings has it as "Item odds"), `--race-items=recommended|frantic|basic|none` (the rules page's item choice; it counts at any number of racers, together with the odds), `--race-end-after-first=5` (the race ends that many seconds after the first racer finished, 0 to 600; the others finish in the places they are in), `--race-same-in-every-view` (from 1,000 racers on, whom the camera films changes a race a little, as karts far from it do not bump into each other; with this it goes the same way in every view, to record it once from your kart and once from the leader's), `--race-number=random` (with the computer driving you, the same settings are the same race every time; this makes it another one from the start on, and the log and the first line of a video's list of moments say its number: `--race-number=<number>` is that race again; `-RaceNumber` and a box in the start window; when you drive yourself no two races are the same anyway), `--race-record` (records this run without turning the setting on), `--race-results=scroll` (the results roll by themselves from your place up to the winner, or down to the last place if you won; F10 VS settings has it as a setting; a video goes on until they are there), `--race-careful-cpus` (the computer racers fall off the road and get stuck at walls less often, offline, in a race of any size: one that is about to leave the road steers to its middle, and one that has stood at a wall for 8 seconds goes back with Lakitu; F10 VS settings has it as "Computer racers drive more carefully"; off by default, as races then end differently; `-CarefulCpus` and a box in the start window), `--race-camera=you|leader|crowd|tv`, `--race-camera-stay=8` (the leader's view stays this many seconds, 0 to 60, with a racer who has lost the lead before it goes on to the new leader), `--race-camera-finish=5` (it goes to the leader at once when they are about this many seconds from the finish, 0 to 30; 0: it does not), `--race-skins=off|rr|cx`, `--race-rivals=<character>:<vehicle>:<share>,...` (the game's numbers or `any`, and `together`), `--chaos=<name>:<number>,...` and
 `--race-help=<lap>:<item or repeat=...>,...` (the items for you; `use=0` before them leaves them in your slot instead of using them at once, so `--race-help=0:use=0,0:mushroom` starts you with a mushroom; the words are in `race_studio.cpp`).
 
 ## Race controls (F9)
@@ -85,7 +98,11 @@ In an offline race, while the panel is open or after a start from the window:
 The panel has the other items too, "Use it at once" (off: the item waits in your slot), and "Karts bump into each other". They use the game's own item
 code: a Bullet Bill waits until the road is under you, nothing is given while you fall. A race with this help is not a clean result.
 
-**The camera** shows somebody else while the race goes on as it was: the place, the items and the map on the screen stay yours. TV changes every eight seconds: behind the
+**The camera** shows somebody else while the race goes on as it was, and the display on the screen is that racer's: place, item, lap, time, speed and the arrow on
+the map (`race_display.cpp`). The warning of a shell on its way to you is left out until the view is yours again. Sounds stay yours.
+A label over the place says whose view it is: "1st place view", "2nd place view" and "The winner has finished" once the camera has gone on to the next one,
+"Crowd view", and "TV: ..." for the TV view; nothing on your own racer. It is in recorded videos too. "Say whose view it is" in the panel (`[local_vs] view_label`,
+`--race-view-label=with|instead|off` for one run) can put it in the place of the place number instead, or leave it out. TV changes every eight seconds: behind the
 leader, over the biggest crowd, in front of the leader, behind you. It does not look out for walls, so a hill or a tunnel can get in the way for a
 moment. Offline and with one player only, from GO to the finish.
 
@@ -110,10 +127,15 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `grip` | 5 to 200 % | 100 | turning on every kind of road; low is like ice |
 | `off_road` | 0, 1 | 1 | 0: grass and sand do not slow you down |
 | `item` | -2 to 18 | -1 | what item boxes give: -2 completely random, -1 as usual, else one item only, with enough of it for everybody (up to 255 at once) |
+| `bullets` | 0 to 5000 | 0 | Bullet Bills at once: item boxes give them until so many racers are in one. 0 is the game's own rule, none while anybody is in one |
 | `everyone` | 0 to 3 | 0 | everybody starts with a star, a mega or a Bullet Bill |
+| `everyone_first` | 0 to 120 s | 0 | the first time this many seconds after GO |
 | `everyone_again` | 0 to 120 s | 0 | and again after so many seconds |
+| `everyone_who` | 0 to 3 | 0 | who gets it: 0 everybody, 1 the light characters, 2 the medium ones, 3 the heavy ones |
 | `items_every` | 0 to 600 s | 0 | an item for everybody every so many seconds, as from an item box: the roulette spins, with the odds of your place. Nothing for those who still hold one. A big field gets them within one second |
-| `item_rain` | 0 to 60 a second | 0 | items fall round you |
+| `item_rain` | 0 to 60 a second | 0 | items fall round you, or round the racer on camera (not with `--race-same-in-every-view`), from under the ceiling where there is one. Eleven kinds; megas, Golden Mushrooms, Bullet Bills and blue shells are gone once they touch the road, and the first three do nothing to a kart that touches them in the air. `all_land` changes that, and is on by default with more than 12 racers |
+| `all_land` | -1 to 1 | -1 | every item can lie on the road, see below: 0 never, 1 always, -1 with more than 12 racers, so that a race of 12 stays the original's. Not in modded games: Retro Rewind and Item Fever keep their own way |
+| `rain_cloud` | 0, 1 | 0 | item rain has Thunder Clouds too. Only while every item can lie on the road |
 | `lightning` | 0 to 600 s | 0 | lightning for everybody every so many seconds. The last racer who is not you sends it, so it can hit you; stars and Bullet Bills are safe as always |
 | `lightning_length` | 10 to 2000 % | 100 | how long lightning keeps karts small, also from item boxes. 100 is the game's own time, longest for those in front. Thunder clouds stay as they are |
 | `explosions` | 10 to 2000 % | 100 | Bob-ombs and blue shells: the fireball and what it hits |
@@ -125,6 +147,9 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `knockout` | 0 to 600 s | 0 | every so many seconds the racers at the back go out, see below |
 | `knockout_racers` | 0 to 5000 | 0 | how many at a time; 0 is a tenth of the field, which makes ten rounds |
 | `knockout_me` | 0, 1 | 1 | 0: you cannot be sent out before the last knockout |
+| `knockout_fall` | 0, 1 | 0 | elimination: whoever falls off is out, and the last one driving wins. Also together with `knockout`. With `knockout_me:0` you stay in |
+| `knockout_hit` | 0 to 3 | 0 | whoever is hit is out: 1 by anything (items, stars, giants, things on the course) but lightning and POW, 2 only by an explosion, 3 by lightning and POW too, which can end the race at once |
+| `mega_swap` | 0 to 120 s | 0 | you and the others take turns as giants, that many seconds each, you first: a Mega Mushroom for the one side, half size for the other |
 | `random_hits` | 0, 1 | 0 | every hit does something else |
 | `go` | 0, 1 | 0 | you never stop accelerating |
 
@@ -132,7 +157,18 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 each round. A line at the top of the screen says how many are left, how many go next and when, and for three seconds after a round how many went; it is red for the last five seconds and while you are one of them. It is on recorded videos too (`video_caption.cpp`). If you go out, the camera follows the leader (V changes
 that) until the race is over. The last knockout ends the race: whoever is ahead then has won. Places at the end: the later out, the better. Somebody who drives all
 laps before that ends the race as usual, so set enough laps; the start window says about how many. With 1024 racers and `knockout:30,knockout_racers:100` there are 11 rounds in 5:30.
+In split screen with 2 to 4 players, whoever goes out watches the leader on their own part of the screen while the others drive on. Item rain falls near each player still in, in turns, and `knockout_me:0` keeps all of you in.
+Item boxes go by the place among those still in, so the back of what is left gets lightning, stars and Bullet Bills as the back of the whole field did.
 For Grand Prix and VS, offline.
+
+**Every item on the road** (`all_land`). A racer who is hit drops what it holds. In the game only shells, bananas, mushrooms, stars, fake boxes and Bob-ombs
+stay on the road; now lightning, POW Blocks, Bloopers, Mega and Golden Mushrooms, Bullet Bills and blue shells do too. Whoever drives over one, you or a computer
+racer, gets it as the game does it with mushrooms and stars: at once. Only a Golden Mushroom and a blue shell go into the hand, if it is empty; otherwise the Golden
+Mushroom is one boost and the blue shell is lost. A Mega Mushroom or Bullet Bill goes into the hand if the kart can't take it at that moment.
+Item rain drops all kinds but the Thunder Cloud. Lightning is rare there, 0.5% of the items or about one in 20 seconds at 10 a second, as it hits the whole field. With `rain_cloud` that one comes too: it can't lie on the road, so it comes down on the racer closest to where it would fall. Nobody ever drops one.
+Each kind keeps its limit, with two more of these seven, and they are gone after 20 seconds, as item boxes give no lightning while all there may be lie around. When all there
+may be of a kind are out, the game takes away the oldest that has lain for 5 seconds.
+`landing_items.cpp` has the details. For Grand Prix, VS and battle, offline.
 
 **The start grid for other sizes.** Karts bigger than usual stand that much farther apart at the start (`size` 300: three times, with `size_mix` twice more, as
 some karts then are twice that big), and farther from the edges of the road. If the field does not fit like that, they stand as far apart as they can, down to the usual

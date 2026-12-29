@@ -376,7 +376,7 @@ bool SchedulerCanSwitchAway()
 // A blocking call from a non-switchable region can't park, so the caller's retry loop spins; that's
 // survivable if host-side work (alarm, IOS completion) eventually satisfies the wait, terminal if
 // not. Report once per wait queue and escalate if a site stays wedged long enough to read as a freeze.
-void ReportUnparkableSleep(uint32_t queuePtr, uint32_t thread)
+void ReportUnparkableSleep(uint32_t queuePtr, uint32_t thread, uint32_t stack)
 {
     using Clock = std::chrono::steady_clock;
 
@@ -418,6 +418,19 @@ void ReportUnparkableSleep(uint32_t queuePtr, uint32_t thread)
                   << "s from a non-switchable region. The guest callback that is"
                      " blocking here must not block, or the deferred-callback"
                      " scope around it is wrong." << std::endl;
+        // Who waits: the return addresses up the guest stack (each frame: +0 the frame before, +4 where it goes back to).
+        std::cerr << "[os] waiting from:" << std::hex;
+        for (uint32_t depth = 0, sp = stack; depth < 16 && sp >= 0x80000000u && (sp & 3) == 0; ++depth) {
+            const uint32_t before = ::Memory::Read32(sp);
+            if (before <= sp) break;
+            std::cerr << " " << ::Memory::Read32(before + 4);
+            sp = before;
+        }
+        // What SelectThread looked at: a context that is not the running thread's, or nobody to switch to.
+        std::cerr << "; current " << ::Memory::Read32(kOSCurrentContextAddr) << ", running " << ::Memory::Read32(kOSRunningContextAddr)
+                  << ", thread " << thread << " state " << ::Memory::Read16(thread + kThreadStateOffset) << ", pending "
+                  << ::Memory::Read32(kSchedulerPendingFlagAddr) << ", fiber " << Fiber::GuestFiberManager::GetCurrentGuestThread()
+                  << std::dec << std::endl;
     }
 }
 } // namespace
@@ -465,7 +478,7 @@ extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx)
         // permitted to switch. Otherwise leave the thread RUNNING and the wait
         // queue untouched and let the caller's retry loop re-test its condition.
         if (!SchedulerCanSwitchAway()) {
-            ReportUnparkableSleep(queuePtr, currentThread);
+            ReportUnparkableSleep(queuePtr, currentThread, cpu->gpr[1]);
             OS__RestoreInterrupts_801a65d4(irqState);
             return;
         }
@@ -512,7 +525,7 @@ extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx)
                 Fiber::GuestFiberManager::HasFiber(currentThread)) {
                 Fiber::GuestFiberManager::ResumeGuestThread(currentThread);
             }
-            ReportUnparkableSleep(queuePtr, currentThread);
+            ReportUnparkableSleep(queuePtr, currentThread, cpu->gpr[1]);
         }
 
     } catch (const ::Memory::AccessViolation& e) {

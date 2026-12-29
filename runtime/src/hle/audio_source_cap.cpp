@@ -13,6 +13,7 @@
 #include "guest_function_imports.h"
 #include "memory.h"
 #include "runtime_log.h"
+#include "sound_ahead.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -49,7 +50,9 @@ extern "C" void AudioSourceSort_80712b58(CpuContext* ctx) {
     uint32_t counts[8] = {};
     std::vector<Unlinked> removed;
     uint32_t prevKept = 0;
+    uint32_t place = 0;
     for (uint32_t obj = Memory::Read32(list); obj != 0;) {
+        SoundAhead::Source(place++, obj, off);
         const uint32_t next = Memory::Read32(obj + off + 4);
         const uint32_t type = Memory::Read32(obj + kSourceType);
         const uint32_t b = BucketOf(type);

@@ -33,6 +33,7 @@
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "sound_ahead.h"
 #include "save_state.h"
 
 #include <algorithm>
@@ -220,6 +221,6 @@ extern "C" void FarCpu_KartActorUpdate_807076d0(CpuContext* ctx) {
             if (racer < FarCpu_Racers && !g_farCpuSoundOn[racer]) return;
         }
     }
-    MKW_GUEST_NEXT(807076D0)(ctx);
+    SoundAhead::KartActorUpdate(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807076D0, FarCpu_KartActorUpdate_807076d0, "FarCpu_KartActorUpdate_807076d0");

@@ -296,6 +296,10 @@ if other gains get them close.
 
 ### Sound
 
+- `sound_ahead.cpp`: most of the time in `Audio::RaceMgr::Calc` outside the engine sounds was waiting for memory, as
+  every kart, driver and item reads its position and state through several pointers in a row. The actors come in the
+  same order every step, so their data is now asked for a few places ahead: 11.5% to 9.1% of the game thread's time at
+  1024 racers on an M5 Pro. `MKW100_TEST_OLD_LOOPS=1` leaves it out.
 - Muting all but the 12 nearest CPUs (`MKW100_TEST_FAR_PARTS=sound`) gains nothing at 1024: 7.97 against
   7.92 Hz. `Audio::KartActor::Update` is 2.9 ms of a 135 ms frame there. (At 255 it gave 10%, see above.)
 - All sound is 11 ms (8%): 5.3 ms the sound thread, 4.9 ms the race's sound logic. That is the most that

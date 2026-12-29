@@ -13,6 +13,7 @@
 // Both happen on a stack of their own (GuestFiberManager::SaveStateBeside), as the main thread's is one of those to put back. So the call
 // that kept the state returns once more after each load, as setjmp does: nothing on the main thread's stack may own memory at that point.
 
+#include "local_vs.h"
 #include "save_state.h"
 
 #include "abi_bridge.h"
@@ -557,6 +558,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8000951C, SaveState_Run_8000951c, "SaveState_Run_80
 extern "C" void SaveState_BeginFrame_8020fe24(CpuContext* ctx) {
     SaveStateLook();
     if (g_saveStateWish.load(std::memory_order_relaxed) != SaveStateWish::None) SaveStateGrant();
+    LocalVs::LateFrame(ctx);
     MKW_GUEST_NEXT(8020FE24)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8020FE24, SaveState_BeginFrame_8020fe24, "SaveState_BeginFrame_8020fe24");

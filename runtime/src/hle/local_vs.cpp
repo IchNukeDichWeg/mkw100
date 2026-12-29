@@ -7,6 +7,7 @@
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "hle/custom_messages.h"
+#include "hle_stubs.h"
 #include "hle/teams.h"
 #include "hle/rank_icons.h"
 #include "hle/auto_driver.h"
@@ -1927,6 +1928,21 @@ void LocalVs::AdaptiveFramerate(CpuContext* ctx) {
     SetSceneHalfRate(ctx, half);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8051AF84, LocalVs_Framerate_8051af84, "LocalVs_Framerate_8051af84");
+
+// Before EGG::AsyncDisplay::beginFrame (0x8020FE24), offline races of more than 12: it sleeps until a retrace, again and again until as
+// many as a frame lasts (this +0x8) have passed since the last frame began (+0x68 and +0x6C: the counts then and now). Retraces that
+// came due while the frame was made wake it only once, all together. So a picture of two steps (30 FPS rendering) always waited for
+// the next one on the clock, 9% of the time with 1024 racers. Now they are counted first, and a late picture gets one more at once,
+// which the clock does not count: each still takes two of the clock's, so there are never more than 60 steps a second. At full rate one
+// that is due is enough already. The race counts steps, not retraces, and stays the same. MKW100_TEST_FRAME_WAIT=1 waits as before.
+void LocalVs::LateFrame(CpuContext* ctx) {
+    static const bool wait = std::getenv("MKW100_TEST_FRAME_WAIT") != nullptr;
+    if (wait || !local_vs_detail::ExpandedOffline()) return;
+    const uint32_t display = ctx->gpr[3], lasts = Memory::Read8(display + 0x8);
+    if (lasts < 2) return;
+    VI_HLE_ProcessRetracesDeferred(8);
+    if (Memory::Read32(display + 0x6C) - Memory::Read32(display + 0x68) >= lasts) VI_HLE_RetraceWhenIdle();
+}
 
 // GPVSLeaderboardUpdate::GetNextPage (0x8085C974): the Team VS sections go on to the team columns
 // page (0x32, TeamVSLeaderboardTotal: six rows a team); a teams race past 12 goes to the scrolling

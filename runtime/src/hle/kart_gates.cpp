@@ -9,6 +9,9 @@
 
 #include <atomic>
 
+bool EffectsOrder_Hidden(uint32_t holder);
+bool FarCpu_MutedKart(uint32_t actor);
+
 extern "C" void KartGate_RandomNextFloatLimited_805556a8(CpuContext* ctx) {
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(805556A8)(ctx);
@@ -22,18 +25,21 @@ extern "C" void KartGate_EffectsItemVan_8068d5e8(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x8068D5E8, KartGate_EffectsItemVan_8068d5e8, "KartGate_EffectsItemVan_8068d5e8");
 
 extern "C" void KartGate_EffectsBoostA_806a3948(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806A3948)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806A3948, KartGate_EffectsBoostA_806a3948, "KartGate_EffectsBoostA_806a3948");
 
 extern "C" void KartGate_EffectsBoostB_806a3ac4(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806A3AC4)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806A3AC4, KartGate_EffectsBoostB_806a3ac4, "KartGate_EffectsBoostB_806a3ac4");
 
 extern "C" void KartGate_EffectsHit_806a65ec(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806A65EC)(ctx);
 }
@@ -58,12 +64,14 @@ extern "C" void KartGate_EffectsMegaC_806aa988(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x806AA988, KartGate_EffectsMegaC_806aa988, "KartGate_EffectsMegaC_806aa988");
 
 extern "C" void KartGate_EffectsOutOfCourse_806ab6b0(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806AB6B0)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806AB6B0, KartGate_EffectsOutOfCourse_806ab6b0, "KartGate_EffectsOutOfCourse_806ab6b0");
 
 extern "C" void KartGate_EffectsWater_806ab8a0(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806AB8A0)(ctx);
 }
@@ -88,6 +96,7 @@ extern "C" void KartGate_EffectsRespawnBoost_806b2964(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x806B2964, KartGate_EffectsRespawnBoost_806b2964, "KartGate_EffectsRespawnBoost_806b2964");
 
 extern "C" void KartGate_EffectsBoostEnd_806b2dac(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806B2DAC)(ctx);
 }
@@ -112,12 +121,16 @@ extern "C" void KartGate_SoundStart_807082d8(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x807082D8, KartGate_SoundStart_807082d8, "KartGate_SoundStart_807082d8");
 
 extern "C" void KartGate_SoundGround_80708b44(CpuContext* ctx) {
+    // apply the guest's early exits before waiting for shared audio.
+    if (KartWorkers::CurrentThread() >= 0 && (ctx->gpr[4] > 7 ||
+        (!Memory::Read8(ctx->gpr[3] + 0xE0) && Memory::Read32(0x809C26AC) - 0x32u > 2))) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(80708B44)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80708B44, KartGate_SoundGround_80708b44, "KartGate_SoundGround_80708b44");
 
 extern "C" void KartGate_SoundBoost_80708bac(CpuContext* ctx) {
+    if (KartWorkers::CurrentThread() >= 0 && FarCpu_MutedKart(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(80708BAC)(ctx);
 }
@@ -178,6 +191,10 @@ extern "C" void KartGate_VoiceA_80865050(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x80865050, KartGate_VoiceA_80865050, "KartGate_VoiceA_80865050");
 
 extern "C" void KartGate_VoiceB_80865138(CpuContext* ctx) {
+    if (KartWorkers::CurrentThread() >= 0 && !Memory::Read8(ctx->gpr[3] + 0x6FA)) {
+        ctx->gpr[3] = 0;
+        return;
+    }
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(80865138)(ctx);
 }

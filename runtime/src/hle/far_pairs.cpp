@@ -59,6 +59,7 @@ float Pair_Distance(uint32_t racers) {
     if (Netplay::Active()) return 0.0f;
     if (RaceStudio::NoBumps()) return 1.0f;  // everybody is farther away than that
     if (v) return racers > 12 ? float(std::atof(v)) : 0.0f;
+    if (racers >= 512 && LocalVs::LargeField()) return 1100.0f;
     return racers > 255 ? 3000.0f : 0.0f;
 }
 
@@ -173,6 +174,7 @@ void FarPairs_Frame(uint32_t mgr) {
     const bool crowd = !crowdOff && LocalVs::CrowdThrough() && !g_crowd.empty();
     const uint32_t raceinfo = Memory::Read32(0x809BD730);
     const bool racing = Pair_InRam(raceinfo) && Memory::Read32(raceinfo + 0x28) >= 2;
+    const bool grid = !racing && LocalVs::LargeField();
     const auto passThrough = [](uint32_t unit) {
         g_farSet.push_back(unit);
         g_farUnits[unit] = 1;
@@ -197,7 +199,7 @@ void FarPairs_Frame(uint32_t mgr) {
         if (!Pair_InRam(pointers)) continue;
         const uint32_t unit = Pair_Unit(pointers);
         if (unit == 65535) continue;
-        if (Knockout::Gone(i)) { passThrough(unit); continue; }
+        if (grid || Knockout::Gone(i)) { passThrough(unit); continue; }
         const bool hits = Pair_Hits(pointers), away = d2 > D * D;
         if (away && !hits) passThrough(unit);
         if (!crowd) continue;

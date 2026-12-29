@@ -4,6 +4,8 @@
 struct CpuContext;
 namespace LocalVs {
 void Initialize();
+bool LargeField();
+bool SimulationOnlyTick();
 void DrawSettings();
 void DrawHud();
 void TestItems(CpuContext* ctx, uint32_t raceinfo);

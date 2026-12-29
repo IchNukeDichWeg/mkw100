@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using Translator.Core.IO;
 
 namespace Translator.Core;
 
@@ -41,7 +42,7 @@ public sealed partial class RetroRewindVersions
     {
         var builds = new List<Build>();
         var rows = new List<uint[]>();
-        foreach (var raw in File.ReadLines(path))
+        foreach (var raw in TrackedFs.ReadLines(path))
         {
             var line = raw.Split("//", 2)[0].Trim();
             if (line.StartsWith("MKW_RR_BUILD(", StringComparison.Ordinal))

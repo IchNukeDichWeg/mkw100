@@ -1,7 +1,5 @@
 // gx_copy.cpp - Framebuffer Copy Operations
 #include "gx_internal.h"
-#include <cstdlib>
-#include "runtime_config.h"
 
 #include "settings_overlay.h"
 
@@ -187,43 +185,13 @@ extern "C" void GX__CopyDisp_8016fc38(uint32_t da, uint32_t c) {
 PPC_NATIVE_OVERRIDE_VOID(8016fc38, GX__CopyDisp_8016fc38, (uint32_t da, uint32_t c), (da, c));
 
 
-static void GxCopyTexImpl(uint32_t da, uint32_t c);
-
-// mkw100: [video] gx_async_copy_tex (default off; MKW100_TEST_ASYNC_COPYTEX=0 / 1): record the copy
-// for the GX worker like GXCopyDisp instead of waiting for the worker and Aurora's FIFO thread on the
-// game thread. The copy still runs after every prior draw (the worker keeps the order); only the
-// game thread no longer waits for it. EGG::CapTexture::copyFromEFB did that once a frame and the wait
-// grows with the draws queued before it: about 5% of the game thread at 128 racers.
-static bool GxAsyncCopyTex() {
-    static const bool on = [] {
-        if (const char* v = std::getenv("MKW100_TEST_ASYNC_COPYTEX")) return v[0] != '0';
-        return RuntimeConfigFile::GxAsyncCopyTex(false);
-    }();
-    return on;
-}
-
-extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
-    // Begin the frame before going inline so a deferred begin reaches the worker first.
-    EnsureAuroraFrameActive();
-    if (GxWorker::ShouldDefer() && GxAsyncCopyTex()) {
-        GxWorker::Submit([da, c] { GxCopyTexImpl(da, c); });
-        return;
-    }
-    GX_SYNC_INLINE();
-    GxCopyTexImpl(da, c);
-}
-
-static void GxCopyTexImpl(uint32_t da, uint32_t c) {
+namespace {
+void ExecuteCopyTex(uint32_t da, uint32_t c, const TexCopyState& copy) {
     // Flush dirty state without inserting a completion token before the ordered copy.
     GXFlush();
-    const uint16_t rawSrcLeft = g_texCopyState.srcLeft;
-    const uint16_t rawSrcTop = g_texCopyState.srcTop;
-    const uint16_t rawSrcWidth = g_texCopyState.srcWidth;
-    const uint16_t rawSrcHeight = g_texCopyState.srcHeight;
-
     // Keep the source in guest EFB coordinates. Aurora maps it to the scaled
     // EFB exactly once, matching Dolphin's ConvertEFBRectangle path.
-    GXSetTexCopySrc(rawSrcLeft, rawSrcTop, rawSrcWidth, rawSrcHeight);
+    GXSetTexCopySrc(copy.srcLeft, copy.srcTop, copy.srcWidth, copy.srcHeight);
     // EFB copies stay GPU-only except probe-sized ones (e.g. the 4x4 lens-flare depth probe),
     // which Aurora reads back asynchronously via efb_ram::schedule and land in guest RAM a frame
     // later. RISK: copies above the probe threshold, or on the offscreen list, are not
@@ -231,8 +199,19 @@ static void GxCopyTexImpl(uint32_t da, uint32_t c) {
     // copy needs reading back.
     GXCopyTex(GuestToHostPtr(da), (GXBool)c);
     RememberEfbCopyDestination(
-        da, GXGetTexBufferSize(g_texCopyState.dstWidth, g_texCopyState.dstHeight,
-                               g_texCopyState.dstFormat, GX_FALSE, 0));
-    GXSetTexCopySrc(rawSrcLeft, rawSrcTop, rawSrcWidth, rawSrcHeight);
+        da, GXGetTexBufferSize(copy.dstWidth, copy.dstHeight, copy.dstFormat, GX_FALSE, 0));
+    GXSetTexCopySrc(copy.srcLeft, copy.srcTop, copy.srcWidth, copy.srcHeight);
+}
+} // namespace
+
+extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
+    // Begin the frame first so a deferred begin reaches the worker before the copy.
+    EnsureAuroraFrameActive();
+    // Nothing on the game thread reads the copy back, so it is recorded like a draw: the worker
+    // runs it in order with the draws before it, and with the destination bookkeeping that
+    // GxNotifyGuestRamDmaWrite also orders there. g_texCopyState is the game thread's copy of
+    // the source/destination setters, so it is captured now.
+    const TexCopyState copy = g_texCopyState;
+    GxWorker::Run([da, c, copy] { ExecuteCopyTex(da, c, copy); });
 }
 PPC_NATIVE_OVERRIDE_VOID(8016fd74, GX__CopyTex_8016fd74, (uint32_t da, uint32_t c), (da, c));

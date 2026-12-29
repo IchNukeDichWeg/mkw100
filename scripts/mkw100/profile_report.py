@@ -10,13 +10,31 @@ name (webgpu_dawn.dll, d3d12core.dll, the GPU driver, ntdll.dll ...).
 """
 import argparse, bisect, collections, os, re, subprocess, sys
 
-GUEST = re.compile(r'(?:^func_|_)(8[0-9A-Fa-f]{7})$')
+GUEST = re.compile(r'(?:^func_|_)(8[0-9A-Fa-f]{7})(?:_sysv)?$')
+
+
+def load_pdb(pdb, nm):
+    tool = os.path.join(os.path.dirname(nm), 'llvm-pdbutil')
+    def dump(option):
+        return subprocess.check_output([tool, 'dump', option, pdb], text=True, errors='replace')
+    headers = dump('-section-headers')
+    sections = {int(i): int(rva, 16) for i, rva in re.findall(
+        r'SECTION HEADER #(\d+)\s+\.text name\s+\w+ virtual size\s+(\w+) virtual address', headers)}
+    symbols = re.findall(r'S_PUB32 [^\n]*?`([^`]+)`\s+flags = function, addr = (\d+):(\d+)', dump('-publics'))
+    rows = sorted((0x140000000 + sections[int(i)] + int(offset), name)
+                  for name, i, offset in symbols if int(i) in sections)
+    return ''.join(f'{addr:x} T {name}\n' for addr, name in rows)
 
 
 def load_nm(exe, nm):
     cache = exe + '.nm.txt'
+    pdb = os.path.splitext(exe)[0] + '.pdb'
     if not os.path.exists(cache) or os.path.getmtime(cache) < os.path.getmtime(exe):
         out = subprocess.run([nm, '-n', '--defined-only', exe], capture_output=True, text=True, check=True).stdout
+        if not out.strip() and os.path.exists(pdb):
+            out = load_pdb(pdb, nm)
+        if not out.strip():
+            raise RuntimeError('No symbols found. Keep the matching PDB beside the executable.')
         with open(cache, 'w') as f:
             f.write(out)
     addrs, names = [], []

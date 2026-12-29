@@ -1,22 +1,30 @@
 // gx_vertex.cpp - Vertex Descriptor and Attribute Functions
 #include "gx_internal.h"
 #include "gx_stream_common.h"
-#include "gx_cp_decode.h"
+
+#include <aurora/gfx.h>
+#include <dolphin/gx/GXAurora.h>
+
+#include "gx_vtx_shadow.h"
 #include "fiber_manager.h"
 #include "guest_interrupt_context.h"
 #include "runtime_log.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
+#include <iterator>
+#include <utility>
 
 namespace {
 uint32_t CanonicalVtxAttr(uint32_t attr) {
     return attr == GX_VA_NBT ? GX_VA_NRM : attr;
 }
 
-// Array bases as last set through GXSetArray on the game thread.
-std::array<std::array<uint32_t, 2>, 26> g_apiVtxArrays{};
+// Keep the game thread's GXSetArray mirror off the worker's vertex-state cache lines.
+struct alignas(64) ApiVtxArrays {
+    decltype(HleGxState::vtxArray) byAttr{};
+} g_apiVtxArrays;
 
 // There is deliberately no indexed-aurora path here. The immediate begin path
 // streams vertex data incrementally, and aurora's indexed-array upload must
@@ -30,12 +38,93 @@ void ApplyAuroraVtxStateForBegin(GXVtxFmt fmt) {
                                         /*fmtLoopFirst=*/static_cast<int>(GX_VA_POS),
                                         /*fmtLoopLast=*/static_cast<int>(GX_VA_TEX7)});
 }
+
+// The vertex tables a GXGetVtx* query answers from: the state the worker reaches after the work
+// recorded so far, since display lists and raw FIFO packets change the layout there too. The
+// game-thread copy is that state whenever it is valid; otherwise the worker catches up once and
+// the copy is refreshed. Without deferral (on the worker, inside an inline scope, or with the
+// worker off) g_hleGxState is already current.
+struct VtxTablesForGet {
+    const GXAttrType (&vtxDesc)[26];
+    const VtxAttrFmt (&vtxAttrFmt)[8][26];
+};
+
+// mkw100: test profiler statistics (GxVertexStats).
+uint64_t g_vtxQueries = 0, g_vtxSyncs = 0, g_vtxMismatches = 0;
+
+// MKW100_TEST_VTX_VERIFY: every query syncs and compares the copy with the worker's tables.
+void VerifyVtxShadow(GxVtxShadow::Tracker& shadow) {
+    static const bool verify = std::getenv("MKW100_TEST_VTX_VERIFY") != nullptr;
+    if (!verify || !shadow.Valid()) return;
+    GxWorker::Sync(PerfStats::WaitSite::GXGetVtx);
+    // guest code run by the wait can invalidate the copy
+    if (!shadow.Valid()) return;
+    bool same = std::equal(std::begin(g_hleGxState.vtxDesc), std::end(g_hleGxState.vtxDesc), shadow.VtxDesc());
+    for (int vf = 0; vf < 8; ++vf) {
+        same &= std::equal(std::begin(g_hleGxState.vtxAttrFmt[vf]), std::end(g_hleGxState.vtxAttrFmt[vf]),
+                           shadow.VtxAttrFmts()[vf], GxCpDecode::SameVtxAttrFmt);
+    }
+    if (same) return;
+    if (++g_vtxMismatches <= 8) {
+        std::printf("[gx] vertex state copy differs from the worker's (query %llu)\n",
+                    static_cast<unsigned long long>(g_vtxQueries));
+    }
+    shadow.Invalidate();
+}
+
+VtxTablesForGet CurrentVtxTables() {
+    if (!GxWorker::ShouldDefer()) {
+        return {g_hleGxState.vtxDesc, g_hleGxState.vtxAttrFmt};
+    }
+    auto& shadow = GxVtxShadow::g_tracker;
+    ++g_vtxQueries;
+    // a loaded save state replaces the worker's tables (save_state.cpp)
+    if (std::exchange(GxWorker::g_vtxDescUnknown, false)) shadow.Invalidate();
+    VerifyVtxShadow(shadow);
+    if (!shadow.Valid()) {
+        ++g_vtxSyncs;
+        GxWorker::Sync(PerfStats::WaitSite::GXGetVtx);
+        shadow.Resync(g_hleGxState.vtxDesc, g_hleGxState.vtxAttrFmt,
+                      !g_hleGxState.inBegin && g_hleGxState.fifoByteCount == 0);
+    }
+    return {shadow.VtxDesc(), shadow.VtxAttrFmts()};
+}
+
+void ClearVtxDescHle() {
+    if (GxVtxShadow::ApplyClearVtxDesc(g_hleGxState.vtxDesc)) g_hleGxState.InvalidateVtxLayoutHash();
+    // GXClearVtxDesc resets descriptors only; array base/stride state persists.
+    GXClearVtxDesc();
+}
+
+void SetVtxDescHle(uint32_t a, uint32_t t) {
+    const uint32_t attr = CanonicalVtxAttr(a);
+    if (attr >= 26) return;
+    if (GxVtxShadow::ApplySetVtxDesc(g_hleGxState.vtxDesc, a, t)) g_hleGxState.InvalidateVtxLayoutHash();
+    if (IsMatrixIndexAttr((GXAttr)attr)) return;
+    GXSetVtxDesc((GXAttr)a, (t==GX_INDEX8||t==GX_INDEX16)?GX_DIRECT:(GXAttrType)t);
+}
+
+void SetVtxAttrFmtHle(uint32_t vf, uint32_t a, uint32_t c, uint32_t t, uint32_t fr) {
+    if (GxVtxShadow::ApplySetVtxAttrFmt(g_hleGxState.vtxAttrFmt, vf, a, c, t, fr)) {
+        g_hleGxState.InvalidateVtxLayoutHash();
+    }
+    if (vf >= GX_MAX_VTXFMT || a < GX_VA_POS || a >= GX_VA_MAX_ATTR) {
+        return;
+    }
+    GXSetVtxAttrFmt((GXVtxFmt)vf, (GXAttr)a, (GXCompCnt)c, (GXCompType)t, (u8)fr);
+}
+}
+
+void GxVertexStats(uint64_t out[3]) {
+    out[0] = g_vtxQueries;
+    out[1] = g_vtxSyncs;
+    out[2] = g_vtxMismatches;
 }
 
 bool ApiVtxArray(uint32_t attr, uint32_t& base, uint32_t& stride) {
-    if (attr >= 26) return false;
-    base = g_apiVtxArrays[attr][0];
-    stride = g_apiVtxArrays[attr][1];
+    if (attr >= std::size(g_apiVtxArrays.byAttr)) return false;
+    base = g_apiVtxArrays.byAttr[attr].base;
+    stride = g_apiVtxArrays.byAttr[attr].stride;
     return base != 0 && stride != 0;
 }
 
@@ -43,238 +132,17 @@ bool ApiVtxArray(uint32_t attr, uint32_t& base, uint32_t& stride) {
 // Vertex Descriptor
 // ============================================================================
 
-// The game thread's copy of the vertex descriptor, so GXGetVtxDesc does not always have to wait
-// for the GX worker: g_hleGxState.vtxDesc belongs to the worker, and nw4r asks for it per draw.
-// At 100 racers that wait was 19% of the game thread (762 of 4,010 samples over 10 s, M5 Pro),
-// from about 2.6 million calls a race. The copy is exact right after a Sync, follows the
-// Set/ClearVtxDesc calls the game thread records, and is marked unknown by anything that can
-// change the descriptor from CP writes (FIFO writes, display lists: GxWorker::MarkVtxDescUnknown).
-// Measured: 33% of the calls had a FIFO write since the previous one and 0.3% a display list, so
-// about two thirds no longer wait.
-// The vertex attribute formats get the same game-thread copy under the same flag: once
-// GetVtxDesc stopped syncing, GetVtxAttrFmt became the call that waited (406 of the samples).
-namespace {
-GXAttrType s_gameVtxDesc[26] = {};
-VtxAttrFmt s_gameVtxAttrFmt[8][26] = {};
-
-void SetGameVtxDesc(uint32_t attr, uint32_t type, uint32_t rawAttr) {
-    if (GxWorker::OnWorker() || attr >= 26 || attr == GX_VA_NULL) return;
-    s_gameVtxDesc[attr] = static_cast<GXAttrType>(type);
-    if (rawAttr == GX_VA_NBT) s_gameVtxDesc[GX_VA_NBT] = GX_NONE;
-}
-
-uint64_t s_vtxQueries = 0, s_vtxSyncs = 0, s_vtxMismatches = 0;
-
-// MKW100_TEST_VTX_VERIFY: every query syncs and compares the copy with the worker's state (counted
-// in the test profiler's vertex statistics, the first few logged).
-bool VerifyGameVertexState() {
-    static const bool verify = std::getenv("MKW100_TEST_VTX_VERIFY") != nullptr;
-    return verify;
-}
-
-void SyncGameVertexState() {
-    ++s_vtxQueries;
-    if (!GxWorker::g_vtxDescUnknown && GxWorker::Active() && VerifyGameVertexState()) {
-        GX_SYNC_INLINE();
-        bool same = true;
-        for (uint32_t i = 0; i < 26; ++i) same &= s_gameVtxDesc[i] == g_hleGxState.vtxDesc[i];
-        for (uint32_t f = 0; f < 8; ++f)
-            for (uint32_t i = 0; i < 26; ++i)
-                same &= GxCpDecode::SameVtxAttrFmt(s_gameVtxAttrFmt[f][i], g_hleGxState.vtxAttrFmt[f][i]);
-        if (!same && ++s_vtxMismatches <= 8) {
-            std::printf("[gx] vertex state copy differs from the worker's (query %llu)\n",
-                        static_cast<unsigned long long>(s_vtxQueries));
-        }
-        if (!same) GxWorker::g_vtxDescUnknown = true;
-    }
-    if (GxWorker::g_vtxDescUnknown || !GxWorker::Active()) {
-        ++s_vtxSyncs;
-        GX_SYNC_INLINE();
-        for (uint32_t i = 0; i < 26; ++i) s_gameVtxDesc[i] = g_hleGxState.vtxDesc[i];
-        std::memcpy(s_gameVtxAttrFmt, g_hleGxState.vtxAttrFmt, sizeof s_gameVtxAttrFmt);
-        GxWorker::g_vtxDescUnknown = false;
-    }
-}
-
-// The descriptor as the worker will see it at the next recorded command; game thread only.
-const GXAttrType* GameVtxDesc() {
-    SyncGameVertexState();
-    return s_gameVtxDesc;
-}
-
-// Likewise the attribute formats.
-const VtxAttrFmt (*GameVtxAttrFmt())[26] {
-    SyncGameVertexState();
-    return s_gameVtxAttrFmt;
-}
-} // namespace
-
-// Test profiler statistics: game-thread vertex state queries, how many synced, why the copy went
-// unknown, and (MKW100_TEST_VTX_VERIFY) how often it was wrong.
-void GxVertexStats(uint64_t out[12]) {
-    out[0] = s_vtxQueries; out[1] = s_vtxSyncs;
-    for (int i = 0; i < 3; ++i) out[2 + i] = GxWorker::g_vtxMarks[i];
-    out[5] = s_vtxMismatches;
-    for (int i = 0; i < 3; ++i) out[6 + i] = GxWorker::g_vtxFollow[i];
-    for (int i = 0; i < 3; ++i) out[9 + i] = GxWorker::g_vtxMarksEffective[i];
-}
-
-// The game thread's parse of the FIFO bytes it records ([video] gx_follow_layout). The HLE
-// GXBegin is not in the byte stream; the vertex data that follows it is, and before this a float
-// pair in it that read as "08 5x" made the next GXGetVtxDesc wait for everything queued so far:
-// every particle emitter did, about 6.6 waits a frame and 11-14% of the game thread at 128 racers.
-// The parser steps over vertex data (its size from the copy) and XF payloads, applies CP layout
-// loads to the copy, and falls back to the conservative scan ("lost") wherever it cannot be sure of
-// the command boundaries: until the next GXBegin (always at a boundary) after an unknown opcode, a
-// draw while the copy is unknown, inline GX work (whose bytes it does not see) and display list
-// recording.
-bool GameVtxFollowDisplayListAt(uint32_t addr, uint32_t size);  // gx_dl.cpp
-
-namespace {
-struct GameFifoParser {
-    bool lost = true;
-    uint64_t skip = 0;     // vertex data / payload bytes to step over
-    uint8_t cmd = 0;
-    uint8_t buf[8] = {};
-    uint32_t have = 0, need = 0;
-} s_fifo;
-
-// Test profiler statistics: why the parser lost the stream, and the effective marks it made.
-enum { kLostInline, kLostDlRecord, kLostOpcode, kLostDrawUnknown, kLostBegin, kLostScanHit, kLostCount };
-uint64_t s_fifoLost[kLostCount] = {};
-uint64_t s_fifoOpcodes[256] = {};
-void FifoLost(int why) {
-    if (!s_fifo.lost) ++s_fifoLost[why];
-    s_fifo.lost = true;
-}
-
-void GameFifoCommandDone() {
-    auto& p = s_fifo;
-    const uint8_t op = p.cmd & 0xF8;
-    if (p.cmd == 0x08 || op == 0x08) {  // CP: register, value
-        const uint8_t reg = p.buf[0];
-        const uint32_t value = (uint32_t(p.buf[1]) << 24) | (uint32_t(p.buf[2]) << 16) | (uint32_t(p.buf[3]) << 8) | p.buf[4];
-        if (!GxWorker::g_vtxDescUnknown) GxCpDecode::ApplyCpLayoutWriteInto(s_gameVtxDesc, s_gameVtxAttrFmt, reg, value);
-    } else if (op == 0x10) {  // XF: count - 1, address, then the data
-        p.skip = (((uint32_t(p.buf[0]) << 8) | p.buf[1]) + 1u) * 4u;
-    } else if (p.cmd >= 0x80 && p.cmd < 0xC0) {  // draw: vertex count, then the vertices
-        if (GxWorker::g_vtxDescUnknown) {
-            FifoLost(kLostDrawUnknown);
-        } else {
-            const uint32_t count = (uint32_t(p.buf[0]) << 8) | p.buf[1];
-            p.skip = uint64_t(count) * GxCpDecode::LayoutVertexSize(s_gameVtxDesc, s_gameVtxAttrFmt[p.cmd & 7]);
-        }
-    } else if (op == 0x40) {  // a display list called from the FIFO: address, size
-        const uint32_t addr = (uint32_t(p.buf[0]) << 24) | (uint32_t(p.buf[1]) << 16) | (uint32_t(p.buf[2]) << 8) | p.buf[3];
-        const uint32_t size = (uint32_t(p.buf[4]) << 24) | (uint32_t(p.buf[5]) << 16) | (uint32_t(p.buf[6]) << 8) | p.buf[7];
-        if (!GxWorker::g_vtxDescUnknown && !GameVtxFollowDisplayListAt(addr, size)) GxWorker::MarkVtxDescUnknown(2);
-    }
-    p.need = p.have = 0;
-}
-} // namespace
-
-void GameFifoBytes(const uint8_t* data, size_t size) {
-    auto& p = s_fifo;
-    if (GxWorker::detail::t_inlineDepth != 0) FifoLost(kLostInline);
-    if (IsDisplayListActive()) FifoLost(kLostDlRecord);
-    while (size != 0) {
-        if (p.lost) {
-            const bool known = !GxWorker::g_vtxDescUnknown;
-            GxWorker::ScanFifoBytes(data, size);
-            if (known && GxWorker::g_vtxDescUnknown) ++s_fifoLost[kLostScanHit];
-            return;
-        }
-        if (p.skip != 0) {
-            const uint64_t n = p.skip < size ? p.skip : size;
-            p.skip -= n;
-            data += n;
-            size -= size_t(n);
-            continue;
-        }
-        if (p.need != 0) {
-            while (size != 0 && p.have < p.need) {
-                p.buf[p.have++] = *data++;
-                --size;
-            }
-            if (p.have == p.need) GameFifoCommandDone();
-            continue;
-        }
-        const uint8_t c = *data++;
-        --size;
-        const uint8_t op = c & 0xF8;
-        p.cmd = c;
-        if (c == 0x00 || op == 0x48) continue;            // NOP, invalidate vertex cache
-        if (c == 0x61) { p.skip = 4; continue; }          // BP
-        if (op == 0x08) { p.need = 5; continue; }         // CP
-        if (op == 0x10) { p.need = 4; continue; }         // XF header
-        if (op >= 0x20 && op <= 0x38) { p.skip = 4; continue; }  // indexed XF
-        if (op == 0x40) { p.need = 8; continue; }         // call display list
-        if (c >= 0x80 && c < 0xC0) { p.need = 2; continue; }      // draw
-        ++s_fifoOpcodes[c];
-        FifoLost(kLostOpcode);                            // not a command: stop trusting the stream
-        GxWorker::MarkVtxDescUnknown(1);
-    }
-}
-
-// A GXBegin on the game thread: a command boundary, and the vertex data that follows is stepped
-// over when the copy knows the vertex size.
-void GameVtxNoteBegin(uint32_t vf, uint32_t nv) {
-    auto& p = s_fifo;
-    p.need = p.have = 0;
-    p.skip = 0;
-    p.lost = false;
-    if (vf >= 8 || GxWorker::g_vtxDescUnknown || !GxWorker::Active() || !GxFollowLayoutLoads() ||
-        GxWorker::detail::t_inlineDepth != 0)
-        FifoLost(kLostBegin);
-    if (!p.lost) p.skip = uint64_t(nv) * GxCpDecode::LayoutVertexSize(s_gameVtxDesc, s_gameVtxAttrFmt[vf]);
-}
-
-void GxFifoParserStats() {
-    std::printf("[race-perf] FIFO parse lost: inline %llu, display list recording %llu, bad opcode %llu, draw while unknown %llu, "
-                "begin while unknown %llu; conservative-scan marks %llu; bad opcodes:",
-                (unsigned long long)s_fifoLost[0], (unsigned long long)s_fifoLost[1], (unsigned long long)s_fifoLost[2],
-                (unsigned long long)s_fifoLost[3], (unsigned long long)s_fifoLost[4], (unsigned long long)s_fifoLost[5]);
-    for (int i = 0; i < 256; ++i)
-        if (s_fifoOpcodes[i]) std::printf(" %02x:%llu", i, (unsigned long long)s_fifoOpcodes[i]);
-    std::printf("%c", 10);
-}
-
-// The game thread's copy for gx_dl.cpp, which follows the CP layout loads of display lists in it
-// (GameVtxApplyDisplayList): null while the copy is unknown, or off the game thread.
-bool GameVtxShadow(GXAttrType*& desc, VtxAttrFmt (*&fmts)[26]) {
-    if (GxWorker::OnWorker() || GxWorker::g_vtxDescUnknown || !GxWorker::Active()) return false;
-    desc = s_gameVtxDesc;
-    fmts = s_gameVtxAttrFmt;
-    return true;
-}
-
 extern "C" void GX__ClearVtxDesc_8016dc34() {
-    if (!GxWorker::OnWorker()) for (auto& type : s_gameVtxDesc) type = GX_NONE;
-    GX_DEFER_CALL0(GX__ClearVtxDesc_8016dc34);
-    bool changed = false;
-    for(int i=0; i<26; ++i){
-        changed |= g_hleGxState.vtxDesc[i] != GX_NONE;
-        g_hleGxState.vtxDesc[i]=GX_NONE;
-    }
-    if (changed) g_hleGxState.InvalidateVtxLayoutHash();
-    // GXClearVtxDesc resets descriptors only; array base/stride state persists.
-    GXClearVtxDesc();
+    if (GxVtxShadow::OnGameThread()) GxVtxShadow::g_tracker.ClearVtxDesc();
+    GX_DEFER_CALL0(ClearVtxDescHle);
+    ClearVtxDescHle();
 }
 PPC_NATIVE_OVERRIDE_VOID(8016dc34, GX__ClearVtxDesc_8016dc34, (), ());
 
 extern "C" void GX__SetVtxDesc_8016d3a4(uint32_t a, uint32_t t) {
-    SetGameVtxDesc(CanonicalVtxAttr(a), t, a);
-    GX_DEFER_CALL(GX__SetVtxDesc_8016d3a4, a, t);
-    const uint32_t attr = CanonicalVtxAttr(a);
-    if(attr>=26||attr==GX_VA_NULL) return;
-    const GXAttrType oldType = g_hleGxState.vtxDesc[attr];
-    g_hleGxState.vtxDesc[attr]=(GXAttrType)t;
-    if (a == GX_VA_NBT) {
-        g_hleGxState.vtxDesc[GX_VA_NBT] = GX_NONE;
-    }
-    if (g_hleGxState.vtxDesc[attr] != oldType) g_hleGxState.InvalidateVtxLayoutHash();
-    if(IsMatrixIndexAttr((GXAttr)attr)) return;
-    GXSetVtxDesc((GXAttr)a, (t==GX_INDEX8||t==GX_INDEX16)?GX_DIRECT:(GXAttrType)t);
+    if (GxVtxShadow::OnGameThread()) GxVtxShadow::g_tracker.SetVtxDesc(a, t);
+    GX_DEFER_CALL(SetVtxDescHle, a, t);
+    SetVtxDescHle(a, t);
 }
 PPC_NATIVE_OVERRIDE_VOID(8016d3a4, GX__SetVtxDesc_8016d3a4, (uint32_t a, uint32_t t), (a, t));
 
@@ -285,21 +153,23 @@ extern "C" void GX__SetVtxDescv_8016d608(uint32_t la) {
         uint32_t a=Memory::Read32(p);
         if(a==0xFFu) break;
         list.push_back({a, Memory::Read32(p+4)});
-        SetGameVtxDesc(CanonicalVtxAttr(a), Memory::Read32(p+4), a);
         p+=8;
     }
+    if (GxVtxShadow::OnGameThread()) {
+        for (const auto& [a, t] : list) GxVtxShadow::g_tracker.SetVtxDesc(a, t);
+    }
     GxWorker::Run([list = std::move(list)] {
-        for (const auto& [a, t] : list) GX__SetVtxDesc_8016d3a4(a, t);
+        for (const auto& [a, t] : list) SetVtxDescHle(a, t);
     });
 }
 PPC_NATIVE_OVERRIDE_VOID(8016d608, GX__SetVtxDescv_8016d608, (uint32_t la), (la));
 
-// Display lists can change the vertex layout; GameVtxDesc() syncs whenever one may have.
 extern "C" void GX__GetVtxDesc_8016d9f0(uint32_t a, uint32_t tp) {
+    const auto tables = CurrentVtxTables();
     GXAttrType type = GX_NONE;
     const uint32_t attr = CanonicalVtxAttr(a);
-    if (attr < 26 && attr != GX_VA_NULL) {
-        type = GxWorker::OnWorker() ? g_hleGxState.vtxDesc[attr] : GameVtxDesc()[attr];
+    if (attr < GX_VA_MAX_ATTR && attr != GX_VA_NULL) {
+        type = tables.vtxDesc[attr];
     }
     if (tp) {
         Memory::Write32(tp, static_cast<uint32_t>(type));
@@ -311,15 +181,16 @@ extern "C" void GX__GetVtxDescv_8016dba4(uint32_t la) {
     if (!la) {
         return;
     }
-    const GXAttrType* desc = GxWorker::OnWorker() ? g_hleGxState.vtxDesc : GameVtxDesc();
+    const auto tables = CurrentVtxTables();
+
     uint32_t p = la;
     for (uint32_t a = GX_VA_PNMTXIDX; a <= GX_VA_TEX7; ++a) {
         Memory::Write32(p, a);
-        Memory::Write32(p + 4, static_cast<uint32_t>(desc[a]));
+        Memory::Write32(p + 4, static_cast<uint32_t>(tables.vtxDesc[a]));
         p += 8;
     }
     Memory::Write32(p, GX_VA_NBT);
-    Memory::Write32(p + 4, static_cast<uint32_t>(desc[GX_VA_NRM]));
+    Memory::Write32(p + 4, static_cast<uint32_t>(tables.vtxDesc[GX_VA_NRM]));
     p += 8;
     Memory::Write32(p, GX_VA_NULL);
 }
@@ -330,29 +201,9 @@ PPC_NATIVE_OVERRIDE_VOID(8016dba4, GX__GetVtxDescv_8016dba4, (uint32_t la), (la)
 // ============================================================================
 
 extern "C" void GX__SetVtxAttrFmt_8016dc68(uint32_t vf, uint32_t a, uint32_t c, uint32_t t, uint32_t fr) {
-    const uint32_t attr = CanonicalVtxAttr(a);
-    if (!GxWorker::OnWorker() && vf < 8 && attr < 26) {
-        s_gameVtxAttrFmt[vf][attr] = {(GXCompCnt)c, (GXCompType)t, (u8)fr};
-        if (a == GX_VA_NBT) s_gameVtxAttrFmt[vf][GX_VA_NBT] = {};
-    }
-    GX_DEFER_CALL(GX__SetVtxAttrFmt_8016dc68, vf, a, c, t, fr);
-    if(vf<8&&attr<26){
-        const VtxAttrFmt oldFmt = g_hleGxState.vtxAttrFmt[vf][attr];
-        g_hleGxState.vtxAttrFmt[vf][attr].cnt=(GXCompCnt)c;
-        g_hleGxState.vtxAttrFmt[vf][attr].type=(GXCompType)t;
-        g_hleGxState.vtxAttrFmt[vf][attr].frac=(u8)fr;
-        if (a == GX_VA_NBT) {
-            g_hleGxState.vtxAttrFmt[vf][GX_VA_NBT] = {};
-        }
-        const auto& newFmt = g_hleGxState.vtxAttrFmt[vf][attr];
-        if (oldFmt.cnt != newFmt.cnt || oldFmt.type != newFmt.type || oldFmt.frac != newFmt.frac) {
-            g_hleGxState.InvalidateVtxLayoutHash();
-        }
-    }
-    if (vf >= GX_MAX_VTXFMT || a < GX_VA_POS || a >= GX_VA_MAX_ATTR) {
-        return;
-    }
-    GXSetVtxAttrFmt((GXVtxFmt)vf, (GXAttr)a, (GXCompCnt)c, (GXCompType)t, (u8)fr);
+    if (GxVtxShadow::OnGameThread()) GxVtxShadow::g_tracker.SetVtxAttrFmt(vf, a, c, t, fr);
+    GX_DEFER_CALL(SetVtxAttrFmtHle, vf, a, c, t, fr);
+    SetVtxAttrFmtHle(vf, a, c, t, fr);
 }
 PPC_NATIVE_OVERRIDE_VOID(8016dc68, GX__SetVtxAttrFmt_8016dc68, (uint32_t vf, uint32_t a, uint32_t c, uint32_t t, uint32_t fr), (vf, a, c, t, fr));
 
@@ -365,18 +216,21 @@ extern "C" void GX__SetVtxAttrFmtv_8016de08(uint32_t vf, uint32_t la) {
         list.push_back({a, Memory::Read32(p+4), Memory::Read32(p+8), Memory::Read8(p+12)});
         p+=16;
     }
-    GxWorker::MarkVtxDescUnknown();  // applied on the worker, past the game-thread copy
+    if (GxVtxShadow::OnGameThread()) {
+        for (const auto& [a, c, t, fr] : list) GxVtxShadow::g_tracker.SetVtxAttrFmt(vf, a, c, t, fr);
+    }
     GxWorker::Run([vf, list = std::move(list)] {
-        for (const auto& [a, c, t, fr] : list) GX__SetVtxAttrFmt_8016dc68(vf, a, c, t, fr);
+        for (const auto& [a, c, t, fr] : list) SetVtxAttrFmtHle(vf, a, c, t, fr);
     });
 }
 PPC_NATIVE_OVERRIDE_VOID(8016de08, GX__SetVtxAttrFmtv_8016de08, (uint32_t vf, uint32_t la), (vf, la));
 
 extern "C" void GX__GetVtxAttrFmt_8016e04c(uint32_t vf, uint32_t a, uint32_t cp, uint32_t tp, uint32_t fp) {
+    const auto tables = CurrentVtxTables();
     VtxAttrFmt fmt{};
     const uint32_t attr = CanonicalVtxAttr(a);
     if (vf < 8 && attr < GX_VA_MAX_ATTR && attr != GX_VA_NULL) {
-        fmt = GameVtxAttrFmt()[vf][attr];
+        fmt = tables.vtxAttrFmt[vf][attr];
     }
     if (cp) {
         Memory::Write32(cp, static_cast<uint32_t>(fmt.cnt));
@@ -394,12 +248,13 @@ extern "C" void GX__GetVtxAttrFmtv_8016e2b8(uint32_t vf, uint32_t la) {
     if (!la) {
         return;
     }
-    const auto formats = GameVtxAttrFmt();
+    const auto tables = CurrentVtxTables();
+
     uint32_t p = la;
     for (uint32_t a = GX_VA_POS; a <= GX_VA_TEX7; ++a) {
         VtxAttrFmt fmt{};
         if (vf < 8) {
-            fmt = formats[vf][a];
+            fmt = tables.vtxAttrFmt[vf][a];
         }
         Memory::Write32(p, a);
         Memory::Write32(p + 4, static_cast<uint32_t>(fmt.cnt));
@@ -418,7 +273,11 @@ PPC_NATIVE_OVERRIDE_VOID(8016e2b8, GX__GetVtxAttrFmtv_8016e2b8, (uint32_t vf, ui
 extern "C" void GX__SetArray_8016e32c(uint32_t a, uint32_t ba, uint32_t str) {
     if (!GxWorker::OnWorker()) {
         const uint32_t attr = CanonicalVtxAttr(a);
-        if (attr < 26) g_apiVtxArrays[attr] = {ba, str};
+        if (attr < std::size(g_apiVtxArrays.byAttr)) g_apiVtxArrays.byAttr[attr] = {ba, str};
+        if (a == GX_POS_MTX_ARRAY && aurora_get_frame_interpolation_fps() != 0) {
+            const uint32_t model = ModelOfMatrices(ba);
+            GxWorker::Run([model] { GXSetPosMtxArrayObject(model); });
+        }
     }
     GX_DEFER_CALL(GX__SetArray_8016e32c, a, ba, str);
     const uint32_t attr = CanonicalVtxAttr(a);
@@ -530,13 +389,18 @@ extern "C" void GX__Begin_8016f0f0(uint32_t t, uint32_t vf, uint32_t nv) {
         return;
     }
     ServiceDeferredTimingDuringGxWork();
-    if (!GxWorker::OnWorker()) GameVtxNoteBegin(vf, nv);
+    if (GxVtxShadow::OnGameThread()) GxVtxShadow::g_tracker.Begin(vf, nv);
     GX_DEFER_CALL(GxBeginImpl, t, vf, nv);
     GxBeginImpl(t, vf, nv);
 }
 
 static void GxBeginImpl(uint32_t t, uint32_t vf, uint32_t nv) {
     ApplyAuroraVtxStateForBegin(static_cast<GXVtxFmt>(vf));
+    // Some particles are two quads, as the sparks of a drift are. Before them each sets up its material, which draws
+    // something invisible of another shape.
+    if (g_hleGxState.particle != 0 && t == GX_QUADS && nv == 4) {
+        GXSetVertexOwner(g_hleGxState.particle);
+    }
     g_hleGxState.currentVtxFmt=(GXVtxFmt)vf; g_hleGxState.currentPrim=(GXPrimitive)t;
     g_hleGxState.vertsRemaining=nv; g_hleGxState.inBegin=nv!=0; g_hleGxState.auroraBeginCalled=false;
     g_hleGxState.fifoReadOffset = 0;
@@ -547,6 +411,7 @@ static void GxBeginImpl(uint32_t t, uint32_t vf, uint32_t nv) {
 PPC_NATIVE_OVERRIDE_VOID(8016f0f0, GX__Begin_8016f0f0, (uint32_t t, uint32_t vf, uint32_t nv), (t, vf, nv));
 
 extern "C" void GX__End_80044b30() {
+    if (GxVtxShadow::OnGameThread()) GxVtxShadow::g_tracker.End();
     GX_DEFER_CALL0(GX__End_80044b30);
     g_hleGxState.fifoDirectBytesRemaining = 0;
     g_hleGxState.inBegin=false; GXEnd(); }
@@ -556,7 +421,8 @@ extern "C" void GX__End_80048c30() { GX__End_80044b30(); }
 PPC_NATIVE_OVERRIDE_VOID(80048c30, GX__End_80048c30, (), ());
 
 extern "C" void GX__DrawSphere_80172a30(uint32_t numMajor, uint32_t numMinor) {
-    GxWorker::MarkVtxDescUnknown();  // rewrites g_hleGxState.vtxDesc directly
+    // It draws through a temporary layout and restores it behind the game-thread setters' back.
+    if (GxVtxShadow::OnGameThread()) GxVtxShadow::g_tracker.Invalidate();
     if (GxWorker::ShouldDefer()) {
         EnsureAuroraFrameActive();
         GxWorker::Submit([=] { GX__DrawSphere_80172a30(numMajor, numMinor); });

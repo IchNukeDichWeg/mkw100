@@ -13,10 +13,20 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/player_slots.h"
+#include "guest_abi/wide_bytes.h"
+#include "gx_worker.h"
+#include "hle/knockout.h"
+#include "local_vs.h"
 #include "memory.h"
 #include "runtime_log.h"
 
+#include <dolphin/gx/GXStruct.h>
+#include <dolphin/gx/GXGeometry.h>
+#include <dolphin/gx/GXVert.h>
+
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -86,13 +96,227 @@ void DrawOrder_Verify(std::vector<DrawOrderChild> before) {
     }
 }
 
+constexpr uint32_t kHudRaceInfo = 0x809BD730;
+constexpr uint32_t kHudMap = 0x809C3FF8;
+
+bool HudFast() {
+    static const bool enabled = [] {
+        const char* setting = std::getenv("MKW100_TEST_FAST_HUD");
+        return !setting || *setting != '0';
+    }();
+    return enabled && LocalVs::LargeField();
+}
+
+bool HudMapGroup(uint32_t group, uint32_t count) {
+    return count >= 513 && group == Memory::Read32(kHudMap) + 0x68 && HudFast() &&
+           count == WideBytes::Read(Memory::Read32(0x809BD728) + 0x24) + 1;
+}
+
+struct MapPoint { float x, y; };
+constexpr uint32_t kMapCharacters = 24;
+
+bool BatchMapHeads() {
+    static const bool plain = std::getenv("MKW100_TEST_PLAIN_MAP") != nullptr;
+    return !plain && !(Memory::Read32(Memory::Read32(0x809BD728) + 0xB90) & 2);
+}
+
+// project the copies every tick, even between animation updates (807e08e4 and 807eb3cc)
+struct MapProjection {
+    uint32_t karts = 0;
+    float x0, z0, width, height;
+    bool mirror;
+
+    void Prepare() {
+        const uint32_t map = Memory::Read32(0x809C3F58), manager = Memory::Read32(0x809C18F8);
+        if (!map || !manager) return;
+        x0 = Memory::ReadFloat32(map + 0x90);
+        z0 = Memory::ReadFloat32(map + 0x98);
+        width = Memory::ReadFloat32(map + 0x9C) - x0;
+        height = Memory::ReadFloat32(map + 0xA4) - z0;
+        mirror = Memory::Read8(map + 0x14) != 0;
+        if (width != 0 && height != 0) karts = Memory::Read32(manager + 0x20);
+    }
+
+    bool Position(uint32_t control, uint32_t id) const {
+        const uint32_t pos = Memory::Read32(control + 0x198);
+        const uint32_t kart = Memory::Read32(karts + 4 * id);
+        if (!pos || !kart) return false;
+        const uint32_t body = Memory::Read32(Memory::Read32(kart) + 8);
+        const uint32_t physics = Memory::Read32(Memory::Read32(body + 0x90) + 4);
+        const float u = (Memory::ReadFloat32(physics + 0x68) - x0) / width;
+        const float v = (Memory::ReadFloat32(physics + 0x70) - z0) / height;
+        Memory::WriteFloat32(pos + 0x2C, ((mirror ? 1.0f - u : u) - 0.5f) * 220.0f);
+        Memory::WriteFloat32(pos + 0x30, (v - 0.5f) * 220.0f);
+        return true;
+    }
+};
+
+void DrawMapControl(CpuContext* ctx, uint32_t control, uint32_t pass) {
+    ctx->gpr[3] = control;
+    ctx->gpr[4] = pass;
+    InvokeIndirectCpu(Memory::Read32(Memory::Read32(control) + kDrawOrderVtableDraw), ctx);
+}
+
+// draw the first head through its layout. use that picture's transform and material
+// for the other cpu racers with the same character (picture::drawself, 0x8007b220).
+bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
+    const uint32_t first = markers.front();
+    const uint32_t pane = Memory::Read32(first + 0x1B8);
+    const uint32_t pos = Memory::Read32(first + 0x198);
+    if (!pane || !pos || !(Memory::Read8(pane + 0xBB) & 1)) return false;
+    const uint32_t parent = Memory::Read32(pos + 0xC), material = Memory::Read32(pane + 0x28);
+    const uint32_t sets = Memory::Read8(pane + 0xE9), coords = Memory::Read32(pane + 0xEC);
+    if (!parent || !material || !coords || !sets || sets > 8) return false;
+    const float a = Memory::ReadFloat32(pane + 0x84), b = Memory::ReadFloat32(pane + 0x88);
+    const float c = Memory::ReadFloat32(pane + 0x94), d = Memory::ReadFloat32(pane + 0x98);
+    const float det = a * d - b * c;
+    if (!std::isfinite(det) || std::abs(det) < 1e-6f) return false;
+    const float x = Memory::ReadFloat32(pos + 0x2C), y = Memory::ReadFloat32(pos + 0x30);
+    const float p00 = Memory::ReadFloat32(parent + 0x84), p01 = Memory::ReadFloat32(parent + 0x88);
+    const float p10 = Memory::ReadFloat32(parent + 0x94), p11 = Memory::ReadFloat32(parent + 0x98);
+    std::vector<MapPoint> offsets;
+    offsets.reserve(markers.size() - 1);
+    // convert changes in the map pane's translation to offsets in the picture's local space
+    for (size_t i = 1; i < markers.size(); ++i) {
+        const uint32_t other = Memory::Read32(markers[i] + 0x198);
+        if (!other) return false;
+        const float dx = Memory::ReadFloat32(other + 0x2C) - x, dy = Memory::ReadFloat32(other + 0x30) - y;
+        const float u = p00 * dx + p01 * dy;
+        const float v = p10 * dx + p11 * dy;
+        offsets.push_back({(d * u - b * v) / det, (a * v - c * u) / det});
+    }
+    const float w = Memory::ReadFloat32(pane + 0x4C), h = Memory::ReadFloat32(pane + 0x50);
+    const uint32_t anchor = Memory::Read8(pane + 0xBA), alpha = Memory::Read8(pane + 0xB9);
+    const float left = -0.5f * float(anchor % 3) * w, top = 0.5f * float(anchor / 3) * h;
+    std::array<MapPoint, 32> uv{};
+    std::array<uint32_t, 4> colors;
+    for (uint32_t i = 0; i < 4 * sets; ++i)
+        uv[i] = {Memory::ReadFloat32(coords + 8 * i), Memory::ReadFloat32(coords + 8 * i + 4)};
+    for (uint32_t i = 0; i < 4; ++i) colors[i] = Memory::Read32(pane + 0xD8 + 4 * i);
+
+    const uint32_t section = Memory::Read32(Memory::Read32(0x809C1E38));
+    const auto call = [&](uint32_t target, uint32_t self, uint32_t arg, uint32_t arg2 = 0) {
+        ctx->gpr[3] = self;
+        ctx->gpr[4] = arg;
+        ctx->gpr[5] = arg2;
+        InvokeIndirectCpu(target, ctx);
+        return ctx->gpr[3];
+    };
+    call(Memory::Read32(Memory::Read32(pane) + 0x70), pane, section + 0x390);
+    const uint32_t modulate = call(0x80084610, pane + 0xD8, alpha);
+    const uint32_t colored = call(Memory::Read32(Memory::Read32(material) + 0xC), material, modulate, alpha);
+    call(0x800846D0, colored, sets);
+    GxWorker::Run([=, offsets = std::move(offsets)] {
+        GXBegin(GX_QUADS, GX_VTXFMT0, uint16_t(offsets.size() * 4));
+        for (const MapPoint& p : offsets) {
+            for (const unsigned i : {0u, 1u, 3u, 2u}) {
+                GXPosition2f32(p.x + left + ((i & 1) ? w : 0), p.y + top - ((i & 2) ? h : 0));
+                if (colored) {
+                    const uint32_t rgb = colors[i];
+                    GXColor4u8(uint8_t(rgb >> 24), uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t((rgb & 255) * alpha / 255));
+                }
+                for (uint32_t j = 0; j < sets; ++j) {
+                    const MapPoint& t = uv[4 * j + i];
+                    GXTexCoord2f32(t.x, t.y);
+                }
+            }
+        }
+        GXEnd();
+    });
+    return true;
+}
+
+bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass) {
+    if (!HudMapGroup(group, count) || count > PlayerSlots::kMaxPlayers + 1 || !BatchMapHeads()) return false;
+    const uint32_t rd = Memory::Read32(0x809BD728), children = Memory::Read32(group);
+    const auto child = [&](uint32_t i) { return Memory::Read32(children + 4 * i); };
+    std::array<std::vector<uint32_t>, kMapCharacters> heads;
+    uint32_t drawn = 1;
+    DrawMapControl(ctx, child(count - 1), pass);
+    for (uint32_t i = 1; i + 1 < count; ++i) {
+        const uint32_t control = child(i);
+        if (Memory::Read8(control + 0x80)) continue;
+        ++drawn;
+        const uint32_t character = Memory::Read32(rd + MKW100_PlayerSlotOffset(i) + 0x34);
+        if (character >= heads.size()) DrawMapControl(ctx, control, pass);
+        else heads[character].push_back(control);
+    }
+    uint32_t batched = 0;
+    for (const auto& markers : heads) {
+        if (markers.empty()) continue;
+        DrawMapControl(ctx, markers.front(), pass);
+        if (markers.size() == 1) continue;
+        if (DrawMapCopies(ctx, markers)) batched += uint32_t(markers.size() - 1);
+        else for (size_t i = 1; i < markers.size(); ++i) DrawMapControl(ctx, markers[i], pass);
+    }
+    DrawMapControl(ctx, child(0), pass);
+    static bool logged = false;
+    if (!logged && drawn == count - 1) {
+        RT_LOGF("draw-order", "%u map markers drawn, %u of them batched\n", drawn, batched);
+        logged = true;
+    }
+    return true;
+}
+
 }  // namespace
+
+extern "C" void ChildDrawOrder_ControlGroupUpdate_805c28d8(CpuContext* ctx) {
+    const uint32_t group = ctx->gpr[3], count = Memory::Read32(group + kDrawOrderCount);
+    if (!HudMapGroup(group, count)) {
+        MKW_GUEST_NEXT(805C28D8)(ctx);
+        return;
+    }
+    const uint32_t info = Memory::Read32(kHudRaceInfo);
+    const uint32_t frame = info ? Memory::Read32(info + 0x20) : 0;
+    MapProjection projection{};
+    static uint32_t layoutFrame = 0;
+    if (frame > 1 && BatchMapHeads() && !Knockout::Any()) {
+        if (LocalVs::SimulationOnlyTick()) return;
+        ++layoutFrame;
+        projection.Prepare();
+    }
+    const uint32_t rd = Memory::Read32(0x809BD728), children = Memory::Read32(group);
+    std::array<bool, kMapCharacters> drawn{};
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t control = Memory::Read32(children + 4 * i);
+        // keep the local player, start line and each batch's source layout live
+        if (projection.karts && i && i + 1 < count && !Memory::Read8(control + 0x80)) {
+            const uint32_t character = Memory::Read32(rd + MKW100_PlayerSlotOffset(i) + 0x34);
+            if (character < drawn.size()) {
+                if (drawn[character] && ((layoutFrame + i) & 15) && projection.Position(control, i)) continue;
+                drawn[character] = true;
+            }
+        }
+        ctx->gpr[3] = control;
+        InvokeIndirectCpu(Memory::Read32(Memory::Read32(control) + 0x10), ctx);
+    }
+}
+REGISTER_NATIVE_WRAPPER_AS(0x805C28D8, ChildDrawOrder_ControlGroupUpdate_805c28d8, "ChildDrawOrder_ControlGroupUpdate_805c28d8");
+
+// skip the controls as well as the projection of every kart for name selection.
+extern "C" void Hud_VsNameCount_80633a88(CpuContext* ctx) {
+    if (LocalVs::LargeField()) ctx->gpr[3] = 0;
+    else MKW_GUEST_NEXT(80633A88)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80633A88, Hud_VsNameCount_80633a88, "Hud_VsNameCount_80633a88");
+
+extern "C" void Hud_GpNameCount_80633b18(CpuContext* ctx) {
+    if (LocalVs::LargeField()) ctx->gpr[3] = 0;
+    else MKW_GUEST_NEXT(80633B18)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80633B18, Hud_GpNameCount_80633b18, "Hud_GpNameCount_80633b18");
+
+extern "C" void Hud_RaceBalloonsUpdate_807f132c(CpuContext* ctx) {
+    if (!LocalVs::LargeField()) MKW_GUEST_NEXT(807F132C)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807F132C, Hud_RaceBalloonsUpdate_807f132c, "Hud_RaceBalloonsUpdate_807f132c");
 
 extern "C" void ChildDrawOrder_ControlGroupDraw_805c2948(CpuContext* ctx) {
     static const bool old = std::getenv("MKW100_TEST_OLD_LOOPS") != nullptr;
     static const bool verify = std::getenv("MKW100_TEST_VERIFY_LOOPS") != nullptr;
     const uint32_t group = ctx->gpr[3], pass = ctx->gpr[4];
     const uint32_t count = Memory::Read32(group + kDrawOrderCount);
+    if (!old && !verify && DrawMapHeads(ctx, group, count, pass)) return;
     if (old || count < kDrawOrderFew || count > kDrawOrderMax) { MKW_GUEST_NEXT(805C2948)(ctx); return; }
 
     const uint32_t array = Memory::Read32(group + kDrawOrderChildren);

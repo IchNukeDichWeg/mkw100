@@ -216,6 +216,24 @@ TEST_F(RuntimeTextureBindingTest, ProducerBacklogUsesExecutedBytes) {
     ExpectFast(kObject, 2);
 }
 
+TEST_F(RuntimeTextureBindingTest, RaceAnimationReadsCurrentGuestLodWithoutDrainingWorker) {
+    Init();
+    Warm();
+    GxWorker::detail::g_active = true;
+    GX__InitTexObjLOD_80170a4c(kObject, GX_NEAR, GX_LINEAR, 0, 0, -0.5f, 1, 0, GX_ANISO_2);
+    ASSERT_FALSE(TextureBindingTest::commands.empty());
+    gFastRaceSceneTasks = true;
+    GX__GetTexObjLODAll_80170cbc(kObject, kOtherObject, kOtherObject + 4, 0, 0, kOtherObject + 8, 0, 0, 0);
+    gFastRaceSceneTasks = false;
+    EXPECT_FALSE(TextureBindingTest::commands.empty());
+    EXPECT_EQ(Memory::Read32(kOtherObject), uint32_t(GX_NEAR));
+    EXPECT_EQ(Memory::Read32(kOtherObject + 4), uint32_t(GX_LINEAR));
+    EXPECT_EQ(Memory::Read32(kOtherObject + 8), std::bit_cast<uint32_t>(-0.5f));
+    GX__GetTexObjLODAll_80170cbc(kObject, 0, 0, 0, 0, kOtherObject + 12, 0, 0, 0);
+    EXPECT_TRUE(TextureBindingTest::commands.empty());
+    EXPECT_EQ(Memory::Read32(kOtherObject + 12), Memory::Read32(kOtherObject + 8));
+}
+
 TEST_F(RuntimeTextureBindingTest, MetadataAndHostWritersRequireFullLoad) {
     Init();
     Warm();
@@ -344,6 +362,48 @@ TEST_F(RuntimeTextureBindingTest, DirtyAliasesAndAddressReuseUploadBeforeRebindi
     auto bytes = capture_fifo();
     decode_fifo(bytes);
     EXPECT_EQ(gxState().loadedTextures[0].data, GuestToHostPtr(kOtherPixels));
+}
+
+TEST_F(RuntimeTextureBindingTest, PaletteDescriptorIsVisibleBeforeWorkerRuns) {
+    GxWorker::detail::g_active = true;
+    GX__InitTlutObj_80170f80(kObject, kPixels, GX_TL_RGB565, 16);
+    EXPECT_EQ(Memory::Read32(kObject), GX_TL_RGB565 << 10);
+    EXPECT_EQ(Memory::Read32(kObject + 4), 0x64000800u);
+    EXPECT_EQ(Memory::Read16(kObject + 8), 16);
+
+    for (uint32_t offset = 0; offset < 12; offset += 4) {
+        Memory::Write32(kOtherObject + offset, Memory::Read32(kObject + offset));
+    }
+    GX__LoadTlut_80170fa8(kOtherObject, 0);
+    EXPECT_EQ(Memory::Read32(kOtherObject), (GX_TL_RGB565 << 10) | 0x200u);
+    Memory::Write32(kOtherObject + 4, 0x64000880u);
+    GxWorker::Sync();
+    ASSERT_TRUE(g_TlutObjMeta.contains(kOtherObject));
+    EXPECT_EQ(g_TlutObjMeta.at(kOtherObject).dataAddr, CanonicalizeGxMainRamAddress(kPixels));
+
+    Memory::Write32(kOtherObject, GX_TL_RGB5A3 << 10);
+    Memory::Write16(kOtherObject + 8, 32);
+    GX__LoadTlut_80170fa8(kOtherObject, 0);
+    GX__LoadTlut_80170fa8(kOtherObject, 19);
+    EXPECT_EQ(Memory::Read32(kOtherObject), (GX_TL_RGB5A3 << 10) | 0x3c0u);
+    GxWorker::Sync();
+    const auto& meta = g_TlutObjMeta.at(kOtherObject);
+    EXPECT_EQ(meta.dataAddr, CanonicalizeGxMainRamAddress(kOtherPixels));
+    EXPECT_EQ(meta.entries, 32);
+    EXPECT_EQ(meta.format, GX_TL_RGB5A3);
+}
+
+TEST_F(RuntimeTextureBindingTest, InvalidPaletteRewriteDoesNotLoadStaleData) {
+    GX__InitTlutObj_80170f80(kObject, kPixels, GX_TL_RGB565, 16);
+    GX__LoadTlut_80170fa8(kObject, 0);
+    ASSERT_FALSE(capture_fifo().empty());
+    Memory::Write16(kObject + 8, 0);
+    GX__LoadTlut_80170fa8(kObject, 0);
+    EXPECT_TRUE(capture_fifo().empty());
+    Memory::Write16(kObject + 8, 16);
+    Memory::Write32(kObject + 4, 0x64020000u);
+    GX__LoadTlut_80170fa8(kObject, 0);
+    EXPECT_TRUE(capture_fifo().empty());
 }
 
 TEST_F(RuntimeTextureBindingTest, PaletteFormatsAlwaysKeepFullPathAcrossTlutChanges) {

@@ -27,8 +27,7 @@
 #endif
 
 namespace GxWorker { void* NativeThreadHandle(); }
-void GxVertexStats(uint64_t out[12]);
-void GxFifoParserStats();  // gx_vertex.cpp  // gx_vertex.cpp
+void GxVertexStats(uint64_t out[3]);
 
 namespace {
 std::atomic<bool> g_running{false};  // never outside Windows
@@ -49,7 +48,7 @@ struct ThreadTimes {
 constexpr int kMaxDepth = 64;
 const char* g_profilePath = nullptr;  // the file the dump goes to
 std::thread g_sampler;
-Target g_targets[2] = {{"game"}, {"gx"}};
+Target g_targets[] = {{"game"}, {"gx"}, {"fifo"}};
 std::vector<ThreadTimes> g_threads;
 std::chrono::steady_clock::time_point g_wallStart;
 
@@ -94,7 +93,9 @@ void Walk(const CONTEXT& start, Target& t) {
     const size_t at = t.stacks.size();
     t.stacks.push_back(0);
     uint64_t depth = 0;
-    const uint64_t rspLow = c.Rsp, rspHigh = c.Rsp + (uint64_t(8) << 20);
+    MEMORY_BASIC_INFORMATION region{};
+    if (!VirtualQuery(reinterpret_cast<void*>(c.Rsp), &region, sizeof(region)) || region.State != MEM_COMMIT) return;
+    const uint64_t rspLow = c.Rsp, rspHigh = reinterpret_cast<uintptr_t>(region.BaseAddress) + region.RegionSize;
     while (depth < kMaxDepth && c.Rip > 0x10000) {
         t.stacks.push_back(c.Rip);
         ++depth;
@@ -102,10 +103,14 @@ void Walk(const CONTEXT& start, Target& t) {
         PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(c.Rip, &imageBase, nullptr);
         const uint64_t prevRsp = c.Rsp;
         if (fn == nullptr) {
-            if (c.Rsp < rspLow || c.Rsp + 8 > rspHigh) break;
+            if (depth != 1 || c.Rsp < rspLow || c.Rsp + 8 > rspHigh) break;
             c.Rip = *reinterpret_cast<const uint64_t*>(c.Rsp);
             c.Rsp += 8;
         } else {
+            // only unwind a frame pointer that still points into this stack
+            const auto* info = reinterpret_cast<const uint8_t*>(imageBase + fn->UnwindData);
+            const unsigned frameReg = info[3] & 15;
+            if (frameReg && (frameReg != 5 || c.Rbp < rspLow || c.Rbp >= rspHigh)) break;
             void* handlerData = nullptr;
             DWORD64 establisher = 0;
             RtlVirtualUnwind(UNW_FLAG_NHANDLER, imageBase, c.Rip, fn, &c, &handlerData, &establisher, nullptr);
@@ -139,6 +144,10 @@ bool TestProfiler_LoadMode() { return g_running && g_profileIntervalUs == 10000;
 namespace {
 void ProfilerStartSampling(const char* path, int intervalUs) {
 #ifdef _WIN32
+    for (auto& target : g_targets) {
+        target.stacks.clear();
+        target.samples = 0;
+    }
     g_profilePath = path;
     g_profileIntervalUs = intervalUs;
     constexpr DWORD kAccess = THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION;
@@ -149,7 +158,11 @@ void ProfilerStartSampling(const char* path, int intervalUs) {
         DuplicateHandle(GetCurrentProcess(), gx, GetCurrentProcess(), &g_targets[1].handle, kAccess, FALSE, 0);
     }
     g_threads.clear();
-    ForEachThread([](DWORD id, HANDLE h) { g_threads.push_back({id, Describe(h), CpuNanos(h)}); });
+    ForEachThread([&](DWORD id, HANDLE h) {
+        g_threads.push_back({id, Describe(h), CpuNanos(h)});
+        if (g_threads.back().name == "Aurora_FIFO_processor" && !g_targets[2].handle)
+            g_targets[2].handle = OpenThread(kAccess, FALSE, id);
+    });
     g_wallStart = std::chrono::steady_clock::now();
     g_running = true;
     g_sampler = std::thread([] {
@@ -185,6 +198,10 @@ void TestProfiler_Dump() {
     if (!g_running) return;
     g_running = false;
     g_sampler.join();
+    for (auto& target : g_targets) {
+        if (target.handle) CloseHandle(target.handle);
+        target.handle = nullptr;
+    }
     const double wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g_wallStart).count();
     const char* path = g_profilePath;
     FILE* f = path == nullptr ? nullptr : std::fopen(path, "w");
@@ -219,16 +236,10 @@ void TestProfiler_Dump() {
         }
     }
     std::fclose(f);
-    uint64_t v[12];
+    uint64_t v[3];
     GxVertexStats(v);
-    std::printf("[race-perf] vertex state: %llu queries, %llu synced; unknown after %llu other, %llu FIFO, %llu display list; %llu wrong\n",
-                (unsigned long long)v[0], (unsigned long long)v[1], (unsigned long long)v[2], (unsigned long long)v[3],
-                (unsigned long long)v[4], (unsigned long long)v[5]);
-    std::printf("[race-perf] vertex state: lists followed %llu, not followable %llu, already unknown %llu; "
-                "marks that mattered %llu other, %llu FIFO, %llu display list\n",
-                (unsigned long long)v[6], (unsigned long long)v[7], (unsigned long long)v[8], (unsigned long long)v[9],
-                (unsigned long long)v[10], (unsigned long long)v[11]);
-    GxFifoParserStats();
+    std::printf("[race-perf] vertex state: %llu queries, %llu synced, %llu wrong\n",
+                (unsigned long long)v[0], (unsigned long long)v[1], (unsigned long long)v[2]);
     std::printf("[race-perf] profile: %llu game / %llu gx samples -> %s\n", (unsigned long long)g_targets[0].samples,
                 (unsigned long long)g_targets[1].samples, path);
 #endif

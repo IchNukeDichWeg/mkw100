@@ -21,6 +21,7 @@
 #include "timebase_contract.h"
 #include "runtime_log.h"
 #include "os_internal.h"
+#include "os_host_call.h"
 
 namespace OsHleInternal {
 std::mutex gSleepTimerMutex;
@@ -107,6 +108,8 @@ void ScheduleSleepTimer(uint32_t threadPtr, uint64_t ticks)
 bool ProcessSleepTimers(CpuContext* cpu)
 {
     using Clock = std::chrono::steady_clock;
+
+    OsHostCall::ResumeCompleted(cpu);
 
     // Pop and process ONE due timer at a time, straight from the shared table. Resuming a
     // sleeper re-enters the scheduler (OSResumeThread -> SelectThread) and can switch fibers
@@ -429,6 +432,15 @@ extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx)
     CpuContext* cpu = ctx ? ctx : &GetPersistentCpuContext();
     const uint32_t queuePtr = cpu->gpr[3];
     
+    if (g_pacedDisplayQueue && queuePtr == g_pacedDisplayQueue) {
+        // yield to lower priority guest workers without waiting for another vblank.
+        const CpuContext saved = *cpu;
+        cpu->gpr[3] = 0;
+        cpu->gpr[4] = TimeBaseContract::NanosecondsToTicks(50000);
+        OS__SleepTicks_HLE_801aaca8(cpu);
+        *cpu = saved;
+        return;
+    }
     if (queuePtr == 0) {
         RT_LOG(RT_TAG_OS) << "OSSleepThread: null queue pointer!" << std::endl;
         return;
@@ -469,6 +481,9 @@ extern "C" void OSSleepThread_HLE_801aa9b8(CpuContext* ctx)
             OS__RestoreInterrupts_801a65d4(irqState);
             return;
         }
+
+        // The sleep goes ahead: late tick start times the drawing thread's work up to here.
+        VI_HLE_NoteGuestWait();
 
         // Mark thread as WAITING
         ::Memory::Write16(currentThread + 0x2C8u, 4);

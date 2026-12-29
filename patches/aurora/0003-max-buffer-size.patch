@@ -1,8 +1,14 @@
 diff --git a/lib/webgpu/gpu.cpp b/lib/webgpu/gpu.cpp
-index 6f4caab..ecf4476 100644
+index f4d6a4e..3db1544 100644
 --- a/lib/webgpu/gpu.cpp
 +++ b/lib/webgpu/gpu.cpp
-@@ -960,6 +960,8 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+@@ -973,10 +973,14 @@ bool initialize(AuroraBackend auroraBackend, bool allowCpu) {
+         .maxTextureArrayLayers = supportedLimits.maxTextureArrayLayers == 0 ? WGPU_LIMIT_U32_UNDEFINED
+                                                                             : supportedLimits.maxTextureArrayLayers,
+         .maxStorageBuffersPerShaderStage = 2,
++        // mkw100: past 2048 racers the storage buffer (192 MiB) is past WebGPU's 128 MiB default.
++        .maxStorageBufferBindingSize = supportedLimits.maxStorageBufferBindingSize,
+         .minUniformBufferOffsetAlignment =
              supportedLimits.minUniformBufferOffsetAlignment < 64 ? 64 : supportedLimits.minUniformBufferOffsetAlignment,
          .minStorageBufferOffsetAlignment =
              supportedLimits.minStorageBufferOffsetAlignment < 16 ? 16 : supportedLimits.minStorageBufferOffsetAlignment,

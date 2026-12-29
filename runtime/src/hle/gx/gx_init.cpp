@@ -1,5 +1,6 @@
 // gx_init.cpp - GX Initialization and FIFO Management
 #include "gx_internal.h"
+#include "gx_vtx_shadow.h"
 #include "runtime_log.h"
 
 #include <cstdio>
@@ -25,6 +26,7 @@ extern "C" GXFifoObj* GXInit(void* base, u32 size);
 extern "C" uint32_t GX__Init_8016b850(uint32_t fifoBase, uint32_t fifoSize)
 {
     GX_SYNC_INLINE();
+    if (GxVtxShadow::OnGameThread()) GxVtxShadow::g_tracker.Invalidate();
     const uint32_t kFifoObjAddr = MKW_GADDR(80343740);
     const uint32_t kGXDataAddr = MKW_GADDR(803437C0);
     constexpr uint32_t kGXDataSize = 0x600u;
@@ -250,6 +252,12 @@ PPC_NATIVE_OVERRIDE(80172EB4, GX__EndDisplayList_80172eb4, uint32_t, (), ());
 // ============================================================================
 
 extern "C" void GX__Flush_8016e654() {
+    // EGG flushes right after GXCopyDisp. The frame end already handed the worker every command and
+    // nothing was recorded since, so this flush must not begin the next frame; pending dirty state
+    // goes out with that frame's first draw.
+    if (GxWorker::ShouldDefer() && g_auroraFrameBeginDeferred) {
+        return;
+    }
     GX_DEFER_CALL0(GX__Flush_8016e654);
     GXFlush();
 }

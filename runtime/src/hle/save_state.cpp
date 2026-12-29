@@ -23,6 +23,8 @@
 #include "gx_worker.h"
 #include "hle/audio/ax_dsp.h"
 #include "hle/netplay.h"
+#include "hle_stubs.h"
+#include "local_vs.h"
 #include "host_context.h"
 #include "memory.h"
 #include "race_recorder.h"
@@ -378,7 +380,7 @@ void SaveStatePutAll() {
         if (part.load != nullptr) part.load();
     }
     GuestFiberManager::SaveStatePut();  // the main thread now is where it was then
-    GxWorker::MarkVtxDescUnknown();
+    GxWorker::g_vtxDescUnknown = true;
     g_saveStateFrame = g_saveState.frame;
     g_saveStateFramesSince = 0;
     g_saveStateLoaded = true;
@@ -557,6 +559,18 @@ REGISTER_NATIVE_WRAPPER_AS(0x8000951C, SaveState_Run_8000951c, "SaveState_Run_80
 extern "C" void SaveState_BeginFrame_8020fe24(CpuContext* ctx) {
     SaveStateLook();
     if (g_saveStateWish.load(std::memory_order_relaxed) != SaveStateWish::None) SaveStateGrant();
+    const uint32_t display = ctx->gpr[3];
+    const uint32_t info = Memory::Read32(MKW_GADDR(809BD730));
+    if (Memory::Read8(display + 8) == 2 && LocalVs::LargeField() &&
+        info && (Memory::Read32(info + 0x28) == 2 || Memory::Read32(info + 0x28) == 1) &&
+        !VI_HLE_LockstepEnabled() && !VI_HLE_TurboEnabled()) {
+        VI_HLE_PaceLargeRace();
+        // beginframe always sleeps at least once even if both retraces already passed.
+        struct ResetQueue { ~ResetQueue() { g_pacedDisplayQueue = 0; } } reset;
+        g_pacedDisplayQueue = display + 0x58;
+        MKW_GUEST_NEXT(8020FE24)(ctx);
+        return;
+    }
     MKW_GUEST_NEXT(8020FE24)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8020FE24, SaveState_BeginFrame_8020fe24, "SaveState_BeginFrame_8020fe24");

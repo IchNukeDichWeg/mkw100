@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstdlib>
 #include <iterator>
 #include <memory>
 #include <thread>
@@ -35,9 +36,12 @@ struct alignas(64) PerThread {
     Stats::Later later[48] = {};  // by caller; the last one takes all that do not fit
 };
 
+enum class State : uint8_t { Free, Claimed, Done };
+
 struct Loop {
     const Plan* plan = nullptr;
     uint32_t count = 0, end = 0;  // end: karts handed out (count - 1 with lastOnCaller)
+    bool schedule = false;
     Work work = nullptr;
     Around around = nullptr;
     void* user = nullptr;
@@ -47,7 +51,8 @@ struct Loop {
 };
 
 Loop g_loop;
-std::unique_ptr<std::atomic<uint8_t>[]> g_done;
+std::unique_ptr<std::atomic<State>[]> g_state;
+std::vector<uint32_t> g_claimEnd;                 // exclusive scan limit for each unfinished prefix
 std::vector<uint32_t> g_fenceBelow;               // per kart: 1 + the nearest fence below it, 0 without one
 uint32_t g_capacity = 0;
 PerThread g_perThread[kMaxThreads];
@@ -77,25 +82,61 @@ void WaitUntil(PerThread& me, Ready ready) {
 
 // seq_cst on purpose: of two threads finishing neighbours at least one has to see the other's kart, or `low` stays behind.
 void Done(uint32_t kart) {
-    g_done[kart].store(1);
+    g_state[kart].store(State::Done);
     uint32_t low = g_loop.low.load();
-    while (low < g_loop.count && g_done[low].load() != 0) {
-        if (g_loop.low.compare_exchange_weak(low, low + 1)) ++low;
+    if (low != kart) return;  // the worker publishing the prefix rechecks its new boundary
+    while (low < g_loop.count && g_state[low].load() == State::Done) {
+        // publish a whole completed run at once. the winner rechecks the boundary after publishing.
+        uint32_t next = low + 1;
+        while (next < g_loop.count && g_state[next].load() == State::Done) ++next;
+        if (!g_loop.low.compare_exchange_strong(low, next)) return;
+        low = next;
     }
 }
 
-void RunKart(uint32_t kart, int thread, PerThread& me) {
+// always start at the first unfinished kart. it has no outstanding dependencies, so even if
+// every later kart calls waitforearlier, the thread finishing the prefix can keep advancing it.
+bool ClaimReady(uint32_t& kart) {
+    const Plan& plan = *g_loop.plan;
+    const uint32_t low = g_loop.low.load(std::memory_order_acquire);
+    if (low >= g_loop.end) {
+        kart = g_loop.end;
+        return true;
+    }
+    const uint32_t end = g_claimEnd[low];
+    for (uint32_t i = low; i < end; ++i) {
+        if (g_state[i].load(std::memory_order_relaxed) != State::Free) continue;
+        uint32_t w = plan.first[i];
+        for (; w < plan.first[i + 1]; ++w) {
+            const uint32_t other = plan.waits[w];
+            if (other >= low && g_state[other].load(std::memory_order_acquire) != State::Done) break;
+        }
+        if (w != plan.first[i + 1]) continue;
+        State expected = State::Free;
+        if (g_state[i].compare_exchange_strong(expected, State::Claimed, std::memory_order_relaxed)) {
+            kart = i;
+            return true;
+        }
+    }
+    return false;
+}
+
+void WaitForDependencies(uint32_t kart, PerThread& me) {
     const Plan& plan = *g_loop.plan;
     if (const uint32_t fence = g_fenceBelow[kart]; fence != 0) {
-        WaitUntil(me, [&] { return g_done[fence - 1].load(std::memory_order_acquire) != 0; });
+        WaitUntil(me, [&] { return g_state[fence - 1].load(std::memory_order_acquire) == State::Done; });
     }
     if (g_fenceBelow[kart + 1] == kart + 1) {  // a fence itself
         WaitUntil(me, [&] { return g_loop.low.load(std::memory_order_acquire) >= kart; });
     }
     for (uint32_t w = plan.first[kart]; w < plan.first[kart + 1]; ++w) {
         const uint32_t other = plan.waits[w];
-        WaitUntil(me, [&] { return g_done[other].load(std::memory_order_acquire) != 0; });
+        WaitUntil(me, [&] { return g_state[other].load(std::memory_order_acquire) == State::Done; });
     }
+}
+
+void RunKart(uint32_t kart, int thread, PerThread& me) {
+    if (!g_loop.schedule) WaitForDependencies(kart, me);
     t_kart = kart;
     g_loop.work(g_loop.user, thread, kart);
     Done(kart);
@@ -108,7 +149,9 @@ void TakeKarts(int thread) {
     t_thread = thread;
     bool begun = false;  // a helper that comes too late for a kart does not set anything up
     for (;;) {
-        const uint32_t kart = g_loop.next.fetch_add(1, std::memory_order_relaxed);
+        uint32_t kart;
+        if (g_loop.schedule) WaitUntil(me, [&] { return ClaimReady(kart); });
+        else kart = g_loop.next.fetch_add(1, std::memory_order_relaxed);
         if (kart >= g_loop.end) break;
         if (!begun && g_loop.around != nullptr) g_loop.around(g_loop.user, thread, true);
         begun = true;
@@ -164,23 +207,42 @@ void Run(const Plan& plan, uint32_t count, Work work, Around around, void* user,
     const auto from = Clock::now();
     if (count > g_capacity) {
         g_capacity = count;
-        g_done = std::make_unique<std::atomic<uint8_t>[]>(count);
+        g_state = std::make_unique<std::atomic<State>[]>(count);
         g_fenceBelow.resize(count + 1);
+        g_claimEnd.resize(count);
     }
-    for (uint32_t i = 0; i < count; ++i) g_done[i].store(0, std::memory_order_relaxed);
-    for (uint32_t i = 0, f = 0, below = 0; i <= count; ++i) {
-        g_fenceBelow[i] = below;  // fences below i
-        if (f < plan.fences.size() && plan.fences[f] == i) {
-            below = i + 1;
-            ++f;
-        }
-    }
+    for (uint32_t i = 0; i < count; ++i) g_state[i].store(State::Free, std::memory_order_relaxed);
     const int helpers = std::min<int>(g_threads - 1, int(count) - 1);
     for (; g_started < helpers; ++g_started) std::thread(Helper, g_started + 1).detach();
 
+    static const bool schedule = [] {
+        const char* v = std::getenv("MKW100_TEST_SCHEDULE");
+        return v == nullptr || std::atoi(v) != 0;
+    }();
+    g_loop.schedule = schedule && count >= 512 && helpers > 0;
     g_loop.plan = &plan;
     g_loop.count = count;
     g_loop.end = lastOnCaller ? count - 1 : count;
+    if (g_loop.schedule) {
+        // a fence runs by itself. every earlier scan stops just before it.
+        constexpr uint32_t lookahead = 64;
+        uint32_t begin = 0;
+        for (const uint32_t fence : plan.fences) {
+            if (fence >= g_loop.end) break;
+            for (; begin < fence; ++begin) g_claimEnd[begin] = std::min(begin + lookahead, fence);
+            g_claimEnd[fence] = fence + 1;
+            begin = fence + 1;
+        }
+        for (; begin < g_loop.end; ++begin) g_claimEnd[begin] = std::min(begin + lookahead, g_loop.end);
+    } else {
+        for (uint32_t i = 0, f = 0, below = 0; i <= count; ++i) {
+            g_fenceBelow[i] = below;  // fences below i
+            if (f < plan.fences.size() && plan.fences[f] == i) {
+                below = i + 1;
+                ++f;
+            }
+        }
+    }
     g_loop.work = work;
     g_loop.around = around;
     g_loop.user = user;

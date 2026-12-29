@@ -17,6 +17,7 @@
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "guest_abi/wide_bytes.h"
 #include "hle/chaos.h"
 #include "hle/knockout.h"
 #include "local_vs.h"
@@ -25,7 +26,10 @@
 #include "hle/race_studio.h"
 #include "recomp_mod_loader.h"
 
+#include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <string>
 
@@ -69,13 +73,111 @@ void SetSlot(CpuContext* ctx, const CpuContext& saved, uint32_t player, uint32_t
     InvokeIndirectCpu(kSetItem, ctx);
 }
 
+// 807b8a9c checks both directions out to two hops. leave point changes and recovery to the game.
+bool SameItemPoint(uint32_t point, float x, float y, float z) {
+    using namespace MemoryInline;
+    const uint32_t id = FlatRead8(point);
+    if (id == 0xFF) return true;
+    const uint32_t map = FlatRead32(0x809BD6E8);
+    const uint32_t section = map ? FlatRead32(map + 0x18) : 0;
+    if (!section) return false;
+    const uint32_t count = FlatRead16(section + 4), points = FlatRead32(section);
+    if (id >= count || !points) return false;
+    const auto distance = [&](uint32_t pos) {
+        const float dx = x - float(FlatReadFloat32(pos));
+        const float dy = y - float(FlatReadFloat32(pos + 4));
+        const float dz = z - float(FlatReadFloat32(pos + 8));
+        return dx * dx + dy * dy + dz * dz;
+    };
+    const float here = distance(point + 4);
+    if (!(here < 144000000.f)) return false;
+    const auto farther = [&](uint32_t candidate) {
+        const uint32_t pos = candidate ? FlatRead32(candidate) : 0;
+        return pos && distance(pos) > here;
+    };
+    const uint32_t current = FlatRead32(points + 4 * id);
+    if (!current) return false;
+    for (uint32_t side = 0; side < 2; ++side) {
+        const uint32_t n = FlatRead8(current + 0x10 + side);
+        if (n > 6) return false;
+        for (uint32_t i = 0; i < n; ++i) {
+            const uint32_t next = FlatRead8(current + 4 + 6 * side + i);
+            if (next >= count) return false;
+            const uint32_t neighbor = FlatRead32(points + 4 * next);
+            if (!farther(neighbor)) return false;
+            for (uint32_t other = 0; other < 2; ++other) {
+                const uint32_t m = FlatRead8(neighbor + 0x10 + other);
+                if (m > 6) return false;
+                for (uint32_t j = 0; j < m; ++j) {
+                    const uint32_t end = FlatRead8(neighbor + 4 + 6 * other + j);
+                    if (end != id && (end >= count || !farther(FlatRead32(points + 4 * end)))) return false;
+                }
+            }
+        }
+    }
+    return true;
+}
+
+bool UpdateIdleItemPlayer(uint32_t player) {
+    using namespace MemoryInline;
+    static const bool enabled = std::getenv("MKW100_TEST_PLAIN_ITEM_PLAYER") == nullptr;
+    if (!enabled || !LocalVs::LargeField() || FlatRead32(player + kSlotItem) != 0x14 ||
+        FlatRead32(player + 0xC8) != 0x10 || FlatRead32(player + kRoulette) ||
+        FlatRead8(player + 0x1A) || FlatRead32(0x809C38C0) == 60) return false;
+    const uint32_t parts = FlatRead32(player), state = FlatRead32(parts + 4);
+    uint16_t flags = FlatRead16(player + kUseFlags);
+    const uint32_t state0 = FlatRead32(state + 4), state1 = FlatRead32(state + 8);
+    if ((flags & 0x1500) || (state0 & 0x10) || (state1 & 0x1B) ||
+        (FlatRead32(state + 0xC) & 0x020C0100) || (FlatRead32(state + 0x14) & 0x74E80)) return false;
+    const uint32_t id = WideBytes::Read(FlatRead32(parts) + 0x10);
+    if (!id) return false;
+    const uint32_t racers = FlatRead32(FlatRead32(0x809BD730) + 0xC);
+    const uint32_t input = FlatRead32(FlatRead32(racers + 4 * id) + 0x48);
+    if (FlatRead16(input + kButtons) & 4) return false;
+
+    const uint32_t body = FlatRead32(FlatRead32(parts + 8) + 0x90);
+    const uint32_t pos = FlatRead32(body + 4) + 0x68;
+    const float x = FlatReadFloat32(pos), y = FlatReadFloat32(pos + 4), z = FlatReadFloat32(pos + 8);
+    const float dx = x - float(FlatReadFloat32(player + 0x24));
+    const float dy = y - float(FlatReadFloat32(player + 0x28));
+    const float dz = z - float(FlatReadFloat32(player + 0x2C));
+    const float squared = dx * dx + dy * dy + dz * dz;
+    if (!(squared > 0) || !SameItemPoint(player + 0x44, x, y, z)) return false;
+
+    // update throw direction and smoothing even while the slot is empty.
+    const float stick = FlatReadFloat32(input + 0x30), previous = FlatReadFloat32(player + 0x23C);
+    FlatWriteFloat32Native(player + 0x23C, std::clamp(stick, previous - 1.f / 15, previous + 1.f / 15));
+    FlatWrite32(player + 0x240, FlatRead32(player + 0x240) - 1);
+    FlatWriteFloat32Native(player + 0x24, x);
+    FlatWriteFloat32Native(player + 0x28, y);
+    FlatWriteFloat32Native(player + 0x2C, z);
+    FlatWriteFloat32Native(player + 0x34, dx);
+    FlatWriteFloat32Native(player + 0x38, dy);
+    FlatWriteFloat32Native(player + 0x3C, dz);
+    float slope = dy / std::sqrt(squared);
+    if (state0 & 0x8000) slope = std::clamp(slope, -0.85f, 0.85f);
+    const float axis = (state1 & 0x408001) ? 0.f : float(FlatReadFloat32(body + 0xE8));
+    const float speed = FlatReadFloat32(FlatRead32(parts + 0x28) + 0xB0);
+    const float pitch = FlatReadFloat32(player + 0x40);
+    FlatWriteFloat32Native(player + 0x40, pitch + (0.9f * (axis + speed * (slope - axis)) - pitch) * 0.05f);
+    flags = (flags & 0x0D30) | 0x200;
+    const float aim = FlatReadFloat32(input + 0x34);
+    if (aim > 0.6f) flags |= 0x10;
+    else if (aim < 0.1f) flags &= ~0x10;
+    if (aim < -0.6f) flags |= 0x20;
+    else if (aim > -0.1f) flags &= ~0x20;
+    FlatWrite16(player + kUseFlags, flags);
+    FlatWrite16(player + 0x238, 0);
+    return true;
+}
+
 } // namespace
 
 // Item::Player::Update(this)
 extern "C" void ItemCycler_PlayerUpdate_80797928(CpuContext* ctx) {
     const uint32_t player = ctx->gpr[3];
     RaceStudio::BeforeItems(ctx, player);
-    if (!Knockout::GoneKart(player)) MKW_GUEST_NEXT(80797928)(ctx);  // an Item::Player starts with the kart's pointers too
+    if (!Knockout::GoneKart(player) && !UpdateIdleItemPlayer(player)) MKW_GUEST_NEXT(80797928)(ctx);
     RaceStudio::AfterItems(ctx, player);
     Chaos::RacerFrame(ctx, player);
     const LocalVs::ItemCycler mode = LocalVs::CurrentItemCycler();

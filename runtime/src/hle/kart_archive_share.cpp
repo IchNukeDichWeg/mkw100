@@ -40,16 +40,24 @@
 // animations of the full driver models; the low-detail ones have none.
 
 #include "abi_bridge.h"
+#include "aurora_extras.h"
 #include "guest_function_imports.h"
 #include "guest_abi/array_overflow.h"
+#include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
+#include "gx_worker.h"
+#include "kart_batch.h"
 #include "kart_workers.h"
+#include "light_pool.h"
 #include "memory.h"
 #include "runtime_log.h"
 #include "save_state.h"
 
 #include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <iterator>
@@ -77,15 +85,8 @@ constexpr uint32_t kArchiveMounts = 0x14;  // EGG::Archive
 constexpr uint32_t kPathMax = 0x100;       // ArchivesHolder::LoadArchives builds it in 0x100 bytes
 constexpr uint32_t kLogStep = 256;
 
-// ArchiveMgr's request to its loading thread: the task (its argument is the kind of archive) reads what
-// to load from the manager.
-constexpr uint32_t kShareArchiveMgr = 0x809BD738;       // ArchiveMgr*
-constexpr uint32_t kLoadArchiveTask = 0x80540038;
-constexpr uint32_t kLoadKart = 5;
-constexpr uint32_t kLoadPath = 0x4E8;              // char[0x40], without ".szs"
-constexpr uint32_t kLoadHeap = 0x528;              // EGG::Heap* the archive goes to
-
 std::mutex g_lock;
+uint32_t g_archiveEpoch = 1;
 std::map<std::pair<std::string, uint32_t>, uint32_t> g_loaded;  // (path, heap) -> a file holding it
 std::unordered_map<uint32_t, std::vector<uint32_t>> g_users;    // archive -> the files mounting it
 uint32_t g_shared = 0;
@@ -292,6 +293,264 @@ bool GivePaint(uint32_t model) {
 
 } // namespace
 
+
+namespace KartBatch {
+namespace {
+struct Frame {
+    std::vector<std::pair<uint32_t, uint32_t>> ranges;
+    std::unordered_set<uint32_t> submitted, materials;
+    std::unordered_map<uint32_t, uint32_t> recorded;
+    std::array<uint32_t, 4096> known{};
+    uint32_t templates = 0, lastArchive = 0;
+    std::vector<uint32_t> deferred;
+    bool trace = false;
+    uint32_t models = 0, repeated = 0, epoch = 0, sequence = 0, cached = 0;
+    bool capturing = false;
+};
+thread_local Frame frame;
+
+void LogRacers() {
+    const uint32_t manager = Memory::Read32(0x809C18F8);
+    if (!Memory::IsObjectRam(manager)) return;
+    const uint32_t players = Memory::Read32(manager + 0x20), count = WideBytes::Read(manager + 0x24);
+    if (!Memory::IsObjectRam(players) || count > PlayerSlots::kMaxPlayers) return;
+    const auto read = [](uint32_t p, uint32_t offset) { return Memory::IsObjectRam(p) ? Memory::Read32(p + offset) : 0; };
+    const auto drawn = [&](uint32_t director) {
+        return frame.submitted.contains(read(read(director, 0x10), 0));
+    };
+    uint32_t inView = 0, any = 0, both = 0, bodies = 0, drivers = 0, bullets = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t player = Memory::Read32(players + i * 4);
+        const uint32_t link = read(player, 0), clip = read(player, 0x6C);
+        if (clip && !(Memory::Read8(clip + 0x20) & 1)) ++inView;
+        const uint32_t body = read(link, 8), driver = read(link, 0x14);
+        const bool kart = drawn(read(body, 0x7C));
+        const bool rider = drawn(read(driver, 0x6C)) || drawn(read(driver, 0x70));
+        bodies += kart;
+        drivers += rider;
+        const bool bullet = drawn(read(read(link, 0x60), 0x34));
+        bullets += bullet;
+        any += (kart && rider) || bullet;
+        if (!(kart && rider) && !bullet)
+            RT_LOGF("kart-batch", "missing %u, clip %08x, state %08x, body %08x, driver %08x\n",
+                    i, read(clip, 0x20), read(read(link, 4), 0xC), read(read(body, 0x7C), 4), read(read(driver, 0x6C), 4));
+        both += kart && rider;
+    }
+    RT_LOGF("kart-batch", "racers %u, in view %u, unique racers submitted %u, bodies %u, drivers %u, both %u, bullets %u\n",
+            count, inView, any, bodies, drivers, both, bullets);
+}
+} // namespace
+
+void BeginFrame() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("MKW100_TEST_BATCH");
+        return !v || *v != '0';
+    }();
+    static const bool log = std::getenv("MKW100_TEST_BATCH_LOG") != nullptr;
+    static uint32_t frames = 0;
+    static const bool audit = std::getenv("MKW100_TEST_BATCH_AUDIT") != nullptr;
+    frame.trace = audit || (log && ++frames % 60 == 0);
+    if (frame.trace) frame.submitted.clear();
+    if (!enabled || !kRacerInstancing) return;
+    frame.ranges.clear();
+    frame.known.fill(0);
+    frame.templates = 0;
+    frame.materials.clear();
+    frame.deferred.clear();
+    frame.models = frame.repeated = frame.cached = 0;
+    ++frame.sequence;
+    // only the split-screen cpu archives have rigid kart and driver models
+    const std::lock_guard lock(g_lock);
+    static const bool cache = std::getenv("MKW100_TEST_NO_CACHE") == nullptr;
+    const uint32_t race = Memory::Read32(0x809BD730);
+    if (frame.lastArchive != g_archiveEpoch || !frame.sequence) {
+        frame.recorded.clear();
+        frame.lastArchive = g_archiveEpoch;
+    }
+    const uint32_t stage = race ? Memory::Read32(race + 0x28) : 0;
+    frame.epoch = cache && (stage == 1 || stage == 2) ? g_archiveEpoch : 0;
+    for (const auto& [key, file] : g_loaded) {
+        if (!key.first.ends_with("_4.szs") || !Shareable(file)) continue;
+        const uint32_t start = Memory::Read32(file + kFileBuffer);
+        frame.ranges.emplace_back(start, start + Memory::Read32(file + kFileSize));
+    }
+    std::sort(frame.ranges.begin(), frame.ranges.end());
+}
+
+void EndFrame() {
+    if (frame.trace) {
+        frame.trace = false;
+        LogRacers();
+        RT_LOGF("kart-batch", "archives %zu, draws %u, templates %u, repeats %u, original %zu, materials skipped %zu, cached %u\n",
+                frame.ranges.size(), frame.models, frame.templates, frame.repeated,
+                frame.models - frame.repeated - frame.templates, frame.deferred.size(), frame.cached);
+    }
+    frame.ranges.clear();
+}
+
+bool CpuResource(uint32_t res) {
+    if (!res || frame.ranges.empty()) return false;
+    auto& cached = frame.known[((res >> 5) ^ (res >> 17)) & (frame.known.size() - 1)];
+    if (cached == res) return true;
+    const auto after = std::upper_bound(frame.ranges.begin(), frame.ranges.end(), res,
+        [](uint32_t a, const auto& range) { return a < range.first; });
+    if (after == frame.ranges.begin() || res >= std::prev(after)->second) return false;
+    cached = res;
+    return true;
+}
+
+static bool DeferMaterial(uint32_t object) {
+    static const bool keep = std::getenv("MKW100_TEST_KEEP_MATERIAL") != nullptr;
+    if (keep || frame.ranges.empty()) return false;
+    const uint32_t res = MemoryInline::FlatRead32(object + kModelRes);
+    if (!CpuResource(res) || MemoryInline::FlatRead32(object + kModelTevColours) ||
+        (MemoryInline::FlatRead32(object + 0xD4) && (MemoryInline::FlatRead16(object + 0xDA) & 0x32))) return false;
+    if (!frame.epoch && frame.materials.insert(res).second) return false;
+    frame.deferred.push_back(object);
+    return true;
+}
+
+// sorting can put another instance first in the draw pass. run its material task before recording.
+static void EnsureMaterial(CpuContext* ctx, void (*draw)(CpuContext*)) {
+    const auto at = std::find(frame.deferred.begin(), frame.deferred.end(), ctx->gpr[3]);
+    if (at == frame.deferred.end()) return;
+    *at = frame.deferred.back();
+    frame.deferred.pop_back();
+    const CpuContext saved = *ctx;
+    ctx->gpr[4] = 2;
+    ctx->gpr[5] = ctx->gpr[6] = 0;
+    draw(ctx);
+    *ctx = saved;
+}
+
+bool Draw(CpuContext* ctx, bool simple, void (*draw)(CpuContext*)) {
+    const uint32_t object = ctx->gpr[3], task = ctx->gpr[4];
+    if (task == 2 && !simple) return DeferMaterial(object);
+    if (task - 6 > 1 || frame.capturing || (!frame.trace && frame.ranges.empty())) return false;
+    if ((MemoryInline::FlatRead32(object + 0xCC) & (1u << (task - 1))) || !MemoryInline::FlatRead32(object + 0x110 + (task - 6) * 4)) return false;
+    if (frame.trace) frame.submitted.insert(object);
+    const uint32_t res = MemoryInline::FlatRead32(object + kModelRes);
+    if (!CpuResource(res)) return false;
+    ++frame.models;
+    const auto original = [&] {
+        if (!simple) EnsureMaterial(ctx, draw);
+        return false;
+    };
+    // leave per-model callbacks and custom paint to the guest
+    if ((MemoryInline::FlatRead32(object + 0xD4) && (MemoryInline::FlatRead16(object + 0xDA) & (1u << (task - 2)))) ||
+        (!simple && MemoryInline::FlatRead32(object + kModelTevColours))) return original();
+
+    // scnmdlsimple::getviewposmtxarray, 0x80072970
+    const uint32_t base = MemoryInline::FlatRead32(object + 0xF4);
+    const uint32_t count = MemoryInline::FlatRead16(object + 0x102), slot = MemoryInline::FlatRead8(object + 0x101);
+    if (!Memory::IsObjectRam(base) || !count || slot >= MemoryInline::FlatRead8(object + 0x100)) return original();
+    const uint32_t pos = base + slot * ((count * 48 + 31) & ~31u);
+    std::array<float, 12> view;
+    for (uint32_t i = 0; i < view.size(); ++i) {
+        view[i] = MemoryInline::FlatReadFloat32(pos + i * 4);
+        if (!std::isfinite(view[i])) return original();
+    }
+    const float det = view[0] * (view[5] * view[10] - view[6] * view[9]) -
+                      view[1] * (view[4] * view[10] - view[6] * view[8]) +
+                      view[2] * (view[4] * view[9] - view[5] * view[8]);
+    if (std::abs(det) < 1e-10f) return original();
+
+    const uint32_t key = res | (task - 6);
+    if (!frame.templates) GxWorker::Run([epoch = frame.epoch] { aurora_racer_model(0, epoch, nullptr); });
+    auto& last = frame.recorded.try_emplace(key, frame.sequence - 1).first->second;
+    if (last == frame.sequence) {
+        GxWorker::Run([key, view] { aurora_racer_model(3, key, view.data()); });
+        ++frame.repeated;
+        return true;
+    }
+    last = frame.sequence;
+    ++frame.templates;
+    // stagger pose refreshes. every draw still uses the racer's current transform.
+    if (frame.epoch && ((frame.sequence + (key >> 5)) % 64) &&
+        aurora_racer_cached(frame.epoch, key)) {
+        GxWorker::Run([key, view] { aurora_racer_model(4, key, view.data()); });
+        ++frame.cached;
+        return true;
+    }
+    if (!simple) EnsureMaterial(ctx, draw);
+    GxWorker::Run([key, view] { aurora_racer_model(1, key, view.data()); });
+    const LightPool::Drawing drawing(object, task);
+    frame.capturing = true;
+    draw(ctx);
+    frame.capturing = false;
+    GxWorker::Run([key] { aurora_racer_model(2, key, nullptr); });
+    return true;
+}
+// make the two guest comparators' priority and depth reads once per object.
+static void Sort(uint32_t gather, uint32_t pass) {
+    const uint32_t objects = MemoryInline::FlatRead32(gather + 4 + pass * 4);
+    const uint32_t count = MemoryInline::FlatRead32(gather + 0x10 + pass * 4);
+    if (count < 2) return;
+    struct Entry {
+        uint32_t object, priority;
+        float z;
+    };
+    static thread_local std::vector<Entry> order;
+    order.clear();
+    order.reserve(count);
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t object = MemoryInline::FlatRead32(objects + i * 4);
+        const float z = MemoryInline::FlatReadFloat32(object + 0x98);
+        order.push_back({object, MemoryInline::FlatRead8(object + 0xD0 + pass), std::isfinite(z) ? (pass ? z : -z) : 0.f});
+    }
+    std::sort(order.begin(), order.end(), [](const Entry& a, const Entry& b) {
+        if (a.priority != b.priority) return a.priority < b.priority;
+        return a.z < b.z;
+    });
+    for (uint32_t i = 0; i < count; ++i) MemoryInline::FlatWrite32(objects + i * 4, order[i].object);
+}
+
+extern "C" void KartBatch_ZSort_8006fff0(CpuContext* ctx) {
+    if (frame.ranges.empty()) return MKW_GUEST_NEXT(8006FFF0)(ctx);
+    Sort(ctx->gpr[3], 0);
+    Sort(ctx->gpr[3], 1);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8006FFF0, KartBatch_ZSort_8006fff0, "KartBatch_ZSort_8006fff0");
+
+extern "C" void RaceHeap_ScnMdlG3dProc_80074770(CpuContext*);
+extern "C" void LightPool_SimpleG3dProc_800714b0(CpuContext*);
+
+static void DrawList(CpuContext* ctx, uint32_t pass) {
+    const uint32_t gather = ctx->gpr[3], mode = ctx->gpr[4], sp = ctx->gpr[1], lr = ctx->lr;
+    const uint32_t objects = MemoryInline::FlatRead32(gather + 4 + pass * 4);
+    const uint32_t count = MemoryInline::FlatRead32(gather + 0x10 + pass * 4);
+    Memory::Write32(sp + 4, lr);
+    Memory::Write32(sp - 0x20, sp);
+    ctx->gpr[1] = sp - 0x20;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t object = MemoryInline::FlatRead32(objects + i * 4);
+        const uint32_t proc = MemoryInline::FlatRead32(MemoryInline::FlatRead32(object) + 0xC);
+        ctx->lr = pass ? 0x80070BAC : 0x80070B1C;
+        ctx->gpr[3] = object;
+        ctx->gpr[4] = 6 + pass;
+        ctx->gpr[5] = 0;
+        ctx->gpr[6] = mode;
+        if (proc == 0x80074770) RaceHeap_ScnMdlG3dProc_80074770(ctx);
+        else if (proc == 0x800714B0) LightPool_SimpleG3dProc_800714b0(ctx);
+        else InvokeIndirectCpu(proc, ctx);
+    }
+    ctx->gpr[1] = sp;
+    ctx->lr = lr;
+}
+
+extern "C" void KartBatch_DrawOpa_80070ac0(CpuContext* ctx) {
+    if (frame.ranges.empty()) return MKW_GUEST_NEXT(80070AC0)(ctx);
+    DrawList(ctx, 0);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80070AC0, KartBatch_DrawOpa_80070ac0, "KartBatch_DrawOpa_80070ac0");
+
+extern "C" void KartBatch_DrawXlu_80070b50(CpuContext* ctx) {
+    if (frame.ranges.empty()) return MKW_GUEST_NEXT(80070B50)(ctx);
+    DrawList(ctx, 1);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80070B50, KartBatch_DrawXlu_80070b50, "KartBatch_DrawXlu_80070b50");
+} // namespace KartBatch
+
 // Kart::StarAnmMgr::SetModelColorsImpl(this, ModelDirector*): the racer's paint on one model.
 extern "C" void KartShare_SetModelColours_8056be20(CpuContext* ctx) {
     // Karts may run on several threads (kart_loops.cpp). In the game's order, and before g_lock: this stores colours, which sends the GX
@@ -349,35 +608,11 @@ bool KartShare_ArchiveFileLoad(CpuContext* ctx) {
     const uint32_t buffer = Memory::Read32(file + kFileBuffer);
     if (Memory::Read32(file + kFileState) != kStateMounted || buffer == 0) return true;
     std::lock_guard<std::mutex> lock(g_lock);
+    ++g_archiveEpoch;
     g_loaded[key] = file;
     g_users[buffer] = {file};  // a new archive, whatever an old one at this address left behind
     return true;
 }
-
-// EGG::TaskThread::Request(this, function, argument, result). ArchiveMgr::LoadKartArchive (0x80540E3C)
-// hands every racer's archive to the loading thread and waits for it frame by frame (WaitForLoad,
-// 0x805400A0): at least one frame of 60 a second per racer, 2 min 45 s at 10240, and again for the race
-// after a course intro. An archive that only mounts a loaded copy is done right here instead.
-extern "C" void KartShare_TaskRequest_80242c18(CpuContext* ctx) {
-    if (ctx->gpr[4] == kLoadArchiveTask && ctx->gpr[5] == kLoadKart && WideBytes::Enabled()) {
-        const uint32_t manager = Memory::Read32(kShareArchiveMgr);
-        bool loaded = false;
-        if (manager != 0) {
-            const std::pair<std::string, uint32_t> key{GuestPath(manager + kLoadPath) + ".szs", Memory::Read32(manager + kLoadHeap)};
-            std::lock_guard<std::mutex> lock(g_lock);
-            const auto file = g_loaded.find(key);
-            loaded = file != g_loaded.end() && Shareable(file->second);
-        }
-        if (loaded) {
-            ctx->gpr[3] = kLoadKart;
-            InvokeIndirectCpu(kLoadArchiveTask, ctx);
-            ctx->gpr[3] = 1;  // requested, and done: nothing left to wait for
-            return;
-        }
-    }
-    MKW_GUEST_NEXT(80242C18)(ctx);
-}
-REGISTER_NATIVE_WRAPPER_AS(0x80242C18, KartShare_TaskRequest_80242c18, "KartShare_TaskRequest_80242c18");
 
 // Before the heap spanning [start, end) is emptied or destroyed (race_heap.cpp): forget the files
 // and archives in it.

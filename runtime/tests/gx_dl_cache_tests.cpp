@@ -75,6 +75,17 @@ void EntryBudgetAndRecency() {
     Require(!cache.Find(3) && cache.Find(1), "unvalidated probe refreshed recency");
 }
 
+void HotSlotCollisionAndEviction() {
+    Cache cache{2, 8};
+    Require(Store(cache, 1, 4) && Store(cache, 4097, 4), "collision setup failed");
+    auto* a = cache.Find(1);
+    auto* b = cache.Find(4097);
+    Require(a && b && a != b && cache.Find(1) == a, "collision hid a retained entry");
+    Require(Store(cache, 8193, 4) && !cache.Find(1) && cache.Find(4097) == b, "stale hit after eviction");
+    cache.Clear();
+    Require(!cache.Find(4097), "stale hit after clear");
+}
+
 void ByteBudgetAndReplacement() {
     Cache cache{3, 12};
     Require(Store(cache, 1, 4) && Store(cache, 2, 4) && Store(cache, 3, 4), "byte-budget setup failed");
@@ -256,7 +267,7 @@ void LiveBytesStillInvalidateRetainedRecords() {
     Require(!probe(untrackedAddress, bytes.size(), layout), "untracked writes bypassed digest validation");
 }
 
-void RawProbeAndScanUseTheSameCapture() {
+void SourceRecordsSkipTheDigestUntilAWriteNotification() {
     constexpr uint32_t address = 0x80020000;
     constexpr uint64_t layout = 0x12345678;
     constexpr std::array<uint8_t, 4> original{0x90, 0, 1, 7};
@@ -283,21 +294,83 @@ void RawProbeAndScanUseTheSameCapture() {
         Require(cache.Insert(key, std::move(record), size), "raw validation setup failed");
     }
     {
+        // No notification since the record was validated: its owned copy is submitted as is.
         DisplayListBytes bytes{guest.data(), size};
-        Require(!Probe(cache, bytes, address, size, layout, generation),
-                "unchanged generation bypassed raw-byte validation");
+        const auto* hit = Probe(cache, bytes, address, size, layout, generation);
+        Require(hit != nullptr && hit->stream[3] == 7, "unchanged generation re-validated a source record");
+    }
+    GxGuestWrite::NotifyWrite(address, size);
+    const auto bumped = GxGuestWrite::GenerationForRange(address, size);
+    Require(bumped != generation, "write notification did not bump the generation");
+    {
+        DisplayListBytes bytes{guest.data(), size};
+        Require(!Probe(cache, bytes, address, size, layout, bumped),
+                "bumped generation reused a source record over changed bytes");
         const auto* rescanned = bytes.Data();
         guest.back() = 7;
         Require(rescanned[3] == 42 && bytes.Digest() != cache.Find(key)->contentDigest,
                 "stale-hit scan did not retain the probed bytes");
+        Require(cache.Find(key)->writeGeneration == generation, "rejected probe refreshed the generation");
     }
     {
         DisplayListBytes bytes{guest.data(), size};
-        const auto* hit = Probe(cache, bytes, address, size, layout, generation);
-        Require(hit != nullptr, "unchanged raw bytes missed");
+        const auto* hit = Probe(cache, bytes, address, size, layout, bumped);
+        Require(hit != nullptr && hit->writeGeneration == bumped, "unchanged raw bytes missed after a write");
         guest.back() = 42;
         Require(hit->stream[3] == 7, "raw hit submitted bytes different from the probe");
     }
+    {
+        // Validated at the new generation, the record skips the digest again.
+        DisplayListBytes bytes{guest.data(), size};
+        Require(Probe(cache, bytes, address, size, layout, bumped) != nullptr,
+                "revalidated source record did not skip the digest");
+    }
+    Record untracked = *cache.Find(key);
+    untracked.listAddr = 0xF0000000;
+    untracked.writeGeneration = GxGuestWrite::kUntracked;
+    Require(cache.Insert(MakeIdentityKey(0xF0000000, size, layout), std::move(untracked), size),
+            "untracked source setup failed");
+    DisplayListBytes bytes{guest.data(), size};
+    Require(!Probe(cache, bytes, 0xF0000000, size, layout, GxGuestWrite::kUntracked),
+            "untracked source record skipped its digest");
+}
+
+void LayoutHashCoversEveryScanFieldAndNoPadding() {
+    using GxDisplayListScanCache::HashVtxLayout;
+    struct Layout {
+        GXAttrType desc[26];
+        VtxAttrFmt fmt[8][26];
+    };
+    // Struct padding holds garbage here and zeros in the value-initialized copy.
+    alignas(Layout) unsigned char storage[sizeof(Layout)];
+    std::memset(storage, 0xA5, sizeof(storage));
+    auto* dirty = new (storage) Layout;
+    for (auto& type : dirty->desc) type = GX_NONE;
+    for (auto& row : dirty->fmt) {
+        for (auto& fmt : row) {
+            fmt.cnt = GX_POS_XYZ;
+            fmt.type = GX_F32;
+            fmt.frac = 0;
+        }
+    }
+    Layout clean{};
+    const uint64_t base = HashVtxLayout(clean.desc, clean.fmt);
+    Require(HashVtxLayout(dirty->desc, dirty->fmt) == base, "struct padding reached the layout hash");
+
+    const auto differs = [&](auto&& mutate, const char* message) {
+        Layout changed = clean;
+        mutate(changed);
+        Require(HashVtxLayout(changed.desc, changed.fmt) != base, message);
+    };
+    differs([](Layout& l) { l.desc[GX_VA_POS] = GX_INDEX16; }, "vertex descriptor change kept the hash");
+    differs([](Layout& l) { l.desc[GX_VA_TEX7] = GX_DIRECT; }, "last descriptor change kept the hash");
+    differs([](Layout& l) { l.fmt[0][GX_VA_POS].cnt = GX_POS_XY; }, "component count change kept the hash");
+    differs([](Layout& l) { l.fmt[3][GX_VA_CLR0].type = GX_RGBA8; }, "component type change kept the hash");
+    differs([](Layout& l) { l.fmt[7][GX_VA_TEX7].frac = 1; }, "fraction change kept the hash");
+    differs([](Layout& l) { l.fmt[1][GX_VA_POS].frac = 1; }, "format row change kept the hash");
+    // Values wider than a byte still count in full.
+    differs([](Layout& l) { l.desc[0] = static_cast<GXAttrType>(0x100); }, "wide descriptor value was truncated");
+    differs([](Layout& l) { l.fmt[0][0].type = static_cast<GXCompType>(0x100); }, "wide type value was truncated");
 }
 
 struct LegacyCache {
@@ -383,6 +456,7 @@ int main(int argc, char** argv) {
             Benchmarks();
         } else {
             EntryBudgetAndRecency();
+            HotSlotCollisionAndEviction();
             ByteBudgetAndReplacement();
             BytePressureSkipsEmptyRecords();
             AllocationFailurePreservesVictims();
@@ -391,7 +465,8 @@ int main(int argc, char** argv) {
             BoundedRejectionsMakeProgress();
             ClearAndPointerLifetime();
             LiveBytesStillInvalidateRetainedRecords();
-            RawProbeAndScanUseTheSameCapture();
+            SourceRecordsSkipTheDigestUntilAWriteNotification();
+            LayoutHashCoversEveryScanFieldAndNoPadding();
             std::cout << "display-list scan cache tests passed\n";
         }
         return 0;

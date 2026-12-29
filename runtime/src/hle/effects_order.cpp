@@ -22,10 +22,12 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
+#include "local_vs.h"
 #include "memory.h"
 #include "runtime_log.h"
 
 #include <cstdint>
+#include <cstdlib>
 
 namespace {
 
@@ -108,6 +110,7 @@ extern "C" void EffectsOrder_Update_8067de14(CpuContext* ctx) {
         MKW_GUEST_NEXT(8067DE14)(ctx);
         return;
     }
+    if (LocalVs::LargeField() && LocalVs::SimulationOnlyTick()) return;
     const uint32_t self = ctx->gpr[3];
     const uint32_t screen = ctx->gpr[4];
     const Order o{Memory::Read32(self + kRank), Memory::Read32(self + kOrder), Memory::Read32(self + kDistance),
@@ -117,6 +120,7 @@ extern "C" void EffectsOrder_Update_8067de14(CpuContext* ctx) {
         RT_LOGF("effects-order", "past 255 racers: screen %u orders %d karts natively\n", screen, o.count);
     }
 
+    const float farLimit = LocalVs::LargeField() ? 2000.f * 2000.f : Memory::ReadFloat32(kFarDistance);
     const float ownDistance = Memory::ReadFloat32(kConstants + 0x34);
     const float clippedDistance = Memory::ReadFloat32(kConstants + 0x38);
     const float farDistance = Memory::ReadFloat32(kConstants + 0x3C);
@@ -139,7 +143,7 @@ extern "C" void EffectsOrder_Update_8067de14(CpuContext* ctx) {
         }
         const float distance = Memory::ReadFloat32(clip + 4u * screen + kClipDistance);
         Memory::WriteFloat32(o.distance + at, distance);
-        if (distance >= Memory::ReadFloat32(kFarDistance)) {
+        if (distance >= farLimit) {
             Memory::Write32(o.state + at, kFar);
             Memory::WriteFloat32(o.distance + at, farDistance);
         } else {
@@ -174,3 +178,68 @@ extern "C" void EffectsOrder_Update_8067de14(CpuContext* ctx) {
     }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8067DE14, EffectsOrder_Update_8067de14, "EffectsOrder_Update_8067de14");
+
+bool EffectsOrder_Hidden(uint32_t holder) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("MKW100_TEST_FAST_FX");
+        return !v || std::atoi(v) != 0;
+    }();
+    // let the visibility transition retire existing effects before throttling
+    return enabled && LocalVs::LargeField() && Memory::Read8(holder + 7) && Memory::Read8(holder + 8);
+}
+
+static void AdvanceThunderTimers(CpuContext* ctx, uint32_t holder) {
+    using namespace MemoryInline;
+    // both strike timers run independently of the holder's frame count.
+    const uint32_t bolt = FlatRead32(holder + 0x4C);
+    const uint32_t cloud = FlatRead32(holder + 0x50);
+    if (bolt == 70 || cloud == 70) {
+        // let the game retire the flash and switch to the shrink effect on time.
+        MKW_GUEST_FUNC(8069DBA4)(ctx);
+        return;
+    }
+    if (bolt < 690) FlatWrite32(holder + 0x4C, bolt + 1);
+    if (cloud < 540) FlatWrite32(holder + 0x50, cloud + 1);
+}
+
+static void TraceThunderEffects(uint32_t holder) {
+    const uint32_t info = Memory::Read32(MKW_GADDR(809BD730));
+    if (!info || Memory::Read32(info + 0x28) != 2) return;
+    const uint32_t tick = Memory::Read32(info + 0x20);
+    static uint32_t last, total, bolts, clouds, live, overdue;
+    if (tick != last) {
+        if (total && ((last >= 598 && last <= 680) || last % 60 == 0)) {
+            RT_LOGF("effects-order", "tick %u: holders %u, strikes %u, clouds %u, live flashes %u, overdue %u\n",
+                    last, total, bolts, clouds, live, overdue);
+        }
+        last = tick;
+        total = bolts = clouds = live = overdue = 0;
+    }
+    const bool bolt = Memory::Read32(holder + 0x4C) <= 70;
+    const bool cloud = Memory::Read32(holder + 0x50) <= 70;
+    const bool flash = Memory::Read8(holder + 0xBC) != 0;
+    ++total;
+    bolts += bolt;
+    clouds += cloud;
+    live += flash;
+    overdue += flash && !bolt && !cloud;
+}
+
+extern "C" void EffectsOrder_PlayerUpdate_80693d84(CpuContext* ctx) {
+    const uint32_t holder = ctx->gpr[3];
+    static const bool trace = std::getenv("MKW100_TEST_ITEMS") != nullptr;
+    const bool skipped = LocalVs::SimulationOnlyTick() && LocalVs::LargeField();
+    if (skipped || EffectsOrder_Hidden(holder)) {
+        const uint32_t frame = Memory::Read32(holder + 0x130);
+        // stagger offscreen emitters and keep their clocks in step with the race
+        if (skipped || ((frame + (holder >> 3)) % 15) != 0) {
+            Memory::Write32(holder + 0x130, frame + 1);
+            AdvanceThunderTimers(ctx, holder);
+            if (trace) TraceThunderEffects(holder);
+            return;
+        }
+    }
+    MKW_GUEST_NEXT(80693D84)(ctx);
+    if (trace) TraceThunderEffects(holder);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80693D84, EffectsOrder_PlayerUpdate_80693d84, "EffectsOrder_PlayerUpdate_80693d84");

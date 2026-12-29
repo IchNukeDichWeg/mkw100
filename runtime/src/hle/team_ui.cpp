@@ -14,6 +14,7 @@
 
 #include "teams.h"
 #include "hle/knockout.h"
+#include "hle/race_display.h"
 #include "save_state.h"
 
 #include "abi_bridge.h"
@@ -288,7 +289,10 @@ void TeamUiMapDepth(uint32_t marker) {
 extern "C" void TeamUi_MapCharacterPosition_807eb3cc(CpuContext* ctx) {
     const uint32_t marker = ctx->gpr[3];
     gInMapMarker = Teams::Active();
-    MKW_GUEST_NEXT(807EB3CC)(ctx);
+    {
+        const RaceDisplay::MapMarker shown(ctx, marker, WideBytes::Read(marker + kMapPlayer));  // the racer filmed
+        MKW_GUEST_NEXT(807EB3CC)(ctx);
+    }
     gInMapMarker = false;
     TeamUiMapDepth(marker);
 }
@@ -313,6 +317,16 @@ void TeamUiMapTrace(uint32_t marker) {
             TeamUiInRam(root) ? Memory::Read8(root + kPaneAlpha) : 0, chara, TeamUiInRam(chara) ? Memory::Read8(chara + kPaneFlag) : 0,
             TeamUiInRam(chara) ? Memory::Read8(chara + kPaneAlpha) : 0);
 }
+
+// CtrlRace2DMap::OnUpdate(this): F10 "Show the minimap" off hides the whole map with its markers (UIControl +0x80, any value but 0, also
+// stops the drawing of what is in it). The game itself only writes 0 or 1 there, so a 2 is ours to take back.
+extern "C" void TeamUi_MapUpdate_807eab3c(CpuContext* ctx) {
+    const uint32_t hidden = ctx->gpr[3] + kMarkerHidden;
+    if (!LocalVs::ShowMinimap()) Memory::Write8(hidden, 2);
+    else if (Memory::Read8(hidden) == 2) Memory::Write8(hidden, 0);
+    MKW_GUEST_NEXT(807EAB3C)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807EAB3C, TeamUi_MapUpdate_807eab3c, "TeamUi_MapUpdate_807eab3c");
 
 // CtrlRace2DMapCharacter::OnUpdate(this)
 extern "C" void TeamUi_MapCharacterUpdate_807eb250(CpuContext* ctx) {
@@ -665,7 +679,10 @@ REGISTER_NATIVE_WRAPPER_AS(0x807E9F5C, TeamUi_ConfirmTeamInit_807e9f5c, "TeamUi_
 // up/down picks a setting and left/right changes it; both columns are redrawn after a change.
 extern "C" void TeamUi_ControlUpdate_8063db00(CpuContext* ctx) {
     const uint32_t control = ctx->gpr[3];
-    MKW_GUEST_NEXT(8063DB00)(ctx);
+    {
+        const RaceDisplay::ItemWarning warning(control);  // none for another racer
+        MKW_GUEST_NEXT(8063DB00)(ctx);
+    }
     HudSpeedometerUpdate(ctx, control);  // hud_speedometer.cpp: our HUD speedometers
     for (const auto& row : g_awardRowTints) {  // the ceremony's team rows
         if (row.control != control || Memory::Read32(control) != row.vtable) continue;

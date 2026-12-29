@@ -9,6 +9,7 @@
 // layer's caches must be notified explicitly that these bytes changed.
 extern "C" void GxNotifyGuestRamDmaWrite(uint32_t addr, uint32_t size);
 #include "hle/base_skins.h"
+#include "hle/mixed_karts.h"
 #include "hle/my_stuff.h"
 #include "hle/storage/riivolution.h"
 #include "ppc_runtime.h"
@@ -1074,6 +1075,12 @@ extern "C" void DVDInit_8015EA1C()
     // mkw100: the CPU racers' skins in the base game (hle/base_skins.cpp).
     if (const auto skins = BaseSkins::ChosenDiscFolder()) {
         ScanDirectory(skins->host, skins->prefix, /*recursive=*/false, /*addNewFiles=*/true);
+    }
+    // mkw100: kart files the disc does not have, for any character in any vehicle (hle/mixed_karts.cpp).
+    if (const auto mixed = MixedKarts::Make(GetDvdRoot()); !mixed.error.empty()) {
+        FailDvd("mixed_karts", "--race-any-vehicle could not be prepared", mixed.error);
+    } else if (mixed.folder) {
+        ScanDirectory(*mixed.folder, "/Race/Kart", /*recursive=*/false, /*addNewFiles=*/true);
     }
     // mkw100: the player's My Stuff folder outranks the mods and the disc (hle/my_stuff.cpp).
     if (const auto myStuff = MyStuff::ActiveFolder()) {

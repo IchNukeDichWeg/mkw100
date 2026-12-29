@@ -39,6 +39,8 @@ struct Place { float x, y, z; };
 std::vector<Place> RespawnPlaces(CpuContext* ctx, const Place& at, float backX, float backZ);
 // The floor under (x, z), looked for from y down to y - depth, to 20 units.
 bool FloorBelow(CpuContext* ctx, float x, float y, float z, float depth, float& floor);
+// Whether a ball there touches the road or a wall one can see (tv_camera.cpp).
+bool Meets(CpuContext* ctx, float x, float y, float z, float radius);
 // A wall on the straight way between two places, at most `most` units from the first (cpu_way.cpp).
 bool WallAhead(CpuContext* ctx, const Place& from, const Place& to, float most);
 // A straight way with floor all along and no wall, up to the floor `to` is on.

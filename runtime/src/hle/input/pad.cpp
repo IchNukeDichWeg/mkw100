@@ -5,6 +5,7 @@
 #include "memory.h"
 #include "hle/controller_status_contract.h"
 #include "input_bindings.h"
+#include "local_vs.h"
 #include "runtime_log.h" // R26_PAD_TRACE
 #include "wiimote_host.h"
 #include "motion_trick.h"
@@ -14,7 +15,11 @@
 #include <cstdio>
 #include <cstdint>
 #include <cstdlib>
+#include <cctype>
 #include <cstring>
+#include <sstream>
+#include <string>
+#include <vector>
 
 #include <SDL3/SDL_gamepad.h>
 #include <dolphin/pad.h>
@@ -128,6 +133,7 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
     MotionTrick::Apply(statuses);
     // --race-auto only; with netplay the scripted driver steers this client's own racer.
     AutoDriver::FillPad(statuses[0], Netplay::Active() ? Netplay::LocalSlot() : 0);
+    if (!Netplay::Active()) AutoDriver::FillLocalPads(statuses);
     if (const int wfcTest = Netplay::WfcTestPad(); wfcTest >= 0) {
         if (statuses[0].err != PAD_ERR_NONE) {
             statuses[0] = PADStatus{};
@@ -163,6 +169,60 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
         }
         if (reads >= 600 && (reads % uint32_t(every)) < 6) {
             statuses[0].button |= PAD_BUTTON_A;
+        }
+    }
+    // DIAG MKW100_TEST_MENU_KEYS="600 A 60 L L R*90 r shot": pad 0 plays this, a step after the other: a number waits that many reads,
+    // A B U D L R press that button (l r u d: the stick) for 6 reads or *<reads>, 24 reads apart, any other word goes to the log.
+    // 2:A presses on controller 2 (to 4); a controller that has steps counts as connected from the start.
+    if (static const char* const keys = std::getenv("MKW100_TEST_MENU_KEYS"); keys != nullptr) {
+        struct Step { char key; uint32_t hold, gap; std::string word; uint32_t pad = 0; };
+        static const std::vector<Step> steps = [] {
+            std::vector<Step> all;
+            std::istringstream text(keys);
+            for (std::string word; text >> word;) {
+                uint32_t pad = 0;
+                if (word.size() > 2 && word[0] >= '1' && word[0] <= '4' && word[1] == ':') {
+                    pad = uint32_t(word[0] - '1');
+                    word.erase(0, 2);
+                }
+                const size_t star = word.find('*');
+                const bool key = std::strchr("ABUDLRudlr", word[0]) != nullptr && (word.size() == 1 || star == 1);
+                if (std::isdigit(static_cast<unsigned char>(word[0]))) all.push_back({0, 0, uint32_t(std::stoul(word)), ""});
+                else if (key) all.push_back({word[0], star == 1 ? uint32_t(std::stoul(word.substr(2))) : 6u, 24, "", pad});
+                else all.push_back({0, 0, 1, word});
+            }
+            return all;
+        }();
+        static size_t at = 0;
+        static uint32_t reads = 0;
+        static const uint32_t pads = [] { uint32_t most = 0; for (const Step& step : steps) most = std::max(most, step.pad); return most + 1; }();
+        for (uint32_t i = 0; i < pads; ++i) {
+            if (statuses[i].err == PAD_ERR_NONE) continue;
+            statuses[i] = PADStatus{};
+            statuses[i].err = PAD_ERR_NONE;
+        }
+        if (at >= steps.size()) {
+            AutoDriver::MenuKeysDone();
+        } else {
+            const Step& step = steps[at];
+            if (reads == 0 && !step.word.empty()) RT_LOGF("menu-keys", "%s: %d racers wanted\n", step.word.c_str(), LocalVs::WantedCount());
+            if (reads < step.hold) {
+                PADStatus& pad = statuses[step.pad];
+                switch (step.key) {
+                case 'A': pad.button |= PAD_BUTTON_A; break;
+                case 'B': pad.button |= PAD_BUTTON_B; break;
+                case 'U': pad.button |= PAD_BUTTON_UP; break;
+                case 'D': pad.button |= PAD_BUTTON_DOWN; break;
+                case 'L': pad.button |= PAD_BUTTON_LEFT; break;
+                case 'R': pad.button |= PAD_BUTTON_RIGHT; break;
+                case 'u': pad.stickY = 100; break;
+                case 'd': pad.stickY = -100; break;
+                case 'l': pad.stickX = -100; break;
+                case 'r': pad.stickX = 100; break;
+                default: break;
+                }
+            }
+            if (++reads >= step.hold + step.gap) { ++at; reads = 0; }
         }
     }
     // R26_PAD_TRACE: host-to-guest PAD sample. Do not synthesize inputs.

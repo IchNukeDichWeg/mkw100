@@ -1,4 +1,5 @@
 #pragma once
+#include <string_view>
 #include <cstdint>
 #include <vector>
 struct CpuContext;
@@ -11,6 +12,8 @@ void TestItems(CpuContext* ctx, uint32_t raceinfo);
 void PollFinishNow(CpuContext* ctx);
 // Everybody still racing finishes now, in the order they are in, from this race time on (knockout.cpp).
 void FinishRace(CpuContext* ctx, uint32_t ms);
+// --race-end-after-first=<seconds>: offline, the race ends this long after the first racer finished; the others finish in their places.
+bool ParseEndAfterFirst(std::string_view arg);
 // Adaptive frame skip past 12 racers: 30 FPS rendering while the race cannot keep 60, every race frame.
 void AdaptiveFramerate(CpuContext* ctx);
 // The running race at half rendering rate (on) or as AdaptiveFramerate has it (off), for a netplay
@@ -33,6 +36,9 @@ int CpuSpeedBoost(int tier);
 int LapKoPerLap();  // --race-very-hard / --race-impossible, for this run only
 // Racers for the next single-player VS series, 1..PlayerSlots::kMaxPlayers (F10 and the VS rules page).
 int DesiredCount();
+// The setting itself and the most it may hold: past MaxRacers it counts from the next start of the game (F10, the racers row of the rules pages).
+int WantedCount();
+int MaxSetting();
 // The most racers this start of this product runs.
 int MaxRacers();
 // The same online, where nobody has tried more than 255.
@@ -59,7 +65,20 @@ void SetDesiredCount(int count);
 void KoKeep(const std::vector<uint32_t>& kept);
 // [local_vs] laps (F10): laps for offline GP and VS races, 1..9; 0 keeps the game's 3 (race_laps.cpp).
 int Laps();
-bool CrowdThrough();  // past 255 racers: karts in a jam near the camera pass through each other (far_pairs.cpp)
+// [local_vs] crowd (F10): what karts in a crowd near the camera do (far_pairs.cpp), in races of kCrowdRacers and more. With fewer, all
+// karts are solid everywhere.
+constexpr uint32_t kCrowdRacers = 600;
+enum class CrowdRule { Push, Through, Solid };
+CrowdRule Crowd();
+CrowdRule CrowdRuleOf(std::string_view name);  // "push", "through" or "solid"; the default for anything else
+// [local_vs] items_out (F10): how many items may be out in the whole race before the boxes stop giving triple shells and bananas
+// (item_limits.cpp): the game's 30, 30 up to 255 racers and then more, up to as many as the field from 1,000, or always as many as the field.
+enum class ItemsOut { Original, Some, Field };
+constexpr ItemsOut kItemsOutDefault = ItemsOut::Some;
+ItemsOut CurrentItemsOut();
+std::vector<uint32_t> PlayerCharacters();  // of the human racers, 1 to 4, as the menus have them
+bool CarefulCpus();  // computer racers fall off and get stuck less (cpu_way.cpp)
+void CarefulCpusThisRun();  // --race-careful-cpus
 bool PlaceSound();  // the sound when a player's place changes, in any race (rank_sound_pitch.cpp)
 void SetBootLaps(int laps);  // --race-laps, for this run only
 // The results after the race roll by themselves from your place up to the winner ([local_vs] results_scroll, F10; --race-results=scroll for
@@ -73,7 +92,11 @@ int BootLaps();
 int BootCpuTier();
 void ResetBootOptions();
 // Expanded (13+) offline VS balancing, F10 and Config.toml [local_vs] scoring / item_distribution.
-enum class Scoring : uint32_t { ClassicSpread, ClassicTop12, Linear };
+enum class Scoring : uint32_t { Steps, ClassicSpread, ClassicTop12, Linear };
+// F10 "Show the minimap" ([local_vs] minimap, default on); display only.
+bool ShowMinimap();
+// F10 "Your own Thunder Cloud makes you giant" ([local_vs] mega_cloud, default off): on, offline, and no mod that may have its own.
+bool MegaCloud();
 enum class ItemDistribution : uint32_t { Even, Generous, Tight, ClassicTop11 };
 ItemDistribution CurrentItemDistribution();
 // Debug item cycler (runtime/src/hle/item_cycler.cpp), any offline race.

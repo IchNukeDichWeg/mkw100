@@ -323,10 +323,24 @@ REGISTER_NATIVE_WRAPPER_AS(0x805911D8, Cc200_GetDriftState_805911d8, "Cc200_GetD
 
 // loadhook sites (array-sites.txt). 1: Audio::EngineMgr::Update's status flags read as 2 while that
 // kart brake drifts in 200cc, as Pulsar's BrakeDriftingSoundWrapper. 2 (a byte): a racer count of at most 256, for
-// course objects that make an effect for every racer and only play it for those with a screen or by the id's low byte.
+// course objects that make an effect for every racer and only play it for those with a screen, or for the first 256 (below).
 extern "C" uint32_t MKW100_LoadHook(uint32_t base, int32_t disp, uint32_t id) {
     if (id == 2) return std::min<uint32_t>(WideBytes::Read(base + uint32_t(disp)), 0x100);
     const uint32_t word = Memory::Read32(base + uint32_t(disp));
     if (id == 1 && g_ccis200 && disp == 0x4 && BrakeDriftingNow(base)) return 2;
     return word;
 }
+
+// Objects::TruckChimSmk::OnCollision(this, kart, reaction, .., push), the mine carts of Wario's Gold Mine: plays the touching racer's
+// own effect out of the 256 made above. A later racer has none, so for them only what the kart needs: no push, the same reaction.
+// (Their number read whole found an empty entry and the game jumped to address 0: 1,000 racers, 29.12.2026.)
+extern "C" void ChimneySmoke_OnCollision_806df3f4(CpuContext* ctx) {
+    if (WideBytes::Read(Memory::Read32(Memory::Read32(ctx->gpr[4])) + 0x10) < 0x100) {
+        MKW_GUEST_NEXT(806DF3F4)(ctx);
+        return;
+    }
+    const uint32_t still = Memory::Read32(0x808A0540);  // 0.0, as the game writes it
+    for (uint32_t i = 0; i < 12; i += 4) Memory::Write32(ctx->gpr[7] + i, still);
+    ctx->gpr[3] = ctx->gpr[5];
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806DF3F4, ChimneySmoke_OnCollision_806df3f4, "ChimneySmoke_OnCollision_806df3f4");

@@ -521,7 +521,31 @@ REGISTER_NATIVE_WRAPPER_AS(0x807223A4, StartCheck_LakituStartRespawn_807223a4, "
 // floor of the course collision), 0x80571D04 (a fall boundary AREA), 0x80571D98, or
 // Kart::Collision::UpdateRespawn. Past 12 racers the first 24 calls are logged with the caller and
 // the kart's +0x6C AREA index.
+// MKW100_TEST_BOOSTS (cpu_way.cpp): every call for racer 0, and how many by reason for all. The game sends a computer racer back from
+// 0x807456C0, the last step of its driver's recovery (AI vtable 0x808CB678): 0x80744DAC looks every 31 frames, and 15 looks in a row
+// with less than 200 units between them are enough, on the road too; so are 600 frames of trying to get free (0x807451D8).
 extern "C" void StartCheck_ActivateOOB_80573b00(CpuContext* ctx) {
+    static const bool all = std::getenv("MKW100_TEST_BOOSTS") != nullptr;
+    if (all && start_route::Ram(ctx->gpr[3])) {
+        uint32_t chain[6]{}, sp = ctx->gpr[1];
+        for (uint32_t& c : chain) {
+            if (!start_route::Ram(sp)) break;
+            sp = Memory::Read32(sp);
+            if (!start_route::Ram(sp)) break;
+            c = Memory::Read32(sp + 4);
+        }
+        const uint32_t self = ctx->gpr[3], link = Memory::Read32(self + 4), manager = Memory::Read32(0x809C18F8);
+        const uint32_t karts = start_route::Ram(manager) ? Memory::Read32(manager + 0x20) : 0, kart = start_route::Ram(karts) ? Memory::Read32(karts) : 0;
+        const bool stuck = ctx->lr == 0x807456E8 || chain[0] == 0x807456E8 || chain[1] == 0x807456E8, you = start_route::Ram(kart) && Memory::Read32(kart) == link;
+        static uint32_t calls = 0, sent = 0;
+        ++calls;
+        sent += stuck;
+        if (you || calls % 500 == 0) {
+            RT_LOGF("boosts", "%s out of course%s: lr %08X from %08X %08X %08X %08X %08X, area %d, collision %08X %08X %08X; so far %u of all karts, %u by the driver's recovery\n",
+                    you ? "racer 0" : "a kart", stuck ? " (the driver's recovery: stuck)" : "", ctx->lr, chain[0], chain[1], chain[2], chain[3], chain[4],
+                    int(int16_t(Memory::Read16(self + 0x6C))), Memory::Read32(self + 0x2C), Memory::Read32(self + 0x70), Memory::Read32(self + 0x74), calls, sent);
+        }
+    }
     static uint32_t logged = 0;
     const uint32_t racedata = Memory::Read32(start_route::kRacedata);
     if (logged < 24 && start_route::Ram(racedata) && WideBytes::Read(racedata + 0x24) > 12) {

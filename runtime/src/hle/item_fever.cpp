@@ -614,7 +614,10 @@ REGISTER_NATIVE_WRAPPER_AS(0x8190E210, RrItemFever_Reset90E0_8190e210, "RrItemFe
 // at 0x8079992C (Update) and 0x80799AB0 (UpdateTotalItemCountMinus30). Item Fever rewrites both
 // immediates when a race loads: -100 with Item Rain on, -30 off (0x818413C4). Translated code keeps
 // -30, so the writes are let through to memory and the wrappers apply the immediate found there.
-// Unpatched (the base game, Retro Rewind) the word holds -30 and nothing changes.
+// Unpatched (the base game, Retro Rewind) the word holds -30.
+// Past 12 racers the 30 grows with the field (item_limits.cpp).
+int32_t ItemLimits_ItemsOut(int32_t stock);
+bool g_itemsOutUnscaled = false;  // inside Item::Manager::Update, which writes the field and then runs the racers' items
 namespace {
 
 constexpr uint32_t kItemManagerReserve = 0x42C;
@@ -633,14 +636,16 @@ void ApplyReserveImmediate(CpuContext* ctx, uint32_t word, ::GuestFunctions::Ent
     const uint32_t field = manager + kItemManagerReserve;
     const uint32_t before = Memory::Read32(field);
     Memory::Write32(field, kReserveUnset);
+    g_itemsOutUnscaled = true;
     next(ctx);
+    g_itemsOutUnscaled = false;
     const uint32_t written = Memory::Read32(field);
     if (written == kReserveUnset) {
         Memory::Write32(field, before);
         return;
     }
     const int32_t immediate = static_cast<int16_t>(Memory::Read32(word) & 0xFFFF);
-    Memory::Write32(field, written + static_cast<uint32_t>(immediate - kStockReserveImmediate));
+    Memory::Write32(field, written + static_cast<uint32_t>(-ItemLimits_ItemsOut(-immediate) - kStockReserveImmediate));
 }
 
 } // namespace

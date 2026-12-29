@@ -15,6 +15,7 @@
 #include "race_recorder.h"
 #include "hle/chaos.h"
 #include "hle/knockout.h"
+#include "hle/race_display.h"
 #include "hle/race_studio.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -71,6 +72,8 @@ extern "C" int g_gxFrameCount;
 namespace AxDspHle {
 void SetMixWorkerEnabled(bool enabled);
 }
+
+extern const char* const kMkw100Version;  // game/setup_version.cpp
 
 namespace settings_overlay {
 namespace {
@@ -1736,9 +1739,10 @@ void DrawRestartPrompt() {
 }
 
 void DrawTopBar() {
-    // MKW100_TEST_SHOW=chaos: the settings open at the Chaos page, for a picture of it (=panel: race_studio.cpp).
-    static bool showChaos = [] { const char* v = std::getenv("MKW100_TEST_SHOW"); return v != nullptr && std::string_view(v) == "chaos"; }();
-    if (showChaos) SetTopBarVisible(true);
+    // MKW100_TEST_SHOW=chaos, localvs or odds: the settings open at that page, for a picture of it (=panel: race_studio.cpp).
+    static const std::string_view show = [] { const char* v = std::getenv("MKW100_TEST_SHOW"); return std::string_view(v != nullptr ? v : ""); }();
+    static const bool showChaos = show == "chaos", showLocalVs = show == "localvs" || show == "odds";
+    if (showChaos || showLocalVs) SetTopBarVisible(true);
     if (!g_topBarVisible) {
         return;
     }
@@ -1767,6 +1771,7 @@ void DrawTopBar() {
 
     ImGui::TextUnformatted("WiiCompiled");
     ImGui::Separator();
+    if (showLocalVs && !ImGui::IsPopupOpen("Local VS")) ImGui::OpenPopup("Local VS");
     if (ImGui::BeginMenu("Local VS")) {
         LocalVs::DrawSettings();
         ImGui::EndMenu();
@@ -1804,6 +1809,16 @@ void DrawTopBar() {
         ImGui::EndMenu();
     }
 
+    if (const std::string_view version = kMkw100Version; !version.empty()) {
+        // Which version this is, for bug reports; also the second line of the log.
+        const std::string number(version.substr(0, version.find('+')));
+        if (ImGui::BeginMenu(("Version " + number).c_str())) {
+            ImGui::Text("MKW100 %s", number.c_str());
+            if (number.size() < version.size()) ImGui::TextDisabled("Built from %s", std::string(version.substr(number.size() + 1)).c_str());
+            ImGui::TextDisabled("CHANGELOG.md in the mkw100 folder says what is new.");
+            ImGui::EndMenu();
+        }
+    }
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, viewport->Size.y * 0.75f));
     if (ImGui::BeginMenu("Controller settings")) {
         DrawControllerSettings();
@@ -2025,6 +2040,7 @@ void Draw() noexcept {
     DrawRecordingOverlay();
     LocalVs::DrawHud();
     Knockout::DrawHud();
+    RaceDisplay::DrawHud();
     SaveState::DrawHud();
     RaceStudio::DrawPanel();
     NetplayPanel::Draw();

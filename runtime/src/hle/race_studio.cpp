@@ -7,6 +7,7 @@
 #include "hle/knockout.h"
 #include "hle/netplay.h"
 #include "hle/tv_camera.h"
+#include "hle/race_display.h"
 #include "memory.h"
 #include "runtime_exit.h"
 #include "runtime_log.h"
@@ -440,6 +441,8 @@ void RaceStudio::DrawPanel() {
             }
             ImGui::EndCombo();
         }
+        TvCamera::DrawSettings();
+        RaceDisplay::DrawSetting();
         ImGui::TextUnformatted("Offline only. A race with this help is not a clean result.");
     }
     ImGui::End();

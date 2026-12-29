@@ -26,6 +26,7 @@
 // A race with it differs from one without (same seed, different result): the CPU drivers' models
 // are not animated, so the race takes another course from the start.
 
+#include "hle/base_skins.h"
 #include "abi_bridge.h"
 #include "runtime_config.h"
 #include "guest_abi/player_slots.h"
@@ -170,7 +171,7 @@ extern "C" void DriverController_CreateModelDirectors_807d21f8(CpuContext* ctx) 
     const uint32_t handle = ctx->gpr[6];
     if (Memory::IsObjectRam(handle)) {
         const uint32_t racer = WideBytes::Read(handle + KartLod_HandleRacer);
-        if (racer < KartLod_Racers && g_lowDetail[racer]) Memory::Write8(ctx->gpr[3] + KartLod_DriverCpuModel, 1);
+        if ((racer < KartLod_Racers && g_lowDetail[racer] && !BaseSkins::FullDriver(racer)) || BaseSkins::LightDriver(racer)) Memory::Write8(ctx->gpr[3] + KartLod_DriverCpuModel, 1);
     }
     MKW_GUEST_NEXT(807D21F8)(ctx);
 }

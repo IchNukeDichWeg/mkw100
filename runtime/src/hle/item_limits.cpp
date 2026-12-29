@@ -17,10 +17,16 @@
 
 #include "kart_workers.h"
 #include "abi_bridge.h"
+#include "boot_race.h"
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
 #include "guest_abi/wide_bytes.h"
+#include "hle/base_skins.h"
 #include "hle/chaos.h"
+#include "hle/knockout.h"
+#include "hle/landing_items.h"
+#include "hle/netplay.h"
+#include "local_vs.h"
 #include "memory.h"
 #include "recomp_mod_loader.h"
 #include "runtime_log.h"
@@ -29,6 +35,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 namespace {
@@ -70,6 +77,11 @@ constexpr uint32_t kFieldRollSeed = 0x9E3779B9u;
 uint32_t gFieldRollState = kFieldRollSeed;
 MKW_SAVE_STATE(gFieldRollState);
 
+// This race's, taken at its start. Online every game has to have the same.
+LocalVs::ItemsOut gItemsOut = LocalVs::kItemsOutDefault;
+MKW_SAVE_STATE(gItemsOut);
+constexpr uint32_t kItemsOutStock = 255, kItemsOutWholeField = 1000;  // "some": the game's 30 up to the first, as many as the field from the second
+
 uint32_t ItemPlayerCount() {
     const uint32_t racedata = Memory::Read32(kItemRacedata);
     return racedata == 0 ? 0 : WideBytes::Read(racedata + 0x24);
@@ -77,18 +89,49 @@ uint32_t ItemPlayerCount() {
 
 } // namespace
 
+// How many items may be out or held in the whole race, all kinds together: 30 in the game, for 12 racers. With more, no box gives triple
+// shells or bananas (Item::SlotData::DecideItem leaves out items 16 to 18), and the oldest item of each kind that has lain for 5 seconds goes
+// (Item::Obj::TryDisappearDueToExcess). A big field is over 30 a second after the first boxes: 3 triples in 3,756 boxes with 1,024 racers.
+// So it may grow with the field (F10 "Items out at once", LocalVs::ItemsOut). What that costs on Luigi Circuit (29.12.2026), against 30:
+//   255 racers: 60 items 12% of the speed, 90 18%, 160 20%, 320 and more 16%
+//   504 racers: 120 items nothing that can be measured, 320 and more 6%
+//   1,024 and 10,240 racers, as many as the field (30 for every 12): 3%
+// (100 racers run at the full 60 with any number, so nothing shows there.) "Some" keeps 30 up to 255 racers and then grows, 140 at 504 and the
+// whole field's from 1,000. Item::Manager +0x42C is the count minus this number (item_fever.cpp).
+// MKW100_TEST_ITEMS_OUT=30 is the game's own, to compare.
+int32_t ItemLimits_ItemsOut(int32_t stock) {
+    static const int32_t test = [] {
+        const char* text = std::getenv("MKW100_TEST_ITEMS_OUT");
+        return text == nullptr ? 0 : int32_t(std::strtol(text, nullptr, 0));
+    }();
+    if (test > 0) return test;
+    const uint32_t players = ItemPlayerCount();
+    if (!kScaleItemLimits || players <= kItemStockPlayers || stock <= 0 || gItemsOut == LocalVs::ItemsOut::Original) return stock;
+    const uint32_t field = uint32_t(stock) * players / kItemStockPlayers;
+    if (gItemsOut == LocalVs::ItemsOut::Field || players >= kItemsOutWholeField) return int32_t(field);
+    if (players <= kItemsOutStock) return stock;
+    const float share = float(players - kItemsOutStock) / float(kItemsOutWholeField - kItemsOutStock);
+    return std::max(stock, int32_t(float(field) * share * share));
+}
+extern bool g_itemsOutUnscaled;
+
 // Item::ObjProperties::ComputeCapacities. The Item::Manager constructor (0x807992D8) copies every
 // race's properties fresh from StaticR (0x80790AFC) and then calls this, so the limits read here
 // are always the stock ones.
 extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
     const uint32_t players = ItemPlayerCount();
-    gFieldRollState = kFieldRollSeed;
+    gItemsOut = Netplay::Active() ? LocalVs::kItemsOutDefault : LocalVs::CurrentItemsOut();
+    gFieldRollState = kFieldRollSeed ^ BootRace::RaceNumberMix();
+    if (gFieldRollState == 0) gFieldRollState = 1;  // it would stay 0
     if (kScaleItemLimits && players > kItemStockPlayers) {
+        // Everybody a custom character past 4096 racers: their models need the room (an item takes about 3 KB), and 60% of the items
+        // is still far more than are ever out at once. With only one item in the boxes the others get less anyway, below.
+        const uint32_t share = players > 4096 && BaseSkins::Everybody() && Chaos::OnlyItem() < 0 ? 60 : 100;
         for (uint32_t i = 0; i < kItemObjKinds; ++i) {
             const uint32_t address = kItemObjProperties + i * kItemObjStride + kItemObjLimit;
             const uint32_t stock = Memory::Read32(address);
             if (!KeepsStockLimit(i)) {
-                Memory::Write32(address, (stock * players + kItemStockPlayers - 1) / kItemStockPlayers);
+                Memory::Write32(address, (stock * players * share / 100 + kItemStockPlayers - 1) / kItemStockPlayers);
             }
             RT_LOGF("item-limits", "%u players: item object %u limit %u -> %u\n", players, i, stock, Memory::Read32(address));
         }
@@ -103,6 +146,16 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
             RT_LOGF("item-limits", "only item %d: item object %u limit %u\n", only, object, wanted);
         }
     }
+    // ... and past 4096 racers not more than 1000 of the others, which only come from the item rain then: an item takes about 3 KB, and
+    // the 54,000 of 10,000 racers 170 MB. The mushroom (3) stays: it is what a box gives when the item has run out.
+    if (const int only = Chaos::OnlyItem(); only >= 0 && players > 4096) {
+        const uint32_t object = Memory::Read32(kItemTable + uint32_t(only) * 0x1C + 0x4);
+        for (uint32_t i = 0; i < kItemObjKinds; ++i) {
+            const uint32_t address = kItemObjProperties + i * kItemObjStride + kItemObjLimit;
+            if (i != object && i != 3 && Memory::Read32(address) > 1000) Memory::Write32(address, 1000);
+        }
+        RT_LOGF("item-limits", "only item %d: at most 1000 of the others\n", only);
+    }
     // Many blue shells (chaos option): room for those on their way.
     if (const uint32_t shells = Chaos::BlueShellsAtOnce(); shells != 0) {
         const uint32_t address = kItemObjProperties + 5 * kItemObjStride + kItemObjLimit;
@@ -112,6 +165,7 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
         const uint32_t address = kItemObjProperties + 9 * kItemObjStride + kItemObjLimit;
         if (Memory::Read32(address) < bombs) Memory::Write32(address, bombs);
     }
+    LandingItems::OnItemProperties(kItemObjProperties, ItemPlayerCount());
     MKW_GUEST_NEXT(80790FB8)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80790FB8, ItemObjProperties_ComputeCapacities_80790fb8, "ItemObjProperties_ComputeCapacities_80790fb8");
@@ -146,14 +200,20 @@ uint32_t NextFieldRoll() {
 void KartLoops_Decides(bool on);  // kart_loops.cpp: the roulette looks at all karts
 static void ItemSlot_Decide(CpuContext* ctx) {
     KartLoops_Decides(true);
+    // Items for everybody (chaos options) come while Item::Manager::Update runs, between its writing the number with 30 and the wrapper's correction.
+    const uint32_t manager = g_itemsOutUnscaled ? Memory::Read32(0x809C3618) : 0, out = manager != 0 ? Memory::Read32(manager + 0x42C) : 0;
+    if (manager != 0) Memory::Write32(manager + 0x42C, out + uint32_t(30 - ItemLimits_ItemsOut(30)));
     MKW_GUEST_NEXT(807BB42C)(ctx);
+    if (manager != 0) Memory::Write32(manager + 0x42C, out);
     KartLoops_Decides(false);
 }
 
 // ItemSlotData::DecideItem(this, boxType, position, isHuman, hasTriple, player) -> ItemId.
-extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
-    KartWorkers::WaitForEarlier();  // karts may run on several threads (kart_loops.cpp): in the game's order
-    const uint32_t players = ItemPlayerCount();
+static void ItemSlot_DecideForRace(CpuContext* ctx) {
+    // The table has a row for every place of the field that started (item_slots.cpp). With most of it knocked out the places left were
+    // all in its front rows: no lightning, star or Bullet Bill for anybody. The box goes by the place among those still in.
+    const uint32_t started = ItemPlayerCount(), players = Knockout::StillIn(started);
+    ctx->gpr[5] = Knockout::PlaceInField(ctx->gpr[5], started);
     const CpuContext entry = *ctx;
     ItemSlot_Decide(ctx);
     if (const uint32_t item = Chaos::ItemFor(ctx->gpr[3]); item != ctx->gpr[3] || Chaos::OnlyItem() >= 0) { ctx->gpr[3] = item; return; }
@@ -164,5 +224,13 @@ extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
         *ctx = entry;
         ItemSlot_Decide(ctx);
     }
+}
+extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
+    KartWorkers::WaitForEarlier();  // karts may run on several threads (kart_loops.cpp): in the game's order
+    static const bool logged = std::getenv("MKW100_TEST_ITEM_PULLS") != nullptr;  // tests: which place gets what
+    const uint32_t place = ctx->gpr[5];
+    ItemSlot_DecideForRace(ctx);
+    if (logged) RT_LOGF("item-pulls", "race frame %u: place %u of %u: item %u (%d items over the limit)\n", Memory::Read32(Memory::Read32(0x809BD730) + 0x20), place, Knockout::StillIn(ItemPlayerCount()), ctx->gpr[3],
+                        int32_t(Memory::Read32(Memory::Read32(0x809C3618) + 0x42C)));
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807BB42C, ItemSlot_DecideItem_807bb42c, "ItemSlot_DecideItem_807bb42c");

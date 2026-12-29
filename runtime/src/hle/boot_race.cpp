@@ -1,9 +1,11 @@
 #include "boot_race.h"
 #include "hle/base_skins.h"
 #include "hle/chaos.h"
+#include "hle/mixed_karts.h"
 #include "hle/race_studio.h"
 #include "hle/rivals.h"
 #include "hle/tv_camera.h"
+#include "hle/race_display.h"
 #include "hle/netplay.h"
 
 #include "abi_bridge.h"
@@ -26,11 +28,15 @@
 #include <cstdio>
 #include <cstring>
 #include <optional>
+#include <random>
 #include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
 
+bool FarPairs_ParseArgument(std::string_view arg);  // far_pairs.cpp: --race-same-in-every-view
+
+bool ItemSlots_ParseArgument(std::string_view arg);  // item_slots.cpp: --item-odds=
 namespace {
 
 constexpr std::string_view kOption = "--race";
@@ -124,9 +130,11 @@ Racer SelectDiverseRacer(uint32_t index) {
 std::optional<uint32_t> g_course;
 // Set when ArgumentParser::parse picked the race section, for Pulsar's boot hook below.
 bool g_raceSectionPicked = false;
+bool g_startedInRace = false;  // for the whole run: the title screen and the licence page were skipped
 uint32_t g_players = kPlayerCount;
 bool g_cpuDriven = false;
 bool g_teams = false;  // --race-teams: the game's own red/blue team mode
+std::optional<uint32_t> g_itemChoice; // --race-items: the rules page's item choice
 bool g_mirror = false; // --race-mirror: the Mirror flag, a 200cc race with cc200.cpp's toggle on
 // --race-battle[=coin]: a balloon (or coin) battle on Block Plaza (or the --race=0x20..0x29 arena);
 // battles are always red / blue teams.
@@ -143,6 +151,7 @@ constexpr uint32_t kGameModeBattle = 3;
 bool g_autoDriven = false;
 bool g_studio = false;      // --race-studio
 uint32_t g_startPlace = 0;  // --race-start
+uint32_t g_raceNumber = 0;  // --race-number
 // --race-locals=N: players 1..N are local (split screen), the rest CPUs. The game's own sections go to 4
 // players (P1VS + 0..3); MKWii 8P Splitscreen races 5-8 locals in the 4-player section on 6 or 8 screens.
 uint32_t g_locals = 1;
@@ -229,7 +238,11 @@ void SetUpMenuScenario(uint32_t course) {
     }
     uint32_t cpu = 0;  // the varied roster's CPUs so far
     std::vector<Rivals::Pick> rivals;  // --race-rivals
-    if (!Netplay::Active() && g_players > g_locals) rivals = Rivals::DealForStartedRace(g_players - g_locals);
+    if (!Netplay::Active() && g_players > g_locals) {
+        std::vector<uint32_t> humans;
+        for (uint32_t i = 0; i < g_locals; ++i) humans.push_back(i < g_racerOverrides.size() && g_racerOverrides[i] ? g_racerOverrides[i]->character : 0xFF);
+        rivals = Rivals::DealForStartedRace(g_players - g_locals, humans);
+    }
     for (uint32_t i = 0; i < std::max(g_players, kPlayerCount); ++i) {
         const uint32_t player = PlayerSlots::PlayerAddress(racedata, scenario, i);
         Racer racer = g_diverseRoster ? SelectDiverseRacer(i) : kRacers[i % kRacers.size()];
@@ -240,6 +253,9 @@ void SetUpMenuScenario(uint32_t course) {
             ++cpu;
         }
         if (i >= g_locals && i - g_locals < rivals.size()) racer = Racer{rivals[i - g_locals].character, rivals[i - g_locals].vehicle};
+        if (i >= g_locals && !Netplay::Active()) {  // --race-skins=cx:all
+            if (const auto look = BaseSkins::EveryoneLook(i - g_locals, g_players, g_locals)) racer = Racer{look->character, look->vehicle};
+        }
         if (i < g_racerOverrides.size() && g_racerOverrides[i]) racer = *g_racerOverrides[i];
         Memory::Write32(player + kPlayerKartOffset, racer.kart);
         Memory::Write32(player + kPlayerCharacterOffset, racer.character);
@@ -309,7 +325,31 @@ bool ParseArgument(std::string_view arg) {
         }
         return true;
     }
-    if (Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
+    if (constexpr std::string_view kNumber = "--race-number="; arg.starts_with(kNumber)) {
+        const std::string_view text = arg.substr(kNumber.size());
+        if (text == "random") {
+            g_raceNumber = 1 + std::random_device{}() % 999999;
+        } else {
+            const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), g_raceNumber);
+            if (text.empty() || ec != std::errc{} || end != text.data() + text.size() || g_raceNumber < 1 || g_raceNumber > 999999) {
+                throw std::invalid_argument("--race-number expects random or a number from 1 to 999999");
+            }
+        }
+        return true;
+    }
+    if (MixedKarts::ParseArgument(arg) || Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || RaceDisplay::ParseArgument(arg) || FarPairs_ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
+    if (LocalVs::ParseEndAfterFirst(arg) || ItemSlots_ParseArgument(arg)) return true;
+    if (constexpr std::string_view kItems = "--race-items="; arg.starts_with(kItems)) {
+        constexpr std::array<std::string_view, 4> kChoices{{"recommended", "frantic", "basic", "none"}};
+        const auto choice = std::find(kChoices.begin(), kChoices.end(), arg.substr(kItems.size()));
+        if (choice == kChoices.end()) throw std::invalid_argument("--race-items expects recommended, frantic, basic or none");
+        g_itemChoice = uint32_t(choice - kChoices.begin());
+        return true;
+    }
+    if (arg == "--race-careful-cpus") {
+        LocalVs::CarefulCpusThisRun();
+        return true;
+    }
     if (arg == "--race-results=scroll") {
         LocalVs::ScrollResultsThisRun();
         return true;
@@ -396,6 +436,7 @@ bool ParseArgument(std::string_view arg) {
             throw std::invalid_argument("--race-player: racer 0-" + std::to_string(PlayerSlots::kMaxPlayers - 1) + ", character 0-0x2F, vehicle 0-0x23");
         }
         g_racerOverrides[values[0]] = Racer{values[1], values[2]};
+        MixedKarts::Use(int(values[1]), int(values[2]));
         return true;
     }
     if (arg == "--race-auto") {
@@ -499,6 +540,8 @@ bool Scripted() {
 bool Studio() { return g_studio; }
 
 uint32_t StartPlace() { return g_startPlace; }
+uint32_t RaceNumber() { return g_raceNumber; }
+uint32_t RaceNumberMix() { return Netplay::Active() ? 0 : g_raceNumber * 0x9E3779B9u; }
 
 bool Lockstep() {
     return g_lockstep;
@@ -826,9 +869,35 @@ extern "C" void ArgumentParser_Parse_805b9344(CpuContext* ctx) {
             g_cpuDriven ? " (CPU driven)" : g_autoDriven ? " (scripted human)" : "");
     if (g_teams) RT_LOGF("boot-race", "team mode: racers alternate red / blue\n");
     g_raceSectionPicked = true;
+    g_startedInRace = true;
     ctx->gpr[3] = RaceSection();
 }
 REGISTER_NATIVE_FUNCTION_AS(0x805B9344, ArgumentParser_Parse_805b9344, "ArgumentParser_Parse_805b9344");
+
+// The licence page puts the player's Mii in SectionParams::localPlayerMiis, and a race started from the command line (Start-Race.cmd)
+// never sees that page. The course menu after the race then builds the kart models with no Mii, whose callback writes over the running
+// thread's address at 0x800000D4: no thread could be switched to any more, and the game hung at its next wait for the save (29.12.2026).
+// So a default Mii stands in, before the first menu section. SectionMgr::LoadSection(this): the section to load is at +0xC.
+extern "C" void SectionMgr_LoadSection_80634fbc(CpuContext* ctx) {
+    constexpr uint32_t kFirstMenuSection = 0x3F, kParams = 0x98, kLocalPlayerMiis = 0x238, kMiis = 0x4;
+    const uint32_t mgr = ctx->gpr[3];
+    if (g_startedInRace && !Netplay::Active() && Memory::Read32(mgr + 0xC) >= kFirstMenuSection && Memory::Read32(mgr + 0xC) < 0x100) {
+        const uint32_t params = Memory::Read32(mgr + kParams);
+        for (uint32_t i = 0; i < std::clamp(g_locals, 1u, 4u) && Memory::IsObjectRam(params); ++i) {
+            const uint32_t miis = Memory::Read32(params + kLocalPlayerMiis + kMiis);
+            if (!Memory::IsObjectRam(miis) || Memory::IsObjectRam(Memory::Read32(miis + i * 4))) continue;
+            const CpuContext saved = *ctx;
+            ctx->gpr[3] = params + kLocalPlayerMiis;
+            ctx->gpr[4] = i;
+            ctx->gpr[5] = i;
+            MKW_GUEST_NEXT(805FA748)(ctx);  // MiiGroup::LoadDefaultMii(group, slot, which)
+            *ctx = saved;
+            RT_LOGF("boot-race", "no licence page before this menu: a default Mii for player %u\n", i + 1);
+        }
+    }
+    MKW_GUEST_NEXT(80634FBC)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80634FBC, SectionMgr_LoadSection_80634fbc, "SectionMgr_LoadSection_80634fbc");
 
 // Retro Rewind (Pulsar) replaces SectionMgr::Init's parse call with 0x8184EC74, which calls
 // ArgumentParser::parse but returns its own boot section (-1, or 0x55 for a pending license),
@@ -859,7 +928,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8180D180, ItemFever_BootSection_8180d180, "ItemFeve
 // RacedataScenario::InitScreens; local racers keep no real controller channel.
 extern "C" void RacedataScenario_InitScreens_8052f4e8(CpuContext* ctx) {
     if (!g_cpuDriven) {
-        const uint32_t scenario = ctx->gpr[3];
+        const uint32_t scenario = ctx->gpr[3], screens = ctx->gpr[4];
         if (g_course) {
             const uint32_t sectionMgr = Memory::Read32(MKW_GADDR(809C1E38));
             if (Netplay::AutoMenu()) BootRace::BindMenuRacePad(ctx, "InitScreens");
@@ -880,9 +949,10 @@ extern "C" void RacedataScenario_InitScreens_8052f4e8(CpuContext* ctx) {
             Memory::Write8(scenario + kSettingsOffset + 0x1C, uint8_t(Netplay::LocalSlot()));
         }
         if (g_course) {
-            RT_LOGF("r27-input", "InitScreens: P1 channel=%u controllerType=%d\n",
+            RT_LOGF("r27-input", "InitScreens: P1 channel=%u controllerType=%d; %u screens, player 2 of type %u\n",
                     unsigned(Memory::Read8(scenario + kPlayersOffset + kPlayerControllerChannelOffset)),
-                    int32_t(Memory::Read32(scenario + kPlayersOffset + 0xD0)));
+                    int32_t(Memory::Read32(scenario + kPlayersOffset + 0xD0)), screens,
+                    Memory::Read32(scenario + kPlayersOffset + kPlayerSize + kPlayerTypeOffset));
         }
         return;
     }
@@ -966,10 +1036,13 @@ extern "C" void RacedataScenario_InitRng_8052f924(CpuContext* ctx) {
     if (g_gp && g_course && !Netplay::Active() && Memory::Read8(scenario + 0xB6C) == 0) {
         Memory::Write32(scenario + kSettingsOffset, *g_course);
     }
+    if (g_itemChoice && g_course && !Netplay::Active()) Memory::Write32(scenario + kSettingsOffset + 0x18, *g_itemChoice);
     // Netplay clients must agree on every random draw, so they use the same fixed seeds.
-    if (g_cpuDriven || g_autoDriven || Netplay::Active()) {
-        Memory::Write32(scenario + kSettingsOffset + 0x2C, 0x74A1B095u);
-        Memory::Write32(scenario + kSettingsOffset + 0x30, 0x1234567u);
+    const uint32_t mix = BootRace::RaceNumberMix();
+    if (g_cpuDriven || g_autoDriven || Netplay::Active() || mix != 0) {
+        Memory::Write32(scenario + kSettingsOffset + 0x2C, 0x74A1B095u ^ mix);
+        Memory::Write32(scenario + kSettingsOffset + 0x30, 0x1234567u ^ mix);
+        if (static bool told = false; mix != 0 && !std::exchange(told, true)) RT_LOGF("boot-race", "race number %u\n", g_raceNumber);
     }
 }
 REGISTER_NATIVE_FUNCTION_AS(0x8052F924, RacedataScenario_InitRng_8052f924, "RacedataScenario_InitRng_8052f924");

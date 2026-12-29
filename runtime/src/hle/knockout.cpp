@@ -35,6 +35,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -47,8 +48,10 @@ constexpr uint32_t kKnockoutKarts = 0x809C18F8;     // Kart::Manager*: array of 
 constexpr uint32_t kKnockoutVanish = 0x805813A4;    // Kart::Movement, 1
 constexpr uint32_t kKnockoutVisible = 0x80590A8C;   // Kart::Link::ToggleKartVisible(link, on)
 constexpr uint32_t kKnockoutHidden = 0x80000;       // kart state +0xC: it has vanished
+constexpr uint32_t kKnockoutBill = 0x08000000;     // the same word: in a Bullet Bill
 constexpr uint32_t kKnockoutDamage = 0x805675DC;    // Kart::Damage::SetDamage(damage, kind, -, 1: also when mega, kind it became*, -)
 constexpr uint32_t kKnockoutThrown = 7;            // the kind of an explosion
+constexpr uint32_t kKnockoutWholeField = 1u << 10 | 1u << 11;  // the kinds of lightning and POW
 constexpr uint32_t kKnockoutFlight = 45;           // race frames in the air before it shrinks
 constexpr uint32_t kKnockoutBanner = 180;          // race frames the banner stays
 constexpr uint32_t kKnockoutPatience = 300;         // race frames to vanish in; then it is hidden at once
@@ -66,7 +69,9 @@ KnockoutRace g_knockout;
 std::array<uint32_t, PlayerSlots::kMaxPlayers> g_knockoutOrder{};  // 0: still in, else the how-manieth to go out
 std::array<uint8_t, PlayerSlots::kMaxPlayers> g_knockoutGone{};
 bool g_knockoutAny = false, g_knockoutAnyGone = false;
-MKW_SAVE_STATE(g_knockout, g_knockoutOrder, g_knockoutGone, g_knockoutAny, g_knockoutAnyGone);
+std::array<std::atomic<uint8_t>, PlayerSlots::kMaxPlayers> g_knockoutHit{};  // this step; the karts may run on several threads
+std::atomic<bool> g_knockoutAnyHit{false};
+MKW_SAVE_STATE(g_knockout, g_knockoutOrder, g_knockoutGone, g_knockoutAny, g_knockoutAnyGone, g_knockoutHit, g_knockoutAnyHit);
 
 // For the text on the screen.
 uint32_t g_knockoutLeft = 0;     // racers still in, 0: no text
@@ -85,6 +90,8 @@ void KnockoutReset() {
         g_knockoutGone.fill(0);
     }
     g_knockoutAny = g_knockoutAnyGone = false;
+    for (auto& hit : g_knockoutHit) hit.store(0, std::memory_order_relaxed);
+    g_knockoutAnyHit = false;
     g_knockout = KnockoutRace{};
     if (g_knockoutLeft != 0) KnockoutShow({});
     g_knockoutLeft = 0;
@@ -139,6 +146,13 @@ std::vector<KnockoutRacer> KnockoutField(uint32_t raceinfo, uint32_t racers) {
     return field;
 }
 
+uint32_t KnockoutLocals() { return std::clamp<uint32_t>(LocalVs::LocalPlayers(), 1, 4); }  // the players on this screen: the first racers
+
+// "You fell off and are out", in split screen "Player 2 fell off and is out".
+std::string KnockoutWho(uint32_t racer, const char* you, const char* they) {
+    return KnockoutLocals() < 2 ? std::string("You ") + you : "Player " + std::to_string(racer + 1) + " " + they;
+}
+
 // How many go at once: the option, or a tenth of the field, which makes ten rounds; all but one if that is what it comes to.
 uint32_t KnockoutAmount(uint32_t left, uint32_t racers) {
     const uint32_t set = uint32_t(Chaos::Value(Chaos::kKnockoutRacers));
@@ -178,43 +192,109 @@ void KnockoutLeave(CpuContext* ctx, uint32_t frame) {
             KnockoutCall(ctx, kKnockoutVisible, Memory::Read32(pointers + 0x28), 0);
             Memory::Write32(state + 0xC, (Memory::Read32(state + 0xC) & ~0x40000u) | kKnockoutHidden);
         }
+        // Out in a Bullet Bill: nothing of the kart is calculated any more, so it would stay in it, and the boxes give nobody one while any
+        // kart is (Item::SlotData::DecideItem, 0x807BB7F8).
+        Memory::Write32(state + 0xC, Memory::Read32(state + 0xC) & ~kKnockoutBill);
         g_knockoutGone[one.racer] = 1;
         g_knockoutAnyGone = true;
         return true;
     });
 }
 
+uint32_t KnockoutClock(uint32_t raceinfo) {  // Raceinfo's timer manager, its first timer, in ms
+    const uint32_t clock = Memory::Read32(raceinfo + 0x14);
+    return !Memory::IsObjectRam(clock) ? 0 : Memory::Read16(clock + 8) * 60000u + Memory::Read8(clock + 0xA) * 1000u + Memory::Read16(clock + 0xC);
+}
+
 void KnockoutRound(CpuContext* ctx, uint32_t raceinfo, uint32_t racers, uint32_t frame) {
     std::vector<KnockoutRacer> field = KnockoutField(raceinfo, racers);
     const uint32_t left = uint32_t(field.size()), amount = KnockoutAmount(left, racers);
     if (amount == 0) return;
-    // The race's clock: Raceinfo's timer manager, its first timer.
-    const uint32_t clock = Memory::Read32(raceinfo + 0x14);
-    const uint32_t ms = !Memory::IsObjectRam(clock) ? 0 : Memory::Read16(clock + 8) * 60000u + Memory::Read8(clock + 0xA) * 1000u + Memory::Read16(clock + 0xC);
+    const uint32_t ms = KnockoutClock(raceinfo);
     if (left - amount <= 1) {
         g_knockout.over = true;
         RT_LOGF("knockout", "race frame %u: the last knockout, %u racers left, racer %u wins\n", frame, left, field.front().id);
-        RaceMoments::Add("The last knockout: " + std::string(field.front().id == 0 ? "you win" : "the leader wins"));
+        RaceMoments::Add("The last knockout: " + std::string(field.front().id >= KnockoutLocals() ? "the leader wins" : KnockoutLocals() < 2 ? "you win" : KnockoutWho(field.front().id, "", "wins")));
         LocalVs::FinishRace(ctx, ms);
         return;
     }
+    const uint32_t locals = KnockoutLocals();
     const bool spare = Chaos::Value(Chaos::kKnockoutMe) == 0;
     uint32_t out = 0;
     bool me = false;
     for (auto it = field.rbegin(); it != field.rend() && out < amount; ++it) {
-        if (spare && it->id == 0) continue;
+        if (spare && it->id < locals) continue;
         me |= it->id == 0;
+        if (locals > 1 && it->id < locals) {
+            RT_LOGF("knockout", "race frame %u: player %u is out\n", frame, it->id + 1);
+            RaceMoments::Add(KnockoutWho(it->id, "", "is knocked out"));
+        }
         KnockoutOut(ctx, *it, ms, frame);
         ++out;
+    }
+    if (out == 0) {  // split screen: only players who can't be knocked out are left
+        g_knockout.over = true;
+        RT_LOGF("knockout", "race frame %u: only players who stay in are left, racer %u wins\n", frame, field.front().id);
+        LocalVs::FinishRace(ctx, ms);
+        return;
     }
     RT_LOGF("knockout", "race frame %u: %u out, %u left%s\n", frame, out, left - out, me ? ", the player is out" : "");
     g_knockout.bannerUntil = frame + kKnockoutBanner;
     g_knockoutBanner = "LAST " + KnockoutNumber(out) + " ELIMINATED!";
     g_knockoutBelow = KnockoutNumber(left - out) + " left";
-    RaceMoments::Add((me ? "Knocked out, " : "Knockout: " + std::to_string(out) + " out, ") + std::to_string(left - out) + " left");
+    RaceMoments::Add((me && locals < 2 ? "Knocked out, " : "Knockout: " + std::to_string(out) + " out, ") + std::to_string(left - out) + " left");
+}
+
+// Whoever fell off or was hit in this step goes out, those further back first. The last one left wins, also when all of them went at once.
+void KnockoutStruck(CpuContext* ctx, uint32_t raceinfo, uint32_t racers, uint32_t frame) {
+    const bool falls = Chaos::Value(Chaos::kKnockoutFall) != 0, hits = Chaos::Value(Chaos::kKnockoutHit) != 0;
+    if (!falls && !hits) return;
+    const bool struck = g_knockoutAnyHit.exchange(false, std::memory_order_relaxed);
+    std::vector<uint8_t> why(racers, 0);  // 1: fell, 2: hit
+    bool any = false;
+    for (uint32_t id = 0; id < racers; ++id) {
+        if (struck && g_knockoutHit[id].exchange(0, std::memory_order_relaxed) != 0 && hits) why[id] = 2;
+        if (falls && g_knockoutOrder[id] == 0) {
+            const uint32_t pointers = KnockoutKart(id), state = pointers != 0 ? Memory::Read32(pointers + 4) : 0;
+            if (Memory::IsObjectRam(state) && (Memory::Read32(state + 4) & 0x10u) != 0) why[id] = 1;  // until Lakitu has it (tv_camera.cpp)
+        }
+        any |= why[id] != 0;
+    }
+    if (!any) return;
+    const std::vector<KnockoutRacer> field = KnockoutField(raceinfo, racers);
+    uint32_t left = uint32_t(field.size());
+    if (left < 2) return;
+    const uint32_t ms = KnockoutClock(raceinfo), before = left, locals = KnockoutLocals();
+    const bool spare = Chaos::Value(Chaos::kKnockoutMe) == 0;
+    for (auto it = field.rbegin(); it != field.rend() && left > 1; ++it) {
+        if (why[it->id] == 0 || (spare && it->id < locals)) continue;
+        KnockoutOut(ctx, *it, ms, frame);
+        --left;
+        if (it->id < locals) {
+            const bool fell = why[it->id] == 1;
+            RT_LOGF("knockout", "race frame %u: player %u is out (%s), %u left\n", frame, it->id + 1, fell ? "fell off" : "hit", left);
+            RaceMoments::Add((fell ? KnockoutWho(it->id, "fell off and are out, ", "fell off and is out, ") : KnockoutWho(it->id, "were hit and are out, ", "was hit and is out, ")) + std::to_string(left) + " left");
+        }
+    }
+    if (left == before) return;
+    static uint32_t logged = 0;
+    if (before / 100 != left / 100 || left < 10 || logged++ < 5) RT_LOGF("knockout", "race frame %u: %u left\n", frame, left);
+    g_knockoutLeft = left;
+    if (left > 1) return;
+    g_knockout.over = true;
+    const auto last = std::find_if(field.begin(), field.end(), [](const KnockoutRacer& r) { return g_knockoutOrder[r.id] == 0; });
+    const uint32_t winner = last == field.end() ? field.front().id : last->id;
+    RT_LOGF("knockout", "race frame %u: racer %u is the last one driving\n", frame, winner);
+    RaceMoments::Add(winner >= locals ? "The last one driving wins" : KnockoutWho(winner, "are the last one driving: you win", "is the last one driving and wins"));
+    LocalVs::FinishRace(ctx, ms);
 }
 
 void KnockoutTexts(uint32_t frame) {
+    if (g_knockout.next == 0 && g_knockoutLeft >= 2) {  // no rounds: only how many are left
+        VideoCaption::Text text;
+        text.line = KnockoutNumber(g_knockoutLeft) + " left";
+        return KnockoutShow(text);
+    }
     if (g_knockoutLeft < 2 || g_knockoutNext == 0) return KnockoutShow({});
     const uint32_t seconds = (g_knockout.next - std::min(frame, g_knockout.next) + 59) / 60;
     VideoCaption::Text text;
@@ -240,15 +320,23 @@ void Knockout::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     }
     g_knockout.frame = frame;
     const uint32_t every = uint32_t(Chaos::Value(Chaos::kKnockout)) * 60, racedata = Memory::Read32(kKnockoutRacedata);
-    if (every == 0 || stage != 2 || g_knockout.over || !Memory::IsObjectRam(racedata) || Memory::Read32(racedata + 0xB70) > 1) {
+    const bool once = Chaos::Value(Chaos::kKnockoutFall) != 0 || Chaos::Value(Chaos::kKnockoutHit) != 0;
+    if ((every == 0 && !once) || stage != 2 || g_knockout.over || !Memory::IsObjectRam(racedata) || Memory::Read32(racedata + 0xB70) > 1) {
         if (g_knockoutLeft != 0) KnockoutShow({});
         g_knockoutLeft = 0;
         return;
     }
     const uint32_t racers = std::min<uint32_t>(WideBytes::Read(racedata + 0x24), PlayerSlots::kMaxPlayers);
-    if (g_knockout.next == 0) g_knockout.next = frame + every;  // from GO on
+    if (g_knockout.next == 0 && every != 0) g_knockout.next = frame + every;  // from GO on
     KnockoutLeave(ctx, frame);
-    if (frame >= g_knockout.next) {
+    // MKW100_TEST_KNOCK_OUT=<race frame>:<racer>,...: this racer is hit then (knockout_hit), to test who watches what.
+    static const std::string test = [] { const char* t = std::getenv("MKW100_TEST_KNOCK_OUT"); return t ? "," + std::string(t) : std::string(); }();
+    for (size_t at = 0; at < test.size() && (at = test.find(',', at)) != std::string::npos; ++at) {
+        unsigned when = 0, who = 0;
+        if (std::sscanf(test.c_str() + at, ",%u:%u", &when, &who) == 2 && when == frame) Hit(who, kKnockoutThrown);
+    }
+    KnockoutStruck(ctx, raceinfo, racers, frame);
+    if (every != 0 && !g_knockout.over && frame >= g_knockout.next) {
         g_knockout.next += every;
         KnockoutRound(ctx, raceinfo, racers, frame);
     }
@@ -258,15 +346,32 @@ void Knockout::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
         return;
     }
     const std::vector<KnockoutRacer> field = KnockoutField(raceinfo, racers);
-    const uint32_t left = uint32_t(field.size()), amount = KnockoutAmount(left, racers);
-    const auto own = std::find_if(field.begin(), field.end(), [](const KnockoutRacer& r) { return r.id == 0; });
-    g_knockoutDanger = own != field.end() && Chaos::Value(Chaos::kKnockoutMe) != 0 && uint32_t(own - field.begin()) >= left - amount;
+    const uint32_t left = uint32_t(field.size()), amount = every != 0 ? KnockoutAmount(left, racers) : 0;
+    const uint32_t locals = KnockoutLocals();
+    g_knockoutDanger = every != 0 && Chaos::Value(Chaos::kKnockoutMe) != 0 && std::any_of(field.begin() + (left - amount), field.end(), [&](const KnockoutRacer& r) { return r.id < locals; });
     g_knockoutNext = amount;
     g_knockoutLeft = left;
     KnockoutTexts(frame);
 }
 
+void Knockout::Hit(uint32_t racer, uint32_t kind) {
+    const int which = Chaos::Value(Chaos::kKnockoutHit);
+    static std::array<std::atomic<uint32_t>, 32> seen{};
+    if (kind < seen.size() && seen[kind].fetch_add(1, std::memory_order_relaxed) < 2) RT_LOGF("knockout", "racer %u hit, kind %u\n", racer, kind);
+    if (racer >= g_knockoutHit.size() || (which == 2 && kind != kKnockoutThrown)) return;
+    if (which == 1 && kind < 32 && (kKnockoutWholeField >> kind & 1u) != 0) return;
+    g_knockoutHit[racer].store(1, std::memory_order_relaxed);
+    g_knockoutAnyHit.store(true, std::memory_order_relaxed);
+}
+
 bool Knockout::Any() { return g_knockoutAny; }
+uint32_t Knockout::StillIn(uint32_t racers) { return g_knockoutAny && g_knockout.order < racers ? racers - g_knockout.order : racers; }
+
+uint32_t Knockout::PlaceInField(uint32_t place, uint32_t racers) {
+    const uint32_t left = StillIn(racers);
+    if (left == racers || place == 0 || place > left) return place;  // left is 1 or more then
+    return uint32_t((uint64_t(place - 1) * racers + left - 1) / left) + 1;
+}
 bool Knockout::Out(uint32_t racer) { return g_knockoutAny && racer < g_knockoutOrder.size() && g_knockoutOrder[racer] != 0; }
 double Knockout::PlaceKey(uint32_t racer) { return -1.0e9 + double(g_knockoutOrder[racer]); }
 bool Knockout::Gone(uint32_t racer) { return g_knockoutAnyGone && racer < g_knockoutGone.size() && g_knockoutGone[racer] != 0; }

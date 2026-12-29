@@ -18,11 +18,19 @@ param(
     [ValidateSet('', 'you', 'computer')][string]$Driver = '',
     [string]$Rivals = '',                                             # varied, standard, or '<how many> <character or any> on <vehicle or any>, ...'; 'together': each kind in one block
     [string]$GiveMe = '', [int]$FromLap = -1,                         # items for you while you race, from this lap on (0: from the start)
+    [string]$ItemOdds = '',                                           # item:times,... e.g. "bullet:3,star:0.5": more or less often from item boxes
     [string]$Chaos = '',                                              # name:number,... (-List shows them)
     [ValidateSet('', 'you', 'leader', 'crowd', 'tv')][string]$Camera = '',   # whom it follows; tv: a new view every few seconds
-    [ValidateSet('', 'usual', 'rr', 'cx')][string]$Looks = '',        # the other racers' looks: Retro Rewind's or Character Expansion's
+    [ValidateRange(-1, 60)][int]$CameraFrom = -1,                     # your own view first, until this many seconds after GO
+    [ValidateRange(-1, 60)][int]$CameraStay = -1,                     # leader: a new one is shown after at least so many seconds in front (0: at once)
+    [string]$CameraBack = '',                                         # back to your own view in between: '20:5' is every 20 seconds, for 5
+    [ValidateSet('', 'usual', 'rr', 'cx', 'everybody')][string]$Looks = '',   # the other racers' looks: Retro Rewind's or Character Expansion's; everybody: each one a custom character
+    [string]$OwnLook = '',                                            # a custom character for you, by its file in the folder: fk-23 (pick Funky Kong for fk)
     [string]$Setup = '', [string]$Save = '', [switch]$Surprise,
-    [switch]$Record, [switch]$ScrollResults, [switch]$List, [switch]$ShowCommand, [string]$Game = ''
+    [switch]$AnyVehicle,                                              # any character in any vehicle: -Vehicle and -Rivals "any on Sprinter" go for all weight classes
+    [ValidateRange(-1, 600)][int]$EndAfterFirst = -1,                  # the race ends this many seconds after the first racer finished; -1: as usual
+    [string]$RaceNumber = '',                                         # random: another race every time, also when the computer drives you; or the number of one to see again
+    [switch]$Record, [switch]$ScrollResults, [switch]$CarefulCpus, [switch]$List, [switch]$ShowCommand, [string]$Game = ''
 )
 $ErrorActionPreference = 'Stop'
 trap { Write-Host $_.Exception.Message; exit 1 }  # a sentence, not a script error
@@ -46,6 +54,7 @@ $pal = @{ 3 = 'Baby Booster'; 4 = 'Nostalgia 1'; 6 = 'Concerto'; 10 = 'Turbo Blo
     23 = 'Bowser Bike'; 24 = 'Nanobike'; 25 = 'Bon Bon'; 28 = 'Rapide'; 29 = 'Twinkle Star'; 31 = 'Nitrocycle'; 32 = 'Torpedo'; 33 = 'Bubble Bike' }
 $vehicleNames = 0..35 | ForEach-Object { if ($pal[$_]) { "$($vehicles[$_]) ($($pal[$_]))" } else { $vehicles[$_] } }
 $classes = 'small', 'medium', 'large'
+$short = 'mr', 'bpc', 'wl', 'kp', 'bds', 'ka', 'bmr', 'lg', 'ko', 'dk', 'ys', 'wr', 'blg', 'kk', 'nk', 'ds', 'pc', 'ca', 'dd', 'kt', 'jr', 'bk', 'fk', 'rs'  # in file names
 # The chaos options as in runtime/src/hle/chaos.cpp: name, lowest, highest, normal, what the window calls it, and names for the numbers from the lowest on.
 $items = 'Completely random', 'As usual', 'Only Green Shells', 'Only Red Shells', 'Only Bananas', 'Only Fake Item Boxes', 'Only Mushrooms', 'Only Triple Mushrooms',
     'Only Bob-ombs', 'Only Spiny Shells', 'Only Lightning', 'Only Stars', 'Only Golden Mushrooms', 'Only Mega Mushrooms', 'Only Bloopers', 'Only POW Blocks',
@@ -55,12 +64,15 @@ $options = @(
     @('size_mix', 0, 1, 0, 'Every kart another size'), @('size_wave', 0, 60, 0, 'Grow and shrink, seconds'), @('bullet_size', 0, 1000, 0, 'Bullet Bill size % (0: as kart)'), @('gravity', 5, 1000, 100, 'Gravity %'),
     @('weight', 1, 1000, 100, 'Weight %'), @('my_weight', 0, 1000, 0, 'Your weight % (0: same)'), @('handling', 10, 500, 100, 'Handling %'), @('acceleration', 5, 1000, 100, 'Acceleration %'),
     @('grip', 5, 200, 100, 'Grip in turns %'), @('off_road', 0, 1, 1, 'Off-road slows karts down'), @('item', -2, 18, -1, 'Item boxes', $items),
+    @('bullets', 0, 5000, 0, 'Bullet Bills at once (0: one)'),
     @('everyone', 0, 3, 0, 'Everybody starts with', @('Nothing', 'A star', 'A Mega Mushroom', 'A Bullet Bill')),
-    @('everyone_again', 0, 120, 0, '... again every, seconds'), @('items_every', 0, 600, 0, 'Items for all, seconds'), @('item_rain', 0, 60, 0, 'Item rain, a second'), @('lightning', 0, 600, 0, 'Lightning every, seconds'), @('lightning_length', 10, 2000, 100, 'Lightning lasts %'),
+    @('everyone_first', 0, 120, 0, '... first after, seconds (0: at GO)'), @('everyone_again', 0, 120, 0, '... again every, seconds'), @('everyone_who', 0, 3, 0, '... who gets it', @('Everybody', 'Light characters', 'Medium characters', 'Heavy characters')), @('items_every', 0, 600, 0, 'Items for all, seconds'), @('item_rain', 0, 60, 0, 'Item rain, a second'), @('all_land', -1, 1, -1, 'Every item can lie on the road', @('With more than 12 racers', 'No', 'Yes, with fewer too')), @('rain_cloud', 0, 1, 0, 'Item rain with Thunder Clouds'), @('lightning', 0, 600, 0, 'Lightning every, seconds'), @('lightning_length', 10, 2000, 100, 'Lightning lasts %'),
     @('explosions', 10, 2000, 100, 'Size of explosions %'), @('blue_shells', 0, 300, 0, 'Blue shells a minute'),
     @('bombs_every', 0, 600, 0, 'Bob-ombs for others, seconds'), @('bombs_racers', 1, 100, 10, '... for how many %'),
     @('extra_boxes', 0, 20, 0, 'Extra rows of item boxes'), @('box_rain', 0, 10, 0, 'Item box rain, a second'), @('knockout', 0, 600, 0, 'Knockout every, seconds'),
     @('knockout_racers', 0, 5000, 0, '... racers out (0: a tenth)'), @('knockout_me', 0, 1, 1, '... it can be you'),
+    @('knockout_fall', 0, 1, 0, 'Whoever falls off is out'), @('knockout_hit', 0, 3, 0, 'Whoever is hit is out', @('No', 'By any hit but lightning, POW', 'By an explosion', 'By any hit')),
+    @('mega_swap', 0, 120, 0, 'Giants in turn, seconds'),
     @('random_hits', 0, 1, 0, 'Every hit does something else'), @('go', 0, 1, 0, 'You never stop accelerating'))
 
 # Items for the player's racer: name, what the window calls it, and what the game gets for each (runtime/src/hle/race_studio.cpp, --race-help).
@@ -71,11 +83,11 @@ $gifts = @(
     @('bulletfirst', 'A Bullet Bill, then star and mega', 'bullet', 'repeat=starmega'))
 
 $cameras = @(@('you', 'Behind you'), @('leader', 'Behind the leader'), @('crowd', 'The biggest crowd'), @('tv', 'TV: a new view every few seconds'))
-$looksOf = @(@('usual', 'As usual'), @('cx', 'Character Expansion (lower FPS)'), @('rr', 'Retro Rewind (lower FPS)'))
+$looksOf = @(@('usual', 'As usual'), @('cx', 'Character Expansion (lower FPS)'), @('everybody', 'All of them custom characters'), @('rr', 'Retro Rewind (lower FPS)'))
 # What "Surprise me" picks from: plays well, nothing extreme.
 $fun = @{ cc = 100, 200, 300, 400; size = 30, 50, 70, 150, 200, 300; my_size = 30, 200, 400; size_mix = 1; size_wave = 5, 10, 20; bullet_size = 30, 300; gravity = 30, 50, 200
     my_weight = 30, 300; handling = 60, 200; acceleration = 300; grip = 40, 150; off_road = 0; item = -2, 0, 4, 6, 9, 10, 11, 15; everyone = 1, 2, 3
-    item_rain = 3, 8, 15; lightning = 20, 30, 60; explosions = 200, 300, 500; blue_shells = 10, 30; extra_boxes = 5, 10; box_rain = 2, 5; random_hits = 1 }
+    item_rain = 3, 8, 15; all_land = 1; lightning = 20, 30, 60; explosions = 200, 300, 500; blue_shells = 10, 30; extra_boxes = 5, 10; box_rain = 2, 5; random_hits = 1 }
 
 # The one entry that is meant: the exact name, else the only one holding the text.
 function Find-Entry([string[]]$names, [string]$text, [string]$what) {
@@ -89,32 +101,48 @@ function Find-Entry([string[]]$names, [string]$text, [string]$what) {
     throw "No $what '$text'. Start-Race.cmd -List shows them all."
 }
 
+# Team colours in the game's order (runtime/src/hle/teams.cpp), and the order in which kinds without one get theirs (rivals.cpp).
+$teamColours = 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'pink', 'cyan', 'lime', 'brown', 'white', 'magenta'
+$teamOrder = 0, 4, 2, 3, 1, 5, 6, 7, 8, 9, 10, 11
+$anyOf = 'any light', 'any medium', 'any heavy'                                                   # characters -2, -3, -4
+function Get-Weight([int]$character) { if ($character -ge 0) { $weights[$character] } elseif ($character -le -2) { -2 - $character } else { -1 } }  # -1: any
+function Get-Who([int]$character) { if ($character -ge 0) { $characters[$character] } elseif ($character -le -2) { $anyOf[-2 - $character] } else { 'any' } }
 function Find-Vehicle([string]$text) {
     $k = ($text -replace '[^A-Za-z0-9]', '').ToLowerInvariant()
     foreach ($i in $pal.Keys) { if (($pal[$i] -replace '[^A-Za-z0-9]', '').ToLowerInvariant() -eq $k) { return $i } }
     Find-Entry $vehicleNames $text 'vehicle'
 }
 # '500 Bowser on Bowser Bike, 500 any on Quacker, together' as a list of kinds (-1: any) and whether each starts in one block.
+# '1000 Mario for red, 1000 any light for green': teams, a colour each (team -1: none).
 function Read-Rivals([string]$text) {
-    $kinds = @(); $together = $false
+    $kinds = @(); $together = $false; $teams = $false
     foreach ($one in ($text -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
         if ($one -eq 'together') { $together = $true; continue }
+        if ($one -eq 'teams') { $teams = $true; continue }
+        $team = -1
+        if ($one -match '^(.+?)\s+for\s+(?:the\s+)?(?:team\s+)?([a-z]+)(?:\s+team)?$') {
+            $one = $Matches[1]; $team = [array]::IndexOf($teamColours, $Matches[2].ToLowerInvariant()); $teams = $true
+            if ($team -lt 0) { throw "Rivals: no team colour '$($Matches[2])'. They are: $($teamColours -join ', ')." }
+        }
         if ($one -notmatch '^(?:(\d+)\s*%?\s+)?(.+?)(?:\s+(?:on|in)\s+(?:the\s+)?(.+))?$') { throw "Rivals: '$one' is not like '500 Bowser on Wario Bike'." }
         $many = if ($Matches[1]) { [int]$Matches[1] } else { 1 }; $who = $Matches[2]; $what = $Matches[3]
         if ($many -lt 1 -or $many -gt 10240) { throw 'Rivals: 1 to 10240 of each.' }
-        $character = if ($who -match '^(any|anybody|all)$') { -1 } else { try { Find-Entry $characters $who 'character' } catch { if ($who -notmatch 's$') { throw }; Find-Entry $characters $who.TrimEnd('s') 'character' } }
+        $character = if ($who -match '^(any|anybody|all)$') { -1 } elseif ($who -match '^(?:any |all )?(light|medium|heavy|heavies)(?:weights?| ones?)?$') { -2 - [array]::IndexOf(@('light', 'medium', 'heavy'), ($Matches[1].ToLowerInvariant() -replace "ies$", "y")) } else { try { Find-Entry $characters $who 'character' } catch { if ($who -notmatch 's$') { throw }; Find-Entry $characters $who.TrimEnd('s') 'character' } }
         $vehicle = if (!$what -or $what -match '^(any|anything|all)$') { -1 } else { Find-Vehicle $what }
-        if ($character -ge 0 -and $vehicle -ge 0 -and $vehicle % 3 -ne $weights[$character]) {
-            throw "$($characters[$character]) is $($classes[$weights[$character]]) and cannot drive the $($vehicleNames[$vehicle]) ($($classes[$vehicle % 3]))."
+        if (!$AnyVehicle -and $character -ne -1 -and $vehicle -ge 0 -and $vehicle % 3 -ne (Get-Weight $character)) {
+            throw "$(Get-Who $character) is $($classes[(Get-Weight $character)]) and cannot drive the $($vehicleNames[$vehicle]) ($($classes[$vehicle % 3]))."
         }
-        $kinds += [pscustomobject]@{ many = $many; character = $character; vehicle = $vehicle }
+        $kinds += [pscustomobject]@{ many = $many; character = $character; vehicle = $vehicle; team = $team }
+    }
+    if ($teams) {
+        foreach ($k in $kinds) { if ($k.team -lt 0) { $k.team = @(@($teamOrder | Where-Object { @($kinds.team) -notcontains $_ }) + 0)[0] } }
     }
     if (!$kinds.Count -or $kinds.Count -gt 12) { throw "Rivals: 'varied', 'standard', or 1 to 12 kinds like '500 Bowser on Bowser Bike, 500 Wario on Wario Bike'." }
     [pscustomobject]@{ kinds = $kinds; together = $together }
 }
 function Write-Rivals($mix) {
     $t = @($mix.kinds | ForEach-Object {
-        "$($_.many) $(if ($_.character -lt 0) { 'any' } else { $characters[$_.character] })$(if ($_.vehicle -ge 0) { " on $($vehicles[$_.vehicle])" })" })
+        "$($_.many) $(Get-Who $_.character)$(if ($_.vehicle -ge 0) { " on $($vehicles[$_.vehicle])" })$(if ($_.team -ge 0) { " for $($teamColours[$_.team])" })" })
     if ($mix.together) { $t += 'together' }
     $t -join ', '
 }
@@ -123,7 +151,7 @@ function Count-Rivals($mix, [int]$racers) {
     $all = ($mix.kinds | Measure-Object many -Sum).Sum; $left = $racers; $i = 0
     $t = @($mix.kinds | ForEach-Object { $n = [Math]::Floor($_.many * $racers / $all); $left -= $n; [pscustomobject]@{ at = $i++; n = $n; cut = ($_.many * $racers) % $all; kind = $_ } })
     foreach ($k in ($t | Sort-Object @{ Expression = 'cut'; Descending = $true }, at)) { if ($left -gt 0) { $k.n++; $left-- } }
-    ($t | ForEach-Object { "$($_.n) $(if ($_.kind.character -lt 0) { 'of any character' } else { $characters[$_.kind.character] })$(if ($_.kind.vehicle -ge 0) { " on $($vehicleNames[$_.kind.vehicle])" })" }) -join ', '
+    ($t | ForEach-Object { "$($_.n) $(if ($_.kind.character -eq -1) { 'of any character' } else { Get-Who $_.kind.character })$(if ($_.kind.vehicle -ge 0) { " on $($vehicleNames[$_.kind.vehicle])" })$(if ($_.kind.team -ge 0) { " ($($teamColours[$_.kind.team]))" })" }) -join ', '
 }
 
 if ($List) {
@@ -150,7 +178,7 @@ $memory = Join-Path $stage 'UserData\race-studio.json'
 $setupFile = Join-Path $stage 'UserData\race-setups.json'
 
 # What to start with: the last choices, then what the command line names.
-$c = @{ track = 8; character = 22; vehicle = 23; racers = 100; laps = 3; start = 'last'; driver = 'you'; rivals = 'varied'; record = $false; scroll = $false; chaos = ''; giveme = 'none'; fromlap = 0; camera = 'you'; looks = 'usual' }
+$c = @{ track = 8; character = 22; vehicle = 23; racers = 100; laps = 3; start = 'last'; driver = 'you'; rivals = 'varied'; record = $false; scroll = $false; careful = $false; chaos = ''; giveme = 'none'; fromlap = 0; camera = 'you'; camerafrom = 0; camerastay = 8; cameraback = ''; looks = 'usual'; ownlook = ''; itemodds = ''; endafter = -1; number = '' }
 $usual = $c.Clone()
 function Use-Choices($from) { foreach ($k in @($c.Keys)) { $c[$k] = if ($null -ne $from.$k) { $from.$k } else { $usual[$k] } } }
 function Read-Setups {
@@ -189,8 +217,10 @@ elseif ($Character) { $c.vehicle = $weights[$c.character] }                     
 if ($Racers) { $c.racers = $Racers }; if ($Laps) { $c.laps = $Laps }; if ($Start) { $c.start = $Start }
 if ($Driver) { $c.driver = $Driver }; if ($Rivals) { $c.rivals = if ($Rivals -in 'varied', 'standard') { $Rivals } else { Write-Rivals (Read-Rivals $Rivals) } }
 if ($GiveMe) { $c.giveme = $GiveMe }; if ($FromLap -ge 0) { $c.fromlap = $FromLap }
-if ($Record) { $c.record = $true }; if ($ScrollResults) { $c.scroll = $true }; if ($Chaos) { $c.chaos = $Chaos }
-if ($Camera) { $c.camera = $Camera }; if ($Looks) { $c.looks = $Looks }
+if ($Record) { $c.record = $true }; if ($ScrollResults) { $c.scroll = $true }; if ($CarefulCpus) { $c.careful = $true }; if ($Chaos) { $c.chaos = $Chaos }
+if ($RaceNumber) { $c.number = $RaceNumber }; if ($Camera) { $c.camera = $Camera }; if ($Looks) { $c.looks = $Looks }
+if ($CameraFrom -ge 0) { $c.camerafrom = $CameraFrom }; if ($CameraStay -ge 0) { $c.camerastay = $CameraStay }; if ($CameraBack) { $c.cameraback = $CameraBack }
+if ($OwnLook) { $c.ownlook = $OwnLook }; if ($ItemOdds) { $c.itemodds = $ItemOdds }; if ($EndAfterFirst -ge 0) { $c.endafter = $EndAfterFirst }
 
 # 'size:50,cc:400' as a table; only what is not normal.
 function Read-Chaos([string]$text) {
@@ -205,7 +235,7 @@ function Read-Chaos([string]$text) {
     $t
 }
 function Get-Options {
-    if ($c.vehicle % 3 -ne $weights[$c.character]) {
+    if (!$AnyVehicle -and $c.vehicle % 3 -ne $weights[$c.character]) {
         throw "$($characters[$c.character]) is $($classes[$weights[$c.character]]) and cannot drive the $($vehicleNames[$c.vehicle]) ($($classes[$c.vehicle % 3]))."
     }
     if ($c.racers -lt 1 -or $c.racers -gt 10240) { throw 'Racers: 1 to 10240.' }
@@ -216,9 +246,13 @@ function Get-Options {
            "--race-roster=$(if ($c.rivals -eq 'standard') { 'standard' } else { 'varied' })", "--race-player=0:$($c.character):$($c.vehicle)", "--race-start=$place")
     if ($c.driver -eq 'computer') { $o += '--race-cpu' }
     if ($c.rivals -notin 'varied', 'standard') {
-        $mix = Read-Rivals $c.rivals; $id = { param($n) if ($n -lt 0) { 'any' } else { "$n" } }
-        $t = @($mix.kinds | ForEach-Object { "$(& $id $_.character):$(& $id $_.vehicle):$($_.many)" }); if ($mix.together) { $t += 'together' }
+        $mix = Read-Rivals $c.rivals; $id = { param($n) if ($n -le -2) { ('light', 'medium', 'heavy')[-2 - $n] } elseif ($n -lt 0) { 'any' } else { "$n" } }
+        $t = @($mix.kinds | ForEach-Object { "$(& $id $_.character):$(& $id $_.vehicle):$($_.many)$(if ($_.team -ge 0) { ":$($_.team + 1)" })" }); if ($mix.together) { $t += 'together' }
         $o += "--race-rivals=$($t -join ',')"
+        if (@($mix.kinds.team | Select-Object -Unique).Count -gt 1) {
+            if ($c.racers -le 12) { throw 'Teams of your own need more than 12 racers.' }
+            $o += '--race-teams'
+        }
     }
     $gift = $gifts | Where-Object { $_[0] -eq $c.giveme } | Select-Object -First 1
     if (!$gift) { throw "No items '$($c.giveme)' to give. Start-Race.cmd -List shows them all." }
@@ -226,17 +260,48 @@ function Get-Options {
     if ($gift.Count -gt 2) { $o += '--race-help=' + (($gift[2..($gift.Count - 1)] | ForEach-Object { "$($c.fromlap):$_" }) -join ',') }
     [void](Read-Chaos $c.chaos)
     if ($c.chaos) { $o += "--chaos=$($c.chaos -replace '\s')" }
+    if ($c.number -and "$($c.number)" -ne 'random' -and ("$($c.number)" -notmatch '^\d{1,6}$' -or [int]$c.number -lt 1)) { throw 'Race number: random, or 1 to 999999.' }
+    if ($c.number) { $o += "--race-number=$($c.number)" }
     if ($c.record) { $o += '--race-record' }
     if ($c.scroll) { $o += '--race-results=scroll' }
-    if ($c.camera -ne 'you') { $o += "--race-camera=$($c.camera)" }
-    if ($c.looks -ne 'usual') { $o += "--race-skins=$($c.looks)" }
+    if ($c.careful) { $o += '--race-careful-cpus' }
+    if ($c.itemodds) { $o += "--item-odds=$($c.itemodds -replace '\s')" }
+    if ([int]$c.endafter -ge 0) { $o += "--race-end-after-first=$($c.endafter)" }
+    if ($c.camera -ne 'you') {
+        $o += "--race-camera=$($c.camera)"
+        if ([int]$c.camerafrom -gt 0) { $o += "--race-camera-from=$($c.camerafrom)" }
+        if ([int]$c.camerastay -ne 8) { $o += "--race-camera-stay=$($c.camerastay)" }
+        if ($c.cameraback) {
+            if ("$($c.cameraback)" -notmatch '^\s*(\d+)\s*:\s*(\d+)\s*$' -or [int]$Matches[1] -lt 1 -or [int]$Matches[1] -gt 600 -or [int]$Matches[2] -lt 1 -or [int]$Matches[2] -gt 60) { throw "Back to you: every so many seconds (1 to 600), for so many (1 to 60), such as 20:5." }
+            $o += "--race-camera-own=$($Matches[1]):$($Matches[2])"
+        }
+    }
+    if ($c.looks -ne 'usual') { $o += "--race-skins=$(if ($c.looks -eq 'everybody') { 'cx:all' } else { $c.looks })" }
+    if ($c.ownlook) {
+        $own = "$($c.ownlook)".Trim().ToLowerInvariant()
+        if ($own -notmatch '^([a-z]{2,3})-\d{1,3}$') { throw "Your look: the character and number of a file in the folder, such as fk-23." }
+        $who = [array]::IndexOf($short, $Matches[1])
+        if ($who -lt 0) { throw "Your look: no character '$($Matches[1])'. They are: $($short -join ' ')." }
+        if ($who -ne $c.character) { throw "$own is a look of $($characters[$who]): pick $($characters[$who]) as your character." }
+        $o += "--race-own-skin=$own"
+        if ($c.looks -eq 'usual') { $o += '--race-skins=cx:1' }  # the folder is only read when somebody wears something from it
+    }
+    if ($AnyVehicle) { $o = @('--race-any-vehicle') + $o }  # before the vehicles it is for
     $o
 }
 function Get-Command-Line {
     $t = "Start-Race.cmd -Track `"$($tracks[$c.track])`" -Character `"$($characters[$c.character])`" -Vehicle `"$($vehicles[$c.vehicle])`" -Racers $($c.racers) -Laps $($c.laps) -Start $($c.start) -Driver $($c.driver) -Rivals `"$($c.rivals)`""
+    if ($AnyVehicle) { $t += ' -AnyVehicle' }
+    if ($c.itemodds) { $t += " -ItemOdds `"$($c.itemodds)`"" }
+    if ([int]$c.endafter -ge 0) { $t += " -EndAfterFirst $($c.endafter)" }
     if ($c.giveme -ne 'none') { $t += " -GiveMe $($c.giveme) -FromLap $($c.fromlap)" }
-    if ($c.chaos) { $t += " -Chaos `"$($c.chaos)`"" }; if ($c.record) { $t += ' -Record' }; if ($c.scroll) { $t += ' -ScrollResults' }
-    if ($c.camera -ne 'you') { $t += " -Camera $($c.camera)" }; if ($c.looks -ne 'usual') { $t += " -Looks $($c.looks)" }; $t
+    if ($c.chaos) { $t += " -Chaos `"$($c.chaos)`"" }; if ($c.number) { $t += " -RaceNumber $($c.number)" }; if ($c.record) { $t += ' -Record' }; if ($c.scroll) { $t += ' -ScrollResults' }; if ($c.careful) { $t += ' -CarefulCpus' }
+    if ($c.camera -ne 'you') {
+        $t += " -Camera $($c.camera)"; if ([int]$c.camerafrom -gt 0) { $t += " -CameraFrom $($c.camerafrom)" }; if ([int]$c.camerastay -ne 8) { $t += " -CameraStay $($c.camerastay)" }
+        if ($c.cameraback) { $t += " -CameraBack $($c.cameraback)" }
+    }
+    if ($c.ownlook) { $t += " -OwnLook $($c.ownlook)" }
+    if ($c.looks -ne 'usual') { $t += " -Looks $($c.looks)" }; $t
 }
 # What the game file does not know of these options: it is older than this window (files updated, not built again). It would end with
 # "Unknown command-line option ...; the game runtime only accepts --race[=<course id>], ...".
@@ -276,6 +341,7 @@ $body = New-Object Windows.Forms.Panel -Property @{ Dock = 'Fill'; AutoScroll = 
 $f.Controls.AddRange(@($body, $bar))
 # The mouse wheel moves the page, never the number or list under the pointer.
 $wheel = { param($from, $e) $e.Handled = $true; $body.AutoScrollPosition = New-Object Drawing.Point 0, (-$body.AutoScrollPosition.Y - $e.Delta) }
+$backs = '', '20:5', '30:10', '60:10'
 $script:y = 16; $script:x = 16; $script:step = 36; $script:wide = 300; $script:gap = 134
 function Add-Row([string]$label, $control) {
     $body.Controls.Add((New-Object Windows.Forms.Label -Property @{ Text = $label; Location = "$script:x,$($script:y + 4)"; Size = "$($script:gap - 4),24" }))
@@ -283,6 +349,7 @@ function Add-Row([string]$label, $control) {
     if ($control -isnot [Windows.Forms.CheckBox]) { $control.add_MouseWheel($wheel) }; $control
 }
 function New-List([string[]]$names) { $b = New-Object Windows.Forms.ComboBox -Property @{ DropDownStyle = 'DropDownList'; MaxDropDownItems = 16 }; [void]$b.Items.AddRange($names); $b }
+$ends = @(@{ Name = 'As usual'; n = -1 }, @{ Name = 'When the first is over the line'; n = 0 }, @{ Name = '10 seconds after the first'; n = 10 }, @{ Name = '30 seconds after the first'; n = 30 }) | ForEach-Object { [pscustomobject]$_ }
 $bSetup = Add-Row 'Setup' (New-Object Windows.Forms.ComboBox)                                  # pick one, or type a name to save
 $bSetup.Width = 152
 $keep = New-Object Windows.Forms.Button -Property @{ Text = 'Save'; Location = '308,15'; Size = '66,27' }
@@ -301,10 +368,17 @@ $choose = New-Object Windows.Forms.Button -Property @{ Text = 'Choose'; Location
 $body.Controls.Add($choose); $script:mix = ''
 $bLooks = Add-Row 'Their looks' (New-List ($looksOf | ForEach-Object { $_[1] }))
 $bCamera = Add-Row 'Camera' (New-List ($cameras | ForEach-Object { $_[1] }))
+$bFrom = Add-Row '... from second' (New-Object Windows.Forms.NumericUpDown -Property @{ Minimum = 0; Maximum = 60 })       # your own view before that
+$bBack = Add-Row '... back to you' (New-List 'Never', 'Every 20 seconds, for 5', 'Every 30 seconds, for 10', 'Every 60 seconds, for 10')
+$bOwn = Add-Row 'Your look' (New-Object Windows.Forms.TextBox)
 $bGift = Add-Row 'Give me' (New-List ($gifts | ForEach-Object { $_[1] }))
 $bFromLap = Add-Row '... from lap' (New-Object Windows.Forms.NumericUpDown -Property @{ Minimum = 0; Maximum = 99 })
-$bRecord = Add-Row '' (New-Object Windows.Forms.CheckBox -Property @{ Text = 'Record the race as a video' })
+$bOdds = Add-Row 'Item odds' (New-Object Windows.Forms.TextBox)
+$bEnd = Add-Row 'Race ends' (New-List $ends.Name)
+$bRandom = Add-Row '' (New-Object Windows.Forms.CheckBox -Property @{ Text = 'A different race every time' })
+$script:y -= 8; $bRecord = Add-Row '' (New-Object Windows.Forms.CheckBox -Property @{ Text = 'Record the race as a video' })
 $script:y -= 8; $bScroll = Add-Row '' (New-Object Windows.Forms.CheckBox -Property @{ Text = 'Results roll up to the winner' })
+$script:y -= 8; $bCareful = Add-Row '' (New-Object Windows.Forms.CheckBox -Property @{ Text = 'Computer racers fall off and get stuck less' })
 $note = New-Object Windows.Forms.Label -Property @{ Location = "16,$script:y"; Size = '438,110'; ForeColor = 'DimGray'; Font = (New-Object Drawing.Font 'Segoe UI', 9) }
 $body.Controls.Add($note)
 $script:x = 486; $script:y = 14; $script:step = 25; $script:wide = 210; $script:gap = 206
@@ -356,9 +430,9 @@ function Set-Note {
         $lines += "The knockout has a winner after $([int][Math]::Floor($time / 60)):$('{0:00}' -f ($time % 60)). Set about $([Math]::Min($laps, 99)) laps, so that nobody finishes first."
     }
     if ($bLooks.SelectedIndex -gt 0) {
-        $which = $looksOf[$bLooks.SelectedIndex][0]; $called = @{ rr = 'Retro Rewind'; cx = 'Character Expansion' }[$which]
+        $which = $looksOf[$bLooks.SelectedIndex][0]; $everybody = $which -eq 'everybody'; if ($everybody) { $which = 'cx' }; $called = @{ rr = 'Retro Rewind'; cx = 'Character Expansion' }[$which]
         if (!(Test-Looks $which)) { $lines += "No $called folder next to the game: the racers keep their usual looks." }
-        elseif ($n -gt 256) { $lines += 'Up to 255 racers get such a look, the others stay as usual.' }
+        elseif ($n -gt 256 -and !$everybody) { $lines += 'Up to 255 racers get such a look, the others stay as usual.' }
     }
     $note.Text = $lines -join "`n"
 }
@@ -366,8 +440,10 @@ function Read-Window {
     $c.track = $bTrack.SelectedIndex; $c.character = $bCharacter.SelectedIndex; $c.vehicle = $script:shown[$bVehicle.SelectedIndex]
     $c.racers = [int]$bRacers.Value; $c.laps = [int]$bLaps.Value; $c.start = $bStart.Text.Trim().ToLowerInvariant()
     $c.driver = ('you', 'computer')[$bDriver.SelectedIndex]; $c.rivals = ('varied', 'standard', $script:mix)[$bRivals.SelectedIndex]
-    $c.record = $bRecord.Checked; $c.scroll = $bScroll.Checked; $c.giveme = $gifts[$bGift.SelectedIndex][0]; $c.fromlap = [int]$bFromLap.Value
+    if ($bRandom.Checked) { if (!$c.number) { $c.number = 'random' } } else { $c.number = '' }; $c.record = $bRecord.Checked; $c.scroll = $bScroll.Checked; $c.careful = $bCareful.Checked; $c.giveme = $gifts[$bGift.SelectedIndex][0]; $c.fromlap = [int]$bFromLap.Value
     $c.camera = $cameras[$bCamera.SelectedIndex][0]; $c.looks = $looksOf[$bLooks.SelectedIndex][0]
+    $c.camerafrom = [int]$bFrom.Value; $c.ownlook = $bOwn.Text.Trim(); $c.itemodds = $bOdds.Text.Trim()
+    if ($bBack.SelectedIndex -ge 0) { $c.cameraback = $backs[$bBack.SelectedIndex] }; if ($bEnd.SelectedIndex -ge 0) { $c.endafter = $ends[$bEnd.SelectedIndex].n }
     $c.chaos = ($options | ForEach-Object {
         $b = $bChaos[$_[0]]; $n = if ($b -is [Windows.Forms.ComboBox]) { $b.SelectedIndex + $_[1] } elseif ($b -is [Windows.Forms.CheckBox]) { [int]$b.Checked } else { [int]$b.Value }
         if ($n -ne $_[3]) { "$($_[0]):$n" }
@@ -377,25 +453,29 @@ function Show-Choices {
     $at = { param($list, $value) [Math]::Max([array]::IndexOf(@($list | ForEach-Object { $_[0] }), "$value"), 0) }
     $bTrack.SelectedIndex = $c.track; $bCharacter.SelectedIndex = $c.character; Set-Vehicles $c.vehicle
     $bRacers.Value = [Math]::Min([Math]::Max([int]$c.racers, 1), 10240); $bLaps.Value = [Math]::Min([Math]::Max([int]$c.laps, 1), 99); $bStart.Text = "$($c.start)"
-    $bDriver.SelectedIndex = [int]($c.driver -eq 'computer'); if ($c.rivals -in 'varied', 'standard') { $bRivals.SelectedIndex = [int]($c.rivals -eq 'standard') } else { $script:mix = "$($c.rivals)"; $bRivals.SelectedIndex = 2 }; $bRecord.Checked = $c.record; $bScroll.Checked = $c.scroll
+    $bDriver.SelectedIndex = [int]($c.driver -eq 'computer'); if ($c.rivals -in 'varied', 'standard') { $bRivals.SelectedIndex = [int]($c.rivals -eq 'standard') } else { $script:mix = "$($c.rivals)"; $bRivals.SelectedIndex = 2 }; $bRandom.Checked = [bool]$c.number; $bRecord.Checked = $c.record; $bScroll.Checked = $c.scroll; $bCareful.Checked = [bool]$c.careful
     $bGift.SelectedIndex = & $at $gifts $c.giveme; $bFromLap.Value = [Math]::Min([Math]::Max([int]$c.fromlap, 0), 99)
     $bCamera.SelectedIndex = & $at $cameras $c.camera; $bLooks.SelectedIndex = & $at $looksOf $c.looks
+    $bFrom.Value = [Math]::Min([Math]::Max([int]$c.camerafrom, 0), 60); $bOwn.Text = "$($c.ownlook)"; $bOdds.Text = "$($c.itemodds)"
+    $bBack.SelectedIndex = [array]::IndexOf($backs, "$($c.cameraback)"); $bEnd.SelectedIndex = [array]::IndexOf(@($ends.n), [int]$c.endafter)  # -1: another one, from the command line, stays
     try { Set-Chaos (Read-Chaos $c.chaos) } catch { Set-Chaos @{} }
     Set-Note
 }
 # Who the other racers are: up to eight kinds, each with how many, a character and a vehicle.
+function Get-Picked($list) { if ($list.SelectedIndex -gt $characters.Count) { $characters.Count - 1 - $list.SelectedIndex } else { $list.SelectedIndex - 1 } }  # -1: any, -2 to -4: any of a weight
 function New-RivalsWindow {
-    $w = New-Object Windows.Forms.Form -Property @{ Text = 'The other racers'; ClientSize = '640,392'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; StartPosition = 'CenterParent'; Font = $f.Font }
-    $w.Controls.Add((New-Object Windows.Forms.Label -Property @{ Location = '16,12'; Size = '608,44'; Text = 'How many of each. They always fill the whole field, so 1 and 1 is half and half. 0: not there.' }))
-    $mix = try { Read-Rivals $script:mix } catch { [pscustomobject]@{ kinds = @([pscustomobject]@{ many = 1; character = 3; vehicle = 23 }, [pscustomobject]@{ many = 1; character = 11; vehicle = 26 }); together = $false } }
+    $w = New-Object Windows.Forms.Form -Property @{ Text = 'The other racers'; ClientSize = '760,392'; FormBorderStyle = 'FixedDialog'; MaximizeBox = $false; MinimizeBox = $false; StartPosition = 'CenterParent'; Font = $f.Font }
+    $w.Controls.Add((New-Object Windows.Forms.Label -Property @{ Location = '16,12'; Size = '728,44'; Text = 'How many of each. They fill the whole field: 1 and 1 is half and half. Same colour, same team (more than 12 racers). You are in the team with your character, else in the first.' }))
+    $mix = try { Read-Rivals $script:mix } catch { [pscustomobject]@{ kinds = @([pscustomobject]@{ many = 1; character = 3; vehicle = 23; team = -1 }, [pscustomobject]@{ many = 1; character = 11; vehicle = 26; team = -1 }); together = $false } }
     $rows = foreach ($i in 0..([Math]::Max(8, $mix.kinds.Count) - 1)) {
-        $y = 60 + 32 * $i; $kind = if ($i -lt $mix.kinds.Count) { $mix.kinds[$i] } else { [pscustomobject]@{ many = 0; character = -1; vehicle = -1 } }
+        $y = 60 + 32 * $i; $kind = if ($i -lt $mix.kinds.Count) { $mix.kinds[$i] } else { [pscustomobject]@{ many = 0; character = -1; vehicle = -1; team = -1 } }
         $many = New-Object Windows.Forms.NumericUpDown -Property @{ Minimum = 0; Maximum = 10240; Location = "16,$y"; Width = 80; Value = $kind.many }
-        $who = New-List (@('Any character') + $characters); $who.Location = "106,$y"; $who.Width = 190; $who.SelectedIndex = $kind.character + 1
+        $who = New-List (@('Any character') + $characters + @('Any light one', 'Any medium one', 'Any heavy one')); $who.Location = "106,$y"; $who.Width = 190; $who.SelectedIndex = $(if ($kind.character -le -2) { $characters.Count - 1 - $kind.character } else { $kind.character + 1 })
         $what = New-List @(); $what.Location = "306,$y"; $what.Width = 318
-        $row = [pscustomobject]@{ many = $many; who = $who; what = $what; ids = @() }
+        $side = New-List (@('No team') + $teamColours); $side.Location = "634,$y"; $side.Width = 110; $side.SelectedIndex = $kind.team + 1
+        $row = [pscustomobject]@{ many = $many; who = $who; what = $what; side = $side; ids = @() }
         $fill = {
-            param($r, [int]$pick) $size = if ($r.who.SelectedIndex -gt 0) { $weights[$r.who.SelectedIndex - 1] } else { -1 }
+            param($r, [int]$pick) $size = Get-Weight (Get-Picked $r.who)
             $r.ids = @(-1) + @(0..35 | Where-Object { $size -lt 0 -or $_ % 3 -eq $size }); $r.what.Items.Clear()
             foreach ($id in $r.ids) { [void]$r.what.Items.Add($(if ($id -lt 0) { 'Any vehicle' } else { $vehicleNames[$id] })) }
             $r.what.SelectedIndex = [Math]::Max([array]::IndexOf($r.ids, $pick), 0)
@@ -403,17 +483,18 @@ function New-RivalsWindow {
         & $fill $row $kind.vehicle
         $who.Tag = @{ row = $row; fill = $fill }
         $who.add_SelectedIndexChanged({ $t = $this.Tag; & $t.fill $t.row $t.row.ids[$t.row.what.SelectedIndex]; if ($t.row.many.Value -eq 0) { $t.row.many.Value = 1 } })
-        $w.Controls.AddRange(@($many, $who, $what)); $row
+        $w.Controls.AddRange(@($many, $who, $what, $side)); $row
     }
     $y = 60 + 32 * @($rows).Count + 6
     $block = New-Object Windows.Forms.CheckBox -Property @{ Text = 'Each kind starts together, the first in front'; Location = "16,$y"; Size = '380,28'; Checked = $mix.together }
-    $ok = New-Object Windows.Forms.Button -Property @{ Text = 'OK'; Location = "424,$y"; Size = '96,30'; DialogResult = 'OK' }
-    $no = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Location = "528,$y"; Size = '96,30'; DialogResult = 'Cancel' }
-    $w.Controls.AddRange(@($block, $ok, $no)); $w.AcceptButton = $ok; $w.CancelButton = $no; $w.ClientSize = "640,$($y + 44)"
+    $ok = New-Object Windows.Forms.Button -Property @{ Text = 'OK'; Location = "544,$y"; Size = '96,30'; DialogResult = 'OK' }
+    $no = New-Object Windows.Forms.Button -Property @{ Text = 'Cancel'; Location = "648,$y"; Size = '96,30'; DialogResult = 'Cancel' }
+    $w.Controls.AddRange(@($block, $ok, $no)); $w.AcceptButton = $ok; $w.CancelButton = $no; $w.ClientSize = "760,$($y + 44)"
     [pscustomobject]@{ form = $w; rows = @($rows); block = $block }
 }
 function Read-RivalsWindow($w) {
-    $kinds = @($w.rows | Where-Object { $_.many.Value -gt 0 } | ForEach-Object { [pscustomobject]@{ many = [int]$_.many.Value; character = $_.who.SelectedIndex - 1; vehicle = $_.ids[$_.what.SelectedIndex] } })
+    $kinds = @($w.rows | Where-Object { $_.many.Value -gt 0 } | ForEach-Object { [pscustomobject]@{ many = [int]$_.many.Value; character = Get-Picked $_.who; vehicle = $_.ids[$_.what.SelectedIndex]; team = $_.side.SelectedIndex - 1 } })
+    if (@($kinds | Where-Object { $_.team -ge 0 }).Count) { foreach ($k in $kinds) { if ($k.team -lt 0) { $k.team = @(@($teamOrder | Where-Object { @($kinds.team) -notcontains $_ }) + 0)[0] } } }
     if ($kinds.Count) { Write-Rivals ([pscustomobject]@{ kinds = $kinds; together = $w.block.Checked }) }
 }
 function Select-Rivals {

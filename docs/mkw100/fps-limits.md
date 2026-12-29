@@ -184,7 +184,7 @@ shows no difference.
 ## Far-pair kart collision skip at 512 and 1024 (22 Dec, merged into `racers-1024`)
 
 Kart-on-kart collision (`Kart::Collision::CheckKartCollision` 0x8056F7F0) is skipped for a pair when
-both karts are farther than 3000 from every camera. On by default in races of more than 255, never
+both karts are farther than 3000 from every camera. On by default in races of 1,000 or more (until 28.12. more than 255), never
 online (each PC's camera differs, so lockstep peers would skip different pairs).
 `MKW100_TEST_FAR_PAIRS=0` turns it off; another value sets the distance and applies past 12.
 

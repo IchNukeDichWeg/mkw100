@@ -901,7 +901,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8180D180, ItemFever_BootSection_8180d180, "ItemFeve
 // RacedataScenario::InitScreens; local racers keep no real controller channel.
 extern "C" void RacedataScenario_InitScreens_8052f4e8(CpuContext* ctx) {
     if (!g_cpuDriven) {
-        const uint32_t scenario = ctx->gpr[3];
+        const uint32_t scenario = ctx->gpr[3], screens = ctx->gpr[4];
         if (g_course) {
             const uint32_t sectionMgr = Memory::Read32(MKW_GADDR(809C1E38));
             if (Netplay::AutoMenu()) BootRace::BindMenuRacePad(ctx, "InitScreens");
@@ -922,9 +922,10 @@ extern "C" void RacedataScenario_InitScreens_8052f4e8(CpuContext* ctx) {
             Memory::Write8(scenario + kSettingsOffset + 0x1C, uint8_t(Netplay::LocalSlot()));
         }
         if (g_course) {
-            RT_LOGF("r27-input", "InitScreens: P1 channel=%u controllerType=%d\n",
+            RT_LOGF("r27-input", "InitScreens: P1 channel=%u controllerType=%d; %u screens, player 2 of type %u\n",
                     unsigned(Memory::Read8(scenario + kPlayersOffset + kPlayerControllerChannelOffset)),
-                    int32_t(Memory::Read32(scenario + kPlayersOffset + 0xD0)));
+                    int32_t(Memory::Read32(scenario + kPlayersOffset + 0xD0)), screens,
+                    Memory::Read32(scenario + kPlayersOffset + kPlayerSize + kPlayerTypeOffset));
         }
         return;
     }

@@ -579,8 +579,19 @@ extern "C" void RaceOracle_SetNextSection_80635a3c(CpuContext* ctx) {
         RuntimeFlushAndExit(EXIT_SUCCESS);
     }
     if (SeriesLimit() != 0 && g_seriesWait && ctx->gpr[4] == kSectionNextRace) {
-        std::printf("[race-oracle] series: next section 0x%02X -> race section 0x%02X\n", ctx->gpr[4], BootRace::Section());
-        ctx->gpr[4] = BootRace::Section();
+        // The menu scenario's game type (+0xB54) is 5 here: the fly-over before a race, which has one screen for all
+        // (0x8052FC88). The game shows it (section 0x1F) and only then sets the race up, with type 0 and a screen for each
+        // player. Straight into the race section with type 5, players 2-4 had no screen and the race crashed.
+        // MKW100_TEST_SERIES_INTRO=1 goes the game's way, through the fly-over.
+        static const bool intro = std::getenv("MKW100_TEST_SERIES_INTRO") != nullptr;
+        const uint32_t next = intro ? 0x1Fu : BootRace::Section();
+        const uint32_t racedata = Memory::Read32(0x809BD728);
+        if (!intro && racedata != 0) Memory::Write32(racedata + 0xC10 + 0xB54, 0);
+        // The fly-over's end picks the race section by the menus' player count, which a race started from the command line never set.
+        if (const uint32_t manager = Memory::Read32(0x809C1E38), params = manager ? Memory::Read32(manager + 0x98) : 0; intro && params != 0)
+            Memory::Write32(params + 0x124, BootRace::Section() - 0x20 + 1);
+        std::printf("[race-oracle] series: next section 0x%02X -> section 0x%02X\n", ctx->gpr[4], next);
+        ctx->gpr[4] = next;
     }
     if (ResultsTrace()) std::printf("[race-oracle] next section 0x%02X\n", ctx->gpr[4]);
     MKW_GUEST_NEXT(80635A3C)(ctx);

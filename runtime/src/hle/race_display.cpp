@@ -310,12 +310,14 @@ extern "C" void RaceDisplay_Ink_8069fcf0(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x8069FCF0, RaceDisplay_Ink_8069fcf0, "RaceDisplay_Ink_8069fcf0");
 
 // WipeControl::OnUpdate(this): the screen goes black when the local player's kart falls off the course and is put back
-// (Kart state +0x90, -1: no). Not while another racer is filmed.
+// (Kart state +0x90, -1: no). Not while another racer is filmed. Each part of a split screen has its own control (+0x174 is the part):
+// without this the bars of a player knocked out by a fall stay in the picture.
 extern "C" void RaceDisplay_RespawnWipe_80651d8c(CpuContext* ctx) {
     uint32_t state = 0;
-    if (TvCamera::Shown() > 0) {
+    const uint32_t screen = Memory::Read32(ctx->gpr[3] + 0x174) & 0xFF;
+    if (const int shown = TvCamera::ShownOn(screen); shown >= 0 && uint32_t(shown) != screen) {
         const uint32_t manager = Memory::Read32(0x809C18F8), karts = manager != 0 ? Memory::Read32(manager + 0x20) : 0;
-        const uint32_t kart = karts != 0 ? Memory::Read32(karts) : 0, pointers = kart != 0 ? Memory::Read32(kart) : 0;
+        const uint32_t kart = karts != 0 ? Memory::Read32(karts + 4 * screen) : 0, pointers = kart != 0 ? Memory::Read32(kart) : 0;
         state = pointers != 0 ? Memory::Read32(pointers + 4) : 0;
     }
     if (state == 0) {
@@ -323,8 +325,12 @@ extern "C" void RaceDisplay_RespawnWipe_80651d8c(CpuContext* ctx) {
         return;
     }
     const uint32_t was = Memory::Read32(state + 0x90);
-    static uint32_t last = 0xFFFFFFFFu;
-    if (was != last && was != 0xFFFFFFFFu && last == 0xFFFFFFFFu) RT_LOGF("race-display", "race frame %u: your respawn fade is not shown, another racer is filmed\n", Memory::Read32(Memory::Read32(kDisplayRaceinfo) + 0x20));
+    static std::array<uint32_t, 4> lasts{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu};
+    uint32_t& last = lasts[screen & 3];
+    if (was != last && was != 0xFFFFFFFFu && last == 0xFFFFFFFFu) {
+        RT_LOGF("race-display", "race frame %u: the respawn fade of player %u is not shown, another racer is filmed\n",
+                Memory::Read32(Memory::Read32(kDisplayRaceinfo) + 0x20), screen + 1);
+    }
     last = was;
     Memory::Write32(state + 0x90, 0xFFFFFFFFu);
     MKW_GUEST_NEXT(80651D8C)(ctx);

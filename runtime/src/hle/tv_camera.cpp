@@ -408,6 +408,10 @@ void TvCamera::RaceFrame(uint32_t raceinfo) {
 }
 
 int TvCamera::Shown() { return g_tv.on && TvSameRace() ? int(g_tv.racer) : -1; }
+int TvCamera::ShownOn(uint32_t screen) {
+    if (screen < g_tvSplit.size() && g_tvSplit[screen].on && TvSameRace(g_tvSplit[screen])) return int(g_tvSplit[screen].racer);
+    return screen == 0 ? Shown() : -1;
+}
 uint32_t TvCamera::Leader(uint32_t raceinfo, uint32_t racers) { return TvLeader(raceinfo, racers); }
 TvCamera::Filming TvCamera::Films() { return {g_tv.shot.who, g_tv.view == kTv}; }
 

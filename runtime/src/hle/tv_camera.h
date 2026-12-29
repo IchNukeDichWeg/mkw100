@@ -25,6 +25,7 @@ void DrawSettings();  // when it changes over, for the leader's view; until the 
 // Game thread.
 void RaceFrame(uint32_t raceinfo);  // once a race step: who is shown (race_oracle.cpp)
 int Shown();                        // the racer filmed in the player's place; -1: the game's own camera
+int ShownOn(uint32_t screen);       // the same for one part of a split screen (0: the first player's)
 struct Filming { View who; bool tv; };  // for the leader, the crowd or you; tv: one of the TV view's turns
 Filming Films();                    // while Shown() >= 0
 uint32_t Leader(uint32_t raceinfo, uint32_t racers);  // the racer in the best place who is still driving, whatever is filmed

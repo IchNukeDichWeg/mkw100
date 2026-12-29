@@ -2,8 +2,8 @@
 
 #include <cstdlib>
 
-// Save states: only 64-bit Windows can copy a context so far. The others say so.
-#if defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))
+// Save states: 64-bit Windows and Apple silicon Macs can copy a context so far. The others say so.
+#if (defined(_WIN32) && (defined(__x86_64__) || defined(_M_X64))) || (defined(__APPLE__) && defined(__aarch64__))
 constexpr bool kCopies = true;
 #else
 constexpr bool kCopies = false;

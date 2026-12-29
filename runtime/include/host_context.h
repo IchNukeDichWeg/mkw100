@@ -31,7 +31,7 @@ struct Copied {
     std::vector<unsigned char> stack;   // from there up
     std::vector<unsigned char> registers;
 };
-// Whether this system can. The first call tries it out on a context of its own; call it on the scheduler's.
+// Whether this system can. On Windows the first call tries it out on a context of its own; call it on the scheduler's.
 bool CanCopy();
 // `top`: the end of the part to copy, null for all of the stack. False: the context does not look as expected.
 bool Copy(Handle context, const void* top, Copied& out);

@@ -734,7 +734,7 @@ void Chaos::DrawSettings() {
             if (i == kCc && value != 0) { ImGui::SameLine(); ImGui::Text("x%.1f", SpeedFactor(value)); }
         }
         if (e.help[0] != '\0' && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", e.help);
-        if (i == kRain) FpsNote("FPS: 10 items a second make a race about 20% slower with 255 racers, 5% with 100.");
+        if (i == kRain) FpsNote("FPS: 10 items a second make a race about 30% slower with 255 racers, 15% with 504.");
         ImGui::PopID();
         if (changed) {
             g_chaosRunSet[i] = false;

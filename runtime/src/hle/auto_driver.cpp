@@ -195,6 +195,10 @@ bool StudioRaceRuns() {
 
 } // namespace
 
+// With both tests on, the written keys go through the menus first and the driver takes over after the last of them.
+static bool g_menuKeysFirst = std::getenv("MKW100_TEST_MENU_KEYS") != nullptr;
+void AutoDriver::MenuKeysDone() { g_menuKeysFirst = false; }
+
 bool AutoDriver::MenuAuto() {
     static const bool on = std::getenv("MKW100_TEST_MENU_AUTO") != nullptr;
     return on;
@@ -218,6 +222,7 @@ void AutoDriver::FillLocalPads(PADStatus* statuses) {
 }
 
 void AutoDriver::FillPad(PADStatus& status, uint32_t player) {
+    if (g_menuKeysFirst) return;
     // Tests: MKW100_TEST_MENU_AUTO drives the same way without a boot race: it taps A through the
     // title screen and menus (their default choices: Grand Prix, 50cc, the first cup), drives the
     // races and taps through the results, so a series started from the menus runs to its end.

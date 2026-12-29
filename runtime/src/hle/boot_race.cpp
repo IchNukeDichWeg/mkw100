@@ -130,6 +130,7 @@ Racer SelectDiverseRacer(uint32_t index) {
 std::optional<uint32_t> g_course;
 // Set when ArgumentParser::parse picked the race section, for Pulsar's boot hook below.
 bool g_raceSectionPicked = false;
+bool g_startedInRace = false;  // for the whole run: the title screen and the licence page were skipped
 uint32_t g_players = kPlayerCount;
 bool g_cpuDriven = false;
 bool g_teams = false;  // --race-teams: the game's own red/blue team mode
@@ -868,9 +869,35 @@ extern "C" void ArgumentParser_Parse_805b9344(CpuContext* ctx) {
             g_cpuDriven ? " (CPU driven)" : g_autoDriven ? " (scripted human)" : "");
     if (g_teams) RT_LOGF("boot-race", "team mode: racers alternate red / blue\n");
     g_raceSectionPicked = true;
+    g_startedInRace = true;
     ctx->gpr[3] = RaceSection();
 }
 REGISTER_NATIVE_FUNCTION_AS(0x805B9344, ArgumentParser_Parse_805b9344, "ArgumentParser_Parse_805b9344");
+
+// The licence page puts the player's Mii in SectionParams::localPlayerMiis, and a race started from the command line (Start-Race.cmd)
+// never sees that page. The course menu after the race then builds the kart models with no Mii, whose callback writes over the running
+// thread's address at 0x800000D4: no thread could be switched to any more, and the game hung at its next wait for the save (29.12.2026).
+// So a default Mii stands in, before the first menu section. SectionMgr::LoadSection(this): the section to load is at +0xC.
+extern "C" void SectionMgr_LoadSection_80634fbc(CpuContext* ctx) {
+    constexpr uint32_t kFirstMenuSection = 0x3F, kParams = 0x98, kLocalPlayerMiis = 0x238, kMiis = 0x4;
+    const uint32_t mgr = ctx->gpr[3];
+    if (g_startedInRace && !Netplay::Active() && Memory::Read32(mgr + 0xC) >= kFirstMenuSection && Memory::Read32(mgr + 0xC) < 0x100) {
+        const uint32_t params = Memory::Read32(mgr + kParams);
+        for (uint32_t i = 0; i < std::clamp(g_locals, 1u, 4u) && Memory::IsObjectRam(params); ++i) {
+            const uint32_t miis = Memory::Read32(params + kLocalPlayerMiis + kMiis);
+            if (!Memory::IsObjectRam(miis) || Memory::IsObjectRam(Memory::Read32(miis + i * 4))) continue;
+            const CpuContext saved = *ctx;
+            ctx->gpr[3] = params + kLocalPlayerMiis;
+            ctx->gpr[4] = i;
+            ctx->gpr[5] = i;
+            MKW_GUEST_NEXT(805FA748)(ctx);  // MiiGroup::LoadDefaultMii(group, slot, which)
+            *ctx = saved;
+            RT_LOGF("boot-race", "no licence page before this menu: a default Mii for player %u\n", i + 1);
+        }
+    }
+    MKW_GUEST_NEXT(80634FBC)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80634FBC, SectionMgr_LoadSection_80634fbc, "SectionMgr_LoadSection_80634fbc");
 
 // Retro Rewind (Pulsar) replaces SectionMgr::Init's parse call with 0x8184EC74, which calls
 // ArgumentParser::parse but returns its own boot section (-1, or 0x55 for a pending license),

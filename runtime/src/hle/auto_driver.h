@@ -13,4 +13,6 @@ void FillPad(PADStatus& status, uint32_t player = 0);
 void FillLocalPads(PADStatus* statuses);
 // Tests: MKW100_TEST_MENU_AUTO, the scripted driver without a boot race (menus, then races).
 bool MenuAuto();
+// MKW100_TEST_MENU_KEYS (input/pad.cpp) is through its steps: from here MKW100_TEST_MENU_AUTO presses.
+void MenuKeysDone();
 } // namespace AutoDriver

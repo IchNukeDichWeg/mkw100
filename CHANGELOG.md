@@ -31,6 +31,7 @@ Races of more than 12 racers can end differently than in 1.0.0. Races of 12 stay
 ### Fixed
 - Past 255 racers, boost flames and other effects of some racers showed on others.
 - Some start places in big races faced a wall.
+- After a race started with Start-Race.cmd the game froze on the way to the next course.
 
 ## 1.0.0 (28 December 2026)
 

@@ -10,12 +10,12 @@ it behaves exactly like main: the 12- and 255-racer reference races give main's 
 ## Reference races on the real start grid (28.12)
 
 With `MKW100_TEST_ROAD_GRID=1`, items on, the lists `real` of the test scripts; 1 and 6 kart threads give the same hashes on both builds.
-The branch differs from main because more hit items may be out at once and the item odds and points have changed.
+1.1.0 differs from main because any item can land on the road and be picked up: with `--chaos=all_land:0` both give main's hashes.
 
-| Racers | main (1f14be3) | racers-10k-with-main (03d39f4) |
+| Racers | main (1f14be3) | 1.1.0 (066ba0d) |
 |---|---|---|
-| 24 | `01df1ad64e7f9a07` / `2c5d83b4003d20fe` | `78af69e9de1f2550` / `23426a75f1c22b24` |
-| 255 | `a7d203cea9b171a6` / `d7b191d57df5e5e1` | `1ebbd6c8aed623e3` / `568969031aaa2dd4` |
+| 24 | `01df1ad64e7f9a07` / `2c5d83b4003d20fe` | `5975894e70475877` / `8389517d00ed9b76` |
+| 255 | `a7d203cea9b171a6` / `d7b191d57df5e5e1` | `e8f6ef001f8c48bc` / `eeee4ac84a7328e0` |
 
 All hashes further down come from the old test grid (karts past the first places all on one spot) unless they say otherwise.
 
@@ -903,6 +903,22 @@ Steps a second on Luigi Circuit, three laps, real grid, average of two runs that
 
 100 racers run at the game's full 60 with any number, so the row says nothing about the cost there. At 255 already 60 items cost 12%, so the
 default stays at 30 for small fields.
+
+## What costs FPS (29.12.2026)
+
+Steps a second on Luigi Circuit, three laps, real grid, computer racers, headless, average of two runs taken in turns on the same laptop,
+plugged in (Ryzen 7 PRO 6850U). 60 is the game's full speed. The red notes in F10 come from here and from "Items out at once".
+
+| Racers | main (1f14be3) | 1.1.0, defaults | 1.1.0, items don't land | 1.1.0, item rain 10 a second |
+|---|---|---|---|---|
+| 100 | 59.5 | 59.6 | | 59.2 (one run) |
+| 255 | 44.2 | 43.9 | 43.6 | 31.4 |
+| 504 | 20.3 | 21.8 | 22.1 | 18.3 (one run) |
+| 1,024 | 12.0 | 11.7 | 11.3 | |
+
+Two runs of the same case differ by up to 3%, so main and 1.1.0 are level at 255 and 1,024, and items that land cost nothing that can be
+measured. Item rain makes a race of 255 about 30% slower and one of 504 about 15%; with 100 this laptop still has time to spare, so that row
+says nothing about the cost there. Always solid instead of Drive through (Crowds) costs about 5% at 1,024.
 
 ## Known limits and open points
 

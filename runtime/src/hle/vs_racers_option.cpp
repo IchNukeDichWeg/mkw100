@@ -220,7 +220,8 @@ void ShowCount(CpuContext* ctx, const RacersRow& row) {
     SetRowValue(ctx, row.shown, option);
 }
 
-// The row's steps (the user, 28.12.2026: casual players never find F10 and would scroll forever): 1 to 12 one by one, 24, 36, 50, then
+// The row's steps (the user, 28.12.2026: casual players never find F10 and would scroll forever): 1 to 12 one by one, then small steps
+// where most PCs still run well: 15, 18, 21, 24, 30, fives to 50, tens to 150, 25s to 250, then
 // fifties to 1000, hundreds to 2000, five hundreds to 10000, and the most there is. A count from F10 in between stays until an arrow
 // is pressed: from 507 left goes to 500, right to 550. One pair of arrows only: stick and D-pad give a row nothing but left and right, so
 // a second pair for single racers could only be used with a pointer; single numbers are F10's.
@@ -234,7 +235,7 @@ int32_t RoundCount(int32_t value, bool up, int32_t most) {
         if (!up && count >= value) return std::min(before, most);
         before = count;
         if (count >= most) return most;
-        count += count < 12 ? 1 : count < 36 ? 12 : count < 50 ? 14 : count < 1000 ? 50 : count < 2000 ? 100 : 500;
+        count += count < 12 ? 1 : count < 24 ? 3 : count < 30 ? 6 : count < 50 ? 5 : count < 150 ? 10 : count < 250 ? 25 : count < 1000 ? 50 : count < 2000 ? 100 : 500;
         count = std::min(count, most);
     }
 }

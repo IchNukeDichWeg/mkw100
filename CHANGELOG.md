@@ -1,0 +1,43 @@
+# Patch notes
+
+What changed in each version, newest first. F10 and the first lines of the log show your version; please give it when you report a problem.
+
+Numbers: the middle one goes up with new features, the last one with fixes only.
+
+## 1.1.0 (not released yet)
+
+Races of more than 12 racers can end differently than in 1.0.0. Races of 12 stay as in the original game.
+
+### New
+- **Every item can lie on the road** and be picked up, also lightning, Mega Mushrooms and Bullet Bills. A Golden Mushroom or blue shell goes into your hand if it is empty. On past 12 racers, offline. (F10, Chaos)
+- **Item rain** drops those items too, lightning only rarely. Thunder Clouds only if you switch them on. (F10, Chaos; off by default)
+- **Your own item odds**: for you and for computer racers, by place too if you want. (F10, Local VS)
+- **Teams with their own character and vehicle**, such as 1,000 Marios against 1,000 Luigis. (F10, Local VS)
+- **Elimination** by falls, hits or both: the last one driving wins. (F10, Chaos)
+- **Racer count** first in F10, Local VS: type it in or use the quick buttons. The Racers row in the game's rules menu goes in round steps, up to 10,240.
+- **More options in F10**: no minimap, a Thunder Cloud that makes you giant, more careful computer racers, everybody a custom character (needs the Character Expansion files). All off by default.
+- **Start-Race.cmd**: any character in any vehicle.
+- **First place's view** shows the display and plays the sounds of the racer you see.
+- **Red notes in F10** say which settings cost FPS.
+- **A version number**, and these notes.
+
+### Changed
+- **Crowds**: karts no longer pass through each other in a jam. From 600 racers on they still do, but only far away from you. (F10, Local VS)
+- **Simpler points** past 12 racers. The old choices are still there. (F10, Local VS)
+- **Triple shells and bananas** come out of item boxes again in races of about 500 racers and more. (F10, Local VS, "Items out at once")
+- Lakitu no longer takes your kart back for standing still while the computer drives it.
+
+### Fixed
+- Past 255 racers, boost flames and other effects of some racers showed on others.
+- Some start places in big races faced a wall.
+
+## 1.0.0 (28 December 2026)
+
+The first version with a number: everything up to that day.
+- VS races with 1 to 255 racers, and up to 10,240 offline as an experiment.
+- Karts on several CPU cores.
+- Save states: F5 saves a running race, F8 goes back to it.
+- Race recording, race controls (F9) and chaos options (F10).
+- Computer racers as Miis, your own Gecko codes, custom tracks and textures in My Stuff.
+- Online play (being tested), 8 player split screen, Retro Rewind and Item Fever.
+- Insane Kart Wii and Formula Kart Wii are no longer supported.

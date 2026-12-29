@@ -16,6 +16,7 @@
 
 #include "hle/base_skins.h"
 #include "hle/chaos.h"
+#include "hle/fps_note.h"
 #include "save_state.h"
 
 #include "abi_bridge.h"
@@ -29,6 +30,7 @@
 #include "hle/start_grid.h"
 #include "hle/tv_camera.h"
 #include "kart_workers.h"
+#include "local_vs.h"
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -41,6 +43,7 @@
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
+#include <numeric>
 #include <string>
 
 extern "C" uint32_t MKW100_PlayerSlotOffset(uint32_t index);
@@ -69,7 +72,8 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"go", 0, 1, 0, "You never stop accelerating", ""},
     {"items_every", 0, 600, 0, "An item for everybody, every, seconds", "As from an item box, for all with empty hands. 0: only from item boxes."},
     {"item_rain", 0, 60, 0, "Item rain, items a second", "They fall around you, or around the racer on camera."},
-    {"all_land", 0, 1, 0, "Every item can lie on the road", "Racers who are hit drop lightning, POW, Blooper, mega, Bullet Bill and the like too, and whoever drives over one gets it. Item rain drops all of them. Not in modded games."},
+    {"all_land", -1, 1, -1, "Every item can lie on the road", "Racers who are hit drop lightning, POW, Blooper, mega, Bullet Bill and the like too, and whoever drives over one gets it. Item rain drops all of them. Not in modded games."},
+    {"rain_cloud", 0, 1, 0, "Item rain with Thunder Clouds", "One comes down on a racer now and then. Only while every item can lie on the road."},
     {"lightning", 0, 600, 0, "Lightning for everybody, every, seconds", "The racer in last place sends it, or the one before you if that is you. 0: only from item boxes."},
     {"lightning_length", 10, 2000, 100, "Lightning lasts %", "How long everybody stays small. From item boxes too; thunder clouds stay as they are."},
     {"explosions", 10, 2000, 100, "Size of explosions %", "Bob-ombs and blue shells: the fireball and what it hits."},
@@ -129,11 +133,13 @@ std::array<bool, Chaos::kOptions> g_chaosRunSet{};
 
 std::array<int, Chaos::kOptions> g_chaos{};  // of the race that runs
 bool g_chaosOn = false;                      // one of them is not normal
+bool g_chaosOffline = false;                 // this race may have them
 uint32_t g_chaosFrame = 0, g_chaosEffect = 0, g_chaosStrike = 0, g_chaosFirst = 0, g_chaosCount = 0;
 uint32_t g_chaosRandom = 0x2545F491, g_chaosBombs = 0;  // Bob-ombs handed out in this wave
 double g_chaosRainDue = 0, g_chaosShellsDue = 0;
-MKW_SAVE_STATE(g_chaos, g_chaosOn, g_chaosFrame, g_chaosEffect, g_chaosStrike, g_chaosFirst, g_chaosCount, g_chaosRandom, g_chaosBombs,
-               g_chaosRainDue, g_chaosShellsDue);
+uint32_t g_chaosRainTurn = 0;  // split screen: the player the next item falls near
+MKW_SAVE_STATE(g_chaos, g_chaosOn, g_chaosOffline, g_chaosFrame, g_chaosEffect, g_chaosStrike, g_chaosFirst, g_chaosCount, g_chaosRandom, g_chaosBombs,
+               g_chaosRainDue, g_chaosShellsDue, g_chaosRainTurn);
 
 uint32_t ChaosRandom() {
     g_chaosRandom ^= g_chaosRandom << 13;
@@ -229,22 +235,40 @@ bool ChaosBlueShell(CpuContext* ctx, uint32_t manager, uint32_t raceinfo) {
 // One item over the kart of the player, or of the racer filmed, to fall down in front of it or beside it: from under the ceiling where
 // there is one.
 void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
-    struct Drop { uint32_t object, share; };  // Item::ItemObjId, share of 100
+    struct Drop { uint32_t object, share; };  // Item::ItemObjId, share of 100, with all_land of 1000
     constexpr std::array<Drop, 11> kDrops{{{3, 20}, {2, 17}, {0, 12}, {8, 10}, {4, 10}, {1, 9}, {7, 9}, {9, 5}, {12, 4}, {13, 2}, {5, 2}}};
     // Of these, blue shells, megas, Golden Mushrooms and Bullet Bills are gone once they touch the road, and only a blue shell does anything to
-    // a kart before that. With all_land they stay (landing_items.cpp), and the missing kinds come too: lightning, Blooper, POW, Thunder Cloud.
-    constexpr std::array<Drop, 15> kAllDrops{{{3, 16}, {2, 13}, {0, 9}, {8, 10}, {4, 10}, {1, 7}, {7, 7}, {9, 5}, {12, 5}, {13, 5}, {5, 3}, {6, 2}, {10, 3}, {11, 2}, {14, 3}}};
-    uint32_t pick = ChaosRandom() % 100, object = 3;
+    // a kart before that. With all_land they stay (landing_items.cpp), and the missing kinds come too: lightning, Blooper, POW, and with
+    // rain_cloud, the Thunder Cloud, the last one here. Lightning hits the whole field, so it is rare: at 10 a second about one in 20 seconds.
+    constexpr std::array<Drop, 15> kAllDrops{{{3, 168}, {2, 137}, {0, 90}, {8, 100}, {4, 100}, {1, 70}, {7, 70}, {9, 50}, {12, 50}, {13, 50}, {5, 30}, {6, 5}, {10, 30}, {11, 20}, {14, 30}}};
+    static_assert(kAllDrops.back().object == 14);
+    const bool all = LandingItems::On();
+    uint32_t pick = ChaosRandom() % (!all ? 100 : g_chaos[Chaos::kRainCloud] == 0 ? 1000 - kAllDrops.back().share : 1000), object = 3;
     const auto choose = [&](const auto& drops) {
         for (const Drop& drop : drops) {
             if (pick < drop.share) { object = drop.object; return; }
             pick -= drop.share;
         }
     };
-    if (LandingItems::On()) choose(kAllDrops);
+    if (all) choose(kAllDrops);
     else choose(kDrops);
+    static std::array<uint32_t, 16> dropped{};  // only for the log
+    ++dropped[object];
+    if (const uint32_t sum = std::accumulate(dropped.begin(), dropped.end(), 0u); sum % 500 == 0) {
+        std::string counts;
+        for (const uint32_t n : dropped) counts += ' ' + std::to_string(n);
+        RT_LOGF("chaos", "item rain: %u items so far, by kind (0 to 15):%s\n", sum, counts.c_str());
+    }
     if (object == 13 && BaseSkins::HasOwnSkin()) object = 3;  // no Bullet Bill
     if (const int shown = TvCamera::Shown(); shown > 0 && !FarPairs_SameInEveryView()) player = Memory::Read32(manager + 0x14) + uint32_t(shown) * kChaosItemPlayerSize;
+    if (const uint32_t locals = std::min<uint32_t>(LocalVs::LocalPlayers(), 4); locals > 1 && !Netplay::Active()) {  // in turns, near those still in
+        for (uint32_t tries = 0; tries < locals; ++tries) {
+            const uint32_t racer = g_chaosRainTurn++ % locals;
+            if (Knockout::Out(racer) && tries + 1 < locals) continue;
+            player = Memory::Read32(manager + 0x14) + racer * kChaosItemPlayerSize;
+            break;
+        }
+    }
     const uint32_t pointers = Memory::Read32(player);
     const uint32_t body = Memory::IsObjectRam(pointers) ? Memory::Read32(pointers + 8) : 0;
     const uint32_t holder = Memory::IsObjectRam(body) ? Memory::Read32(body + 0x90) : 0;
@@ -307,9 +331,10 @@ bool ChaosGets(uint32_t racer) {
 
 void Chaos::OnInitRace(uint32_t racedata) {
     Knockout::NewRace();
-    g_chaosOn = false;
+    g_chaosOn = g_chaosOffline = false;
     g_chaosFrame = g_chaosEffect = g_chaosStrike = g_chaosFirst = g_chaosCount = 0;
     g_chaosRainDue = g_chaosShellsDue = 0;
+    g_chaosRainTurn = 0;
     g_chaosRandom = 0x2545F491 ^ BootRace::RaceNumberMix();
     if (g_chaosRandom == 0) g_chaosRandom = 1;  // it would stay 0
     g_chaosBombs = 0;
@@ -318,6 +343,7 @@ void Chaos::OnInitRace(uint32_t racedata) {
     if (net != 0 && Memory::Read32(net + 0xE8) != 0) return;
     const uint32_t mode = Memory::Read32(racedata + kChaosSettings + 0x8);
     if (mode > 1 && mode != 3) return;  // Grand Prix, VS and battle; not time trials
+    g_chaosOffline = true;
     std::string text;
     for (uint32_t i = 0; i < kOptions; ++i) {
         g_chaos[i] = std::clamp(ChaosSetting(i), kEntries[i].low, kEntries[i].high);
@@ -327,6 +353,8 @@ void Chaos::OnInitRace(uint32_t racedata) {
     }
     if (g_chaosOn) RT_LOGF("chaos", "this race: %s\n", text.c_str());
 }
+
+bool Chaos::OfflineRace() { return g_chaosOffline; }
 
 int Chaos::Value(Option option) { return g_chaosOn ? g_chaos[option] : kEntries[option].normal; }
 
@@ -386,12 +414,13 @@ uint32_t Chaos::BombsAtOnce(uint32_t racers) { return ChaosIs(kBombsEvery) ? std
 bool Chaos::AlwaysAccelerate() { return ChaosIs(kGo); }
 
 void Chaos::RacerFrame(CpuContext* ctx, uint32_t player) {
-    if (!g_chaosOn) return;
+    if (!g_chaosOn && !LandingItems::On()) return;  // that one is on by default in a big race
     const uint32_t raceinfo = Memory::Read32(kChaosRaceinfo);
     const uint32_t manager = Memory::Read32(kChaosItemManager);
     if (!Memory::IsObjectRam(raceinfo) || !Memory::IsObjectRam(manager)) return;
     if (Memory::Read32(raceinfo + 0x28) != 2) return;
     const uint32_t racer = (player - Memory::Read32(manager + 0x14)) / kChaosItemPlayerSize;
+    if (racer != 0 && !g_chaosOn) return;
     const uint32_t frame = Memory::Read32(raceinfo + 0x20);
     if (racer == 0 && frame != g_chaosFrame) {
         const bool first = g_chaosFrame == 0;
@@ -686,6 +715,11 @@ void Chaos::DrawSettings() {
         } else if (i == kKnockoutHit) {
             constexpr std::array<const char*, 4> kHits{{"No", "By any hit but lightning and POW", "By an explosion", "By any hit, lightning and POW too"}};
             changed = ImGui::Combo(e.label, &value, kHits.data(), int(kHits.size()));
+        } else if (i == kAllLand) {
+            constexpr std::array<const char*, 3> kLand{{"With more than 12 racers", "No", "Yes, with 12 racers or fewer too"}};
+            int choice = value + 1;
+            changed = ImGui::Combo(e.label, &choice, kLand.data(), int(kLand.size()));
+            value = choice - 1;
         } else if (i == kEveryone) {
             constexpr std::array<const char*, 4> kNames{{"Nothing", "A star", "A Mega Mushroom", "A Bullet Bill"}};
             changed = ImGui::Combo(e.label, &value, kNames.data(), int(kNames.size()));
@@ -700,6 +734,7 @@ void Chaos::DrawSettings() {
             if (i == kCc && value != 0) { ImGui::SameLine(); ImGui::Text("x%.1f", SpeedFactor(value)); }
         }
         if (e.help[0] != '\0' && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", e.help);
+        if (i == kRain) FpsNote("FPS: 10 items a second make a race about 20% slower with 255 racers, 5% with 100.");
         ImGui::PopID();
         if (changed) {
             g_chaosRunSet[i] = false;

@@ -56,7 +56,7 @@ values are kept beside the game's bytes:
   byte, the byte wins. memcpy, memmove, memset and a new heap block move or forget kept values.
 - **Translator site kinds** in `projects/mkwii/mkw100/array-sites.txt` (`ArrayOverflowSites.cs`):
   - `wbyte` (409 sites): `lbz`/`lbzx`/`stb`/`stbx` of a racer value go through the side table;
-  - `wtrunc` (1129 sites): an `rlwinm` byte extract or `andi. 0xFF` keeps the whole value. 942 of
+  - `wtrunc` (1489 sites): an `rlwinm` byte extract or `andi. 0xFF` keeps the whole value. 942 of
     them are the index cuts of u8 loop counters whose bound is a racer count, the rest are racer
     ids the 300-, 512- and 1024-racer traces saw cut;
   - `wclear`: a halfword or word store over kept bytes forgets them;
@@ -674,18 +674,48 @@ hit as always. Not run yet at 10240.
 
 512 racers, two laps on DS Yoshi Falls: about the same share of near karts standing as before (12%). 12 and 255 racers keep main's hashes.
 
-**Push apart instead (28.12., not built or run yet).** The rule above ends for a kart only when at most two others are within 250 units, which
+**Push apart, or always solid (28.12.).** The rule above ends for a kart only when at most two others are within 250 units, which
 karts on the same line never reach: a train of karts inside each other can last the whole race. Two causes in the game's own driver
 (`AI::ENPTController`, 0x8073CF00 and 0x8073C394): at each route point a CPU's distance from the middle of the road is cut to the width there, so
 one narrow stretch puts all on one line; and it only changes to another of twelve places across the road if one is free, which in a big field
-none is. "Karts in a crowd" (F10; `[local_vs] crowd`) has three ways now. `"through"`, the rule above, is the default until the new one is
-measured. `"push"`: passing through is for karts in a jam (standing for 60 frames, or below 20 units a frame for 40 in the thick of a
+none is. "Karts in a crowd" (F10; `[local_vs] crowd`) has three ways now; the default is `"solid"` (measured below). `"through"` is the rule above. `"push"`: passing through is for karts in a jam (standing for 60 frames, or below 20 units a frame for 40 in the thick of a
 crowd) and for those that come from far away; they are moved apart sideways, at most 4 units a frame, only on a floor and only where 130 units to
 that side there is one, and are solid from 150 units on. Each CPU also goes to a lane of its own over the next route points, 150
-units a point (`FarPairs_Lane`; near the camera or not, no search). `"solid"`: always solid. The old `crowd_through = false` counts as solid.
-All three only from 1,000 racers on (`LocalVs::kCrowdRacers`).
+units a point (`FarPairs_Lane`; near the camera or not, no search). `"solid"`: always solid near the camera. The old `crowd_through = false` counts as solid.
+All three only from 600 racers on (`LocalVs::kCrowdRacers`); with fewer every kart is solid everywhere.
 `MKW100_TEST_CROWD=push|through|solid`, `MKW100_TEST_LANES=0`. `[far-pairs] crowd` in the log, every 600 frames of the race: how many
 karts near the camera are inside each other (less than 100 units apart), how many times, for how long, and how many stand.
+
+Measured 28. and 29.12.2026 on the real start grid with items, two laps, the player last on the grid, before the array sites of "Racer 256 took
+itself for racer 0" were added. "Stood" is the player's and the average racer's time standing, "inside" the karts near the player that are
+inside another one, on average. One race each:
+
+| Racers, course | Rule | Stood, player / average | Inside / near the player | Player's laps | Falls |
+|---|---|---|---|---|---|
+| 1,024 Yoshi Falls | through | 4 s / 3.4 s | 5.85 | | |
+| | push (30) | 0 / 3.5 | 4.95 | | |
+| | solid | 0 / 2.6 | 1.46 / 43 | 2.00 | 135 |
+| 1,024 Rainbow Road | through | 10 / 10.8 | 2.13 | | |
+| | push (30) | 8 / 10.5 | 4.36 | | |
+| | solid | 10 / 11.2 | 1.45 / 42 | 1.20 | 2,494 |
+| 5,000 Yoshi Falls, 120 s | push (12) | 11 / 3.4 | 11.15 | | |
+| | solid | 2 / 3.5 | 5.15 | | |
+| 10,240 Yoshi Falls, 90 s | push (30) | 8 / 3.4 | 95 / 315 | 0.85 | 2,823 |
+| | solid | 4 / 3.6 | 51 / 271 | 1.47 | 2,527 |
+| 10,240 Rainbow Road, 90 s | through | 6 / 5.9 | 67 / 198 | -0.24 | 12,828 |
+| | solid | 10 / 6.8 | 74 / 327 | -0.77 | 16,203 |
+
+(The player's laps: the game's race completion minus 1, below 0 before the first crossing of the line.) At 10,240 nobody stood longer than 30
+seconds with any rule. On Yoshi Falls 7,979 were home after 90 s with solid, 8,338 with push. On Rainbow Road all rules still have a big jam at
+the end; solid has about a quarter more falls there, and as many racers without a lap (8,712 against 8,532). Far fewer karts are inside each
+other with solid at 1,024 and on Yoshi Falls, so it is the default.
+
+Again with those array sites (solid, 1,024 racers, one race each): Yoshi Falls: stood 2 s, average 2.9 s, inside 1.98 of 70, 144 falls, nobody
+without a lap. Rainbow Road: 7 s, 11.4 s, 1.27 of 34, 2,505 falls, nobody without a lap. Not worse, so the rule stays.
+
+The limit, every kart solid everywhere on Rainbow Road, racers without a lap after 150 s: 504: 2, 600: 14, 750: 104, 999: 313 (0 with the old
+rule); so 600. Speed on Luigi Circuit, steps a second: 504 21.3 and 20.5; 750 13.9 and 14.0; 999 10.7 and 10.4, with far karts passing through
+12.1 and 13.2; 1,024 through 12.0 and 12.2, solid 11.5 twice (about 5% slower).
 
 **The first whole race at 10240** (rr10240-b, 23.12, build x23, Rainbow Road, one lap, recorded; Dry Bowser on the Piranha Prowler, driven by
 the CPU from the last place): 11,092 frames in 3 hours 24 minutes, 0.9 a second. All 10240 racers have a time and a place, none out of
@@ -819,6 +849,61 @@ else a racer changes on its models is in the shared file: size (mega, shock, cru
 are in the racer's own objects, a Bullet Bill is a model of its own, full driver models have their own copy
 of the face animations' textures, and low-detail drivers have no animations.
 
+## Racer 256 took itself for racer 0 (29.12.2026)
+
+A player in a 5,000-racer race on Bowser's Castle had boost flames nearly all the time without a boost.
+Cause: 327 places read the whole racer number and then cut it to a byte for an index, a comparison or a
+call, so racers 256, 512, 768 ... worked on racer 0. Traces had not found them, because a trace only shows
+what its race reaches: these are boosts from panels, tricks and zippers, damage, stars and lightning, the
+respawn picture (Lakitu and the fade), the computer driver's setup and routes, items made for a racer, and
+objects that act on the kart that touches them. `scripts/mkw100/racer_cuts.py` follows the numbers through
+the code instead and prints what is left; every one it found is now a `wtrunc` line, except 18 that index
+tables of fixed size, are packed into bits, or belong to battle and online code. Nothing changes up to 255
+racers. Above, races end differently than before.
+
+A whole number must not index a table with fewer entries. The mine carts of Wario's Gold Mine make smoke effects for 256 racers
+only, and the first version of these lines read past them: a jump to address 0 at 1,000 racers. Those two cuts stay as they were, and
+racers past the first 256 make no smoke (`cc200.cpp`). All the other lines were checked for their table's size, and every course is
+raced at 1,000 racers before a merge.
+
+## Start places that face a wall (29.12.2026)
+
+Every kart of a row looks along the route beside it, so just before a bend the outer ones looked straight at the wall (Bowser's Castle, a
+player's picture). `TurnFromWalls` (start_grid.cpp): a kart with a wall within 1,000 units ahead looks along its own way round the bend, at a
+place 1,300 to 3,500 units further on along the route: the smallest turn with 2,000 units of free road. All others keep their direction, so
+only the courses below start differently. `MKW100_TEST_START_NO_TURN=1` only counts, to compare; the `[start-grid] facing` line has the numbers.
+
+The course collision also counts the back of a triangle, up to about 300 units behind it: over a bridge, stairs or an escalator with a wall
+as its underside every place "touches" a wall. So a wall is only one whose push is against the way (`WallAgainst`, from the collision info).
+
+Places that faced a wall, by racers, on the courses that have some (course ids in hex):
+
+| Racers | Courses | Places | Still facing one |
+|---|---|---|---|
+| 100 | 4 | 04: 5, 10: 5, 16: 25, 1f: 1 | 0 |
+| 255 | 14 | 16: 29, 13: 16, 10: 15, 1e: 9, others 1 to 6 (01 04 07 0a 0b 0f 14 17 1d 1f) | 0 |
+| 1,024 | 21 | 19: 51, 16: 34, 0a: 29, others 1 to 25; none on 00 02 03 05 08 0c 0d 11 15 18 1a | 0 |
+| 5,000 | 31 | 1c: 368, 19: 210, 16: 184, 0c: 128, 08: 8, none on 1f | 44, of them 32 on 1c |
+| 10,240 | 32 | 1c: 638, 19: 374, 1e: 338, 0c: 245, 08: 21 | 54, of them 40 on 1c |
+
+## Items out at once (29.12.2026)
+
+The game lets 30 items be out or held in the whole race, a number for 12 racers. Over it no box gives triple shells or bananas, and the oldest
+items on the road go. A big field is over it a second after the first boxes. F10 "Items out at once" (`[local_vs] items_out`, offline):
+`"original"` is always 30, `"field"` 30 for every 12 racers, `"some"` (default) 30 up to 255 racers, then growing to the field's number at 1,000
+(about 140 at 504). `ItemLimits_ItemsOut` in item_limits.cpp; `MKW100_TEST_ITEMS_OUT=<n>` sets it for a test. Online always the default.
+
+Steps a second on Luigi Circuit, three laps, real grid, average of two runs that were within 5% of each other, and how many boxes gave a triple shell or banana:
+
+| Racers | 30 | 60 | 90 | 120 | 160 | 250 | 320 | field |
+|---|---|---|---|---|---|---|---|---|
+| 100 | 59.1, 0.7% | 58.7, 2.9% | | | | 58.6, 2.5% | | |
+| 255 | 42.6, 0.4% | 37.5, 1.2% | 35.0, 2.7% | | 34.0, 4.8% | | 35.8, 4.5% | 35.6, 4.5% |
+| 504 | 21.6, 0.1% | | | 21.9, 2.3% | | | 20.4, 5.8% | 20.3, 5.8% |
+
+100 racers run at the game's full 60 with any number, so the row says nothing about the cost there. At 255 already 60 items cost 12%, so the
+default stays at 30 for small fields.
+
 ## Known limits and open points
 
 - Racer 255 is the game's "none" (0xFF) and stays a plain byte, so it can read as "no racer"
@@ -830,10 +915,7 @@ of the face animations' textures, and low-detail drivers have no animations.
   and the count in bytes (+0x114 to +0x116), which `Effects::Player::UpdateInkEffect` compares with
   the racer's place to pick the Blooper ink splash drawn on the kart: past 255 racers some racers
   get a heavier splash (cosmetic); `DriverMgr` race positions (online only); `Kart::Manager::__ct`
-  count loads used only in battle (0x8058FBB0, 0x8058FBBC, 0x8058FC20); the racer index cut to a
-  byte before `Raceinfo::GetKTPTHolder` (0x8073B83C) and `Raceinfo::GetStartENPT` (0x8073C610), which
-  only use it in battle and mission modes (a race always gets start point 0; the 1024 trace shows
-  both for racers 256 to 1023); the finish order kept at `RaceinfoPlayer` +0x52 (0x8053488C, read
+  count loads used only in battle (0x8058FBB0, 0x8058FBBC, 0x8058FC20); the finish order kept at `RaceinfoPlayer` +0x52 (0x8053488C, read
   only by the time trial ranking graph); `Racedata::InitCredits` copies of the place fields (the
   credits after a Grand Prix); the VR sum over all racers at 0x8052E870 (online); controller ids
   (`SectionPad`, 0x124: channel and type) and sound ids cut to bytes on purpose.

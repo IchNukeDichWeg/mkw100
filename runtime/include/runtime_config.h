@@ -55,6 +55,7 @@ struct RuntimeUserConfig {
     std::map<std::string, int> chaos;                   // [chaos]: the chaos options by name (hle/chaos.h)
     std::optional<bool> localVsCarefulCpus;              // computer racers drive more carefully, offline (default false; cpu_way.cpp)
     std::optional<std::string> localVsCrowd;             // from 1,000 racers on: karts in a crowd "push", "through", "solid" (LocalVs::CrowdRule)
+    std::optional<std::string> localVsItemsOut;          // how many items may be out at once: "original", "some", "field" (LocalVs::ItemsOut)
     std::optional<bool> localVsCrowdThrough;             // before 28.12.2026: false was "solid"
     std::optional<bool> localVsResultsScroll;            // past 12 racers: the results roll up to the winner by themselves (default false)
     std::optional<bool> localVsRacerTotal;               // past 255 racers: the count under your place (default false)
@@ -546,6 +547,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsStartPosition = FindConfigUint(document, "local_vs", "start_position");
     config.localVsCarefulCpus = FindConfigValue<bool>(document, "local_vs", "careful_cpus");
     config.localVsCrowd = FindConfigValue<std::string>(document, "local_vs", "crowd");
+    config.localVsItemsOut = FindConfigValue<std::string>(document, "local_vs", "items_out");
     config.localVsCrowdThrough = FindConfigValue<bool>(document, "local_vs", "crowd_through");
     if (document.contains("chaos") && document.at("chaos").is_table()) {
         for (const auto& [name, value] : document.at("chaos").as_table()) {

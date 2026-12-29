@@ -67,10 +67,15 @@ void KoKeep(const std::vector<uint32_t>& kept);
 int Laps();
 // [local_vs] crowd (F10): what karts in a crowd near the camera do (far_pairs.cpp), in races of kCrowdRacers and more. With fewer, all
 // karts are solid everywhere.
-constexpr uint32_t kCrowdRacers = 1000;
+constexpr uint32_t kCrowdRacers = 600;
 enum class CrowdRule { Push, Through, Solid };
 CrowdRule Crowd();
 CrowdRule CrowdRuleOf(std::string_view name);  // "push", "through" or "solid"; the default for anything else
+// [local_vs] items_out (F10): how many items may be out in the whole race before the boxes stop giving triple shells and bananas
+// (item_limits.cpp): the game's 30, 30 up to 255 racers and then more, up to as many as the field from 1,000, or always as many as the field.
+enum class ItemsOut { Original, Some, Field };
+constexpr ItemsOut kItemsOutDefault = ItemsOut::Some;
+ItemsOut CurrentItemsOut();
 std::vector<uint32_t> PlayerCharacters();  // of the human racers, 1 to 4, as the menus have them
 bool CarefulCpus();  // computer racers fall off and get stuck less (cpu_way.cpp)
 void CarefulCpusThisRun();  // --race-careful-cpus

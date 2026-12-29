@@ -73,6 +73,8 @@ namespace AxDspHle {
 void SetMixWorkerEnabled(bool enabled);
 }
 
+extern const char* const kMkw100Version;  // game/setup_version.cpp
+
 namespace settings_overlay {
 namespace {
 
@@ -1807,6 +1809,16 @@ void DrawTopBar() {
         ImGui::EndMenu();
     }
 
+    if (const std::string_view version = kMkw100Version; !version.empty()) {
+        // Which version this is, for bug reports; also the second line of the log.
+        const std::string number(version.substr(0, version.find('+')));
+        if (ImGui::BeginMenu(("Version " + number).c_str())) {
+            ImGui::Text("MKW100 %s", number.c_str());
+            if (number.size() < version.size()) ImGui::TextDisabled("Built from %s", std::string(version.substr(number.size() + 1)).c_str());
+            ImGui::TextDisabled("CHANGELOG.md in the mkw100 folder says what is new.");
+            ImGui::EndMenu();
+        }
+    }
     ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(FLT_MAX, viewport->Size.y * 0.75f));
     if (ImGui::BeginMenu("Controller settings")) {
         DrawControllerSettings();

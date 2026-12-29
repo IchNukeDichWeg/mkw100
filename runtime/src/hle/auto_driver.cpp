@@ -23,10 +23,12 @@
 #include "runtime_log.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <utility>
 #include <vector>
 #include "hle/netplay.h"
 
@@ -55,6 +57,9 @@ uint32_t g_lastProgressFrame = 0;
 float g_stuckX = 0, g_stuckZ = 0;
 uint32_t g_reverseUntil = 0;
 MKW_SAVE_STATE(g_frame, g_lastProgressFrame, g_stuckX, g_stuckZ, g_reverseUntil);
+struct AutoOwnState { uint32_t frame = 0, progress = 0, reverse = 0; float x = 0, z = 0; };
+std::array<AutoOwnState, 4> g_autoLocals{};  // FillLocalPads: the values above for players 2 to 4
+MKW_SAVE_STATE(g_autoLocals);
 std::chrono::steady_clock::time_point g_finishedAt{};  // of this race; none before the finish
 
 bool InGuestRam(uint32_t address) {
@@ -193,6 +198,23 @@ bool StudioRaceRuns() {
 bool AutoDriver::MenuAuto() {
     static const bool on = std::getenv("MKW100_TEST_MENU_AUTO") != nullptr;
     return on;
+}
+
+void AutoDriver::FillLocalPads(PADStatus* statuses) {
+    static const uint32_t locals = [] { const char* t = std::getenv("MKW100_TEST_SPLIT_PADS"); return t ? uint32_t(std::strtoul(t, nullptr, 0)) : 0u; }();
+    for (uint32_t i = 1; i < std::min<uint32_t>(locals, 4); ++i) {
+        AutoOwnState& own = g_autoLocals[i];
+        const auto swap = [&] {
+            std::swap(own.frame, g_frame);
+            std::swap(own.progress, g_lastProgressFrame);
+            std::swap(own.reverse, g_reverseUntil);
+            std::swap(own.x, g_stuckX);
+            std::swap(own.z, g_stuckZ);
+        };
+        swap();
+        FillPad(statuses[i], i);
+        swap();
+    }
 }
 
 void AutoDriver::FillPad(PADStatus& status, uint32_t player) {

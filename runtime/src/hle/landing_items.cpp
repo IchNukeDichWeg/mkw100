@@ -70,7 +70,8 @@ struct LandingTouch { uint32_t racer, kind; };
 std::vector<LandingTouch> g_landingTouches;  // since the last race step
 std::array<uint32_t, 15> g_landingTaken{}, g_landingLost{}, g_landingGone{};  // for the log
 uint32_t g_landingSteps = 0;
-MKW_SAVE_STATE(g_landingTouches);
+bool g_landingOn = false;  // in this race
+MKW_SAVE_STATE(g_landingTouches, g_landingOn);
 
 void LandingCall(CpuContext* ctx, uint32_t function, uint32_t r3, uint32_t r4 = 0, uint32_t r5 = 0) {
     const CpuContext saved = *ctx;
@@ -159,18 +160,22 @@ std::string LandingCounts(const std::array<uint32_t, 15>& counts) {
 
 } // namespace
 
+bool LandingItems::On() { return g_landingOn; }
+
 // Retro Rewind and Item Fever have their own way with items on the road.
-bool LandingItems::On() {
-    if (Chaos::Value(Chaos::kAllLand) == 0 || Netplay::Active()) return false;
+static bool LandingWanted(uint32_t racers) {
+    const int wanted = Chaos::Value(Chaos::kAllLand);  // -1: nothing chosen
+    if (!Chaos::OfflineRace() || Netplay::Active() || wanted == 0 || (wanted < 0 && racers <= 12)) return false;
     const ModBuild::Kind kind = ModBuild::Current();
     return (kind == ModBuild::Kind::None || kind == ModBuild::Kind::GeckoCodes) && !RuntimeProduct::IsRetroRewind();
 }
 
-void LandingItems::OnItemProperties(uint32_t properties) {
+void LandingItems::OnItemProperties(uint32_t properties, uint32_t racers) {
+    g_landingOn = LandingWanted(racers);
     g_landingTouches.clear();
     g_landingTaken = g_landingLost = g_landingGone = {};
     g_landingSteps = 0;
-    if (!On()) return;
+    if (!g_landingOn) return;
     for (const uint32_t kind : kLandingKinds) {
         const uint32_t own = properties + kind * kLandingPropertiesSize;
         Memory::Write8(own + kLandingCan, 1);

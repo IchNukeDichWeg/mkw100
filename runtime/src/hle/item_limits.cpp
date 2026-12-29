@@ -25,6 +25,8 @@
 #include "hle/chaos.h"
 #include "hle/knockout.h"
 #include "hle/landing_items.h"
+#include "hle/netplay.h"
+#include "local_vs.h"
 #include "memory.h"
 #include "recomp_mod_loader.h"
 #include "runtime_log.h"
@@ -75,6 +77,11 @@ constexpr uint32_t kFieldRollSeed = 0x9E3779B9u;
 uint32_t gFieldRollState = kFieldRollSeed;
 MKW_SAVE_STATE(gFieldRollState);
 
+// This race's, taken at its start. Online every game has to have the same.
+LocalVs::ItemsOut gItemsOut = LocalVs::kItemsOutDefault;
+MKW_SAVE_STATE(gItemsOut);
+constexpr uint32_t kItemsOutStock = 255, kItemsOutWholeField = 1000;  // "some": the game's 30 up to the first, as many as the field from the second
+
 uint32_t ItemPlayerCount() {
     const uint32_t racedata = Memory::Read32(kItemRacedata);
     return racedata == 0 ? 0 : WideBytes::Read(racedata + 0x24);
@@ -85,7 +92,12 @@ uint32_t ItemPlayerCount() {
 // How many items may be out or held in the whole race, all kinds together: 30 in the game, for 12 racers. With more, no box gives triple
 // shells or bananas (Item::SlotData::DecideItem leaves out items 16 to 18), and the oldest item of each kind that has lain for 5 seconds goes
 // (Item::Obj::TryDisappearDueToExcess). A big field is over 30 a second after the first boxes: 3 triples in 3,756 boxes with 1,024 racers.
-// So it grows with the field like the limits of each kind. Item::Manager +0x42C is the count minus this number (item_fever.cpp).
+// So it may grow with the field (F10 "Items out at once", LocalVs::ItemsOut). What that costs on Luigi Circuit (29.12.2026), against 30:
+//   255 racers: 60 items 12% of the speed, 90 18%, 160 20%, 320 and more 16%
+//   504 racers: 120 items nothing that can be measured, 320 and more 6%
+//   1,024 and 10,240 racers, as many as the field (30 for every 12): 3%
+// (100 racers run at the full 60 with any number, so nothing shows there.) "Some" keeps 30 up to 255 racers and then grows, 140 at 504 and the
+// whole field's from 1,000. Item::Manager +0x42C is the count minus this number (item_fever.cpp).
 // MKW100_TEST_ITEMS_OUT=30 is the game's own, to compare.
 int32_t ItemLimits_ItemsOut(int32_t stock) {
     static const int32_t test = [] {
@@ -94,7 +106,12 @@ int32_t ItemLimits_ItemsOut(int32_t stock) {
     }();
     if (test > 0) return test;
     const uint32_t players = ItemPlayerCount();
-    return !kScaleItemLimits || players <= kItemStockPlayers || stock <= 0 ? stock : int32_t(uint32_t(stock) * players / kItemStockPlayers);
+    if (!kScaleItemLimits || players <= kItemStockPlayers || stock <= 0 || gItemsOut == LocalVs::ItemsOut::Original) return stock;
+    const uint32_t field = uint32_t(stock) * players / kItemStockPlayers;
+    if (gItemsOut == LocalVs::ItemsOut::Field || players >= kItemsOutWholeField) return int32_t(field);
+    if (players <= kItemsOutStock) return stock;
+    const float share = float(players - kItemsOutStock) / float(kItemsOutWholeField - kItemsOutStock);
+    return std::max(stock, int32_t(float(field) * share * share));
 }
 extern bool g_itemsOutUnscaled;
 
@@ -103,6 +120,7 @@ extern bool g_itemsOutUnscaled;
 // are always the stock ones.
 extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
     const uint32_t players = ItemPlayerCount();
+    gItemsOut = Netplay::Active() ? LocalVs::kItemsOutDefault : LocalVs::CurrentItemsOut();
     gFieldRollState = kFieldRollSeed ^ BootRace::RaceNumberMix();
     if (gFieldRollState == 0) gFieldRollState = 1;  // it would stay 0
     if (kScaleItemLimits && players > kItemStockPlayers) {
@@ -147,7 +165,7 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
         const uint32_t address = kItemObjProperties + 9 * kItemObjStride + kItemObjLimit;
         if (Memory::Read32(address) < bombs) Memory::Write32(address, bombs);
     }
-    LandingItems::OnItemProperties(kItemObjProperties);
+    LandingItems::OnItemProperties(kItemObjProperties, ItemPlayerCount());
     MKW_GUEST_NEXT(80790FB8)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80790FB8, ItemObjProperties_ComputeCapacities_80790fb8, "ItemObjProperties_ComputeCapacities_80790fb8");

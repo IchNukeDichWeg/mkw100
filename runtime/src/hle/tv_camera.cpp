@@ -96,7 +96,8 @@ struct Tv {
     std::array<uint32_t, 9> own{};        // the game's position, target and up
 };
 Tv g_tv;
-MKW_SAVE_STATE(g_tv);
+std::array<Tv, 4> g_tvSplit{};  // split screen: for a player who is knocked out, on their own part of the screen
+MKW_SAVE_STATE(g_tv, g_tvSplit);
 
 struct TvVec { float x = 0, y = 0, z = 0; };
 TvVec TvRead(uint32_t at) { return {Memory::ReadFloat32(at), Memory::ReadFloat32(at + 4), Memory::ReadFloat32(at + 8)}; }
@@ -194,20 +195,20 @@ uint32_t TvCrowd(uint32_t racers, uint32_t& size) {
     return best;
 }
 
-void TvShow(const TvShot& shot, uint32_t racer, uint32_t frame) {
-    g_tv.shot = shot;
-    g_tv.racer = racer;
-    g_tv.since = frame;
-    g_tv.finished = 0;
-    g_tv.lostSince = 0;
-    g_tv.glides = false;
-    g_tv.cut = true;
+void TvShow(Tv& tv, const TvShot& shot, uint32_t racer, uint32_t frame) {
+    tv.shot = shot;
+    tv.racer = racer;
+    tv.since = frame;
+    tv.finished = 0;
+    tv.lostSince = 0;
+    tv.glides = false;
+    tv.cut = true;
 }
 
-void TvGiveBack(uint32_t camera) {
-    if (!g_tv.swapped) return;
-    g_tv.swapped = false;
-    for (uint32_t i = 0; i < 9; ++i) Memory::Write32(camera + kTvPosition + 4 * i, g_tv.own[i]);
+void TvGiveBack(Tv& tv, uint32_t camera) {
+    if (!tv.swapped) return;
+    tv.swapped = false;
+    for (uint32_t i = 0; i < 9; ++i) Memory::Write32(camera + kTvPosition + 4 * i, tv.own[i]);
 }
 
 float TvApart(uint32_t a, uint32_t b) {
@@ -226,16 +227,46 @@ bool TvAlmostIn(uint32_t raceinfo, uint32_t racer, uint32_t frame, uint32_t with
     return done > 0.5f && left > 0 && left * float(frame - kTvGo) < float(within) * done;
 }
 
-// Not the race of g_tv any more, or not running: left to the menu, or a new one that has not stepped yet.
-bool TvSameRace() {
+// Not the race of tv any more, or not running: left to the menu, or a new one that has not stepped yet.
+bool TvSameRace(const Tv& tv = g_tv) {
     const uint32_t raceinfo = Memory::Read32(kTvRaceinfo);
-    return Memory::IsObjectRam(raceinfo) && raceinfo == g_tv.raceinfo && Memory::Read32(raceinfo + 0x20) >= g_tv.frame;
+    return Memory::IsObjectRam(raceinfo) && raceinfo == tv.raceinfo && Memory::Read32(raceinfo + 0x20) >= tv.frame;
 }
 
-uint32_t TvRaceCamera() {
+uint32_t TvRaceCamera(uint32_t screen = 0) {
     const uint32_t manager = Memory::Read32(kTvCameraManager);
     const uint32_t cameras = Memory::IsObjectRam(manager) ? Memory::Read32(manager + 0x14) : 0;
-    return Memory::IsObjectRam(cameras) ? Memory::Read32(cameras) : 0;
+    return Memory::IsObjectRam(cameras) ? Memory::Read32(cameras + 4 * screen) : 0;
+}
+
+// Split screen: whoever is knocked out watches the leader on their own part of the screen; the others keep theirs.
+void TvSplitFrame(uint32_t raceinfo, uint32_t frame, uint32_t stage, uint32_t racers) {
+    const uint32_t locals = Netplay::Active() ? 0 : std::min<uint32_t>(LocalVs::LocalPlayers(), uint32_t(g_tvSplit.size()));
+    for (uint32_t i = 0; i < g_tvSplit.size(); ++i) {
+        Tv& tv = g_tvSplit[i];
+        if (raceinfo != tv.raceinfo || frame < tv.frame) {
+            tv = Tv{};
+            tv.raceinfo = raceinfo;
+        }
+        tv.frame = frame;
+        if (locals < 2 || i >= locals || stage < 2 || racers < 2 || !Knockout::Out(i)) {
+            tv.on = false;
+            continue;
+        }
+        if (tv.on && (stage > 2 || (!Knockout::Out(tv.racer) && TvFinished(raceinfo, tv.racer)))) continue;  // stays with the winner
+        const uint32_t leader = TvLeader(raceinfo, racers);
+        if (tv.on && leader == tv.racer) {
+            tv.lostSince = 0;
+            continue;
+        }
+        if (tv.on && !Knockout::Out(tv.racer)) {
+            if (tv.lostSince == 0) tv.lostSince = frame;
+            if (frame - tv.lostSince < g_tvStay) continue;
+        }
+        TvShow(tv, kTvBehind, leader, frame);
+        tv.on = true;
+        RT_LOGF("tv-camera", "race frame %u: player %u is out and watches racer %u\n", frame, i + 1, leader);
+    }
 }
 
 } // namespace
@@ -307,6 +338,7 @@ void TvCamera::RaceFrame(uint32_t raceinfo) {
     int view = g_tvView;
     if (g_tvFrom != 0 && frame < kTvGo + g_tvFrom) view = kYou;
     const uint32_t racers = Memory::IsObjectRam(racedata) ? std::min<uint32_t>(WideBytes::Read(racedata + 0x24), PlayerSlots::kMaxPlayers) : 0;
+    TvSplitFrame(raceinfo, frame, stage, racers);
     if (view != kLeader) {
         tv.turnSince = frame;
         tv.ownTurn = false;
@@ -334,7 +366,7 @@ void TvCamera::RaceFrame(uint32_t raceinfo) {
         if (shot.who == kYou && Knockout::Out(0)) shot.who = kLeader;
         uint32_t size = 0;
         const uint32_t racer = shot.who == kLeader ? TvLeader(raceinfo, racers) : shot.who == kCrowd ? TvCrowd(racers, size) : 0;
-        TvShow(shot, racer, frame);
+        TvShow(tv, shot, racer, frame);
         RT_LOGF("tv-camera", "race frame %u: racer %u (%s%s)\n", frame, racer, shot.who == kLeader ? "the leader" : shot.who == kCrowd ? "the crowd, karts " : "you",
                 shot.who == kCrowd ? std::to_string(size).c_str() : "");
     };
@@ -380,8 +412,10 @@ uint32_t TvCamera::Leader(uint32_t raceinfo, uint32_t racers) { return TvLeader(
 TvCamera::Filming TvCamera::Films() { return {g_tv.shot.who, g_tv.view == kTv}; }
 
 bool TvCamera::Place(CpuContext* ctx, uint32_t camera) {
-    Tv& tv = g_tv;
-    if (!tv.on || camera != TvRaceCamera() || !TvSameRace()) return false;
+    uint32_t screen = 0;
+    while (screen < g_tvSplit.size() && !(g_tvSplit[screen].on && camera == TvRaceCamera(screen))) ++screen;
+    Tv& tv = screen < g_tvSplit.size() ? g_tvSplit[screen] : g_tv;
+    if (!tv.on || (&tv == &g_tv && camera != TvRaceCamera()) || !TvSameRace(tv)) return false;
     TvVec at, along;
     if (!TvKart(tv.racer, at, along)) return false;
     if (tv.glides) {
@@ -439,12 +473,17 @@ extern "C" void TvCamera_Update_805a21d0(CpuContext* ctx) {
     const uint32_t camera = ctx->gpr[3];
     if (g_tv.swapped && !TvSameRace()) g_tv.swapped = false;  // the camera of a race that is over
     if (g_tv.swapped && camera == TvRaceCamera()) {
-        TvGiveBack(camera);
+        TvGiveBack(g_tv, camera);
         if (!g_tv.on && !Knockout::Out(0) && Memory::Read32(g_tv.raceinfo + 0x28) == 2) {  // back to the player's own kart
             const CpuContext saved = *ctx;
             InvokeIndirectCpu(kTvOnRespawn, ctx);
             *ctx = saved;
         }
+    }
+    for (uint32_t i = 0; i < g_tvSplit.size(); ++i) {
+        Tv& tv = g_tvSplit[i];
+        if (tv.swapped && !TvSameRace(tv)) tv.swapped = false;
+        if (tv.swapped && camera == TvRaceCamera(i)) TvGiveBack(tv, camera);
     }
     const int buttons = !g_tv.on && camera == TvRaceCamera() ? RaceStudio::LookBack(ctx) : -1;
     MKW_GUEST_NEXT(805A21D0)(ctx);

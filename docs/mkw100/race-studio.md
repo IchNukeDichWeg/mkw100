@@ -133,8 +133,9 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `everyone_again` | 0 to 120 s | 0 | and again after so many seconds |
 | `everyone_who` | 0 to 3 | 0 | who gets it: 0 everybody, 1 the light characters, 2 the medium ones, 3 the heavy ones |
 | `items_every` | 0 to 600 s | 0 | an item for everybody every so many seconds, as from an item box: the roulette spins, with the odds of your place. Nothing for those who still hold one. A big field gets them within one second |
-| `item_rain` | 0 to 60 a second | 0 | items fall round you, or round the racer on camera (not with `--race-same-in-every-view`), from under the ceiling where there is one. Eleven kinds; megas, Golden Mushrooms, Bullet Bills and blue shells are gone once they touch the road, and the first three do nothing to a kart that touches them in the air. `all_land` changes that |
-| `all_land` | 0, 1 | 0 | every item can lie on the road, see below. Not in modded games: Retro Rewind and Item Fever keep their own way |
+| `item_rain` | 0 to 60 a second | 0 | items fall round you, or round the racer on camera (not with `--race-same-in-every-view`), from under the ceiling where there is one. Eleven kinds; megas, Golden Mushrooms, Bullet Bills and blue shells are gone once they touch the road, and the first three do nothing to a kart that touches them in the air. `all_land` changes that, and is on by default with more than 12 racers |
+| `all_land` | -1 to 1 | -1 | every item can lie on the road, see below: 0 never, 1 always, -1 with more than 12 racers, so that a race of 12 stays the original's. Not in modded games: Retro Rewind and Item Fever keep their own way |
+| `rain_cloud` | 0, 1 | 0 | item rain has Thunder Clouds too. Only while every item can lie on the road |
 | `lightning` | 0 to 600 s | 0 | lightning for everybody every so many seconds. The last racer who is not you sends it, so it can hit you; stars and Bullet Bills are safe as always |
 | `lightning_length` | 10 to 2000 % | 100 | how long lightning keeps karts small, also from item boxes. 100 is the game's own time, longest for those in front. Thunder clouds stay as they are |
 | `explosions` | 10 to 2000 % | 100 | Bob-ombs and blue shells: the fireball and what it hits |
@@ -156,6 +157,7 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 each round. A line at the top of the screen says how many are left, how many go next and when, and for three seconds after a round how many went; it is red for the last five seconds and while you are one of them. It is on recorded videos too (`video_caption.cpp`). If you go out, the camera follows the leader (V changes
 that) until the race is over. The last knockout ends the race: whoever is ahead then has won. Places at the end: the later out, the better. Somebody who drives all
 laps before that ends the race as usual, so set enough laps; the start window says about how many. With 1024 racers and `knockout:30,knockout_racers:100` there are 11 rounds in 5:30.
+In split screen with 2 to 4 players, whoever goes out watches the leader on their own part of the screen while the others drive on. Item rain falls near each player still in, in turns, and `knockout_me:0` keeps all of you in.
 Item boxes go by the place among those still in, so the back of what is left gets lightning, stars and Bullet Bills as the back of the whole field did.
 For Grand Prix and VS, offline.
 
@@ -163,7 +165,7 @@ For Grand Prix and VS, offline.
 stay on the road; now lightning, POW Blocks, Bloopers, Mega and Golden Mushrooms, Bullet Bills and blue shells do too. Whoever drives over one, you or a computer
 racer, gets it as the game does it with mushrooms and stars: at once. Only a Golden Mushroom and a blue shell go into the hand, if it is empty; otherwise the Golden
 Mushroom is one boost and the blue shell is lost. A Mega Mushroom or Bullet Bill goes into the hand if the kart can't take it at that moment.
-Item rain drops all fifteen kinds. A Thunder Cloud can't lie on the road: it comes down on the racer closest to where it would fall, and nobody ever drops one.
+Item rain drops all kinds but the Thunder Cloud. Lightning is rare there, 0.5% of the items or about one in 20 seconds at 10 a second, as it hits the whole field. With `rain_cloud` that one comes too: it can't lie on the road, so it comes down on the racer closest to where it would fall. Nobody ever drops one.
 Each kind keeps its limit, with two more of these seven, and they are gone after 20 seconds, as item boxes give no lightning while all there may be lie around. When all there
 may be of a kind are out, the game takes away the oldest that has lain for 5 seconds.
 `landing_items.cpp` has the details. For Grand Prix, VS and battle, offline.

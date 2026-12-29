@@ -12,6 +12,7 @@
 #include "hle/auto_driver.h"
 #include "hle/base_skins.h"
 #include "hle/chaos.h"
+#include "hle/fps_note.h"
 #include "hle/knockout.h"
 #include "hle/mii_racers.h"
 #include "hle/my_stuff.h"
@@ -68,10 +69,13 @@ std::atomic<int> startPosition{0};
 // The place it gives you in the series' first race (PrepareRace; AfterInitRace puts you there), 0: the
 // game's own grid.
 uint32_t firstRaceStart = 0;
-// [local_vs] crowd: from 1,000 racers on, karts in a crowd (far_pairs.cpp). Passing through stays the default until the push is measured.
-constexpr LocalVs::CrowdRule kCrowdDefault = LocalVs::CrowdRule::Through;
+// [local_vs] crowd: from kCrowdRacers on, karts in a crowd (far_pairs.cpp). Solid shows the fewest karts inside each other, and the
+// player gets on as well as with the others (racers-1024.md, 28.12.2026).
+constexpr LocalVs::CrowdRule kCrowdDefault = LocalVs::CrowdRule::Solid;
 constexpr std::array<const char*, 3> kCrowdNames = {"push", "through", "solid"};  // by CrowdRule
 std::atomic<LocalVs::CrowdRule> crowd{kCrowdDefault};
+constexpr std::array<const char*, 3> kItemsOutNames = {"original", "some", "field"};  // by ItemsOut
+std::atomic<LocalVs::ItemsOut> itemsOut{LocalVs::kItemsOutDefault};
 std::atomic<bool> carefulCpus{false};  // [local_vs] careful_cpus: computer racers fall off and get stuck less, offline (cpu_way.cpp)
 std::atomic<bool> resultsScroll{false};  // [local_vs] results_scroll: the results roll up to the winner by themselves
 std::atomic<bool> racerTotal{false};  // [local_vs] racer_total: past 255 racers, the count under your place
@@ -204,6 +208,9 @@ void Initialize() {
     local_vs_detail::startPosition = std::clamp(int(c.localVsStartPosition.value_or(0)), 0, local_vs_detail::kRandomStart);
     local_vs_detail::crowd = c.localVsCrowd ? CrowdRuleOf(*c.localVsCrowd)
         : c.localVsCrowdThrough.value_or(true) ? local_vs_detail::kCrowdDefault : CrowdRule::Solid;
+    for (size_t i = 0; c.localVsItemsOut && i < local_vs_detail::kItemsOutNames.size(); ++i) {
+        if (*c.localVsItemsOut == local_vs_detail::kItemsOutNames[i]) local_vs_detail::itemsOut = ItemsOut(i);
+    }
     if (c.localVsCarefulCpus.value_or(false)) local_vs_detail::carefulCpus = true;  // --race-careful-cpus may have set it
     if (c.localVsResultsScroll.value_or(false)) local_vs_detail::resultsScroll = true;  // --race-results may have set it
     local_vs_detail::racerTotal = c.localVsRacerTotal.value_or(false);
@@ -416,6 +423,7 @@ uint32_t LocalPlayers() {
     return humans;
 }
 CrowdRule Crowd() { return local_vs_detail::crowd.load(); }
+ItemsOut CurrentItemsOut() { return local_vs_detail::itemsOut.load(); }
 CrowdRule CrowdRuleOf(std::string_view name) {
     for (size_t i = 0; i < local_vs_detail::kCrowdNames.size(); ++i) if (name == local_vs_detail::kCrowdNames[i]) return CrowdRule(i);
     return local_vs_detail::kCrowdDefault;
@@ -605,10 +613,22 @@ void DrawSettings() {
         crowd = CrowdRule(crowdRule);
         RuntimeConfigFile::WriteSetting("local_vs", "crowd", RuntimeConfigFile::FormatString(kCrowdNames[size_t(crowdRule)]));
     }
-    ImGui::Text("Only with %u racers or more, offline. With fewer, karts always bump.", kCrowdRacers);
+    ImGui::Text("Only with %u racers or more, offline. With fewer, karts always bump, everywhere.", kCrowdRacers);
     ImGui::TextUnformatted("Push apart: they bump, and pass through each other only in a jam. Drive through:");
-    ImGui::TextUnformatted("wherever they are packed tight. Always solid: a jam can hold you for good. Stars,");
-    ImGui::TextUnformatted("megas and Bullet Bills always hit. Applies at once.");
+    ImGui::TextUnformatted("wherever they are packed tight. Always solid (default): a jam can hold you longer.");
+    ImGui::TextUnformatted("Far from the camera karts always pass through each other. Stars, megas and");
+    ImGui::TextUnformatted("Bullet Bills always hit. Applies at once.");
+    FpsNote("FPS: Always solid is about 5% slower than Drive through (1,024 racers).");
+    int out = int(itemsOut.load());
+    const char* const outNames[] = {"30, as in the original", "Some more", "As many as the field"};  // by ItemsOut
+    if (ImGui::Combo("Items out at once", &out, outNames, 3)) {
+        itemsOut = ItemsOut(out);
+        RuntimeConfigFile::WriteSetting("local_vs", "items_out", RuntimeConfigFile::FormatString(kItemsOutNames[size_t(out)]));
+    }
+    ImGui::TextUnformatted("In the whole race. Over that no box gives triple shells or bananas, and old items");
+    ImGui::TextUnformatted("on the road go. Some more (default): 30 up to 255 racers, then more and more. Offline,");
+    ImGui::TextUnformatted("from the next race.");
+    FpsNote("FPS: As many as the field is 16% slower than 30 with 255 racers, 6% with 504.");
     bool careful = carefulCpus.load();
     if (ImGui::Checkbox("Computer racers drive more carefully", &careful)) {
         carefulCpus = careful;

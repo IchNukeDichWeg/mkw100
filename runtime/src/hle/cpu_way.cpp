@@ -25,6 +25,8 @@
 #include "save_state.h"
 
 #include "abi_bridge.h"
+#include "boot_race.h"
+#include "guest_function_imports.h"
 #include "hle/netplay.h"
 #include "local_vs.h"
 #include "kart_workers.h"
@@ -283,6 +285,82 @@ void SteerBack(CpuContext* ctx, uint32_t racedata, uint32_t karts, uint32_t hold
         g_lastSteer[i] = frame;
     }
 }
+
+// MKW100_TEST_BOOSTS=1 (the Bowser's Castle report, 29.12.2026): racer 0's boosts, stops and falls in the log, with what started
+// them, and how many karts have a boost although they stand. A Kart::Move has its Boost at +0x108: frames left by kind (mini-turbo
+// and start +4, mushroom and boost panel +8, trick and zipper +0xC), the kinds that run at +0x10.
+constexpr uint32_t kBoostLakitu = 0x10;  // Kart::State +4: out of the course, until Lakitu has it
+struct BoostLook { uint32_t kinds = 0, lakitu = 0, starts = 0, standing = 0, falls = 0; int32_t still = 0; };
+BoostLook g_boostYou;
+std::array<uint32_t, 5> g_boostStands{};  // kart frames: standing, and of those with a mini-turbo, mushroom, trick boost, charging
+std::vector<uint8_t> g_boostBefore;
+uint32_t g_boostStarts[2] = {};           // boosts that began, at any speed and below 10 units a frame
+MKW_SAVE_STATE(g_boostYou, g_boostStands, g_boostBefore, g_boostStarts);
+
+void WatchBoosts(uint32_t karts, uint32_t racers, uint32_t frame) {
+    if (frame <= 1 || g_boostBefore.size() != racers) { g_boostBefore.assign(racers, 0); g_boostYou = {}; g_boostStands = {}; g_boostStarts[0] = g_boostStarts[1] = 0; }
+    for (uint32_t i = 0; i < racers; ++i) {
+        const uint32_t kart = Memory::Read32(karts + 4 * i), link = Ram(kart) ? Memory::Read32(kart) : 0;
+        if (!Ram(link)) continue;
+        const uint32_t state = Memory::Read32(link + 4), move = Memory::Read32(link + 0x28);
+        if (!Ram(state) || !Ram(move)) continue;
+        // MKW100_TEST_HOLD=<race frame>: from then on racer 0 is held in place, to see what the game does with it, up to MKW100_TEST_HOLD_END.
+        static const uint32_t hold = [] { const char* v = std::getenv("MKW100_TEST_HOLD"); return v ? uint32_t(std::atoi(v)) : 0u; }();
+        static const uint32_t holdEnd = [] { const char* v = std::getenv("MKW100_TEST_HOLD_END"); return v ? uint32_t(std::atoi(v)) : ~0u; }();
+        static float held[3];
+        if (i == 0 && hold != 0 && frame >= hold && frame < holdEnd && (Memory::Read32(state + 4) & kBoostLakitu) == 0) {
+            const uint32_t physics = Memory::Read32(Memory::Read32(Memory::Read32(link + 8) + 0x90) + 4);
+            for (uint32_t a = 0; a < 3; ++a) {
+                if (frame == hold) held[a] = Memory::ReadFloat32(physics + 0x68 + 4 * a);
+                else if (g_boostYou.falls == 0) Memory::WriteFloat32(physics + 0x68 + 4 * a, held[a]);
+            }
+        }
+        const float speed = Memory::ReadFloat32(move + 0x20);
+        const uint32_t kinds = Memory::Read16(move + 0x118), now = Memory::Read32(state + 4);
+        if (i == 0) {
+            const uint32_t body = Memory::Read32(Memory::Read32(Memory::Read32(link + 8) + 0x90) + 4);
+            static float was[3];
+            float at[3];
+            for (uint32_t a = 0; a < 3; ++a) at[a] = Memory::ReadFloat32(body + 0x68 + 4 * a);
+            const float leap = std::hypot(at[0] - was[0], at[1] - was[1], at[2] - was[2]);
+            if (frame > 2 && leap > 400.0f) RT_LOGF("boosts", "race frame %u: racer 0 jumps %.0f units, from (%.0f, %.0f, %.0f) to (%.0f, %.0f, %.0f), state %08X\n", frame, leap, was[0], was[1], was[2], at[0], at[1], at[2], Memory::Read32(state + 4));
+            for (uint32_t a = 0; a < 3; ++a) was[a] = at[a];
+        }
+        const bool stands = std::abs(speed) < 5.0f, lakitu = (now & kBoostLakitu) != 0;
+        if (kinds != 0 && g_boostBefore[i] == 0) { ++g_boostStarts[0]; if (std::abs(speed) < 10.0f) ++g_boostStarts[1]; }
+        g_boostBefore[i] = kinds != 0;
+        if (stands && !lakitu) {
+            ++g_boostStands[0];
+            g_boostStands[1] += kinds & 1;
+            g_boostStands[2] += kinds >> 2 & 1;
+            g_boostStands[3] += kinds >> 4 & 1;
+            g_boostStands[4] += Memory::Read16(move + 0x14C) != 0;
+        }
+        if (i != 0) continue;
+        BoostLook& you = g_boostYou;
+        const auto tell = [&](const char* what) {
+            RT_LOGF("boosts", "race frame %u: %s; speed %.1f, kinds %02X, frames %d/%d/%d, state %08X %08X %08X, charge %u, at (%.0f, %.0f, %.0f)\n", frame, what, speed, kinds,
+                    int16_t(Memory::Read16(move + 0x10C)), int16_t(Memory::Read16(move + 0x110)), int16_t(Memory::Read16(move + 0x114)), now, Memory::Read32(state + 8),
+                    Memory::Read32(state + 0xC), Memory::Read16(move + 0x14C), Memory::ReadFloat32(Memory::Read32(Memory::Read32(Memory::Read32(link + 8) + 0x90) + 4) + 0x68),
+                    Memory::ReadFloat32(Memory::Read32(Memory::Read32(Memory::Read32(link + 8) + 0x90) + 4) + 0x6C),
+                    Memory::ReadFloat32(Memory::Read32(Memory::Read32(Memory::Read32(link + 8) + 0x90) + 4) + 0x70));
+        };
+        if (kinds != you.kinds) { if (kinds & ~you.kinds) ++you.starts; tell(kinds & ~you.kinds ? "boost starts" : "boost ends"); }
+        you.falls += lakitu && you.lakitu == 0;
+        if (lakitu != (you.lakitu != 0)) tell(lakitu ? "goes back with Lakitu" : "is back");
+        you.still = stands && !lakitu ? you.still + 1 : 0;
+        you.standing += stands && !lakitu;
+        if (you.still == 60) tell("stands for a second");
+        if (frame % 60 == 0 && std::abs(speed) < 30.0f) tell("slow");
+        you.kinds = kinds;
+        you.lakitu = lakitu;
+    }
+    if (frame % 1800 == 0) {
+        RT_LOGF("boosts", "race frame %u: racer 0 had %u boosts and stood %u frames; all karts: %u frames standing, with a mini-turbo or start boost %u, mushroom or panel %u, trick or zipper %u, "
+                "charging on the spot %u; %u boosts began, %u of them below 10 units a frame\n", frame, g_boostYou.starts, g_boostYou.standing, g_boostStands[0], g_boostStands[1],
+                g_boostStands[2], g_boostStands[3], g_boostStands[4], g_boostStarts[0], g_boostStarts[1]);
+    }
+}
 } // namespace cpu_way
 
 namespace CpuWay {
@@ -298,6 +376,8 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     const uint32_t ai = Memory::Read32(cw::kAiManager), manager = Memory::Read32(cw::kKartManager);
     if (!cw::Ram(racedata) || !cw::Ram(ai) || !cw::Ram(manager)) return;
     const uint32_t racers = WideBytes::Read(racedata + 0x24), holder = Memory::Read32(ai + 0x88), karts = Memory::Read32(manager + 0x20);
+    static const bool boosts = std::getenv("MKW100_TEST_BOOSTS") != nullptr;
+    if (boosts && cw::Ram(karts) && racers != 0) cw::WatchBoosts(karts, racers, frame);
     const bool big = racers > 0xFF && !none;
     if (racers < 2 || (!big && !careful && !counts) || !cw::Ram(holder) || Memory::Read32(holder + 0x34) != racers || !cw::Ram(karts)) return;
     if (cw::g_raceinfo != raceinfo) {
@@ -344,7 +424,7 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
         if (!StartGrid::WallAhead(ctx, at, target, cw::kWallNear)) continue;
         ++cw::g_behindWall;
         if (off) continue;
-        if (careful && ++racer.wall >= 2 && racer.slow >= cw::kGiveUp && frame > 600 && cw::Ram(k.collision) && cw::IsCpu(racedata, i)) {
+        if (careful && !(i == 0 && BootRace::CpuDriven()) && ++racer.wall >= 2 && racer.slow >= cw::kGiveUp && frame > 600 && cw::Ram(k.collision) && cw::IsCpu(racedata, i)) {
             const CpuContext saved = *ctx;
             ctx->gpr[1] -= 0x40;
             ctx->gpr[3] = k.collision;
@@ -377,3 +457,27 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     }
 }
 } // namespace CpuWay
+
+// The game sends a computer racer back with Lakitu that has stayed within 200 units for about 8 seconds, on the road too, or has tried to get
+// free for 10 (AI vtable 0x808CB678; 0x807456C0 is how that step of its driver begins, at +0x90 of the driver; +0x64 is the one that tries to get
+// free, +4 the step to go to next). For the player's own racer with the computer driving (--race-cpu, "Driver: computer") it looks like a
+// fault: it stands on the road and is taken away (the user, 29.12.2026, Bowser's Castle with 5,000 racers). It tries to get free again
+// instead, as often as it takes. MKW100_TEST_STUCK_BACK=1 leaves it to the game, to compare.
+extern "C" void CpuWay_StuckGoesBack_807456c0(CpuContext* ctx) {
+    namespace cw = cpu_way;
+    static const bool game = std::getenv("MKW100_TEST_STUCK_BACK") != nullptr;
+    const uint32_t driver = ctx->gpr[3];
+    if (!game && BootRace::CpuDriven() && !Netplay::Active() && cw::Ram(driver)) {
+        const uint32_t manager = Memory::Read32(0x809C18F8), karts = cw::Ram(manager) ? Memory::Read32(manager + 0x20) : 0;
+        const uint32_t kart = cw::Ram(karts) ? Memory::Read32(karts) : 0;
+        const uint32_t owner = Memory::Read32(driver + 0xBC), link = cw::Ram(owner) ? Memory::Read32(owner) : 0;
+        if (cw::Ram(kart) && cw::Ram(link) && Memory::Read32(link) == Memory::Read32(kart)) {
+            for (const uint32_t counter : {0xE4u, 0xE8u, 0xECu, 0xF0u, 0xF4u, 0xF8u}) Memory::Write32(driver + counter, 0);
+            Memory::Write32(driver + 4, driver + 0x64);
+            RT_LOGF("drivers", "your racer is stuck: it tries again to get free, not sent back\n");
+            return;
+        }
+    }
+    MKW_GUEST_NEXT(807456C0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807456C0, CpuWay_StuckGoesBack_807456c0, "CpuWay_StuckGoesBack_807456c0");

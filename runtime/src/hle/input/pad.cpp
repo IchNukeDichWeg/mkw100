@@ -133,6 +133,7 @@ extern "C" uint32_t PAD__Read_HLE(uint32_t statusPtr)
     MotionTrick::Apply(statuses);
     // --race-auto only; with netplay the scripted driver steers this client's own racer.
     AutoDriver::FillPad(statuses[0], Netplay::Active() ? Netplay::LocalSlot() : 0);
+    if (!Netplay::Active()) AutoDriver::FillLocalPads(statuses);
     if (const int wfcTest = Netplay::WfcTestPad(); wfcTest >= 0) {
         if (statuses[0].err != PAD_ERR_NONE) {
             statuses[0] = PADStatus{};

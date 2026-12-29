@@ -8,8 +8,9 @@
 // far: this check is also what makes those hit, and far CPUs' stars did not (r1k-star-w45). Kart-vs-kart is the one cost that grows with the square of the racer
 // count (fps-limits.md), and at large counts most pairs are far from the camera.
 //
-// On by default (distance 3000) in races of LocalVs::kCrowdRacers (1,000) and more; until 28.12.2026 past 255. It saves 8-10% of the game
-// thread at 1024 (nothing measurable at 512). MKW100_TEST_FAR_PAIRS=0 turns it off; any other value sets the distance and
+// On by default (distance 3000) in races of LocalVs::kCrowdRacers (600) and more; until 28.12.2026 past 255. It saves 8-10% of the game
+// thread at 1024 (nothing measurable at 512 and 750). With every kart solid everywhere, races jam from about 750 racers on: of 750 on
+// Rainbow Road 104 had no lap after 150 seconds, of 600 14, of 504 2 (racers-1024.md). MKW100_TEST_FAR_PAIRS=0 turns it off; any other value sets the distance and
 // applies past 12. Never online: each PC's camera differs, so lockstep peers would skip
 // different pairs and desync.
 //
@@ -26,7 +27,7 @@
 // a start; in the jam above 5 to 14 (Tests: MKW100_TEST_POSITIONS). It turns solid again once at most kFew are that close and none
 // is within kRoom, where karts would be inside each other. A kart that comes near the camera, or has stood for a second (the player's
 // too: then until it has driven for two seconds), is treated the same. Karts push each other from about 200 units on. Two karts pass
-// through each other only if both are like that; everybody else is solid. Only where far pairs are skipped: from 1,000 racers on, offline.
+// through each other only if both are like that; everybody else is solid. Only where far pairs are skipped: from kCrowdRacers on, offline.
 // With fewer, every kart is solid, near and far, so none can arrive inside another (the user, 28.12.2026).
 //
 // With computer racers on the same line that can last for the whole race: a train of karts inside each other (the user, 28.12.2026).
@@ -37,7 +38,7 @@
 //    other such kart is within kSolid. A dense crowd that drives bumps as usual. The computer racers also keep lanes of their own
 //    across the road (FarPairs_Lane), so that they do not come as one block.
 //  - "through": as described above.
-//  - "solid": always solid near the camera.
+//  - "solid" (the default since 28.12.2026): always solid near the camera.
 // MKW100_TEST_CROWD=push|through|solid (or 0, as solid) overrides it; MKW100_TEST_LANES=0 leaves out the lanes. The [far-pairs] log
 // counts the karts inside each other near the camera and how long that lasts, in the first two ways.
 //

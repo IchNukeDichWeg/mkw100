@@ -69,6 +69,11 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$" AND
     message(FATAL_ERROR "MKW_X86_CPU_PROFILE must be v2 or v3 (got '${MKW_X86_CPU_PROFILE}')")
 endif()
 
+# The number in VERSION.txt, with day and commit of the checkout if git knows them, e.g. 1.1.0+2026-12-28-1a2b3c4 (Build-MKW100.ps1).
+set(MKW100_VERSION "" CACHE STRING "MKW100 version recorded in the runtime log and shown in F10")
+if(NOT MKW100_VERSION AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION.txt")
+    file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/../VERSION.txt" MKW100_VERSION LIMIT_COUNT 1)
+endif()
 set(MKW_SETUP_VERSION "" CACHE STRING "WiiCompiled version recorded in the runtime log")
 
 option(MKW_PLATFORM_TESTS_ONLY "Build host-platform tests without graphics dependencies or game assets" OFF)

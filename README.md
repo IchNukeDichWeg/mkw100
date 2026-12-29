@@ -2,9 +2,11 @@
 
 A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races: up to 255 racers, and as an experiment [up to 10,240](#more-than-255-racers-experimental). It builds from source on your own PC, from your own game files.
 
+**What is new:** [CHANGELOG.md](CHANGELOG.md). F10 shows which version you have.
+
 ## What it does
 
-- **VS race**: 1 to 255 racers. Set the count in the new **Racers** row on the VS rules page, or in F10 → Local VS. F10 also goes [past 255](#more-than-255-racers-experimental).
+- **VS race**: 1 to 255 racers. Set the count in the new **Racers** row on the VS rules page, or in F10 → Local VS. Both also go [past 255](#more-than-255-racers-experimental).
 - **Team VS**: 2 to 12 teams, chosen by team count, by team size, or with a custom size per colour. Races of more than 12 racers use MKW100's team colours, HUD tinting and team results.
 - **Balloon battle**: past 12 players, with red/blue team sizes and your team picked on the battle team screen.
 - **Grand Prix**: past 12 racers through the award ceremony, with points scaled to the field and a GP rank.
@@ -17,6 +19,7 @@ A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races:
 - **Several CPU cores** (F10 → Local VS, on by default): offline races of more than 12 racers update their karts on up to six cores, for a higher frame rate in big races (on an 8-core laptop 17% with 100 racers, 31% with 255; nothing up to 24). The race should come out the same. Not online, in team races, battles or split screen, or in the mods.
 - **Race recording** (off by default): F10 → Graphics → **Record races as video** saves every race as an MP4 file in `UserData/Recordings`. The video is smooth and at normal speed even when the race runs slower than that on your PC. See `docs/mkw100/race-recording.md`.
 - **Low-detail CPU racers** (F10 → Graphics, on by default): in races of more than 12 racers, CPUs use the game's split-screen models, for a higher frame rate. Never online.
+- **Every item can lie on the road** (on with more than 12 racers, offline): whoever is hit also drops a Golden Mushroom, a blue shell, a Bullet Bill and the like, and anybody can pick it up. F10 → Chaos turns it off, or on for 12 racers too.
 - **Debug item cycler**: a port of _Ro's code. In a race, hold Y and press D-pad left/right to pick an item. It is off by default.
 - **F10** opens the settings overlay. The Local VS tab holds the options above. They are saved to `UserData/Config.toml` in the play folder.
 
@@ -125,7 +128,7 @@ Play with **Play-GeckoCodes.cmd**. It lives in `play-gecko\` with its own `UserD
 
 ## More than 255 racers (experimental)
 
-Offline VS races can have up to **10,240 racers** in the normal version; you no longer need the `racers-10k` branch. Set the count in F10 → Local VS or in the window of **Start-Race.cmd** (the Racers row on the game's own rules page stops at 255). After raising it past what the game was started for, restart the game.
+Offline VS races can have up to **10,240 racers** in the normal version; you no longer need the `racers-10k` branch. Set the count in F10 → Local VS or in the window of **Start-Race.cmd**, or in the Racers row on the game's own rules page. After raising it past what the game was started for, restart the game.
 
 **What to expect**
 
@@ -138,7 +141,8 @@ Offline VS races can have up to **10,240 racers** in the normal version; you no 
 
 - **Speed:** past 255 racers, races run in slow motion on most PCs. On the laptop used for testing, 1,024 ran at about 8 of 60 steps a second, 10,240 at about two.
 - **Memory:** a PC with 16 GB can run 10,240 with little else open. On PCs with less than 24 GB, the game saves graphics memory by itself past 2,048 racers (F10 → Local VS → Graphics memory).
-- **Crowds:** past 255 racers, karts stuck in a jam pass through each other until they move again.
+- **Crowds:** karts always bump, even in a jam. With 600 racers or more, only those near the camera do; far away they pass through each other. F10 → Local VS → "Karts in a crowd" has two other ways, in case jams hold you too long.
+- **Items:** up to 255 racers a race has the game's 30 items out at once, and more with a bigger field (F10 → Local VS → "Items out at once").
 - **Not tested past 255:** online, split screen, and macOS and Linux builds. The mod versions stop at 255 racers or lower.
 
 More: `docs/mkw100/racers-1024.md`.

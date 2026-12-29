@@ -37,6 +37,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -285,6 +286,37 @@ bool Touches(CpuContext* ctx, float x, float y, float z, uint32_t types, float r
     return hit;
 }
 
+// Whether a sphere there touches a wall that stops a kart driving along (ux, uz). The collision counts the back of a triangle too, up to
+// some 300 units behind it: over a bridge, stairs or an escalator whose underside is a wall every place "touches" one, though the road is
+// free (Coconut Mall, N64 Bowser's Castle, 29.12.2026). So here a wall is one that pushes against the way. r7, the collision info: the box
+// around all the pushes, least at +0 and most at +0xC, set to 0 by the call itself; +0x58 a pointer it follows if there is one.
+constexpr uint32_t kGridInfoFrame = 0x90;
+bool WallAgainst(CpuContext* ctx, float x, float y, float z, uint32_t types, float radius, float ux, float uz) {
+    const uint32_t course = Memory::Read32(kGridCourseColl);
+    if (course == 0) return false;
+    const CpuContext entry = *ctx;
+    ctx->gpr[1] -= kGridInfoFrame;
+    const uint32_t vec = ctx->gpr[1] + 0x10, info = ctx->gpr[1] + 0x20;
+    for (uint32_t at = 0; at < 0x60; at += 4) Memory::Write32(info + at, 0);
+    Memory::WriteFloat32(vec, x);
+    Memory::WriteFloat32(vec + 4, y);
+    Memory::WriteFloat32(vec + 8, z);
+    ctx->gpr[3] = course;
+    ctx->gpr[4] = vec;
+    ctx->gpr[5] = kGridPrevPos;
+    ctx->gpr[6] = types;
+    ctx->gpr[7] = info;
+    ctx->gpr[8] = 0;
+    ctx->gpr[9] = 0;
+    ctx->fpr[1].d = radius;
+    InvokeIndirectCpu(kGridIsColliding, ctx);
+    const bool hit = (ctx->gpr[3] & 0xFF) != 0;
+    const float px = Memory::ReadFloat32(info) + Memory::ReadFloat32(info + 0xC), pz = Memory::ReadFloat32(info + 8) + Memory::ReadFloat32(info + 0x14);
+    *ctx = entry;
+    const float push = std::hypot(px, pz);
+    return hit && push > 1.0f && -(px * ux + pz * uz) > 0.3f * push;
+}
+
 // The floor under (x, z) from y + top down to y - bottom: false over a gap or a fall floor.
 bool FloorAt(CpuContext* ctx, float x, float y, float z, float& floor, float top = kGridColumnTop,
              float bottom = kGridColumnBottom) {
@@ -474,6 +506,7 @@ RouteWay g_roadWay;  // the last grid's
 // far from a gap in the road ahead; a jump pad needs no speed.
 constexpr float kGridRunUp = 3000.0f, kGridJump = 300.0f;
 constexpr uint32_t kGridJumpPad = 1u << 0x08;
+bool g_gridRunUp = false;  // past 255 racers
 
 // `squeeze`: rows and lanes that much closer, for a field that needs more than the whole lap; above 1 that much farther apart, for
 // karts that much bigger (chaos.h), which keep more room to the edges too, down to one lane in the middle of a narrow road.
@@ -555,7 +588,7 @@ bool BuildRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t karts, std::vector<R
         const bool road = RoadOk(ctx, course, cx, cy, cz, &floorY);
         if (!road && gapFrom < 0) gapFrom = walked;
         if (road && gapFrom >= 0) {
-            if (walked - gapFrom >= kGridJump && WideBytes::Enabled() && !noRunUp && !Touches(ctx, cx, floorY, cz, kGridJumpPad)) {
+            if (walked - gapFrom >= kGridJump && g_gridRunUp && !noRunUp && !Touches(ctx, cx, floorY, cz, kGridJumpPad)) {
                 runUpTo = walked + kGridRunUp;
                 ++runUps;
             }
@@ -797,19 +830,27 @@ FirstWay FindFirstWay(Ground& ground, const GridVec& start, const GoalRoute& rou
 
 constexpr float kBranchNear = 1500.0f;  // a slot no further beside a branch may take it
 
+// The grid's own route: from the point before the last row to a few past the start line, which is `line` units along it.
+bool OwnRoute(uint32_t section, GoalRoute& route, float& line) {
+    const uint32_t count = Memory::Read16(section + 4);
+    if (g_roadWalk.empty()) return false;
+    if (const uint32_t before = g_roadWay.before[g_roadWalk.back()]; before < count) route.Add(before);
+    for (size_t k = g_roadWalk.size(); k-- > 0;) route.Add(g_roadWalk[k]);
+    if (route.Size() < 2) return false;
+    const float last = route.Along(route.Size() - 2);
+    line = last + g_roadStart * (route.Along(route.Size() - 1) - last);
+    for (uint32_t k = 0, i = g_roadWay.after[g_roadWalk.front()]; k < 4 && i < count; ++k, i = g_roadWay.after[i]) route.Add(i);
+    return true;
+}
+
 void SetGoals(CpuContext* ctx, std::vector<RoadSlot>& slots) {
     const uint32_t manager = Memory::Read32(kKmpManager);
     const uint32_t section = manager ? Memory::Read32(manager + 0x10) : 0;
     const uint32_t ckpt = manager ? Memory::Read32(manager + kKmpCkptSection) : 0;
-    if (!section || !ckpt || g_roadWalk.empty() || Memory::Read32(kGridCourseColl) == 0) return;
-    const uint32_t count = Memory::Read16(section + 4);
-    // The grid's own route: from the point before the last row to a few past the start line.
+    if (!section || !ckpt || Memory::Read32(kGridCourseColl) == 0) return;
     GoalRoute route;
-    if (const uint32_t before = g_roadWay.before[g_roadWalk.back()]; before < count) route.Add(before);
-    for (size_t k = g_roadWalk.size(); k-- > 0;) route.Add(g_roadWalk[k]);
-    if (route.Size() < 2) return;
-    const float last = route.Along(route.Size() - 2), line = last + g_roadStart * (route.Along(route.Size() - 1) - last);
-    for (uint32_t k = 0, i = g_roadWay.after[g_roadWalk.front()]; k < 4 && i < count; ++k, i = g_roadWay.after[i]) route.Add(i);
+    float line = 0;
+    if (!OwnRoute(section, route, line)) return;
     std::vector<std::pair<GoalRoute, size_t>> branches;  // each with the number of its segments a slot can be beside
     static const bool noBranches = std::getenv("MKW100_TEST_START_ONE_WAY") != nullptr;  // to compare
     for (const RouteWay::Branch& branch : g_roadWay.branches) {
@@ -846,6 +887,108 @@ void SetGoals(CpuContext* ctx, std::vector<RoadSlot>& slots) {
     }
     std::fprintf(stderr, "[start-grid] first goals: %u CPUs go straight for the route point ahead, %u get a goal of their own, %u find no way that stays on the road for %.0f units; %u take another branch of the route (%zu cells)\n",
                  direct, own, off, kWayLooked, branched, ground.Cells());
+}
+
+// Along the straight way in steps of 60 units, on the floor: how far until a wall, or until the floor ends if `needFloor` (else a
+// kart in the air keeps its height); `most` at the end. floor: its height there.
+float GridWalk(CpuContext* ctx, const StartGrid::Place& from, const StartGrid::Place& to, float most, bool needFloor, float& floor) {
+    const float dx = to.x - from.x, dz = to.z - from.z, length = std::max(1.0f, std::hypot(dx, dz)), end = std::min(length, most);
+    floor = from.y;
+    if (!StartGrid::FloorBelow(ctx, from.x, from.y + 50.0f, from.z, 700.0f, floor) && needFloor) return 0;
+    for (float d = 60.0f; d < end; d += 60.0f) {
+        const float x = from.x + d * dx / length, z = from.z + d * dz / length;
+        if (WallAgainst(ctx, x, floor + 70.0f, z, kGridWalls, 40.0f, dx / length, dz / length)) return d;
+        if (!StartGrid::FloorBelow(ctx, x, floor + 80.0f, z, 380.0f, floor) && needFloor) return d;
+    }
+    return most;
+}
+
+// Every kart of a row looks along the route beside it, so just before a bend the outer ones stood with their nose to the wall (Bowser's
+// Castle, the user's picture, 29.12.2026). Where a wall is that close ahead the kart looks along its own way round the bend instead: at a
+// place further on along the route, the smallest turn with a free road ahead. All others keep their direction.
+constexpr float kFaceNear = 1000.0f, kFaceFree = 2000.0f;
+
+void TurnFromWalls(CpuContext* ctx, std::vector<RoadSlot>& slots, uint32_t field) {
+    static const bool off = std::getenv("MKW100_TEST_START_NO_TURN") != nullptr;  // to compare: only counts
+    const uint32_t manager = Memory::Read32(kKmpManager), section = manager ? Memory::Read32(manager + 0x10) : 0;
+    GoalRoute route;
+    float line = 0;
+    if (!section || Memory::Read32(kGridCourseColl) == 0 || !OwnRoute(section, route, line)) return;
+    std::vector<std::pair<GoalRoute, size_t>> branches;
+    for (const RouteWay::Branch& branch : g_roadWay.branches) {
+        if (branch.points.size() < 2) continue;
+        branches.push_back({GoalRoute(), branch.own + 1});
+        for (const uint32_t i : branch.points) branches.back().first.Add(i);
+    }
+    const auto free = [&](const RoadSlot& slot, float degrees, float most, bool needFloor) {
+        const float turn = degrees * kGridPi / 180.0f;
+        float floor = 0;
+        return GridWalk(ctx, {slot.x, slot.y, slot.z}, {slot.x + 9000.0f * std::sin(turn), slot.y, slot.z + 9000.0f * std::cos(turn)}, most, needFloor, floor);
+    };
+    const auto between = [](float a, float b) { return std::remainder(a - b, 360.0f); };
+    uint32_t facing = 0, turned = 0, left = 0, at = 0, told = 0, boxed = 0;
+    float most = 0;
+    for (RoadSlot& slot : slots) {
+        ++at;
+        const float now = free(slot, slot.heading, kFaceNear, false);
+        if (now >= kFaceNear) continue;
+        ++facing;
+        std::vector<float> ways;
+        const auto look = [&](const GoalRoute& on, float along, float side) {
+            for (const float distance : {1300.0f, 1700.0f, 2200.0f, 2800.0f, 3500.0f}) {
+                if (along + distance >= on.Along(on.Size() - 1)) break;
+                for (const float share : {1.0f, 0.5f, 0.0f}) {
+                    size_t unused = 0;
+                    const GridVec to = on.At(along + distance, share * side, unused);
+                    ways.push_back(std::atan2(to[0] - slot.x, to[2] - slot.z) * 180.0f / kGridPi);
+                }
+            }
+        };
+        look(route, line - slot.back, slot.side);
+        for (const auto& [branch, segments] : branches) {
+            float along = 0, side = 0;
+            if (branch.Beside(slot.x, slot.y, slot.z, segments, along, side) < kBranchNear) look(branch, along, side);
+        }
+        const float ahead = ways.empty() ? slot.heading : ways[std::min<size_t>(5, ways.size() - 1)];  // round the bend, on the route's line
+        const auto nearer = [&](float to) { return [&, to](float a, float b) { return std::fabs(between(a, to)) < std::fabs(between(b, to)); }; };
+        std::stable_sort(ways.begin(), ways.end(), nearer(slot.heading));
+        std::vector<float> others;  // none of them free: any direction, the nearest to the route's first
+        for (float turn = 10.0f; turn <= 100.0f; turn += 10.0f) others.insert(others.end(), {slot.heading + turn, slot.heading - turn});
+        std::stable_sort(others.begin(), others.end(), nearer(ahead));
+        ways.insert(ways.end(), others.begin(), others.end());
+        float best = now, heading = slot.heading;
+        for (const float way : ways) {
+            if (best >= kFaceFree) break;
+            if (std::fabs(between(way, slot.heading)) > 120.0f) continue;
+            if (const float is = free(slot, way, kFaceFree, true); is > best + 200.0f) { best = is; heading = way; }
+        }
+        const float turn = between(heading, slot.heading);
+        left += best < kFaceNear;
+        turned += turn != 0;
+        most = std::max(most, std::fabs(turn));
+        if (told++ < 12) {
+            std::fprintf(stderr, "[start-grid] place %u of %u faces a wall %.0f units ahead at (%.0f, %.0f, %.0f): turns %.0f degrees, then free for %.0f\n", at, field, now, slot.x, slot.y, slot.z, turn, best);
+        }
+        if (best < kFaceNear && boxed++ < 16) {  // walls all round, or a check that is wrong here
+            std::string round;
+            for (int k = 0; k < 8; ++k) {
+                const float way = slot.heading + 45.0f * float(k);
+                round += " " + std::to_string(int(free(slot, way, kFaceNear, false))) + "/" + std::to_string(int(free(slot, way, kFaceNear, true)));
+            }
+            float floor = 0;
+            const bool has = StartGrid::FloorBelow(ctx, slot.x, slot.y + 50.0f, slot.z, 700.0f, floor);
+            uint32_t walls = 0, here = 0;
+            for (uint32_t type = 0; type < 32; ++type) {
+                if (has && Touches(ctx, slot.x, floor + 70.0f, slot.z, 1u << type, 40.0f)) walls |= 1u << type;
+                if (has && Touches(ctx, slot.x, floor, slot.z, 1u << type, 30.0f)) here |= 1u << type;
+            }
+            std::fprintf(stderr, "[start-grid] boxed in: place %u of %u at (%.0f, %.0f, %.0f), floor %.0f, types there %08X, at the kart's height %08X; free every 45 degrees, wall/floor:%s\n",
+                         at, field, slot.x, slot.y, slot.z, has ? floor : -1.0f, here, walls, round.c_str());
+        }
+        if (!off) slot.heading = heading;
+    }
+    std::fprintf(stderr, "[start-grid] facing: %u of %zu places of %u racers face a wall within %.0f units; %u turn away from it, by %.0f degrees at most, %u have a wall that near whichever way%s\n",
+                 facing, slots.size(), field, kFaceNear, turned, most, left, off ? " (off)" : "");
 }
 
 std::vector<RoadSlot> g_roadSlots;
@@ -976,9 +1119,15 @@ bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t racer
                 if (rest == at) break;
                 at = rest;
                 if (size > 1.01f || size < 0.95f) std::fprintf(stderr, "[start-grid] %u racers: %.2f times the usual distances\n", field, layOut(field));
-                else std::fprintf(stderr, "[start-grid] %u racers: %s\n", field, build(field) ? "on the road" : "need the off-road");
+                else {
+                    g_gridRunUp = field > 255;
+                    const bool road = build(field);
+                    std::fprintf(stderr, "[start-grid] %u racers: %s\n", field, road ? "on the road" : "need the off-road");
+                    if (road || layOut(field) > 0) TurnFromWalls(ctx, slots, field);
+                }
             }
         }
+        g_gridRunUp = WideBytes::Enabled();
         float distance = layOut(karts);
         builtOk = distance > 0;
         if (builtOk && alone && place != 0 && own > distance * kGridGiant) {
@@ -996,6 +1145,7 @@ bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t racer
             std::getenv("MKW100_TEST_START_COLUMNS") == nullptr) {
             SetGoals(ctx, slots);
         }
+        if (builtOk) TurnFromWalls(ctx, slots, racers);
     }
     if (!builtOk || rank == 0 || rank > slots.size()) return false;
     const RoadSlot& slot = slots[rank - 1];
@@ -1166,22 +1316,6 @@ bool FloorBelow(CpuContext* ctx, float x, float y, float z, float depth, float& 
     }
     return false;
 }
-
-namespace {
-// Along the straight way in steps of 60 units, on the floor: how far until a wall, or until the floor ends if `needFloor` (else a
-// kart in the air keeps its height); `most` at the end. floor: its height there.
-float GridWalk(CpuContext* ctx, const Place& from, const Place& to, float most, bool needFloor, float& floor) {
-    const float dx = to.x - from.x, dz = to.z - from.z, length = std::max(1.0f, std::hypot(dx, dz)), end = std::min(length, most);
-    floor = from.y;
-    if (!FloorBelow(ctx, from.x, from.y + 50.0f, from.z, 700.0f, floor) && needFloor) return 0;
-    for (float d = 60.0f; d < end; d += 60.0f) {
-        const float x = from.x + d * dx / length, z = from.z + d * dz / length;
-        if (Touches(ctx, x, floor + 70.0f, z, kGridWalls, 40.0f)) return d;
-        if (!FloorBelow(ctx, x, floor + 80.0f, z, 380.0f, floor) && needFloor) return d;
-    }
-    return most;
-}
-}  // namespace
 
 bool WallAhead(CpuContext* ctx, const Place& from, const Place& to, float most) {
     float floor = 0;

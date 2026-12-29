@@ -375,6 +375,9 @@ try {
     # exe files differ): git's ids of the folders that make the exe, so a docs-only commit keeps it.
     # A checkout with changes there (line endings aside) gets no id: netplay then compares the exe.
     $sourceId = ''
+    # The version shown in the log and F10: the number in VERSION.txt (a plain VERSION would be found as the C++ header <version>), and what git knows of the checkout.
+    $versionName = [IO.File]::ReadAllText((Join-Path $Repo 'VERSION.txt')).Trim()
+    if ($versionName -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION.txt must hold a number like 1.2.3, not '$versionName'." }
     $codePaths = @('Build-MKW100.ps1','aurora-main','patches','projects','runtime','translator')
     $gitTool = Get-Command git.exe -ErrorAction SilentlyContinue
     if ($gitTool) {
@@ -384,6 +387,8 @@ try {
         $trees = (& $gitTool.Source -C $Repo ls-tree HEAD -- @codePaths 2>$null | Out-String).Trim()
         & $gitTool.Source -C $Repo diff --quiet --ignore-cr-at-eol --ignore-submodules=dirty HEAD -- @codePaths 2>&1 | Out-Null
         $clean = $LASTEXITCODE -eq 0
+        $checkout = (& $gitTool.Source -C $Repo log -1 --abbrev=7 '--format=%cs-%h' 2>$null | Out-String).Trim()
+        if ($checkout -match '^\d{4}-\d\d-\d\d-[0-9a-f]+$') { $versionName += '+' + $checkout + $(if ($clean) { '' } else { '-changed' }) }
         $ErrorActionPreference = $savedPreference
         if ($clean -and $trees) {
             $bytes = [Text.Encoding]::UTF8.GetBytes(($trees -replace "`r", ''))
@@ -399,7 +404,7 @@ try {
         -CxxCompiler (Join-Path $bin 'x86_64-w64-mingw32-clang++.exe') `
         -ResourceCompiler (Join-Path $bin 'x86_64-w64-mingw32-windres.exe') `
         -DependenciesDirectory (Join-Path $Repo 'Dependencies') -NativePrebuiltDirectory $prebuilt `
-        -AdditionalArguments @('-DMKW_TRANSLATED_COMPILE_JOBS=4','-DMKW_X86_CPU_PROFILE=v3',('-DMKW_AURORA_DIR=' + $auroraDir.Replace('\','/')),('-DMKW100_SOURCE_ID=' + $sourceId))
+        -AdditionalArguments @('-DMKW_TRANSLATED_COMPILE_JOBS=4','-DMKW_X86_CPU_PROFILE=v3',('-DMKW_AURORA_DIR=' + $auroraDir.Replace('\','/')),('-DMKW100_SOURCE_ID=' + $sourceId),('-DMKW100_VERSION=' + $versionName))
     InvokeTool $cmake $configure '06_configure'
     $targets = @('WiiCompiled') + $(if ($ModPack) { @('RetroRewind') } else { @() })
     InvokeTool $cmake (@('--build',$NativeBuild,'--target') + $targets + @('--parallel',"$threads")) '07_compile'

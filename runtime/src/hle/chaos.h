@@ -13,7 +13,7 @@ namespace Chaos {
 
 enum Option : uint32_t {
     kCc, kGravity, kSize, kMySize, kSizeMix, kSizeWave, kBulletSize, kWeight, kMyWeight, kHandling, kAcceleration, kGrip, kOffRoad, kItem, kBullets,
-    kEveryone, kEveryoneFirst, kEveryoneAgain, kEveryoneWho, kRandomHits, kGo, kItemsEvery, kRain, kAllLand, kLightning, kLightningLength, kExplosions, kBlueShells, kBombsEvery, kBombsRacers, kExtraBoxes, kBoxRain, kKnockout, kKnockoutRacers, kKnockoutMe, kKnockoutFall, kKnockoutHit, kMegaSwap, kOptions
+    kEveryone, kEveryoneFirst, kEveryoneAgain, kEveryoneWho, kRandomHits, kGo, kItemsEvery, kRain, kAllLand, kRainCloud, kLightning, kLightningLength, kExplosions, kBlueShells, kBombsEvery, kBombsRacers, kExtraBoxes, kBoxRain, kKnockout, kKnockoutRacers, kKnockoutMe, kKnockoutFall, kKnockoutHit, kMegaSwap, kOptions
 };
 struct Entry {
     const char* key;     // in Config.toml and --chaos
@@ -29,6 +29,7 @@ bool ParseArgument(std::string_view arg);  // --chaos=
 // Game thread.
 void OnInitRace(uint32_t racedata);        // a race is set up: takes the settings for it (cc200.cpp)
 int Value(Option option);                  // of the race that runs
+bool OfflineRace();                        // the race that runs is one these options are for
 int Cc();                                  // the engine class of this race, 0 for the game's own
 float SpeedFactor(int cc);                 // against 150cc
 float Gravity();                           // 1.0 normal

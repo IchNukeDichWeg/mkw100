@@ -206,6 +206,14 @@ void TestDeferredRanges() {
             "overlapping resolution did not consume the deferred read once");
     Require(MemoryInline::ResolveDeferredReads(0x80000100u, 4) && calls == 1,
             "materialized deferred read fired twice");
+    // A range that starts in a 1 MiB page without any and ends in one with a read.
+    unsigned across = 0;
+    Require(Memory::RegisterDeferredRead(0x80100000u, 4, CountRead, &across) != 0,
+            "deferred registration at a page start failed");
+    Require(MemoryInline::ResolveDeferredReads(0x800FFFF0u, 0x10) && across == 0,
+            "resolution of the page before consumed a deferred read");
+    Require(MemoryInline::ResolveDeferredReads(0x800FFFF0u, 0x20) && across == 1,
+            "resolution across pages missed a deferred read");
     Require(Memory::RegisterDeferredRead(UINT32_MAX, 1, CountRead, &calls) != 0,
             "deferred range ending at 4 GiB failed");
     Require(MemoryInline::ResolveDeferredReads(UINT32_MAX, 1) && calls == 2,

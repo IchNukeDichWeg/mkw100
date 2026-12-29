@@ -765,7 +765,7 @@ void PutStateBack()
 void TestSaveState()
 {
     Fixture fixture;
-#if defined(_WIN32) && defined(__x86_64__)
+#if (defined(_WIN32) && defined(__x86_64__)) || (defined(__APPLE__) && defined(__aarch64__))
     CHECK(FiberTestBackend::CanCopy());
 #else
     CHECK(!FiberTestBackend::CanCopy());  // not written for the others: no state, and the game goes on

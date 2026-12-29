@@ -256,6 +256,40 @@ void Switch(Handle target)
     g_current = source;
 }
 
+// mkw_co_switch leaves the registers on the stack, so the stack and where it ends are all there is to a context. The floating-point mode
+// is not among them; the callers put it back.
+bool CanCopy() { return true; }
+
+bool Copy(Handle handle, const void* top, Copied& out)
+{
+    auto* const context = static_cast<Context*>(handle);
+    if (!context || context == g_current || !context->savedStackPointer) {
+        return false;
+    }
+    // The scheduler's stack is the thread's own, whose end is not known here: that one needs `top`.
+    const auto base = reinterpret_cast<std::uintptr_t>(context->stack) + context->stackSize;
+    const std::uintptr_t end = top ? reinterpret_cast<std::uintptr_t>(top) : base;
+    const auto from = reinterpret_cast<std::uintptr_t>(context->savedStackPointer);
+    if (from % 16 != 0 || from >= end ||
+        (context->stack && (from < reinterpret_cast<std::uintptr_t>(context->stack) || end > base))) {
+        return false;
+    }
+    out.context = handle;
+    out.from = from;
+    const auto* const stack = reinterpret_cast<const unsigned char*>(from);
+    out.stack.assign(stack, stack + (end - from));
+    out.registers.clear();
+    return true;
+}
+
+void PutBack(const Copied& copied)
+{
+    std::memcpy(reinterpret_cast<void*>(copied.from), copied.stack.data(), copied.stack.size());
+    static_cast<Context*>(copied.context)->savedStackPointer = reinterpret_cast<void*>(copied.from);
+}
+
+#define MKW_HOST_CONTEXT_COPIES 1
+
 #elif defined(__linux__) || (defined(__APPLE__) && defined(__x86_64__))
 
 namespace {

@@ -19,6 +19,7 @@ Races of more than 12 racers can end differently than in 1.0.0. Races of 12 stay
 - **Start-Race.cmd**: any character in any vehicle.
 - **First place's view** shows the display and plays the sounds of the racer you see.
 - **Red notes in F10** say which settings cost FPS.
+- **Save states (F5 and F8) on Apple silicon Macs**, by IchNukeDichWeg.
 - **A version number**, and these notes.
 
 ### Changed

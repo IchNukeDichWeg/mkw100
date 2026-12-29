@@ -174,6 +174,23 @@ void TestWritableRanges() {
             "sparse writable range entered an executable page");
     Require(!MemoryInline::TryGetWritablePointerFast(executable - 1, SIZE_MAX, pointer),
             "sparse writable lookup accepted an overflowing length");
+    if (GuestFlat::RequiresCheckedAccess()) {
+        const uint32_t page = executable & ~MemoryInline::kPageMask;
+        Require(MemoryInline::ResolveRangeHost(page, 0, 4, false, true) == nullptr &&
+                    MemoryInline::ResolveRangeHost(page, 0, 4, true, true) == nullptr,
+                "resolved write entered a page with code");
+        Require(MemoryInline::ResolveRangeHost(page, 0, 4, true, false) == MKW_FLAT_GUEST_BASE + page,
+                "resolved read of a page with code failed");
+        Require(MemoryInline::ResolveRangeHost(page + MemoryInline::kPageSize, -4, 8, false, true) == nullptr &&
+                    MemoryInline::ResolveRangeHost(page + MemoryInline::kPageSize, 0, 8, false, true) ==
+                        MKW_FLAT_GUEST_BASE + page + MemoryInline::kPageSize,
+                "resolved write did not stop at the page with code");
+        // A store beside the code takes the checked path and still arrives.
+        MemoryInline::FlatWrite32(executable - 8, 0x01020304u);
+        MemoryInline::FlatWriteFloat32(executable - 4, 1.0);
+        Require(Memory::Read32(executable - 8) == 0x01020304u && Memory::Read32(executable - 4) == 0x3F800000u,
+                "store beside code was lost");
+    }
     RecompMod::g_executableWriteGuardPages[executable >> 12].store(0);
     RecompMod::g_executableWriteGuardCoarsePages[executable >> 20].store(0);
     Memory::RefreshWritableFastPathsForExecutableRanges();
@@ -182,6 +199,35 @@ void TestWritableRanges() {
 bool CountRead(void* user) {
     ++*static_cast<unsigned*>(user);
     return true;
+}
+
+// Hosts with pages over 4 KiB: what the page tables call plain memory is accessed directly.
+void TestCheckedDirectAccess() {
+    if (!GuestFlat::RequiresCheckedAccess()) return;
+    constexpr uint32_t plain = 0x80100000u;
+    uint8_t* const host = MemoryInline::ResolveRangeHost(plain + 0x100, -0x10, 0x40, true, true);
+    Require(host == MKW_FLAT_GUEST_BASE + plain + 0xF0, "resolved range of plain memory failed");
+    MemoryInline::WriteResolved32(host, 0x10, plain + 0x100, 0xA1B2C3D4u);
+    Require(Memory::Read32(plain + 0x100) == 0xA1B2C3D4u, "direct store is not what the checked read sees");
+    MemoryInline::FlatWrite16(plain + 0x102, 0x1122);
+    MemoryInline::FlatWrite8(plain + 0x100, 0x33);
+    Require(MemoryInline::ReadResolved32(host, 0x10, plain + 0x100) == 0x33B21122u, "direct read missed a store");
+    MemoryInline::FlatWriteFloat64(plain + 0x108, -2.5);
+    Require(Memory::ReadFloat64(plain + 0x108) == -2.5, "direct double store failed");
+    Require(MemoryInline::ResolveRangeHost(kSmallBase, 0, 4, true, false) == nullptr &&
+                MemoryInline::ResolveRangeHost(0x70000000u, 0, 4, true, false) == nullptr &&
+                MemoryInline::ResolveRangeHost(0xCC000000u, 0, 4, true, true) == nullptr,
+            "resolved range of small, unmapped or MMIO memory left the checked path");
+
+    unsigned calls = 0;
+    Require(Memory::RegisterDeferredRead(plain + 0x200, 4, CountRead, &calls) != 0, "deferred registration failed");
+    Require(MemoryInline::ResolveRangeHost(plain, 0, 4, true, false) == nullptr &&
+                MemoryInline::ResolveRangeHost(plain, -4, 8, true, false) == nullptr,
+            "resolved read of a page with a deferred read left the checked path");
+    (void)MemoryInline::ReadResolved32(nullptr, 0, plain + 0x200);
+    Require(calls == 1 && MemoryInline::ResolveRangeHost(plain, 0, 4, true, false) != nullptr,
+            "page did not become direct after its deferred read");
+    Memory::ClearDeferredReads();
 }
 
 void TestDeferredRanges() {
@@ -324,6 +370,7 @@ int main(int argc, char** argv) {
         if (selection == "all" || selection == "ranges") {
             TestRanges();
             TestWritableRanges();
+            TestCheckedDirectAccess();
             TestDeferredRanges();
             TestInvalidConfig();
         }

@@ -230,15 +230,19 @@ MKW_MEMORY_FORCE_INLINE bool TryGetWritablePointerFast(
 // proof since length <= kPageSize (1 MiB) can't straddle the 32 MiB MMIO window.
 MKW_MEMORY_FORCE_INLINE uint8_t* ResolveRangeHost(uint32_t base, int32_t minOffset, uint32_t length,
                                                  bool needsRead, bool needsWrite) {
-    (void)needsRead;
     const uint32_t guestStart = base + static_cast<uint32_t>(minOffset);
     if (length == 0 || length > kPageSize || guestStart > UINT32_MAX - (length - 1)) return nullptr;
     if (GuestFlat::RequiresCheckedAccess()) {
-        // A host page can cover multiple independently-special Wii pages.
-        // Returning null keeps resolved accesses on the checked Memory::*
-        // path, which materializes deferred reads and applies write policy.
-        (void)needsWrite;
-        return nullptr;
+        // A host page can cover multiple independently-special Wii pages, so the
+        // guest view has no protections to rely on. The page tables answer the
+        // same for the whole range: it is plain memory if both of its 1 MiB
+        // pages have a bias (no deferred read, no code to write over, no MMIO).
+        // Otherwise null keeps the accesses on the checked Memory::* path.
+        // Before, that was every access: a call each, on all Apple silicon Macs.
+        const uint32_t first = guestStart >> kPageShift, last = (guestStart + (length - 1)) >> kPageShift;
+        if (needsRead && (g_fullReadablePageBias[first] == 0 || g_fullReadablePageBias[last] == 0)) [[unlikely]] return nullptr;
+        if (needsWrite && (g_fullWritablePageBias[first] == 0 || g_fullWritablePageBias[last] == 0)) [[unlikely]] return nullptr;
+        return MKW_FLAT_GUEST_BASE + guestStart;
     }
     if (needsWrite &&
         (FlatWriteNeedsPolicy(guestStart) || FlatWriteNeedsPolicy(guestStart + (length - 1))))

@@ -12,10 +12,15 @@ namespace RankIcons {
 bool Available(uint32_t place, uint32_t racers, bool showRacers = false);
 
 // The race HUD position counter `control` (CtrlRaceRankNum) shows `place`: for 13+ its texture
-// pattern's 12th entry is the place's icon, for 1..12 the stock texture. False when 13+ has no
-// icon and the counter no earlier picture to keep: it is hidden then, and shown again at the next
-// place with a picture. Allocates in the race scene's heap through `ctx` and restores it.
-bool Show(CpuContext* ctx, uint32_t control, uint32_t place, uint32_t racers, bool showRacers = false);
+// pattern's 12th entry is the place's icon, for 1..12 the stock texture. Until 13+'s picture is ready
+// the counter keeps an earlier one of this race; without one it is hidden until then.
+// Allocates in the race scene's heap through `ctx` and restores it.
+enum class Counter {
+    Picture,    // the counter shows one
+    Waiting,    // hidden for a moment, the picture is on its way: draw nothing instead
+    NoPicture,  // hidden, and there will be none (no glyph file, or no memory): draw the place some other way
+};
+Counter Show(CpuContext* ctx, uint32_t control, uint32_t place, uint32_t racers, bool showRacers = false);
 
 // `place` (any, from 1st) is about to be shown: composes its picture ahead of time, up to 12th the
 // ones from 13th on. At most one place per counter.

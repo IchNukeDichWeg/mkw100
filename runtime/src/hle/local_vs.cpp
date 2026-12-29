@@ -100,7 +100,7 @@ uint32_t ParseKey(const std::optional<std::string>& value, const std::array<cons
 }
 std::atomic<uint32_t> hudRank{0};
 std::atomic<int64_t> hudTime{0};
-std::atomic<bool> hudIcons{false};  // the race counter shows a rank icon; the overlay only shows game speed
+std::atomic<bool> hudIcons{false};  // the race counter has pictures; the overlay only shows game speed
 std::atomic<uint32_t> simulationRate{0};
 // Speedometer: player 0's kart speed, from its position change over race frames (game units a
 // frame, as the speedometer codes show: 150cc top speed about 84). Written on the game thread.
@@ -1846,11 +1846,10 @@ extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
     const uint32_t rank=WideBytes::Read(player+0x20);
     if (!rank || rank>local_vs_detail::RaceCount()) return;
     const uint32_t count=local_vs_detail::RaceCount();
-    const bool icon=RankIcons::Show(ctx,self,rank,count,count>0xFF && local_vs_detail::racerTotal.load());
-    // No icon: Show hid the counter, and the overlay draws player 1's number.
-    if (id!=local_vs_detail::OwnRacer()) return;  // other local players: the icon, or no counter
-    local_vs_detail::hudIcons=icon;
-    if (!icon) Memory::Write8(self+0x80,1);  // no icon: hide the counter, the overlay draws the number
+    const RankIcons::Counter shown=RankIcons::Show(ctx,self,rank,count,count>0xFF && local_vs_detail::racerTotal.load());
+    // Without pictures in this race Show hid the counter, and the overlay draws player 1's number. Not while it only waits for one.
+    if (id!=local_vs_detail::OwnRacer()) return;  // other local players: the picture, or no counter
+    local_vs_detail::hudIcons=shown!=RankIcons::Counter::NoPicture;
     // 16 bits each: with 8 for the place, 1021st of 1024 showed as "253/1027".
     local_vs_detail::hudRank=rank | (local_vs_detail::RaceCount()<<16);
     const int64_t now=local_vs_detail::NowMs(), step=now-local_vs_detail::hudTime.exchange(now);

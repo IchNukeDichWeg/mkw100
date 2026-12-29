@@ -818,8 +818,10 @@ of the face animations' textures, and low-detail drivers have no animations.
   a worker thread composes the asked place and the 8 either side (about 0.05 s each), or the whole field up
   to 255 racers, and the counter keeps its icon meanwhile. In a race with thousands of racers a frame takes
   up to seconds and the place is another one each time, so there the game waits for the picture (at most half
-  a frame's time, 0.3 s). `MKW100_TEST_RANK_ICONS=1` logs how often the counter was late. A picture per place
-  would be 47 KB each. The overlay counter (used when an icon is missing) packed place and count
+  a frame's time, 0.3 s). `MKW100_TEST_RANK_ICONS=1` logs how often the counter was late
+  and what it shows at its first 10 frames of each race. A picture per place
+  would be 47 KB each. The overlay counter (used when a race can have no pictures at all: no glyph file or
+  no memory; while the first picture is being composed the counter is hidden) packed place and count
   into 8 + 24 bits: 1021st of 1024 showed as "253/1027"; it now uses 16 bits each and four-digit
   widths (`local_vs.cpp`). With `[local_vs] racer_total` (F10, "Show the racer count under your place",
   off by default) the icon has the racer count under the place, from 13th place on. About 256

@@ -463,7 +463,7 @@ GuestFlat::Backing ClassifyBacking(uint32_t baseAddress) {
         return GuestFlat::Backing::Mem2;
     }
 
-    // mkw100: the race scene's extra RAM, physical (0x04000000) and cached (0x84000000).
+    // mkw100: the race scene's extra RAM, physical (0x03000000) and cached (0x83000000).
     if ((baseAddress >= Memory::kExtraRamPhysicalBase && baseAddress < Memory::kExtraRamPhysicalEnd) ||
         (baseAddress >= Memory::kExtraRamCachedBase && baseAddress < Memory::kExtraRamCachedEnd)) {
         return GuestFlat::Backing::Extra;
@@ -626,6 +626,13 @@ Memory::Config Memory::Config::WiiDefaults() {
         .name = "MKW100_ARRAY_SHADOW",
         .baseAddress = ArrayOverflow::kShadowBase,
         .sizeBytes = ArrayOverflow::kShadowSize,
+    });
+
+    // mkw100 colours of karts in a star (hle/kart_archive_share.cpp, kPaintPool), between the native tables and the karts' threads.
+    config.regions.push_back(RegionConfig{
+        .name = "MKW100_KART_PAINT",
+        .baseAddress = 0xEA000000,
+        .sizeBytes = 0x1000000,
     });
 
     // mkw100 karts on several threads (hle/kart_loops.cpp): a guest stack for each of up to 32 threads, above the native tables.

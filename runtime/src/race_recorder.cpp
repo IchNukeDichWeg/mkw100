@@ -545,7 +545,8 @@ void Moment(std::string_view text) {
     list << time << ' ' << text << '\n';
 }
 
-void Caption(const VideoCaption::Text& text) {
+static VideoCaption::View g_captionView;  // the last one asked for
+static void WriteCaption(const VideoCaption::Text& text) {
     static VideoCaption::Text last;
     static const Video* of = nullptr;
     Video* const video = g_video;
@@ -554,6 +555,18 @@ void Caption(const VideoCaption::Text& text) {
     last = text;
     std::lock_guard lock(video->mutex);
     video->captions.emplace_back(g_step, text);
+}
+static VideoCaption::Text g_caption;  // and the rest
+
+void Caption(const VideoCaption::Text& text) {
+    g_caption = text;
+    g_caption.view = g_captionView;
+    WriteCaption(g_caption);
+}
+
+void CaptionView(const VideoCaption::View& view) {
+    g_captionView = g_caption.view = view;
+    WriteCaption(g_caption);
 }
 
 void RaceLeft() {

@@ -52,7 +52,7 @@
 #include <utility>
 #include <vector>
 
-// far_pairs.cpp, past 255 racers: 1 by unit number for the karts that pass through others, null if the kart `unit` is not one.
+// far_pairs.cpp, from 1,000 racers on: 1 by unit number for the karts that pass through others, null if the kart `unit` is not one.
 const uint8_t* FarPairs_Units(uint32_t unit);
 void FarPairs_LeftOut(uint32_t pairs);
 void FarPairs_NewRace();

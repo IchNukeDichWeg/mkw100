@@ -28,6 +28,7 @@
 #include "far_cpu.h"
 #include "guest_function_imports.h"
 #include "hle/knockout.h"
+#include "hle/tv_sound.h"
 #include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
@@ -164,14 +165,14 @@ void FarCpu::SetDrawDistance(uint32_t units) {
 
 // Kart::Manager::Update (0x8058FFE8), once a frame before the karts: which CPU racers keep their
 // sound logic, and the far distance of their clipping.
-void FarPairs_Frame(uint32_t mgr);  // far_pairs.cpp
+void FarPairs_Frame(CpuContext* ctx, uint32_t mgr);  // far_pairs.cpp
 bool KartLoops_Update(CpuContext* ctx);  // kart_loops.cpp: the karts on several threads
 
 extern "C" void FarCpu_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
     const FarCpuConfig& c = FarCpu_Settings();
     const uint32_t mgr = ctx->gpr[3];
     const uint32_t rd = Memory::Read32(FarCpu_Racedata);
-    FarPairs_Frame(mgr);
+    FarPairs_Frame(ctx, mgr);
     const bool race = FarCpu_InRam(mgr) && FarCpu_InRam(rd) && WideBytes::Read(rd + FarCpu_RacerCount) > 12;
     const uint32_t count = race ? std::min<uint32_t>(WideBytes::Read(mgr + 0x24), FarCpu_Racers) : 0;
     const bool fewer = FarCpu_DrawLimit(count);
@@ -210,17 +211,19 @@ extern "C" void FarCpu_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8058FFE8, FarCpu_KartManagerUpdate_8058ffe8, "FarCpu_KartManagerUpdate_8058ffe8");
 
-// Audio::KartActor::Update (this): the racer is Link accessor -> settings +0x10.
+// Audio::KartActor::Update (this): the racer is Link -> the kart's pointers -> settings +0x10.
 extern "C" void FarCpu_KartActorUpdate_807076d0(CpuContext* ctx) {
-    if (Knockout::GoneKart(ctx->gpr[3] + FarCpu_ActorLink)) return;
+    if (Knockout::GoneKart(Memory::Read32(ctx->gpr[3] + FarCpu_ActorLink))) return;
     if (FarCpu_Settings().sound) {
         const uint32_t accessor = Memory::Read32(ctx->gpr[3] + FarCpu_ActorLink);
-        const uint32_t settings = FarCpu_InRam(accessor) ? Memory::Read32(accessor) : 0;
+        const uint32_t pointers = FarCpu_InRam(accessor) ? Memory::Read32(accessor) : 0;
+        const uint32_t settings = FarCpu_InRam(pointers) ? Memory::Read32(pointers) : 0;
         if (FarCpu_InRam(settings)) {
             const uint32_t racer = WideBytes::Read(settings + 0x10);
             if (racer < FarCpu_Racers && !g_farCpuSoundOn[racer]) return;
         }
     }
-    SoundAhead::KartActorUpdate(ctx);
+    TvSound::BeforeKart(ctx);
+    SoundAhead::KartActorUpdate(ctx, MKW_GUEST_NEXT(807076D0));
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807076D0, FarCpu_KartActorUpdate_807076d0, "FarCpu_KartActorUpdate_807076d0");

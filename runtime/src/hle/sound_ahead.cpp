@@ -142,8 +142,8 @@ void SoundAhead::Source(uint32_t place, uint32_t source, uint32_t link) {
 }
 
 // Audio::KartActor::Update: far_cpu.cpp has the wrapper
-void SoundAhead::KartActorUpdate(CpuContext* ctx) {
-    SoundAhead_Run<SoundAhead_Kart>(ctx, g_soundAheadKarts, MKW_GUEST_NEXT(807076D0));
+void SoundAhead::KartActorUpdate(CpuContext* ctx, void (*update)(CpuContext*)) {
+    SoundAhead_Run<SoundAhead_Kart>(ctx, g_soundAheadKarts, update);
 }
 
 extern "C" void SoundAhead_CharacterActor_80864000(CpuContext* ctx) {

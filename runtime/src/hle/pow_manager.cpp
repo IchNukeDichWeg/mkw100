@@ -22,6 +22,7 @@
 #include <array>
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
+#include "hle/tv_camera.h"
 #include "runtime_log.h"
 
 namespace {
@@ -70,7 +71,22 @@ extern "C" void PowMgr_DeployPow_807b1db4(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x807B1DB4, PowMgr_DeployPow_807b1db4, "PowMgr_DeployPow_807b1db4");
 
 extern "C" void PowMgr_AnimateModel_807b1eec(CpuContext* ctx) {
+    // The picture asks whether the player's racer is hit, or used it: watching another racer, whether that one is. The answer from
+    // when it comes down (step 1) holds until it is gone.
+    static int seen = -1;  // -1: the player's own; else bit 0: hit, bit 1: it is theirs
+    MKW_SAVE_STATE_OWN(seen);
+    const uint32_t self=ctx->gpr[3], step=ctx->gpr[4];
+    if (step==1) {
+        const int shown=ExpandedSolo() ? TvCamera::Shown() : -1;
+        seen= shown<=0 ? -1 : (expandedHits[uint32_t(shown)]!=0 ? 1 : 0) | (WideBytes::Read(self+8)==uint32_t(shown) ? 2 : 0);
+    }
+    if (seen<0 || !ExpandedSolo()) { WithClampedCount(ctx, MKW_GUEST_NEXT(807B1EEC)); return; }
+    const uint32_t owner=WideBytes::Read(self+8); const uint8_t hit=Memory::Read8(self+9);
+    WideBytes::Write(self+8, (seen&2)!=0 ? 0 : 1);
+    Memory::Write8(self+9, (seen&1)!=0 ? 1 : 0);
     WithClampedCount(ctx, MKW_GUEST_NEXT(807B1EEC));
+    WideBytes::Write(self+8, owner);
+    Memory::Write8(self+9, hit);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807B1EEC, PowMgr_AnimateModel_807b1eec, "PowMgr_AnimateModel_807b1eec");
 

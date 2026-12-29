@@ -6,8 +6,35 @@
 #include "guest_function_imports.h"
 #include "kart_workers.h"
 #include "memory.h"
+#include "guest_abi/wide_bytes.h"
+#include "runtime_log.h"
 
 #include <atomic>
+#include <cstdlib>
+
+namespace {
+// MKW100_TEST_BOOSTS (cpu_way.cpp): each time a kart starts or ends a boost effect on racer 0, which kart it was. The kart is found
+// by its Kart::Move, which the callers keep in one of r25 to r31. Past 255 racers another racer's number cut to a byte shows here.
+bool KartGateRam(uint32_t a) { return (a >= 0x80000000u && a < 0x81800000u) || (a >= 0x90000000u && a < 0xA0000000u); }
+void KartGateWho(const CpuContext* ctx, const char* what) {
+    static const bool on = std::getenv("MKW100_TEST_BOOSTS") != nullptr;
+    if (!on) return;
+    const uint32_t effects = Memory::Read32(0x809C21D0), players = KartGateRam(effects) ? Memory::Read32(effects + 0x68) : 0;
+    const uint32_t manager = Memory::Read32(0x809C18F8), karts = KartGateRam(manager) ? Memory::Read32(manager + 0x20) : 0;
+    if (!KartGateRam(players) || !KartGateRam(karts) || Memory::Read32(players) != ctx->gpr[3]) return;
+    int racer = -1;
+    for (int r = 25; r < 32 && racer < 0; ++r) {
+        const uint32_t move = ctx->gpr[r], link = KartGateRam(move) ? Memory::Read32(move) : 0, values = KartGateRam(link) ? Memory::Read32(link) : 0;
+        if (!KartGateRam(values)) continue;
+        const uint32_t id = WideBytes::Read(values + 0x10);
+        const uint32_t kart = id < 0x4000 ? Memory::Read32(karts + 4 * id) : 0;
+        if (KartGateRam(kart) && KartGateRam(Memory::Read32(kart)) && Memory::Read32(Memory::Read32(kart) + 0x28) == move) racer = int(id);
+    }
+    static std::atomic<uint32_t> own{0}, others{0};
+    const uint32_t mine = racer == 0 ? ++own : own.load(), wrong = racer > 0 ? ++others : others.load();
+    RT_LOGF("boosts", "%s on racer 0 by racer %d, lr %08X, value %d; so far %u of its own, %u of other racers\n", what, racer, ctx->lr, int(ctx->gpr[4]), mine, wrong);
+}
+} // namespace
 
 extern "C" void KartGate_RandomNextFloatLimited_805556a8(CpuContext* ctx) {
     KartWorkers::WaitForEarlier();
@@ -23,12 +50,14 @@ REGISTER_NATIVE_WRAPPER_AS(0x8068D5E8, KartGate_EffectsItemVan_8068d5e8, "KartGa
 
 extern "C" void KartGate_EffectsBoostA_806a3948(CpuContext* ctx) {
     KartWorkers::WaitForEarlier();
+    KartGateWho(ctx, "boost effect A");
     MKW_GUEST_NEXT(806A3948)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806A3948, KartGate_EffectsBoostA_806a3948, "KartGate_EffectsBoostA_806a3948");
 
 extern "C" void KartGate_EffectsBoostB_806a3ac4(CpuContext* ctx) {
     KartWorkers::WaitForEarlier();
+    KartGateWho(ctx, "boost effect B");
     MKW_GUEST_NEXT(806A3AC4)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806A3AC4, KartGate_EffectsBoostB_806a3ac4, "KartGate_EffectsBoostB_806a3ac4");
@@ -83,12 +112,14 @@ REGISTER_NATIVE_WRAPPER_AS(0x806AC400, KartGate_EffectsRespawn_806ac400, "KartGa
 
 extern "C" void KartGate_EffectsRespawnBoost_806b2964(CpuContext* ctx) {
     KartWorkers::WaitForEarlier();
+    KartGateWho(ctx, "respawn boost effect");
     MKW_GUEST_NEXT(806B2964)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806B2964, KartGate_EffectsRespawnBoost_806b2964, "KartGate_EffectsRespawnBoost_806b2964");
 
 extern "C" void KartGate_EffectsBoostEnd_806b2dac(CpuContext* ctx) {
     KartWorkers::WaitForEarlier();
+    KartGateWho(ctx, "boost effect end");
     MKW_GUEST_NEXT(806B2DAC)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806B2DAC, KartGate_EffectsBoostEnd_806b2dac, "KartGate_EffectsBoostEnd_806b2dac");

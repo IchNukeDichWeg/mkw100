@@ -302,6 +302,13 @@ if other gains get them close.
   removing sound altogether could give.
 - The sound part read the racer id as a byte, so past 255 racers it muted the wrong karts; fixed in f6eeb3f.
 
+### Effects
+
+- `effects_ahead.cpp`: `Effects::Mgr::Update` looks at about forty places in memory per kart, most of them through several
+  pointers in a row. The karts come in the same order every step, so their data is now asked for a few places ahead:
+  `Effects::Player::Update` takes 10 to 13% less time at 1024 racers (M5 Pro), under 1% of the game thread's time. Most of what
+  is left is calculating. `MKW100_TEST_OLD_LOOPS=1` leaves it out, and the faster HUD sort too.
+
 ### HUD draw order (`child_draw_order.cpp`)
 
 `ControlGroup::Draw` (0x805C2948) selection-sorts its children by z on every draw, and the minimap has a

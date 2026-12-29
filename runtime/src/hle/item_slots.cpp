@@ -30,11 +30,12 @@
 
 #include <algorithm>
 #include <array>
-#include <charconv>
 #include <cstdint>
 #include <cstdio>
+#include <locale>
 #include <mutex>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -85,6 +86,15 @@ enum OddsFor : size_t { kOddsYou, kOddsCpu };
 std::mutex g_oddsLock;  // F10 draws on another thread than the race
 std::array<std::optional<ItemOdds>, 2> g_oddsThisRun;  // from the command line
 
+// All of the text as a number, with a point in every language. Not std::from_chars: Apple's library has it for decimals from macOS 26 on only.
+std::optional<double> ParseDecimal(std::string_view text) {
+    std::istringstream in{std::string(text)};
+    in.imbue(std::locale::classic());
+    double value = 0;
+    if (!(in >> std::noskipws >> value) || in.peek() != std::istringstream::traits_type::eof()) return std::nullopt;
+    return value;
+}
+
 // An empty text is the usual odds. nullopt: not such a text.
 std::optional<ItemOdds> ParseOdds(std::string_view rest) {
     ItemOdds odds = UsualOdds();
@@ -100,11 +110,9 @@ std::optional<ItemOdds> ParseOdds(std::string_view rest) {
         while (colon != std::string_view::npos) {
             one.remove_prefix(colon + 1);
             colon = one.find(':');
-            const std::string_view number = one.substr(0, colon);
-            double value = -1;
-            const auto [end, ec] = std::from_chars(number.data(), number.data() + number.size(), value);
-            if (count == times.size() || ec != std::errc{} || end != number.data() + number.size() || !(value >= 0 && value <= kMostOdds)) return std::nullopt;
-            times[count++] = value;
+            const std::optional<double> value = ParseDecimal(one.substr(0, colon));
+            if (count == times.size() || !value || !(*value >= 0 && *value <= kMostOdds)) return std::nullopt;
+            times[count++] = *value;
         }
         if (count == 1) times[1] = times[2] = times[0];
         else if (count != 3) return std::nullopt;

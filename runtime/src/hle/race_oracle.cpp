@@ -502,7 +502,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     ItemFever::RaceFrame(ctx, raceinfo);
     RrItemFever::TestGiveItem(ctx, raceinfo);
     ThunderCloud::RaceFrame(ctx, raceinfo);
-    StartRoute::RaceFrame(ctx, raceinfo);  // past 255 racers only
+    StartRoute::RaceFrame(ctx, raceinfo);  // the road grid from 13 racers on, any past 255
     CpuWay::RaceFrame(ctx, raceinfo);  // past 255 racers only
     StarTrace::RaceFrame(ctx, raceinfo);   // tests (MKW100_TEST_STAR_TRACE)
     StartCheck::RaceFrame(raceinfo);  // past 12 racers: start respawns logged

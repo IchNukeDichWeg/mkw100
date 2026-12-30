@@ -7,14 +7,19 @@
 // back, round the last bends, and those CPUs first drove across the infield towards point 0, then
 // turned round once they noticed (seen at 1024 racers on Luigi Circuit).
 //
-// Here, past 255 racers, the trackers are recorded as the game sets them up, and while the race
-// has not started (Raceinfo stage below 2: karts stand on the grid) each CPU's +8 is set to the
+// Here, on the road grid from 13 racers on and on every grid past 255, the trackers are recorded as
+// the game sets them up, and while the race has not started (Raceinfo stage below 2: karts stand on the
+// grid) each CPU's +8 is set to the
 // route point ahead of its kart: the nearest point, or the next one along the route (ENPH) when the
 // kart already stands past the nearest. ENPTController::Init (0x8073C644) works out the rest of
 // the tracker from +8 (the points before and after it, the target position and its offset) right
 // after the start point is set, so a new +8 alone left those on point 0 and the CPUs still drove
 // straight at it (play-test 21.12.2026): Init runs again with its own arguments (r4, f1, recorded
-// below) whenever +8 changes. Up to 255 racers nothing changes.
+// below) whenever +8 changes. Up to 12 racers, and on the block grid up to 255, nothing changes.
+//
+// Until 30.12.2026 this was for races past 255 racers only. The road grid of a smaller field reaches round bends too: of 255
+// racers on Wario's Gold Mine 58 drove or were pushed off the road at the start, 27 with this. With karts that pass through
+// each other (MKW100_TEST_FAR_PAIRS=1), so that nobody is pushed, it was 41 and 0 (racers-1024.md, "Smaller fields").
 //
 // Init's f1 is how far to the side of the route the CPU drives. The game takes it from the grid column
 // (start place modulo 3: left, middle, right of the route, a share of the point's width). In a grid as
@@ -159,13 +164,13 @@ MKW_SAVE_STATE(g_route, g_chosen);
 extern "C" void StartRoute_SetStart_8073c5f8(CpuContext* ctx) {
     const uint32_t tracker = ctx->gpr[3], racer = ctx->gpr[4];
     MKW_GUEST_NEXT(8073C5F8)(ctx);
-    if (WideBytes::Enabled() && !start_route::Off()) start_route::g_trackers[racer] = tracker;
+    if (!start_route::Off()) start_route::g_trackers[racer] = tracker;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8073C5F8, StartRoute_SetStart_8073c5f8, "StartRoute_SetStart_8073c5f8");
 
 // AI::ENPTController::Init(tracker r3, u8 r4, float f1).
 extern "C" void StartRoute_Init_8073c644(CpuContext* ctx) {
-    if (WideBytes::Enabled() && !start_route::Off()) start_route::g_initArgs[ctx->gpr[3]] = {ctx->gpr[4], ctx->fpr[1].d};
+    if (!start_route::Off()) start_route::g_initArgs[ctx->gpr[3]] = {ctx->gpr[4], ctx->fpr[1].d};
     MKW_GUEST_NEXT(8073C644)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8073C644, StartRoute_Init_8073c644, "StartRoute_Init_8073c644");
@@ -173,7 +178,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8073C644, StartRoute_Init_8073c644, "StartRoute_Ini
 namespace StartRoute {
 void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     namespace sr = start_route;
-    if (!WideBytes::Enabled() || sr::g_trackers.empty()) return;
+    if (sr::g_trackers.empty()) return;
     const uint32_t stage = Memory::Read32(raceinfo + 0x28);
     if (stage >= sr::kStageRace) {
         // Racing: the next race records its own trackers (this race's are freed with its scene).
@@ -186,13 +191,14 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     const uint32_t racedata = Memory::Read32(sr::kRacedata);
     if (!sr::Ram(racedata)) return;
     const uint32_t racers = WideBytes::Read(racedata + 0x24);
-    if (racers <= 0xFF) return;
-    if (sr::g_setFor != raceinfo) {
+    if (racers <= 12 || (racers <= 0xFF && !StartGrid::OnRoad())) return;
+    // The count too: a race left before GO can be followed by a bigger one with its Raceinfo at the same address.
+    if (sr::g_setFor != raceinfo || sr::g_chosen.size() != racers) {
         sr::g_route = sr::Route{};
         if (!sr::LoadRoute(sr::g_route)) return;
         sr::g_chosen.assign(racers, 0xFFFF);
         sr::g_setFor = raceinfo;
-        RT_LOGF("start-route", "past 255 racers: %zu route trackers, %zu route points\n", sr::g_trackers.size(),
+        RT_LOGF("start-route", "%zu route trackers, %zu route points\n", sr::g_trackers.size(),
                 sr::g_route.x.size());
     }
     uint32_t moved = 0, unchanged = 0, badTracker = 0, noPosition = 0, reinit = 0;

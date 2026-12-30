@@ -22,6 +22,7 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - **Fixed: "1st place view" and "left" stayed on the screen** for a moment after leaving a race.
 - **Minimap icons are mixed again** in the biggest races: the leaders lie on top, as in the game, instead of one character above all others. F10 has the game's own way of drawing them too, which is slower. (F10, Screen and sound, "Minimap drawn the game's own way"; off by default)
 - **Knocked out, you hear the race on**: the music no longer stops, and a new leader no longer brings the place jingle in its lowest pitch.
+- **Fixed: the race got quieter after you were knocked out.** A few seconds later the karts and the other sounds dropped by up to half until the end of the race.
 - **Every picture is drawn again**: both settings that leave out every second one are off by default. They stay in F10. If you never changed them, they switch off by themselves.
 - **The sound no longer stays late after a hitch**: what had piled up is played a little faster until it is gone.
 - **With the minimap off**, its icons cost nothing any more in races of 256 racers and more.

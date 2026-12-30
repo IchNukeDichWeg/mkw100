@@ -716,6 +716,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80601AEC, RaceOracle_PageActivate_80601aec, "RaceOr
 extern "C" void RaceOracle_SetNextSection_80635a3c(CpuContext* ctx) {
     RaceRecorder::RaceLeft();
     SaveState::RaceLeft();
+    RaceDisplay::RaceLeft();
     ExitOnceRecorded();
     // Netplay: the online buttons open the in-game room's panel; after a race of the room, back to it.
     if (const uint32_t routed = Netplay::RouteSection(ctx->gpr[4]); routed != ctx->gpr[4]) {

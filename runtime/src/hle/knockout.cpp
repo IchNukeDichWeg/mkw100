@@ -22,6 +22,7 @@
 // spreads whoever is left over the laps that are left.
 
 #include "hle/knockout.h"
+#include "hle/race_display.h"
 #include "save_state.h"
 
 #include "abi_bridge.h"
@@ -44,6 +45,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -71,6 +73,11 @@ constexpr uint32_t kKnockoutPatience = 300;         // race frames to vanish in;
 // field in 18 recorded races (30.12.2026).
 constexpr float kKnockoutSpot = 300.0f;
 constexpr uint32_t kKnockoutStillEvery = 10;       // race frames between two looks at a racer
+// A player who presses neither accelerate nor brake (Kart::Status +0x4, bits 1 and 2) stands still too while the field pushes the kart
+// along or a slope lets it roll: 300 units come together in 10 seconds that way, and the time began anew each time. Time in which the
+// kart goes faster than this between two looks does not count (a cannon, a Bullet Bill, thrown). For computer racers the distance alone counts, as before.
+constexpr float kKnockoutPushed = 300.0f;
+constexpr uint32_t kKnockoutPedals = 3;
 constexpr uint32_t kKnockoutStillWarning = 5;      // seconds of countdown for a player
 constexpr uint32_t kKnockoutPlayersOutWait = 300;  // race frames from the last player's "OUT!" to the end of the race (knockout_players)
 
@@ -95,7 +102,8 @@ struct KnockoutSpot { float x, y, z; uint32_t since; };  // where a racer has be
 std::array<KnockoutSpot, PlayerSlots::kMaxPlayers> g_knockoutSpot{};
 bool g_knockoutSpots = false;
 std::array<uint8_t, 4> g_knockoutWarn{};  // for the players on this screen: seconds left, 0 no warning
-MKW_SAVE_STATE(g_knockoutSpot, g_knockoutSpots, g_knockoutWarn);
+std::array<uint8_t, 4> g_knockoutPressed{};  // they pressed one of the pedals since the last look
+MKW_SAVE_STATE(g_knockoutSpot, g_knockoutSpots, g_knockoutWarn, g_knockoutPressed);
 // By racer. Written between two updates of the karts, read during them.
 std::array<uint32_t, PlayerSlots::kMaxPlayers> g_knockoutOrder{};  // 0: still in, else the how-manieth to go out
 std::array<uint8_t, PlayerSlots::kMaxPlayers> g_knockoutGone{};
@@ -125,6 +133,7 @@ void KnockoutReset() {
     if (g_knockoutSpots) g_knockoutSpot.fill({});
     g_knockoutSpots = false;
     g_knockoutWarn.fill(0);
+    g_knockoutPressed.fill(0);
     for (auto& hit : g_knockoutHit) hit.store(0, std::memory_order_relaxed);
     g_knockoutAnyHit = false;
     g_knockout = KnockoutRace{};
@@ -352,9 +361,24 @@ bool KnockoutStoodStill(uint32_t id, uint32_t frame, uint32_t seconds) {
     const KnockoutSpot now{Memory::ReadFloat32(physics + 0x68), Memory::ReadFloat32(physics + 0x6C), Memory::ReadFloat32(physics + 0x70), frame};
     const float x = now.x - spot.x, y = now.y - spot.y, z = now.z - spot.z;
     g_knockoutSpots = true;
-    if (spot.since == 0 || (Memory::Read32(state + 4) & 0x10u) != 0 || x * x + y * y + z * z > kKnockoutSpot * kKnockoutSpot) spot = now;  // Lakitu has it: from anew
-    else if (Memory::Read32(damage + 0x1C) != 0xFFFFFFFFu) spot.since = std::min(spot.since + kKnockoutStillEvery, frame);  // hit: that time does not count
+    const bool player = id < KnockoutLocals(), lakitu = (Memory::Read32(state + 4) & 0x10u) != 0;
+    const bool idle = player && std::exchange(g_knockoutPressed[id], uint8_t(0)) == 0;
+    const float moved = x * x + y * y + z * z;
+    const uint32_t before = spot.since;
+    if (spot.since == 0 || lakitu || (!idle && moved > kKnockoutSpot * kKnockoutSpot)) spot = now;  // Lakitu has it: from anew
+    else if (idle) {
+        const bool counts = Memory::Read32(damage + 0x1C) == 0xFFFFFFFFu && moved <= kKnockoutPushed * kKnockoutPushed;
+        spot = now;
+        spot.since = counts ? before : std::min(before + kKnockoutStillEvery, frame);
+    } else if (Memory::Read32(damage + 0x1C) != 0xFFFFFFFFu) spot.since = std::min(spot.since + kKnockoutStillEvery, frame);  // hit: that time does not count
     const uint32_t stood = frame - spot.since;
+    if (player && before != 0 && spot.since == frame && frame - before >= 180)
+        RT_LOGF("knockout", "race frame %u: player %u no longer stands still after %u frames (%s, %.0f units)\n", frame, id + 1, frame - before,
+                lakitu ? "Lakitu" : idle ? "hit" : "drives", std::sqrt(moved));
+    static const bool trace = std::getenv("MKW100_TEST_STILL") != nullptr;
+    if (trace && player && frame % 60 < kKnockoutStillEvery)
+        RT_LOGF("knockout", "race frame %u: player %u at (%.0f, %.0f, %.0f), %.0f units, %s, state %08X, damage %d, stood %u\n", frame, id + 1, now.x, now.y, now.z,
+                std::sqrt(moved), idle ? "no pedal" : "a pedal", Memory::Read32(state + 4), int32_t(Memory::Read32(damage + 0x1C)), stood);
     if (id < g_knockoutWarn.size()) {
         const uint32_t left = stood >= seconds * 60 ? 0 : (seconds * 60 - stood + 59) / 60;
         g_knockoutWarn[id] = left <= kKnockoutStillWarning && stood >= 60 && Chaos::Value(Chaos::kKnockoutMe) != 0 ? uint8_t(left) : 0;
@@ -369,6 +393,10 @@ void KnockoutStruck(CpuContext* ctx, uint32_t raceinfo, uint32_t racers, uint32_
     const bool struck = g_knockoutAnyHit.exchange(false, std::memory_order_relaxed);
     std::vector<uint8_t> why(racers, 0);  // 1: fell, 2: hit, 3: stood still
     const uint32_t still = uint32_t(Chaos::Value(Chaos::kKnockoutStill));
+    for (uint32_t id = 0; still != 0 && id < std::min(KnockoutLocals(), racers); ++id) {
+        const uint32_t pointers = KnockoutKart(id), state = pointers != 0 ? Memory::Read32(pointers + 4) : 0;
+        if (Memory::IsObjectRam(state) && (Memory::Read32(state + 4) & kKnockoutPedals) != 0) g_knockoutPressed[id] = 1;
+    }
     bool any = false;
     for (uint32_t id = 0; id < racers; ++id) {
         if (struck && g_knockoutHit[id].exchange(0, std::memory_order_relaxed) != 0 && hits) why[id] = 2;
@@ -625,7 +653,7 @@ void Knockout::DrawHud() {
         std::lock_guard lock(g_knockoutTextMutex);
         text = g_knockoutText;
     }
-    if ((text.line.empty() && text.banner.empty()) || now - since > 3.0) return;  // no race, or it stands still
+    if ((text.line.empty() && text.banner.empty()) || RaceDisplay::Left() || now - since > 3.0) return;  // no race, or it stands still
     const ImGuiViewport* const view = ImGui::GetMainViewport();
     ImDrawList* const list = ImGui::GetForegroundDrawList();
     const auto draw = [&](const std::string& line, float share, float top, ImU32 colour) {

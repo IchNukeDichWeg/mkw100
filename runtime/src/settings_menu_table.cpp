@@ -145,7 +145,7 @@ const std::vector<SettingsMenu::Row>& SettingsMenu::Table() {
          .help = "Neither the leader nor those near the explosion go out by one; they still fly. Bob-ombs still count, and so does a fall if falls count.",
          .under = "chaos.knockout_hit", .words = "knockout"},
         {.group = Chaos, .section = "Elimination", .key = "chaos.knockout_still", .kind = Slider, .label = "Standing still puts you out",
-         .help = "Whoever stays in one place for so long is out too. Time after a hit or with Lakitu does not count.", .format = "after %d s", .least = "Off",
+         .help = "Only counts while \"Falling off puts you out\" or \"Being hit puts you out\" is on. Whoever stays in one place for so long is out too. Being pushed does not help you. Time after a hit or with Lakitu does not count.", .format = "after %d s", .least = "Off",
          .under = "chaos.knockout_fall|chaos.knockout_hit", .words = "knockout"},
         {.group = Chaos, .section = "Elimination", .key = "chaos.knockout_me", .label = "You can be knocked out",
          .help = "Off: you stay in until the last knockout, which ends the race.",

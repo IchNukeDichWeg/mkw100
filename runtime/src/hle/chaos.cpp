@@ -94,7 +94,7 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"knockout_fall", 0, 1, 0, "Whoever falls off is out", "The last one driving wins. With or without the knockout every so many seconds."},
     {"knockout_hit", 0, 3, 0, "Whoever is hit is out", "By an item, a star or a giant, or by something on the course. The last one driving wins. Lightning and POW hit nearly everybody at once, which can end the race with one item, so they only count if you say so."},
     {"knockout_no_blue", 0, 1, 0, "... but not by a blue shell", "Neither the leader nor those near the explosion go out by it; they still fly. Bob-ombs still count, and so does a fall if falls count."},
-    {"knockout_still", 0, 120, 10, "... or who stands still, seconds", "With the two above: whoever stays in one place for so long is out too. Time after a hit or with Lakitu does not count. 0: standing still is fine."},
+    {"knockout_still", 0, 120, 10, "... or who stands still, seconds", "Only counts while one of the two above is on: whoever stays in one place for so long is out too. Being pushed does not help you. Time after a hit or with Lakitu does not count. 0: standing still is fine."},
     {"knockout_players", 0, 1, 0, "Race ends when all players are out", "A few seconds after the last one of you was knocked out. The others get the places they have then. Off: it ends when the next racer has driven all laps."},
     {"mega_swap", 0, 120, 0, "You and the others take turns as giants, seconds", "First you get a Mega Mushroom and everybody else is small, then the other way round, until the end. 0: off."},
 }};

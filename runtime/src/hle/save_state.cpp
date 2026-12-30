@@ -1056,7 +1056,7 @@ std::vector<std::string> SaveState::Continue(std::string_view file) {
             why = reader->OtherBuild() ? "This race cannot go on here: " + reader->Error() + ". Only the version that saved a race can go on with it (" + name + ")."
                                        : "The saved race cannot be used: " + reader->Error() + " (" + name + ").";
         } else if (reader->Of().system != SaveStateSystem()) {
-            why = "Windows was updated after this race was saved, so the game cannot go on with it (" + name + ").";
+            why = "The system was updated after this race was saved, so the game cannot go on with it (" + name + ").";
         } else if (!reader->Check()) {  // the next one is the one before it
             why = "The saved race cannot be used: " + reader->Error() + " (" + name + ").";
         } else {

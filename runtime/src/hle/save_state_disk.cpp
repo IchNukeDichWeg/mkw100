@@ -4,7 +4,7 @@
 //   About        what it is of
 //   the rest     as save_state.cpp writes and reads it
 //
-// Filled up with zeros to whole 4096 bytes: it is written past Windows' cache, which would otherwise take as much memory as the file has.
+// Filled up with zeros to whole 4096 bytes: it is written past the system's cache, which would otherwise take as much memory as the file has.
 
 #include "save_state_disk.h"
 
@@ -28,6 +28,12 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#elif defined(__APPLE__)
+#include <cerrno>
+#include <fcntl.h>
+#include <mach-o/dyld.h>
+#include <sys/mman.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -110,8 +116,54 @@ public:
 
 private:
     HANDLE handle_ = INVALID_HANDLE_VALUE;
+#elif defined(__APPLE__)
+    bool Open(const std::filesystem::path& path, bool write) {
+        void* const memory = mmap(nullptr, kStatePiece, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+        if (memory == MAP_FAILED) return false;
+        piece = static_cast<uint8_t*>(memory);
+        file_ = open(path.c_str(), (write ? O_RDWR | O_CREAT | O_TRUNC : O_RDONLY) | O_CLOEXEC, 0644);
+        if (file_ < 0) return false;
+        fcntl(file_, F_NOCACHE, 1);  // only slower without it
+        return true;
+    }
+    bool Write(size_t size) {
+        for (size_t done = 0; done < size;) {
+            const ssize_t now = write(file_, piece + done, size - done);
+            if (now < 0 && errno == EINTR) continue;
+            if (now <= 0) return false;
+            done += size_t(now);
+        }
+        return true;
+    }
+    // Up to a whole piece; fewer at the end of the file.
+    bool Read(size_t& size) {
+        for (size = 0; size < kStatePiece;) {
+            const ssize_t now = read(file_, piece + size, kStatePiece - size);
+            if (now < 0 && errno == EINTR) continue;
+            if (now < 0) return false;
+            if (now == 0) break;
+            size += size_t(now);
+        }
+        return true;
+    }
+    bool Go(uint64_t to) { return lseek(file_, off_t(to), SEEK_SET) == off_t(to); }
+    // fsync alone leaves it in the drive's own cache. Not every drive (a network folder) knows F_FULLFSYNC.
+    bool ToDisk() {
+        if (fcntl(file_, F_FULLFSYNC) == 0) return true;
+        return (errno == ENOTSUP || errno == EINVAL || errno == ENOTTY) && fsync(file_) == 0;
+    }
+    void Close() {
+        if (file_ >= 0) close(file_);
+        file_ = -1;
+        if (piece != nullptr) munmap(piece, kStatePiece);
+        piece = nullptr;
+    }
+    uint8_t* piece = nullptr;
+
+private:
+    int file_ = -1;
 #else
-    // Save states are not written for the other systems yet.
+    // Save states are not written to files on the other systems yet.
     bool Open(const std::filesystem::path&, bool) { return false; }
     bool Write(size_t) { return false; }
     bool Read(size_t&) { return false; }
@@ -132,10 +184,18 @@ struct SaveStateDisk::Writer::File : StateFile {};
 struct SaveStateDisk::Reader::File : StateFile {};
 
 uint64_t SaveStateDisk::ThisBuild() {
-#if defined(_WIN32)
+#if defined(_WIN32) || defined(__APPLE__)
     static const uint64_t build = [] {
+#if defined(_WIN32)
         std::wstring path(32768, L'\0');
         path.resize(GetModuleFileNameW(nullptr, path.data(), DWORD(path.size())));
+#else
+        uint32_t size = 0;
+        _NSGetExecutablePath(nullptr, &size);  // how long it is
+        std::string path(size, '\0');
+        if (_NSGetExecutablePath(path.data(), &size) != 0) return uint64_t(0);
+        path.resize(std::strlen(path.c_str()));
+#endif
         StateFile file;
         if (path.empty() || !file.Open(path, false)) return uint64_t(0);
         uint64_t sum = kStateVersion;
@@ -166,6 +226,9 @@ void SaveStateDisk::Writer::Fail(const char* what) {
 #if defined(_WIN32)
     const DWORD code = GetLastError();
     error_ = code == ERROR_DISK_FULL ? std::string("the drive is full") : std::string(what) + " (error " + std::to_string(code) + ")";
+#elif defined(__APPLE__)
+    const int code = errno;
+    error_ = code == ENOSPC ? std::string("the drive is full") : std::string(what) + " (error " + std::to_string(code) + ")";
 #else
     error_ = what;
 #endif
@@ -255,6 +318,21 @@ bool SaveStateDisk::Writer::Finish() {
         Fail("the file could not be renamed");
         part_.clear();  // it is complete: it stays under that name, and Files finds it
         return false;
+    }
+#elif defined(__APPLE__)
+    if (rename(path_.c_str(), before_.c_str()) != 0 && errno != ENOENT) {
+        Fail("the last file could not be renamed");
+        return false;
+    }
+    if (rename(part_.c_str(), path_.c_str()) != 0) {
+        Fail("the file could not be renamed");
+        part_.clear();  // as above
+        return false;
+    }
+    // The new names on the drive, too.
+    if (const int folder = open(path_.parent_path().c_str(), O_RDONLY | O_CLOEXEC); folder >= 0) {
+        fsync(folder);
+        close(folder);
     }
 #endif
     part_.clear();

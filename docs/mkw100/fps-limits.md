@@ -122,8 +122,9 @@ calls `GXDrawDone` only after that (`endFrame`).
 (four races each, +2.9 ± 0.6, built together with the pull requests 40 to 45 and the branch `effects-ahead`). The race is the
 same. Pictures from 12 and 255 racers with and without the setting differ no more than those of two races without it.
 
-Off by default because it has not been tried on Windows or in a window, and because the order above is the only
-proof that the game never writes such an array or texture too early; not every screen was checked. `MKW100_TEST_ASYNC_FRAME=0 / 1` overrides it.
+Off by default because it has not been tried on Windows, and because the order above is the only proof that
+the game never writes such an array or texture too early; not every screen was checked. In a window it was looked at
+on the Mac for one race of 1,024. `MKW100_TEST_ASYNC_FRAME=0 / 1` overrides it.
 
 ### 3. Far CPU racers — `[video] far_cpu_distance`, **default 0 (off)**
 

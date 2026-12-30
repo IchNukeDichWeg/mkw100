@@ -90,19 +90,12 @@ the copy with the worker's state on every query: 0 differences over 936,462 quer
 
 On its own this gains little (about +2% at 255): the wait moves to the next sync point, `GXCopyTex`.
 
-### 2. Asynchronous GXCopyTex — `[video] gx_async_copy_tex`, **default off**
+### 2. Copies and the end of a picture no longer wait (since 1.2.0 always)
 
-`EGG::CapTexture::copyFromEFB` calls `GXCopyTex` once a frame; the HLE synced with the GX worker
-and drained Aurora's FIFO thread (`GXDrawDone`) on the game thread first, so the game thread waited
-for everything drawn so far. Now it is recorded for the worker like `GXCopyDisp` already was: the
-copy still runs after every prior draw (the worker keeps the order), the game thread just does not
-wait. +4% at 128 and +6% at 255 on top of 1 (together with 1: +4%, +8%; RR +11%, +5%).
-
-Off by default because it has not been looked at on screen: EFB copies are GPU-side only (except
-the lens-flare probe, which was asynchronous before too), so nothing should change, but the copy
-destination is now registered on the worker, a little after the game thread moves on. Turn it on
-in `UserData/Config.toml` (`[video]` `gx_async_copy_tex = true`) and check the bloom / depth of
-field and the item-box / water reflections.
+WiiCompiled itself records `GXCopyTex` for the GX worker now, and the game calculates the next step while the worker finishes the
+picture (`EndAuroraFrame(deferSync)`), up to the first GX call after it. So the setting `[video] gx_async_copy_tex` is gone, and pull
+request 48 (`gx_async_frame`, the same idea) is not in. It found that the lens flare's glow came later when its 4x4 depth probe was
+recorded as well; that has not been looked at here yet.
 
 ### 3. Far CPU racers — `[video] far_cpu_distance`, **default 0 (off)**
 

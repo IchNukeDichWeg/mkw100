@@ -656,7 +656,7 @@ namespace {
 // ObjectsKCLMgr: the course's moving floors (escalators and the like), u16 count +4, array +8. The first question of a frame works out
 // where such a floor is then (0x8081AD6C) and notes the frame (+0xFC, +0x100): asked before the floor has moved, all karts of that
 // frame found it where it was a frame ago. Its place is also in its controller (+0xAC): two matrices from +4 on.
-constexpr uint32_t kFloorMgr = 0x809C4310, kFloorFrom = 0x2C, kFloorSize = 0x104 - kFloorFrom, kFloorControllerSize = 0x64;
+constexpr uint32_t kKeptFloorMgr = 0x809C4310, kKeptFloorFrom = 0x2C, kFloorSize = 0x104 - kKeptFloorFrom, kFloorControllerSize = 0x64;
 KartLoops_Scratch g_keptScratch;
 std::vector<std::pair<uint32_t, std::vector<uint8_t>>> g_keptFloors;
 
@@ -670,12 +670,12 @@ KartScratch::Kept::Kept() {
     KartLoops_TakeScratch(g_keptScratch);
     EntityManager_OwnResults(0, true);  // the search for moving floors; no kart runs now, and thread 0 never has its own
     g_keptFloors.clear();
-    const uint32_t manager = Memory::Read32(kFloorMgr), floors = Memory::IsObjectRam(manager) ? Memory::Read32(manager + 8) : 0;
+    const uint32_t manager = Memory::Read32(kKeptFloorMgr), floors = Memory::IsObjectRam(manager) ? Memory::Read32(manager + 8) : 0;
     const uint32_t count = Memory::IsObjectRam(floors) ? Memory::Read16(manager + 4) : 0;
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t floor = Memory::Read32(floors + 4 * i), controller = Memory::IsObjectRam(floor) ? Memory::Read32(floor + 0xAC) : 0;
         if (!Memory::IsObjectRam(controller)) continue;
-        KartLoops_KeepFloor(floor + kFloorFrom, kFloorSize);
+        KartLoops_KeepFloor(floor + kKeptFloorFrom, kFloorSize);
         KartLoops_KeepFloor(controller, kFloorControllerSize);
     }
 }

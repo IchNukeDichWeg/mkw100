@@ -1,6 +1,7 @@
 // mkw100: see kart_workers.h.
 
 #include "kart_workers.h"
+#include "local_vs.h"
 
 #include <algorithm>
 #include <atomic>
@@ -258,7 +259,7 @@ void Run(const Plan& plan, uint32_t count, Work work, Around around, void* user,
         const char* v = std::getenv("MKW100_TEST_SCHEDULE");
         return v == nullptr || std::atoi(v) != 0;
     }();
-    g_loop.schedule = schedule && count >= 512 && helpers > 0;
+    g_loop.schedule = schedule && count >= uint32_t(LocalVs::kLargeField) && helpers > 0;
     g_loop.plan = &plan;
     g_loop.count = count;
     g_loop.end = lastOnCaller ? count - 1 : count;

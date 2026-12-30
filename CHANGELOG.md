@@ -12,6 +12,7 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 
 ### New
 - **Races of 512 racers and more are several times faster** and need far less memory: 1,024 racers went from 11 to about 60 steps a second on the laptop we measure on, with half the memory. Karts of the same kind are drawn together, and the work is spread over more processor cores. (By patchzyy; offline, normal game, one player)
+- **Races of 13 to 511 racers need less work too**: moving floors such as escalators and conveyor belts no longer hold all karts up, a late picture no longer waits for the clock, and models, sounds and effects wait less for memory. (By IchNukeDichWeg)
 - **What it leaves out is up to you**: effects and shadows of far racers, the sounds of far karts, names above the racers, and from how many racers on every second picture is drawn. (F10, Screen and sound)
 - **Plain digits for your place**, in the same spot as the usual numbers. (F10, Screen and sound; off by default)
 - **Lap KO in the normal game**: after every lap the last racers go out, until one is left. You choose how many go each lap, or leave it to the game; the race gets the laps to match. Offline Grand Prix and VS, 2 to 10,240 racers, also in split screen. (F10, Chaos, "Lap KO"; off by default. Retro Rewind keeps its own.)

@@ -429,7 +429,7 @@ size_t EntryOf(const Floor& f, uint32_t kart) {  // 0: none
 }
 
 // One kart at a time has a floor. The recorder of what karts share (kart_access_trace.cpp) has to know.
-void Take(Floor& f) {
+void TakeFloor(Floor& f) {
     KartWorkers::TakeTurn(f.turn);
     if constexpr (!AccessTrace::kEnabled) return;
     std::pair<uint32_t, uint32_t> memory[1 + 2 * kMaxControllers] = {{f.address, f.end}};
@@ -440,7 +440,7 @@ void Take(Floor& f) {
     }
     AccessTrace::KartHolds(memory, count);
 }
-void Leave() {
+void LeaveFloor() {
     KartWorkers::EndTurn();
     if constexpr (AccessTrace::kEnabled) AccessTrace::KartHolds(nullptr, 0);
 }
@@ -449,7 +449,7 @@ void Leave() {
 // one has to wait for all karts before it.
 void AskFloor(Floor& f) {
     if (f.count == 0) { KartWorkers::WaitForEarlier(); return; }  // of a class not above: in the game's order, as before
-    Take(f);
+    TakeFloor(f);
     const uint32_t kart = KartWorkers::CurrentKart();
     size_t entry = EntryOf(f, kart);
     if (entry == 0) {
@@ -466,7 +466,7 @@ void AskFloor(Floor& f) {
 // before which nobody has asked yet waits for the earlier ones, to see whether one of them does.
 void ListFloor(Floor& f) {
     if (f.count == 0) { KartWorkers::WaitForEarlier(); return; }
-    Take(f);
+    TakeFloor(f);
     if (!f.placed || !f.scaled) KartWorkers::WaitForEarlier();
     const uint32_t kart = KartWorkers::CurrentKart();
     if (const size_t entry = EntryOf(f, kart); entry != 0) f.LayIn(entry);
@@ -487,7 +487,7 @@ struct FloorQuestion {
         else if (floor != 0) KartWorkers::WaitForEarlier();
     }
     ~FloorQuestion() {
-        if (--t_floorQuestions == 0) Leave();
+        if (--t_floorQuestions == 0) LeaveFloor();
     }
 };
 
@@ -599,7 +599,7 @@ extern "C" void KartGate_ListFloors_8081b7cc(CpuContext* ctx) {
     t_listsFloors = true;
     MKW_GUEST_NEXT(8081B7CC)(ctx);
     t_listsFloors = false;
-    Leave();
+    LeaveFloor();
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8081B7CC, KartGate_ListFloors_8081b7cc, "KartGate_ListFloors_8081b7cc");
 

@@ -47,3 +47,13 @@ in it lists its members with `MKW_SAVE_STATE_FIELDS`, and the compiler says so i
 
 Tests: `MKW100_TEST_SAVE_DISK=<frame>,<later frame>` writes a file after the first race frame and ends the game after the second one as a
 crash does. A run with `--continue-race` then has to come to the same result as a race without a break.
+
+## Karts drawn together
+
+From 512 racers on, karts of the same kind are drawn as one (`hle/kart_archive_share.cpp`, `patches/aurora/0008-racer-instances.patch`). What that needs is not in a state:
+
+- **The shapes on the graphics card** are kept per "epoch". Every load begins a new one, so the first picture after it records them again from the kart files in the game's memory. That holds for F8 and for a file.
+- **Which racers share a kart file**, and the paint of karts in a star, are saved: the game's memory points at them.
+- **The lists the helper threads and the "ahead" readers use** (`effects_ahead`, `model_lists`, `sound_ahead`, `kart_gates`) are made anew in every step.
+
+Files have a version of their own since 1.2.0 (`kStateVersion`). An older file is refused with a sentence, before anything of it is read.

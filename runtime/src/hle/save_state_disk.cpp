@@ -36,7 +36,7 @@ constexpr size_t kStatePiece = size_t(4) << 20;
 constexpr size_t kStateHeaderSize = 4096;
 constexpr uint64_t kStateSpaceLeft = uint64_t(1) << 30;  // stays free on the drive
 constexpr char kStateMagic[8] = {'M', 'K', 'W', '1', '0', '0', 'S', 'T'};
-constexpr uint32_t kStateVersion = 1;
+constexpr uint32_t kStateVersion = 2;  // 2: 1.2.0, with karts that are drawn together
 constexpr const char* kStateEnding = ".mkwstate";
 constexpr const char* kStateBefore = " (before)";
 constexpr const char* kStateAutomatic = " auto";
@@ -298,7 +298,7 @@ bool SaveStateDisk::Reader::Open(const std::filesystem::path& path) {
     if (std::memcmp(header.magic, kStateMagic, sizeof header.magic) != 0) return false;
     if (header.version != kStateVersion) {
         otherBuild_ = true;
-        error_ = "another build of the game made it";
+        error_ = header.version < kStateVersion ? "an older version of the game made it" : "a newer version of the game made it";
         return false;
     }
     error_ = "the file is damaged";
@@ -388,7 +388,7 @@ std::vector<std::filesystem::path> SaveStateDisk::Files(const std::filesystem::p
         else unusable = reader.Error() + " (" + RuntimeConfigFile::PathToUtf8(path.filename()) + ")";
     }
     if (files.empty()) {
-        why = otherBuild ? "The saved races were made by another build of the game. Only the build that saved a race can go on with it."
+        why = otherBuild ? "The saved races were made by another version of the game. Only the version that saved a race can go on with it."
               : !unusable.empty() ? "The saved race cannot be used: " + unusable + "."
                          : "There is no saved race in " + RuntimeConfigFile::PathToUtf8(folder) + ".";
     }

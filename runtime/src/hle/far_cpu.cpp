@@ -326,6 +326,23 @@ bool FarCpu_MutedKart(uint32_t actor) {
     return g_farCpuLimitSound && LocalVs::LargeField() && FarCpu_MutedLink(Memory::Read32(actor + FarCpu_ActorLink));
 }
 
+namespace {
+// What the walk below read at each place of the list in the last step. With thousands of karts it spent its time waiting for these,
+// one after the other. Only a hint, to ask memory for them early: the walk itself follows the live list.
+struct SoundPlace { uint32_t obj, own, first, second, third; };
+std::vector<SoundPlace> g_soundsAhead;
+constexpr size_t kSoundsAhead = 16;
+
+void FarCpu_AskSoundAhead(size_t place) {
+#if defined(__clang__) || defined(__GNUC__)
+    if (place + kSoundsAhead >= g_soundsAhead.size()) return;
+    const SoundPlace& ahead = g_soundsAhead[place + kSoundsAhead];
+    for (const uint32_t address : {ahead.obj, ahead.own, ahead.first, ahead.second, ahead.third})
+        __builtin_prefetch(MKW_FLAT_GUEST_BASE + address);
+#endif
+}
+} // namespace
+
 // walk the live list in guest order. the update thunks adjust this by -0x94
 // for kart and character actors, -0x8c for items.
 void FarCpu_UpdateSoundActors(CpuContext* ctx, uint32_t list, bool scenery, std::vector<uint32_t>& sources) {
@@ -333,8 +350,26 @@ void FarCpu_UpdateSoundActors(CpuContext* ctx, uint32_t list, bool scenery, std:
     const CpuContext saved = *ctx;
     const uint32_t next = Memory::Read16(list + 0xA) + 4;
     const uint32_t kart = MKW_GADDR(8070CA74), character = MKW_GADDR(80866D2C), item = MKW_GADDR(8070711C);
-    for (uint32_t obj = FlatRead32(list); obj; obj = FlatRead32(obj + next)) {
+    size_t place = 0;
+    for (uint32_t obj = FlatRead32(list); obj; obj = FlatRead32(obj + next), ++place) {
+        FarCpu_AskSoundAhead(place);
         const uint32_t update = FlatRead32(FlatRead32(obj) + 0x10);
+        if (place >= g_soundsAhead.size()) g_soundsAhead.resize(place + 1);
+        if (g_soundsAhead[place].obj != obj) {
+            SoundPlace now{obj, obj, obj, obj, obj};
+            if (update == kart) {
+                now.own = obj - 0x94 + FarCpu_ActorLink;
+                now.first = FlatRead32(now.own);
+                now.second = FarCpu_InRam(now.first) ? FlatRead32(now.first) : obj;
+                now.third = FarCpu_InRam(now.second) ? FlatRead32(now.second) + 0x10 : obj;
+            } else if (update == character) {
+                now.own = obj - 0x94 + 0x6EC;
+            } else if (update == item) {
+                now.own = obj - 0x8C + 0x64;
+                now.first = FlatRead32(obj - 0x8C + 0x90) + 0x44;
+            }
+            g_soundsAhead[place] = now;
+        }
         if (g_farCpuLimitSound &&
             ((update == kart && FarCpu_MutedLink(FlatRead32(obj - 0x94 + FarCpu_ActorLink))) ||
              (update == character && FarCpu_MutedCharacter(obj - 0x94)))) {
@@ -347,6 +382,7 @@ void FarCpu_UpdateSoundActors(CpuContext* ctx, uint32_t list, bool scenery, std:
         ctx->gpr[3] = obj;
         InvokeIndirectCpu(update, ctx);
     }
+    g_soundsAhead.resize(place);
     *ctx = saved;
 }
 

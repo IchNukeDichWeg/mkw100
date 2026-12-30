@@ -21,6 +21,7 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - **A new F10 menu**: eight groups instead of a bar with long lists, the racer count first and biggest, one short line for each setting, and its explanation and FPS cost at the bottom when you point at it. The technical ones are under "Advanced". It shows what you changed, can reset a group, and has a search. It works with mouse, keyboard and gamepad. Your settings stay as they are; `docs/mkw100/f10-menu.md` says where each one is now.
 - **Lightning, POW Blocks, Bloopers and blue shells** come out of your item boxes at the game's normal rate again past 12 racers. Computer racers still get them far less often. Offline.
 - **Item warnings** past 12 racers: a blue shell goes first, and stars or Mega Mushrooms behind you only show when they are close. (F10, Screen and sound, "Item warnings")
+- **Your settings stay after an update**, except where we changed a default: if yours was still the old one, it follows the new one, once. This covers points, crowds, items on the road, item distribution and several CPU cores. You can switch any of them back in F10.
 - **Wrong game files**: the installer and the game now say what is wrong with them, what they found and that you need the PAL version.
 - **Item rain** drops only a fifth as many stars, Mega Mushrooms and Bullet Bills, and more ordinary items instead. (F10, Chaos, Item rain, "Stars, megas and Bullet Bills"; 100% is as before)
 

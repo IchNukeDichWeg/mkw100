@@ -10,6 +10,7 @@
 #include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -721,8 +722,11 @@ inline RuntimeUserConfig ParseConfig(std::istream& input, std::string sourceName
     }
 }
 
+inline void CarryOverConfigFile();  // below, with the functions that write the file
+
 inline RuntimeUserConfig LoadConfigFile() {
     EnsureConfigFile();
+    CarryOverConfigFile();
     std::ifstream file(ResolveConfigPath(), std::ios::binary);
     return file ? ParseConfig(file, PathToUtf8(ResolveConfigPath())) : RuntimeUserConfig{};
 }
@@ -853,6 +857,72 @@ inline bool WriteSetting(std::string_view section, std::string_view key, std::st
 
 inline std::string FormatString(std::string_view value) {
     return toml::format(toml::value(std::string(value)));
+}
+
+// Settings stay as they are after an update, except where MKW100 changed a default: a saved value that is the old default goes away once,
+// so that the new default counts. Any other saved value was a choice and stays. [local_vs] defaults_seen is the newest number here that
+// this file has been through; whoever picks the old value again after that keeps it.
+// Changed a default? Add a row with the next number and the OLD default.
+struct ChangedDefault { int number; std::string_view section, key, was; };
+inline constexpr std::array<ChangedDefault, 5> kChangedDefaults = {{
+    {1, "local_vs", "scoring", "classic_spread"},  // now "steps"
+    {1, "local_vs", "crowd", "through"},           // now "solid"
+    {1, "local_vs", "item_distribution", "even"},  // now "generous"
+    {1, "local_vs", "several_cores", "false"},     // now true
+    {1, "chaos", "all_land", "0"},                 // now -1: on past 12 racers, offline
+}};
+
+// The file's text after that, or nullopt when there is nothing to change or it does not parse. `changed` gets the names.
+inline std::optional<std::string> CarryOverText(const std::string& text, std::vector<std::string>* changed = nullptr) {
+    try {
+        auto root = toml::parse_str<toml::ordered_type_config>(text);
+        const auto find = [&root](std::string_view section, std::string_view key) -> toml::ordered_value* {
+            auto& sections = root.as_table();
+            const std::string name(section), entry(key);
+            if (!sections.contains(name) || !sections.at(name).is_table()) return nullptr;
+            auto& table = sections.at(name).as_table();
+            return table.contains(entry) ? &table.at(entry) : nullptr;
+        };
+        const auto word = [](const toml::ordered_value& value) -> std::string {
+            if (value.is_string()) return value.as_string();
+            if (value.is_integer()) return std::to_string(value.as_integer());
+            if (value.is_boolean()) return value.as_boolean() ? "true" : "false";
+            return {};
+        };
+        const toml::ordered_value* mark = find("local_vs", "defaults_seen");
+        const int64_t seen = mark && mark->is_integer() ? mark->as_integer() : 0;
+        int newest = 0;
+        for (const ChangedDefault& entry : kChangedDefaults) {
+            newest = std::max(newest, entry.number);
+            if (entry.number <= seen) continue;
+            const toml::ordered_value* saved = find(entry.section, entry.key);
+            if (!saved || word(*saved) != entry.was) continue;
+            root.as_table().at(std::string(entry.section)).as_table().erase(std::string(entry.key));
+            if (changed) changed->push_back(std::string(entry.section) + "." + std::string(entry.key));
+        }
+        if (seen >= newest) return std::nullopt;
+        return UpdateSettingText(toml::format(root), "local_vs", "defaults_seen", std::to_string(newest));
+    } catch (const std::exception&) {
+        return std::nullopt;
+    }
+}
+
+inline void CarryOverConfigFile() {
+    const std::filesystem::path path = ResolveConfigPath();
+    std::ifstream file(path, std::ios::binary);
+    if (!file) return;
+    const std::string text{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+    file.close();
+    if (!CarryOverText(text)) return;
+    std::vector<std::string> changed;
+    const bool written = RewriteConfigFile(path, [&changed](const std::string& now) {
+        changed.clear();
+        return CarryOverText(now, &changed);
+    });
+    if (!written) return;
+    for (const std::string& name : changed) {
+        std::cerr << "[runtime-config] " << name << " had an old default; it follows the new one now" << std::endl;
+    }
 }
 
 inline bool SetResolutionMultiplier(float value) {

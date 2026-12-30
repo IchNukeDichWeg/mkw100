@@ -4,6 +4,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 bool Require(bool value, const char* message) {
@@ -190,5 +191,23 @@ int main() {
                      RuntimeConfigFile::PortControllerButtonKey(4, 0).empty() &&
                      RuntimeConfigFile::PortControllerButtonKey(0, 12).empty(),
                  "per-port button key layout is wrong")) return 1;
+    {
+        // Changed defaults: old defaults go once, choices and everything else stay.
+        std::vector<std::string> changed;
+        const auto text = RuntimeConfigFile::CarryOverText("[local_vs]\nplayers = 150\nscoring = \"classic_spread\"\ncrowd = \"push\"\n"
+                                                           "[chaos]\nall_land = 0\nitem_rain = 10\n", &changed);
+        if (!Require(text && changed == std::vector<std::string>{"local_vs.scoring", "chaos.all_land"}, "old defaults were not taken out")) return 1;
+        const auto root = toml::parse_str<toml::ordered_type_config>(*text);
+        const auto& vs = root.at("local_vs").as_table();
+        const auto& chaos = root.at("chaos").as_table();
+        if (!Require(!vs.contains("scoring") && vs.at("players").as_integer() == 150 && vs.at("crowd").as_string() == "push" &&
+                         !chaos.contains("all_land") && chaos.at("item_rain").as_integer() == 10,
+                     "carrying settings over changed something else")) return 1;
+        if (!Require(!RuntimeConfigFile::CarryOverText(*text), "settings were carried over twice")) return 1;
+        const auto again = RuntimeConfigFile::UpdateSettingText(*text, "local_vs", "scoring", "\"classic_spread\"");
+        if (!Require(again && !RuntimeConfigFile::CarryOverText(*again), "an old value picked again did not stay")) return 1;
+        if (!Require(RuntimeConfigFile::CarryOverText("").has_value(), "a file without settings got no mark")) return 1;
+        if (!Require(!RuntimeConfigFile::CarryOverText("[local_vs\n"), "a broken file was not left alone")) return 1;
+    }
     return 0;
 }

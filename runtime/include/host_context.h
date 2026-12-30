@@ -51,7 +51,8 @@ struct Move {
     std::uint64_t size = 0;
     std::uintptr_t by = 0;       // added, modulo 2^64
 };
-// The program, the system's own files that a stack may name, and the variables of the thread that asks.
+// The program, the system's own files that a stack may name, and the variables of the thread that asks. On a Mac also the number that
+// guards the stack, as a block of one byte: it is no address, but another one in every run too.
 std::vector<Place> Places();
 // All of a context's stack that can be used by now.
 Place StackOf(Handle context);

@@ -1,5 +1,6 @@
 #include "host_context.h"
 
+#include <cstdint>
 #include <cstdlib>
 #include <vector>
 
@@ -48,6 +49,41 @@ void Mover(void*)
     // The address has moved with the stack, or this is not the variable that was just counted up.
     g_moved = *where == 8 && where == &own ? g_moved + 1 : -100;
     HostContext::Switch(g_scheduler);
+}
+
+// The game's main thread runs on the scheduler's own stack and is copied up to a variable, whose address need not be a whole word.
+const void* g_top = nullptr;
+bool g_wholeWords = false;
+
+void Looker(void*)
+{
+    HostContext::Copied copied;
+    g_wholeWords = HostContext::Copy(g_scheduler, g_top, copied) && copied.stack.size() % sizeof(void*) == 0 &&
+                   HostContext::CanPutMoved(copied, g_scheduler, g_top);
+    HostContext::Switch(g_scheduler);
+}
+
+bool CopiesUpToAnyAddress()
+{
+    volatile char here[16] = {};
+    g_top = const_cast<const char*>(&here[1]);
+    const HostContext::Handle looker = HostContext::Create(64 * 1024, Looker, nullptr);
+    HostContext::Switch(looker);
+    HostContext::Destroy(looker);
+    return g_wholeWords;
+}
+
+// Two 32-bit values next to each other are not to be taken for an address.
+bool LeavesPairsAlone()
+{
+    for (const HostContext::Place& place : HostContext::Places()) {
+        for (const std::uintptr_t pair : {0x20000000full, 0x300000002ull, 0x30000007dull, 0x2802f7440ull}) {
+            if (pair - place.from < place.size) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 void Idle(void*)
@@ -118,6 +154,12 @@ int main()
     HostContext::Destroy(g_worker);
     if (kCopies && !MovesToAnotherStack()) {
         return 4;
+    }
+    if (kCopies && !CopiesUpToAnyAddress()) {
+        return 5;
+    }
+    if (kCopies && !LeavesPairsAlone()) {
+        return 6;
     }
     HostContext::ShutdownScheduler(g_scheduler);
 }

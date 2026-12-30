@@ -363,6 +363,14 @@ thread's time to 6.0%. Going through the list natively but without asking early 
 `MKW100_TEST_OLD_LOOPS=1` keeps the game's walks, `MKW100_TEST_VERIFY_LOOPS=1` lets the game do each one again and
 compares.
 
+### Item points (`item_cycler.cpp`)
+
+The game keeps for each racer the item point of the course it is nearest to, and looks at the points up to two steps away in every
+step. In a big race that check now reads a point's neighbours once a race, not from the game's memory for every racer.
+A racer whose nearest point changes still goes through the game's code. Mac, M5 Pro, 8 kart threads, no window, Luigi Circuit,
+PRs 56 to 59 included: 48.5 to 49.8 steps a second with 2,500 racers (three pairs of runs, +2.6%), 24.1 to 24.7 with 5,000 (two pairs).
+With 1,000 both are at the limit of 60. The races come out the same.
+
 ### Tried and dropped
 
 | Idea | At 1024 | Why it is not in |

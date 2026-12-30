@@ -25,6 +25,7 @@
 #include "memory.h"
 #include "hle/race_studio.h"
 #include "recomp_mod_loader.h"
+#include "save_state.h"
 
 #include <algorithm>
 #include <array>
@@ -32,6 +33,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -73,6 +75,81 @@ void SetSlot(CpuContext* ctx, const CpuContext& saved, uint32_t player, uint32_t
     InvokeIndirectCpu(kSetItem, ctx);
 }
 
+// The course's item points: for each point the places of all points up to two steps away, in both directions, read when the first
+// racer of a race is near it. Read from the game's memory for every racer in every step this was 0.7 of 28.4 ms with 2,500 racers.
+struct ItemPoints {
+    struct Near {
+        bool read = false;
+        bool whole = false;  // false: something in it is not as expected, the game checks it itself
+        std::vector<float> x, y, z;
+    };
+    uint32_t section = 0;  // 0: a new race, nothing read yet
+    std::vector<Near> near;
+
+    // Of the point with this number, which has to be below the section's count.
+    const Near& Of(uint32_t from, uint32_t count, uint32_t points, uint32_t id) {
+        if (section != from || near.size() != count) {
+            section = from;
+            near.assign(count, {});
+        }
+        if (!near[id].read) near[id] = Read(points, count, id);
+        return near[id];
+    }
+
+private:
+    static Near Read(uint32_t points, uint32_t count, uint32_t id) {
+        using namespace MemoryInline;
+        Near near;
+        near.read = true;
+        std::vector<uint32_t> found;
+        const uint32_t current = FlatRead32(points + 4 * id);
+        if (!current || !Collect(points, count, id, current, found)) return near;
+        std::sort(found.begin(), found.end());
+        found.erase(std::unique(found.begin(), found.end()), found.end());
+        const uint32_t own = FlatRead32(current);
+        for (const uint32_t pos : found) {
+            // In the same place as the point itself: never farther away.
+            if (own && FlatRead32(pos) == FlatRead32(own) && FlatRead32(pos + 4) == FlatRead32(own + 4) &&
+                FlatRead32(pos + 8) == FlatRead32(own + 8)) return near;
+            near.x.push_back(float(FlatReadFloat32(pos)));
+            near.y.push_back(float(FlatReadFloat32(pos + 4)));
+            near.z.push_back(float(FlatReadFloat32(pos + 8)));
+        }
+        near.whole = true;
+        return near;
+    }
+
+    static bool Collect(uint32_t points, uint32_t count, uint32_t id, uint32_t current, std::vector<uint32_t>& found) {
+        using namespace MemoryInline;
+        const auto add = [&](uint32_t candidate) {
+            const uint32_t pos = candidate ? FlatRead32(candidate) : 0;
+            if (pos) found.push_back(pos);
+            return pos != 0;
+        };
+        for (uint32_t side = 0; side < 2; ++side) {
+            const uint32_t n = FlatRead8(current + 0x10 + side);
+            if (n > 6) return false;
+            for (uint32_t i = 0; i < n; ++i) {
+                const uint32_t next = FlatRead8(current + 4 + 6 * side + i);
+                if (next >= count) return false;
+                const uint32_t neighbor = FlatRead32(points + 4 * next);
+                if (!add(neighbor)) return false;
+                for (uint32_t other = 0; other < 2; ++other) {
+                    const uint32_t m = FlatRead8(neighbor + 0x10 + other);
+                    if (m > 6) return false;
+                    for (uint32_t j = 0; j < m; ++j) {
+                        const uint32_t end = FlatRead8(neighbor + 4 + 6 * other + j);
+                        if (end != id && (end >= count || !add(FlatRead32(points + 4 * end)))) return false;
+                    }
+                }
+            }
+        }
+        return true;
+    }
+};
+ItemPoints g_itemPoints;
+MKW_SAVE_STATE_PART(.name = "item points", .load = [] { g_itemPoints.section = 0; });  // the loaded race may be on another course
+
 // 807b8a9c checks both directions out to two hops. leave point changes and recovery to the game.
 bool SameItemPoint(uint32_t point, float x, float y, float z) {
     using namespace MemoryInline;
@@ -83,39 +160,19 @@ bool SameItemPoint(uint32_t point, float x, float y, float z) {
     if (!section) return false;
     const uint32_t count = FlatRead16(section + 4), points = FlatRead32(section);
     if (id >= count || !points) return false;
-    const auto distance = [&](uint32_t pos) {
-        const float dx = x - float(FlatReadFloat32(pos));
-        const float dy = y - float(FlatReadFloat32(pos + 4));
-        const float dz = z - float(FlatReadFloat32(pos + 8));
+    const auto distance = [&](float px, float py, float pz) {
+        const float dx = x - px, dy = y - py, dz = z - pz;
         return dx * dx + dy * dy + dz * dz;
     };
-    const float here = distance(point + 4);
+    const float here = distance(FlatReadFloat32(point + 4), FlatReadFloat32(point + 8), FlatReadFloat32(point + 12));
     if (!(here < 144000000.f)) return false;
-    const auto farther = [&](uint32_t candidate) {
-        const uint32_t pos = candidate ? FlatRead32(candidate) : 0;
-        return pos && distance(pos) > here;
-    };
-    const uint32_t current = FlatRead32(points + 4 * id);
-    if (!current) return false;
-    for (uint32_t side = 0; side < 2; ++side) {
-        const uint32_t n = FlatRead8(current + 0x10 + side);
-        if (n > 6) return false;
-        for (uint32_t i = 0; i < n; ++i) {
-            const uint32_t next = FlatRead8(current + 4 + 6 * side + i);
-            if (next >= count) return false;
-            const uint32_t neighbor = FlatRead32(points + 4 * next);
-            if (!farther(neighbor)) return false;
-            for (uint32_t other = 0; other < 2; ++other) {
-                const uint32_t m = FlatRead8(neighbor + 0x10 + other);
-                if (m > 6) return false;
-                for (uint32_t j = 0; j < m; ++j) {
-                    const uint32_t end = FlatRead8(neighbor + 4 + 6 * other + j);
-                    if (end != id && (end >= count || !farther(FlatRead32(points + 4 * end)))) return false;
-                }
-            }
-        }
-    }
-    return true;
+    const ItemPoints::Near& near = g_itemPoints.Of(section, count, points, id);
+    if (!near.whole) return false;
+    const float *const nx = near.x.data(), *const ny = near.y.data(), *const nz = near.z.data();
+    const uint32_t all = uint32_t(near.x.size());
+    uint32_t farther = 0;
+    for (uint32_t i = 0; i < all; ++i) farther += distance(nx[i], ny[i], nz[i]) > here;
+    return farther == all;
 }
 
 bool UpdateIdleItemPlayer(uint32_t player) {
@@ -172,6 +229,9 @@ bool UpdateIdleItemPlayer(uint32_t player) {
 }
 
 } // namespace
+
+// The items of a new race are set up (item_limits.cpp): perhaps another course at the same address.
+void ItemCycler_NewRace() { g_itemPoints.section = 0; }
 
 // Item::Player::Update(this)
 extern "C" void ItemCycler_PlayerUpdate_80797928(CpuContext* ctx) {

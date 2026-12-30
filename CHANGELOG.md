@@ -13,6 +13,9 @@ Numbers: the middle one goes up with new features, the last one with fixes only.
 - **Elimination: the race can end when all players are out**, a few seconds after the last one; the computer racers get the places they have then. In split screen it waits for all of you. (F10, Chaos; off by default)
 - **"OUT!" instead of "FINISH!"** on your screen when you are knocked out. A real finish still says "FINISH!".
 
+### Changed
+- **Item rain** drops only a fifth as many stars, Mega Mushrooms and Bullet Bills, and more ordinary items instead. (F10, Chaos, "Stars, megas and Bullet Bills in item rain"; 100% is as before)
+
 ### Fixed
 - "The computer drives for me" (F9) dodges POW Blocks now, as the game's own computer racers do.
 - In big races, racers who start inside an item box could get lightning right at GO. Now the game's 30 seconds without it count for them too.

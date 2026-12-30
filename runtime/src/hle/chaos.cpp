@@ -74,6 +74,7 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"item_rain", 0, 60, 0, "Item rain, items a second", "They fall around you, or around the racer on camera."},
     {"all_land", -1, 1, -1, "Every item can lie on the road", "Racers who are hit drop lightning, POW, Blooper, mega, Bullet Bill and the like too, and whoever drives over one gets it. Item rain drops all of them. Not in modded games."},
     {"rain_cloud", 0, 1, 0, "Item rain with Thunder Clouds", "One comes down on a racer now and then. Only while every item can lie on the road."},
+    {"rain_power", 0, 100, 20, "Stars, megas and Bullet Bills in item rain %", "How many of them fall. 100: a quarter of all items if every item can lie on the road. 20: a fifth of that, and more ordinary items instead. 0: none."},
     {"lightning", 0, 600, 0, "Lightning for everybody, every, seconds", "The racer in last place sends it, or the one before you if that is you. 0: only from item boxes."},
     {"lightning_length", 10, 2000, 100, "Lightning lasts %", "How long everybody stays small. From item boxes too; thunder clouds stay as they are."},
     {"explosions", 10, 2000, 100, "Size of explosions %", "Bob-ombs and blue shells: the fireball and what it hits."},
@@ -255,6 +256,23 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
     };
     if (all) choose(kAllDrops);
     else choose(kDrops);
+    // rain_power: only so many percent of the stars, megas and Bullet Bills. For each of the others an ordinary item falls: mushroom,
+    // banana, shell, fake box or Bob-omb, as often as they are to each other anyway. At 100 nothing is drawn, so such a race is as before.
+    if ((object == 4 || object == 8 || object == 13) && g_chaos[Chaos::kRainPower] < 100 && ChaosRandom() % 100 >= uint32_t(g_chaos[Chaos::kRainPower])) {
+        const auto ordinary = [&](const auto& drops) {
+            const auto counts = [](const Drop& drop) { return drop.object <= 3 || drop.object == 7 || drop.object == 9; };
+            uint32_t sum = 0;
+            for (const Drop& drop : drops) sum += counts(drop) ? drop.share : 0;
+            pick = ChaosRandom() % sum;
+            for (const Drop& drop : drops) {
+                if (!counts(drop)) continue;
+                if (pick < drop.share) { object = drop.object; return; }
+                pick -= drop.share;
+            }
+        };
+        if (all) ordinary(kAllDrops);
+        else ordinary(kDrops);
+    }
     static std::array<uint32_t, 16> dropped{};  // only for the log
     ++dropped[object];
     if (const uint32_t sum = std::accumulate(dropped.begin(), dropped.end(), 0u); sum % 500 == 0) {

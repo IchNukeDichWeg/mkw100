@@ -67,6 +67,10 @@ NOT_RACER_SITES = {
     # 0x3219c (called by the Penguin Suit's pass 0x33ba8 with a racer in r3): r3 is reused as a byte offset
     # in its 3x3 matrix loops (`li r3, 0` at 0x32658).
     0x32660, 0x326fc,
+    # 0x75758 (a thrown Thunder Cloud reaches a racer): r3 is the cloud's slot (0..11, from 0x770d4) here.
+    0x757fc, 0x75814, 0x7583c,
+    # 0x8f89c (the clouds lying on the road, one pass per frame): cloud slots, from 0x770d4 or its loop.
+    0x8f960, 0x8f974, 0x8fefc, 0x8ff20,
     # 0x33ba8 (the Penguin Suit's pass): a 3-float copy through byte offsets (r0 = r4 + 4); r0 only looks
     # like a racer because the function compares it with 12 elsewhere (the racer count clamp, 0x33c00).
     0x3449c, 0x344a0,
@@ -87,6 +91,8 @@ NOT_RACER_PARAMS = {
     0x3bbb8: {3},  # an item object (0x3f8e4's first loop, its only caller), looked up in that registry
     0x3d3cc: {3},  # an ice block's slot (0..5, from 0xa2e64 or a slot loop), every caller
     0x3d7e8: set(range(3, 11)),  # the same slot, a stack buffer, a position and a Kart::Player (both callers)
+    0x771ec: set(range(3, 11)),  # the cloud's strike time by a setting: no parameters (0x771a8)
+    0x7a3ac: {3},  # an item id (is there room for one more), its caller 0x7a5a0 passes the item picked up
     0x32838: set(range(3, 11)),  # a setting read (0x1607c on the settings at 0xa5afc, r4 = 0): no parameters
 }
 # Racer-indexed accesses to game arrays MKW100 sizes for every racer, each checked by hand; they count
@@ -121,6 +127,9 @@ GAME_ARRAY_SITES = {
     # 0x32b14 / 0x32bc8 (a racer's effects paused / resumed): the effect manager's Effects::Player array
     # (+0x68), below the manager's count (FORCE_RAISE 0x32b50 / 0x32bf8).
     0x32b68, 0x32c10,
+    0x7a614,  # 0x7a5a0 (a racer picks up an item from the road): its Item::Player, below the count
+    0x8fd9c,  # 0x8f89c (the clouds on the road): the Item::Player of each racer below Kart::Manager's count
+    0x7dea0,  # 0x7de60 (a frozen racer's effects): the same array (FORCE_RAISE 0x7de60)
     # 0x330a0 (a racer uses the Penguin Suit): Racedata's player entry (is the user a local player); its
     # `mulli 0xF0` at 0x331e4 is a player-slot site. Kept at 12, racers 12+ never put the suit on.
     0x331e8,
@@ -133,6 +142,7 @@ OWN_MEMBERS_ONLY = {
     0xbdbd4,  # 4 each; member +0x4 (loop pointer; 0x558c8, 0x561ac, 0x562f8), ends at 0xbdc04
     0xbdc04,  # 0x8C each; members +0x2, +0x4 (0x55c34), +0x8C (loop pointer)
     0xbe304,  # 0x40 each; members +0x1 (0x562f8, 0x56584), +0x40 (loop pointer)
+    0xcd324,  # u8 each: the boost of a mushroom picked up in a spin; +0x1 is 0x7cc00's loop pointer (reset)
 }
 # Tables in the module's initialised data shadowed all the same, checked by hand: Item Fever's race
 # reset writes every element (the shadow takes that value when a race starts, ReadyRacerTables).
@@ -179,11 +189,33 @@ PASSED_ON_SAFE = {
     # notification)), or, hit by its own item, nowhere (0x3bb38 takes the item object). Its thaw and ice
     # block run in 0x3f8e4's racer loop, raised with it (LOOP_COUNTER_OK).
     0x3e0d0: 'the freeze: the victim goes to 0x3e164, whose racer uses are all past 12',
+    # 0x7e950 (the end of a hit by an ice ball or a Penguin Suit, called by the kart hit hook 0x74fd0): the
+    # racer hit goes to 0x7e21c, which starts its freeze (its own guard and every table past 12, and the
+    # per-frame passes 0x7e298 / 0x7e79c run every racer). Kept at 12, no racer 12+ ever froze.
+    # 0x4c714 (a thrown Thunder Cloud reaches the racer ahead that 0x4c3a8 picked): the racer goes to 0x58a20
+    # (is it a ghost, its own guard) and to 0x75758. Kept at 12, the cloud vanished on reaching a racer 12+.
+    0x4c76c: 'the thrown cloud: its target only goes to 0x58a20, which has its own guard',
+    0x4c788: 'the thrown cloud: its target goes to 0x75758, raised with it',
+    # 0x9021c (a cloud comes down for a racer, Item Rain): 0x770d4 (compares the clouds' owners), 0x8f798 and
+    # Item::Manager's own spawn, and the number stored per cloud; its tables go by the cloud's slot.
+    0x9025c: 'a rained cloud: every use of the racer it comes down for is safe past 12',
+    # 0x75758 (that racer gets the cloud): 0x654bc, 0x74fb4 and 0x58a20 (their own guards), 0x770d4 (compares
+    # the clouds' owners) and Item::Manager's own spawn (0x8079A298) for the racer.
+    0x75768: 'the thrown cloud: every use of the racer it reaches is safe past 12',
+    0x7e9b0: 'the ice hit: the racer hit goes to 0x7e21c, whose racer uses are all past 12',
 }
 # Raised compares capped by hand at what another, linked compare reaches.
 RAISE_LIMIT = {
-    # the freeze (0x3e0c8) only as far as its per-frame pass thaws (0x3ffd4: tables 0xb5664 / 0xb7244 hold 24)
-    0x3e0d0: 24,
+    # 0x8f89c (the clouds on the road): `count < 12 ? count : 12` racers are looked at, so a full race of
+    # 255 needs 256 here (the count is a byte; the loop runs below it).
+    0x8fd20: 256,
+}
+# Compares raised all the way although their function also indexes a table of BIG_TABLE elements or more
+# by the same register, checked by hand: that table is indexed by something else in another loop.
+NOT_THE_BIG_TABLE = {
+    # 0x3f8e4 (the Goomba pass): 0xb5664 / 0xb7244 hold 24 wand shots, indexed only by the slot 0x3bb38
+    # returns (0x3f9ac, 0x3f9d0, in the first loop). The racer loop 0x3fb88..0x3ffcc never touches them.
+    0x3ffd4: 'the 24-element tables 0xb5664 / 0xb7244 are per wand shot, not per racer',
 }
 # Compares with no racer use the analysis can see, raised after checking by hand.
 FORCE_RAISE = {
@@ -192,6 +224,9 @@ FORCE_RAISE = {
     # (as 0x5a510, GAME_ARRAY_SITES); `rlwinm 2, 22, 29` scales it, so the analysis does not see it.
     0x32b50: 'clamps a racer to the effect manager count (its Effects::Player array holds every racer)',
     0x32bf8: 'clamps a racer to the effect manager count (its Effects::Player array holds every racer)',
+    # 0x7de60 (a frozen racer's Effects::Player, null past 12): the same array, asked by every caller only
+    # for a racer whose freeze timer runs, so a racer of this race.
+    0x7de60: 'bounds a racer in the effect manager (its Effects::Player array holds every racer)',
 }
 # Racer loops whose counter the analysis cannot see as a racer, checked by hand: function -> counter
 # register, treated as a racer from the function's start (as a racer parameter).
@@ -635,7 +670,10 @@ def analyse(pul, known):
             if reason:
                 keep.append((o, f.start, reason))
             else:
-                widen[o] = (f.start, len(uses), len(taken), min(limit, RAISE_LIMIT.get(o, RACERS)))
+                if o in NOT_THE_BIG_TABLE:
+                    limit = RACERS
+                limit = min(limit, RAISE_LIMIT.get(o, RACERS)) if limit < RACERS else RAISE_LIMIT.get(o, RACERS)
+                widen[o] = (f.start, len(uses), len(taken), limit)
                 widen_set.add(o)
     return tables, left_out, sites, widen, keep
 

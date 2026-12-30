@@ -35,6 +35,7 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - **Item rain** drops only a fifth as many stars, Mega Mushrooms and Bullet Bills, and more ordinary items instead. (F10, Chaos, Item rain, "Stars, megas and Bullet Bills"; 100% is as before)
 
 ### Fixed
+- **Item Fever past 12 racers**: the Ice Flower and the Penguin Suit freeze everybody, the Wand works for and on everybody, a Boo Mushroom steals by driving through others (in Retro Rewind with Item Fever's items at 12 racers too), computer racers pick up rained items, and a thrown Thunder Cloud reaches its target.
 - The old position digits no longer flash at the start of a race or when your place changes quickly.
 - Your own lightning bolt, and explosions such as those of Moonview Highway's bomb cars, stayed invisible in big races.
 - The blue shell's warning beep went silent or stuttered in big races.

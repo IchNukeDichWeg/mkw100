@@ -32,7 +32,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <map>
 #include <utility>
 #include <vector>
 
@@ -115,6 +114,7 @@ bool HudMapGroup(uint32_t group, uint32_t count) {
 }
 
 struct MapPoint { float x, y; };
+struct MapCopy { float x, y, sin = 0.0f, cos = 1.0f; };  // turned against the first one
 constexpr uint32_t kMapCharacters = 24;
 
 // Racers whose markers show the same picture have the same number: the character's, or with a custom character for everyone
@@ -168,20 +168,22 @@ void DrawMapControl(CpuContext* ctx, uint32_t control, uint32_t pass) {
     InvokeIndirectCpu(Memory::Read32(Memory::Read32(control) + kDrawOrderVtableDraw), ctx);
 }
 
-// CtrlRace2DMapCharacter::OnUpdate (0x807EB250) plays a marker's hit animation (group 0, animation 1: it spins and shrinks) while its
-// kart's state has the bit "hit by an item or an object", and goes back to animation 0 when it is over. Nothing else changes a marker's
-// look. Until then the marker needs its own update every step, and must not be the picture the other markers of its character are drawn
-// from: one racer's hit made every icon with that head spin. 0: still, otherwise the animation and its frame; the same number looks the same.
+// CtrlRace2DMapCharacter::OnUpdate (0x807EB250) starts a marker's hit animation (group 0, animation 1) when its kart's state has the
+// bit "hit by an item or an object", and goes back to animation 0 when it is over. Nothing else changes a marker's look. Until then the
+// marker needs its own update every step. The animation (common_w039_map_chara_icon_rotate.brlan) only turns the head around its middle,
+// 720 degrees in 59 frames, so a turning head is drawn with the others of its character, each with its own angle.
 constexpr uint32_t kMarkerAnimations = 0x98;  // UIAnimator: AnimationGroup*, 0x44 bytes each
 constexpr uint32_t kMarkerKart = 0x1C8;
-uint64_t MarkerMoves(uint32_t control) {
+constexpr float kMarkerTurn = 720.0f / 59.0f * 3.14159265f / 180.0f;  // a frame
+bool MarkerTurns(uint32_t control) {
     const uint32_t group = Memory::Read32(control + kMarkerAnimations);
-    if (!group) return 0;
-    const uint32_t animation = Memory::Read32(group + 0x38);
-    return animation ? uint64_t(animation) << 32 | Memory::Read32(group + 0x3C) : 0;
+    return group && Memory::Read32(group + 0x38) != 0;
+}
+float MarkerAngle(uint32_t control) {
+    return MarkerTurns(control) ? Memory::ReadFloat32(Memory::Read32(control + kMarkerAnimations) + 0x3C) * kMarkerTurn : 0.0f;
 }
 bool MarkerHit(uint32_t control) {
-    if (MarkerMoves(control)) return true;
+    if (MarkerTurns(control)) return true;
     const uint32_t kart = Memory::Read32(control + kMarkerKart);
     const uint32_t link = kart ? Memory::Read32(kart) : 0, state = link ? Memory::Read32(link + 4) : 0;
     return state && (Memory::Read32(state + 8) & 1);
@@ -204,8 +206,9 @@ bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
     const float x = Memory::ReadFloat32(pos + 0x2C), y = Memory::ReadFloat32(pos + 0x30);
     const float p00 = Memory::ReadFloat32(parent + 0x84), p01 = Memory::ReadFloat32(parent + 0x88);
     const float p10 = Memory::ReadFloat32(parent + 0x94), p11 = Memory::ReadFloat32(parent + 0x98);
-    std::vector<MapPoint> offsets;
+    std::vector<MapCopy> offsets;
     offsets.reserve(markers.size() - 1);
+    const float turned = MarkerAngle(first);
     // convert changes in the map pane's translation to offsets in the picture's local space
     for (size_t i = 1; i < markers.size(); ++i) {
         const uint32_t other = Memory::Read32(markers[i] + 0x198);
@@ -213,7 +216,12 @@ bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
         const float dx = Memory::ReadFloat32(other + 0x2C) - x, dy = Memory::ReadFloat32(other + 0x30) - y;
         const float u = p00 * dx + p01 * dy;
         const float v = p10 * dx + p11 * dy;
-        offsets.push_back({(d * u - b * v) / det, (a * v - c * u) / det});
+        MapCopy copy{(d * u - b * v) / det, (a * v - c * u) / det};
+        if (const float turn = MarkerAngle(markers[i]) - turned; turn != 0.0f) {
+            copy.sin = std::sin(turn);
+            copy.cos = std::cos(turn);
+        }
+        offsets.push_back(copy);
     }
     const float w = Memory::ReadFloat32(pane + 0x4C), h = Memory::ReadFloat32(pane + 0x50);
     const uint32_t anchor = Memory::Read8(pane + 0xBA), alpha = Memory::Read8(pane + 0xB9);
@@ -238,9 +246,10 @@ bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
     call(0x800846D0, colored, sets);
     GxWorker::Run([=, offsets = std::move(offsets)] {
         GXBegin(GX_QUADS, GX_VTXFMT0, uint16_t(offsets.size() * 4));
-        for (const MapPoint& p : offsets) {
+        for (const MapCopy& p : offsets) {
             for (const unsigned i : {0u, 1u, 3u, 2u}) {
-                GXPosition2f32(p.x + left + ((i & 1) ? w : 0), p.y + top - ((i & 2) ? h : 0));
+                const float cornerX = left + ((i & 1) ? w : 0), cornerY = top - ((i & 2) ? h : 0);
+                GXPosition2f32(p.x + cornerX * p.cos - cornerY * p.sin, p.y + cornerX * p.sin + cornerY * p.cos);
                 if (colored) {
                     const uint32_t rgb = colors[i];
                     GXColor4u8(uint8_t(rgb >> 24), uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t((rgb & 255) * alpha / 255));
@@ -260,10 +269,9 @@ bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass
     if (!HudMapGroup(group, count) || count > PlayerSlots::kMaxPlayers + 1 || !BatchMapHeads()) return false;
     const uint32_t rd = Memory::Read32(0x809BD728), children = Memory::Read32(group);
     const auto child = [&](uint32_t i) { return Memory::Read32(children + 4 * i); };
+    static const bool trace = std::getenv("MKW100_MAP_TRACE") != nullptr;
     std::vector<std::vector<uint32_t>> heads(MapHeadCount());
-    // Racers in their hit animation: together only with those of the same head at the same frame of it (lightning hits everybody at once).
-    std::map<std::pair<uint32_t, uint64_t>, std::vector<uint32_t>> moving;
-    uint32_t drawn = 1;
+    uint32_t drawn = 1, turning = 0;
     DrawMapControl(ctx, child(count - 1), pass);
     for (uint32_t i = 1; i + 1 < count; ++i) {
         const uint32_t control = child(i);
@@ -271,8 +279,8 @@ bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass
         ++drawn;
         const uint32_t head = MapHeadOf(rd, i);
         if (head >= heads.size()) DrawMapControl(ctx, control, pass);
-        else if (const uint64_t moves = MarkerMoves(control)) moving[{head, moves}].push_back(control);
         else heads[head].push_back(control);
+        if (trace && MarkerTurns(control)) ++turning;
     }
     uint32_t batched = 0;
     const auto draw = [&](const std::vector<uint32_t>& markers) {
@@ -283,13 +291,7 @@ bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass
         else for (size_t i = 1; i < markers.size(); ++i) DrawMapControl(ctx, markers[i], pass);
     };
     for (const auto& markers : heads) draw(markers);
-    for (const auto& [look, markers] : moving) draw(markers);
-    static const bool trace = std::getenv("MKW100_MAP_TRACE") != nullptr;
-    if (trace && !moving.empty()) {
-        size_t racers = 0;
-        for (const auto& [look, markers] : moving) racers += markers.size();
-        RT_LOGF("map-trace", "%zu markers in a hit animation, in %zu groups\n", racers, moving.size());
-    }
+    if (turning != 0) RT_LOGF("map-trace", "%u markers in a hit animation, %u of %u drawn together\n", turning, batched, drawn);
     DrawMapControl(ctx, child(0), pass);
     static bool logged = false;
     if (!logged && drawn == count - 1) {

@@ -187,7 +187,7 @@ extern "C" void GX__CopyDisp_8016fc38(uint32_t da, uint32_t c) {
 PPC_NATIVE_OVERRIDE_VOID(8016fc38, GX__CopyDisp_8016fc38, (uint32_t da, uint32_t c), (da, c));
 
 
-static void GxCopyTexImpl(uint32_t da, uint32_t c);
+static void GxCopyTexImpl(uint32_t da, uint32_t c, const TexCopyState& state);
 
 // mkw100: [video] gx_async_copy_tex (default off; MKW100_TEST_ASYNC_COPYTEX=0 / 1): record the copy
 // for the GX worker like GXCopyDisp instead of waiting for the worker and Aurora's FIFO thread on the
@@ -197,7 +197,7 @@ static void GxCopyTexImpl(uint32_t da, uint32_t c);
 static bool GxAsyncCopyTex() {
     static const bool on = [] {
         if (const char* v = std::getenv("MKW100_TEST_ASYNC_COPYTEX")) return v[0] != '0';
-        return RuntimeConfigFile::GxAsyncCopyTex(false);
+        return RuntimeConfigFile::GxAsyncCopyTex(false) || GxAsyncFrame();
     }();
     return on;
 }
@@ -205,21 +205,25 @@ static bool GxAsyncCopyTex() {
 extern "C" void GX__CopyTex_8016fd74(uint32_t da, uint32_t c) {
     // Begin the frame before going inline so a deferred begin reaches the worker first.
     EnsureAuroraFrameActive();
-    if (GxWorker::ShouldDefer() && GxAsyncCopyTex()) {
-        GxWorker::Submit([da, c] { GxCopyTexImpl(da, c); });
+    // The lens flare's depth probe (4x4) is read back into guest RAM, and the game looks at it right after this call: recorded, its
+    // glow came later. Waiting for so small a copy costs nothing measurable.
+    const bool probe = uint32_t(g_texCopyState.dstWidth) * g_texCopyState.dstHeight <= 256;
+    if (GxWorker::ShouldDefer() && GxAsyncCopyTex() && !probe) {
+        // With the state of now: the game thread may set the next copy's before the worker gets here.
+        GxWorker::Submit([da, c, state = g_texCopyState] { GxCopyTexImpl(da, c, state); });
         return;
     }
     GX_SYNC_INLINE();
-    GxCopyTexImpl(da, c);
+    GxCopyTexImpl(da, c, g_texCopyState);
 }
 
-static void GxCopyTexImpl(uint32_t da, uint32_t c) {
+static void GxCopyTexImpl(uint32_t da, uint32_t c, const TexCopyState& state) {
     // Flush dirty state without inserting a completion token before the ordered copy.
     GXFlush();
-    const uint16_t rawSrcLeft = g_texCopyState.srcLeft;
-    const uint16_t rawSrcTop = g_texCopyState.srcTop;
-    const uint16_t rawSrcWidth = g_texCopyState.srcWidth;
-    const uint16_t rawSrcHeight = g_texCopyState.srcHeight;
+    const uint16_t rawSrcLeft = state.srcLeft;
+    const uint16_t rawSrcTop = state.srcTop;
+    const uint16_t rawSrcWidth = state.srcWidth;
+    const uint16_t rawSrcHeight = state.srcHeight;
 
     // Keep the source in guest EFB coordinates. Aurora maps it to the scaled
     // EFB exactly once, matching Dolphin's ConvertEFBRectangle path.
@@ -230,9 +234,9 @@ static void GxCopyTexImpl(uint32_t da, uint32_t c) {
     // auto-downloaded, so guest reads see stale RAM; call aurora_flush_efb_copies_to_ram if a
     // copy needs reading back.
     GXCopyTex(GuestToHostPtr(da), (GXBool)c);
+    // Not at the game's call: flushes of that memory are recorded too, and one from before the copy must not find it.
     RememberEfbCopyDestination(
-        da, GXGetTexBufferSize(g_texCopyState.dstWidth, g_texCopyState.dstHeight,
-                               g_texCopyState.dstFormat, GX_FALSE, 0));
+        da, GXGetTexBufferSize(state.dstWidth, state.dstHeight, state.dstFormat, GX_FALSE, 0));
     GXSetTexCopySrc(rawSrcLeft, rawSrcTop, rawSrcWidth, rawSrcHeight);
 }
 PPC_NATIVE_OVERRIDE_VOID(8016fd74, GX__CopyTex_8016fd74, (uint32_t da, uint32_t c), (da, c));

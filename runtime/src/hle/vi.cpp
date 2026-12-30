@@ -355,6 +355,7 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
 
     if (serviceAurora) {
         // Process window events (but don't present - that happens in GXCopyDisp)
+        if (GxWorker::FrameOpen()) GxWorker::FinishFrame();
         UpdateAuroraAndProcessEvents();
 
         // Start a new Aurora frame if one isn't already active
@@ -678,7 +679,15 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     }
 
     RaceRecorder::BeforePresent(presentedXfb);
-    EndAuroraFrame();
+    EndAuroraFrame(/*mayGoOn=*/paceToRetrace);
+    // With [video] gx_async_frame the next picture begins at the first GX work from here on (GxWorker::FinishFrame), which can be a
+    // cache flush of the sound in the wait below: this picture has to be over by then, and the next one must not begin twice.
+    const bool goesOn = GxWorker::FrameOpen();
+    const auto pictureIsOver = [] {
+        g_auroraFrameActive.store(false, std::memory_order_release);
+        g_auroraFrameHadWork.store(false, std::memory_order_release);
+    };
+    if (goesOn) pictureIsOver();
     if (paceThisFrame) {
         PaceToRetraceBoundary(paceDeadline);
         std::lock_guard<std::mutex> lock(g_viMutex);
@@ -686,17 +695,17 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     }
     settings_overlay::AdvancePresentedFrame();
     PerfStats::OnFramePresented();
-    g_auroraFrameActive.store(false, std::memory_order_release);
-    g_auroraFrameHadWork.store(false, std::memory_order_release);
+    if (!goesOn) pictureIsOver();
     if (presentedXfb) {
         std::lock_guard<std::mutex> lock(g_viMutex);
         g_vi.hasValidXfb = false;
         g_vi.readyXfb = 0;
     }
-    // Pre-warm the next frame so subsequent GX work has a valid frame context.
+    // Pre-warm the next frame so subsequent GX work has a valid frame context. The input for the step that follows is read here
+    // either way.
     {
         UpdateAuroraAndProcessEvents();
-        if (BeginAuroraFrame()) {
+        if (!goesOn && BeginAuroraFrame()) {
             g_auroraFrameActive.store(true, std::memory_order_release);
         }
     }

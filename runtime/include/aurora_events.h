@@ -167,12 +167,22 @@ inline bool BeginAuroraFrame() {
     return true;
 }
 
+bool GxAsyncFrame();  // gx_frame.cpp
+
 // Ends the frame; with the GX worker, the game thread joins it here so the next frame never
-// overlaps guest memory the worker may still read.
-inline void EndAuroraFrame() {
+// overlaps guest memory the worker may still read. With mayGoOn and [video] gx_async_frame it only waits for the commands
+// recorded so far, and joins in GxWorker::FinishFrame.
+inline void EndAuroraFrame(bool mayGoOn = false) {
     if (GxWorker::ShouldDefer()) {
         AuroraImguiFrame* imgui = aurora_end_frame_window();
+        const bool goOn = mayGoOn && GxAsyncFrame();
+        if (goOn) GxWorker::Sync();
         GxWorker::Submit([imgui] { GxWorkerEndFrame(imgui); });
+        if (goOn) {
+            GxWorker::Publish();
+            GxWorker::detail::g_frameOpen.store(true, std::memory_order_relaxed);
+            return;
+        }
         GxWorker::Sync();
         return;
     }

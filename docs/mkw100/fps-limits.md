@@ -99,10 +99,31 @@ copy still runs after every prior draw (the worker keeps the order), the game th
 wait. +4% at 128 and +6% at 255 on top of 1 (together with 1: +4%, +8%; RR +11%, +5%).
 
 Off by default because it has not been looked at on screen: EFB copies are GPU-side only (except
-the lens-flare probe, which was asynchronous before too), so nothing should change, but the copy
-destination is now registered on the worker, a little after the game thread moves on. Turn it on
+the lens-flare probe, which still waits: recorded, its glow came later), so nothing should
+change, but the copy destination is now registered on the worker, a little after the game thread moves on. Turn it on
 in `UserData/Config.toml` (`[video]` `gx_async_copy_tex = true`) and check the bloom / depth of
 field and the item-box / water reflections.
+
+On its own it gains nothing at 1,024 racers: the wait moves to the end of the picture, see 2b.
+
+### 2b. Calculating while the picture is finished: `[video] gx_async_frame`, **default off**
+
+At the end of a picture the game thread waited until the GX worker and Aurora's FIFO thread were through
+with it. With 1,024 racers that was 8% of its time, nearly all of it for Aurora's thread. With this setting
+it waits only for the worker and then calculates the next step. It catches up at its first GX call after that,
+or at `GXDrawDone`, where the game itself waits for the GPU. It includes `gx_async_copy_tex`, without
+which the game thread would wait in the middle of the picture instead.
+
+Aurora's thread still takes vertex arrays and textures from guest memory at that time. So does the GPU of
+a Wii: the game calculates the next step after it has copied the picture (`EGG::Display::endRender`), and
+calls `GXDrawDone` only after that (`endFrame`).
+
+1,024 racers on Luigi Circuit, 30 pictures a second, on a Mac with an M5 Pro: 35.8 to 38.6 steps a second
+(four races each, +2.9 ± 0.6, built together with the pull requests 40 to 45 and the branch `effects-ahead`). The race is the
+same. Pictures from 12 and 255 racers with and without the setting differ no more than those of two races without it.
+
+Off by default because it has not been tried on Windows or in a window, and because the order above is the only
+proof that the game never writes such an array or texture too early; not every screen was checked. `MKW100_TEST_ASYNC_FRAME=0 / 1` overrides it.
 
 ### 3. Far CPU racers — `[video] far_cpu_distance`, **default 0 (off)**
 

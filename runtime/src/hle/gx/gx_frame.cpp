@@ -1,7 +1,10 @@
 #include "gx_internal.h"
+#include "kart_workers.h"
+#include "runtime_config.h"
 #include "runtime_log.h"
 
 #include <cstdio>
+#include <cstdlib>
 
 GxDisplayListState g_dlRecordState{};
 
@@ -64,6 +67,27 @@ void WriteDisplayListData(uint32_t val, uint32_t sizeBytes) {
     }
 }
 
+// mkw100: [video] gx_async_frame (default off; MKW100_TEST_ASYNC_FRAME=0 / 1). At the end of a picture the game thread used to wait until
+// the worker and Aurora's FIFO thread were through with it, 8% of its time at 1,024 racers. Now it only waits for the worker, which
+// reads what a Wii's CPU reads at the time of the call. Aurora's thread takes vertex arrays and textures from guest memory, like the
+// GPU, and the game does not touch those too early: on a Wii it calculates the next step (EGG::SceneManager::calc) while the GPU still
+// draws, and waits for it with GXDrawDone (EGG::Display::endFrame) after that, before it draws again.
+bool GxAsyncFrame() {
+    static const bool on = [] {
+        if (const char* v = std::getenv("MKW100_TEST_ASYNC_FRAME")) return v[0] != '0';
+        return RuntimeConfigFile::GxAsyncFrame(false);
+    }();
+    return on;
+}
+
+void GxWorker::FinishFrame() {
+    // Karts on other threads: only the game thread may begin a picture. What they record is state, no drawing.
+    if (KartWorkers::CurrentThread() >= 0) return;
+    detail::g_frameOpen.store(false, std::memory_order_relaxed);
+    Sync();
+    if (!g_auroraFrameActive.load(std::memory_order_acquire) && BeginAuroraFrame()) g_auroraFrameActive.store(true, std::memory_order_release);
+}
+
 void BeginNextAuroraFrameWithRetry(std::chrono::milliseconds timeout) {
     const auto deadline = std::chrono::steady_clock::now() + timeout;
     uint32_t attempts = 0;
@@ -91,6 +115,10 @@ void EnsureAuroraFrameForFifo() {
     // The game thread can't see where draws start in recorded FIFO bytes, so any write may begin the
     // frame. A failed begin is only retried once the next frame is presented.
     static int s_attemptedFrame = -1;
+    if (GxWorker::FrameOpen() && !GxWorker::OnWorker()) {
+        GxWorker::FinishFrame();
+        if (GxWorker::FrameOpen()) return;
+    }
     if (g_auroraFrameActive.load(std::memory_order_acquire) || s_attemptedFrame == g_gxFrameCount) {
         return;
     }
@@ -105,6 +133,10 @@ void EnsureAuroraFrameActive() {
     // The game thread begins frames before it records work for the GX worker.
     if (GxWorker::OnWorker()) {
         return;
+    }
+    if (GxWorker::FrameOpen()) {
+        GxWorker::FinishFrame();
+        if (GxWorker::FrameOpen()) return;
     }
     if (!g_auroraFrameActive.load(std::memory_order_acquire)) {
         BeginNextAuroraFrameWithRetry();

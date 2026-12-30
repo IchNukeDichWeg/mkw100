@@ -19,6 +19,8 @@ extern std::atomic<bool> g_active;
 extern constinit thread_local bool t_onWorker;
 extern constinit thread_local int t_inlineDepth;
 extern bool g_fifoPending;
+// mkw100: a finished picture is still being drawn and the next one has not begun, see FinishFrame.
+inline constinit std::atomic<bool> g_frameOpen{false};
 
 void* Reserve(size_t payloadSize, void (*run)(void*));
 void Commit();
@@ -83,9 +85,18 @@ inline void NoteFifoWrite(uint32_t value, uint32_t sizeBytes) noexcept {
 }
 inline bool Active() noexcept { return detail::g_active.load(std::memory_order_relaxed); }
 inline bool OnWorker() noexcept { return detail::t_onWorker; }
+
+// mkw100: [video] gx_async_frame (gx_frame.cpp): the game thread goes on while Aurora finishes a picture the worker has handed over.
+// It catches up, and the next picture begins, in FinishFrame: at its first GX call, or where the game itself waits for the GPU
+// (GXDrawDone).
+void FinishFrame();
+inline bool FrameOpen() noexcept { return detail::g_frameOpen.load(std::memory_order_relaxed); }
+
 // True when a GX entry point on this thread must be recorded instead of executed.
-inline bool ShouldDefer() noexcept {
-    return Active() && !detail::t_onWorker && detail::t_inlineDepth == 0;
+inline bool ShouldDefer() {
+    if (!Active() || detail::t_onWorker || detail::t_inlineDepth != 0) return false;
+    if (FrameOpen()) [[unlikely]] FinishFrame();
+    return true;
 }
 
 template <typename F>
@@ -123,6 +134,9 @@ void FifoBurst(const uint8_t* data, uint32_t sizeBytes);
 
 // Called about every millisecond while the game thread waits in Sync.
 void SetWaitCallback(void (*callback)());
+
+// Hands everything recorded so far to the worker, without waiting.
+void Publish();
 
 // Blocks until every recorded command has executed.
 void Sync();

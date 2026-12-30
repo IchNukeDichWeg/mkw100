@@ -107,6 +107,7 @@ struct RuntimeUserConfig {
     std::optional<bool> gxWorker;
     std::optional<bool> gxFollowLayout;
     std::optional<bool> gxAsyncCopyTex;
+    std::optional<bool> gxAsyncFrame;
     std::optional<bool> disableCopyFilter;
     std::optional<bool> textureReplacements;
     std::optional<bool> textureDumps;
@@ -643,6 +644,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.gxWorker = FindConfigValue<bool>(document, "video", "gx_worker");
     config.gxFollowLayout = FindConfigValue<bool>(document, "video", "gx_follow_layout");
     config.gxAsyncCopyTex = FindConfigValue<bool>(document, "video", "gx_async_copy_tex");
+    config.gxAsyncFrame = FindConfigValue<bool>(document, "video", "gx_async_frame");
     config.disableCopyFilter = FindConfigValue<bool>(document, "video", "disable_copy_filter");
     config.showFps = FindConfigValue<bool>(document, "video", "show_fps");
     config.recordRaces = FindConfigValue<bool>(document, "video", "record_races");
@@ -1211,6 +1213,12 @@ inline bool GxFollowLayout(bool fallback = true) {
 // waiting for it (gx_copy.cpp). Default off.
 inline bool GxAsyncCopyTex(bool fallback = false) {
     return Get().gxAsyncCopyTex.value_or(fallback);
+}
+
+// mkw100: [video] gx_async_frame: the game thread calculates the next step while Aurora finishes the picture (gx_frame.cpp).
+// Includes gx_async_copy_tex. Default off.
+inline bool GxAsyncFrame(bool fallback = false) {
+    return Get().gxAsyncFrame.value_or(fallback);
 }
 
 // Whether background music should duck automatically for other media playback.

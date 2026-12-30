@@ -250,6 +250,9 @@ PPC_NATIVE_OVERRIDE(80172EB4, GX__EndDisplayList_80172eb4, uint32_t, (), ());
 // ============================================================================
 
 extern "C" void GX__Flush_8016e654() {
+    // mkw100: EGG::XfbManager::CopyEFB calls this right after the screen copy, with the picture already closed. Nothing was recorded
+    // since, and state that is still to be sent goes out with the next draw or copy. See GxWorker::FinishFrame.
+    if (GxWorker::FrameOpen()) return;
     GX_DEFER_CALL0(GX__Flush_8016e654);
     GXFlush();
 }

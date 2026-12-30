@@ -276,10 +276,20 @@ bool DrawMapCopies(CpuContext* ctx, uint32_t first, const std::vector<uint32_t>&
 }
 
 // The game draws the heads by place (their z, 0x807EB3CC), the last first, so that the leaders lie on top. One batch per character would
-// put all of one character above all of another everywhere on the map. So the field is cut into parts by place, drawn from the last part to
-// the first, and only within a part it goes by character. Each part costs a batch per character in it, so with many different heads
-// (custom characters for everyone) there are fewer.
-constexpr uint32_t kMapParts = 8, kMapBatches = 200;
+// put all of one character above all of another everywhere on the map. In a crowd nearly every head is covered, so only those that are seen
+// get the game's order: from the leader on, each head that is not close to one already taken. The others go below them, a batch per character.
+constexpr size_t kMapSeen = 100;  // about so many
+constexpr float kMapSeenLeast = 0.15f, kMapSeenMost = 1.0f;  // how far apart, in widths of a head
+
+// The width of a drawn head on the map, 0 when it cannot be told.
+float MapHeadWidth(uint32_t control) {
+    const uint32_t pane = Memory::Read32(control + 0x1B8), pos = Memory::Read32(control + 0x198), parent = pos ? Memory::Read32(pos + 0xC) : 0;
+    if (!pane || !parent) return 0.0f;
+    const float own = std::hypot(Memory::ReadFloat32(pane + 0x84), Memory::ReadFloat32(pane + 0x94));
+    const float map = std::hypot(Memory::ReadFloat32(parent + 0x84), Memory::ReadFloat32(parent + 0x94));
+    const float width = Memory::ReadFloat32(pane + 0x4C) * own / map;
+    return std::isfinite(width) ? width : 0.0f;
+}
 
 bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass) {
     if (!HudMapGroup(group, count) || count > PlayerSlots::kMaxPlayers + 1 || !BatchMapHeads()) return false;
@@ -307,30 +317,52 @@ bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass
     }
     // The heads the copies are made from lie below all others, under their own copies.
     for (const uint32_t source : sources) if (source != 0) DrawMapControl(ctx, source, pass);
-    const uint32_t parts = std::clamp(kMapBatches / std::max(kinds, 1u), 1u, kMapParts);
+    std::sort(markers.begin(), markers.end(), [](const Marker& a, const Marker& b) { return a.place < b.place; });
+    float width = 0.0f;
+    for (const uint32_t source : sources) if (source != 0 && width <= 0.0f) width = MapHeadWidth(source);
+    static float apart = kMapSeenLeast;  // fits the crowd from picture to picture
+    const float near2 = apart * width * apart * width;
+    std::vector<MapPoint> taken;
+    std::vector<const Marker*> seen;
     std::vector<std::vector<uint32_t>> heads(sources.size());
-    for (uint32_t part = 0; part < parts; ++part) {
-        for (const Marker& marker : markers) {
-            if ((racers - marker.place) * parts / racers != part) continue;
-            if (marker.head < heads.size()) heads[marker.head].push_back(marker.control);
-            else DrawMapControl(ctx, marker.control, pass);
+    for (const Marker& marker : markers) {
+        const uint32_t pos = Memory::Read32(marker.control + 0x198);
+        const MapPoint at = pos ? MapPoint{Memory::ReadFloat32(pos + 0x2C), Memory::ReadFloat32(pos + 0x30)} : MapPoint{};
+        const bool covered = std::any_of(taken.begin(), taken.end(), [&](const MapPoint& p) { return (p.x - at.x) * (p.x - at.x) + (p.y - at.y) * (p.y - at.y) < near2; });
+        if (marker.head >= heads.size() || (!covered && taken.size() < 2 * kMapSeen)) {
+            taken.push_back(at);
+            seen.push_back(&marker);
+        } else {
+            heads[marker.head].push_back(marker.control);
         }
-        for (size_t head = 0; head < heads.size(); ++head) {
-            if (heads[head].empty()) continue;
-            if (DrawMapCopies(ctx, sources[head], heads[head])) {
-                batched += uint32_t(heads[head].size());
-                ++batches;
-            } else {
-                for (const uint32_t control : heads[head]) DrawMapControl(ctx, control, pass);
-            }
-            heads[head].clear();
+    }
+    if (taken.size() > kMapSeen) apart = std::min(apart * 1.1f, kMapSeenMost);
+    else if (taken.size() < kMapSeen * 3 / 4) apart = std::max(apart * 0.97f, kMapSeenLeast);
+    const auto batch = [&](size_t head) {
+        if (head >= heads.size() || heads[head].empty()) return;
+        if (DrawMapCopies(ctx, sources[head], heads[head])) {
+            batched += uint32_t(heads[head].size());
+            ++batches;
+        } else {
+            for (const uint32_t control : heads[head]) DrawMapControl(ctx, control, pass);
         }
+        heads[head].clear();
+    };
+    for (size_t head = 0; head < heads.size(); ++head) batch(head);
+    for (size_t i = seen.size(); i-- > 0;) {
+        const uint32_t head = seen[i]->head;
+        if (head >= heads.size()) {
+            DrawMapControl(ctx, seen[i]->control, pass);
+            continue;
+        }
+        heads[head].push_back(seen[i]->control);
+        if (i == 0 || seen[i - 1]->head != head) batch(head);
     }
     if (turning != 0) RT_LOGF("map-trace", "%u markers in a hit animation, %u of %u drawn in %u batches\n", turning, batched, drawn, batches);
     DrawMapControl(ctx, child(0), pass);
     static bool logged = false;
     if (!logged && drawn == count - 1) {
-        RT_LOGF("draw-order", "%u map markers drawn, %u of them in %u batches, %u parts\n", drawn, batched, batches, parts);
+        RT_LOGF("draw-order", "%u map markers drawn, %u of them in %u batches, %u seen, %u characters\n", drawn, batched, batches, uint32_t(seen.size()), kinds);
         logged = true;
     }
     return true;

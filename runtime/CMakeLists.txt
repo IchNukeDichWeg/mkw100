@@ -258,6 +258,12 @@ set_source_files_properties(${MKW_PPC_SEMANTIC_RUNTIME_SOURCES} PROPERTIES
     SKIP_UNITY_BUILD_INCLUSION ON
     SKIP_PRECOMPILE_HEADERS ON
     COMPILE_OPTIONS "${MKW_TRANSLATED_PPC_FP_OPTIONS}")
+# The start grid of big races has to come out the same to the last bit with every compiler, system and processor: fast-math rounds
+# differently on Windows and Mac, and two of 255 start places that differ by one bit make it another race.
+set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/hle/start_grid.cpp" PROPERTIES
+    SKIP_UNITY_BUILD_INCLUSION ON
+    SKIP_PRECOMPILE_HEADERS ON
+    COMPILE_OPTIONS "${MKW_TRANSLATED_PPC_FP_OPTIONS}")
 # netplay.cpp includes winsock2.h, which must come before any windows.h in its translation unit.
 set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/hle/netplay.cpp" PROPERTIES
     SKIP_UNITY_BUILD_INCLUSION ON

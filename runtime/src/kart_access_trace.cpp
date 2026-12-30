@@ -22,6 +22,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef __APPLE__
+#include <execinfo.h>
+#include <mach-o/dyld.h>
+#endif
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -108,6 +112,16 @@ uint32_t g_loop = 0;                 // recorded loops so far, for the first pla
 // Karts on several threads: is `earlier` done before the running kart gets here?
 bool Ordered(int earlier) { return g_waited == t_kart || g_ordered[size_t(t_kart) * g_orderedCount + size_t(earlier)] != 0; }
 
+#ifdef __APPLE__
+// The return addresses above `skip` frames, as the program file has them.
+[[gnu::noinline]] void CallersInFile(int skip, uintptr_t* pcs) {
+    void* frames[kTraceFrames + 3] = {};
+    const int n = backtrace(frames, skip + kTraceFrames);
+    static const auto slide = uintptr_t(_dyld_get_image_vmaddr_slide(0));
+    for (int i = skip; i < n; ++i) pcs[i - skip] = reinterpret_cast<uintptr_t>(frames[i]) - slide;
+}
+#endif
+
 struct Stack { uintptr_t pcs[kTraceFrames]; };
 std::map<uint32_t, Stack> g_onlyReads;  // the code of that kart's first read of each byte, in this phase
 
@@ -121,6 +135,8 @@ bool Conflict(int kind, int earlier, uint32_t address) {
     const USHORT n = RtlCaptureStackBackTrace(2, USHORT(kTraceFrames), frames, nullptr);
     static const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
     for (USHORT i = 0; i < n; ++i) key.pcs[i] = reinterpret_cast<uintptr_t>(frames[i]) - base + 0x140000000ull;
+#elif defined(__APPLE__)
+    CallersInFile(3, key.pcs.data());  // past these two functions and KartAccess
 #endif
     if (OnlyKart() >= 0 && kind == kWar) {  // the reader's code, not the writer's
         const Stack& read = g_onlyReads[address];
@@ -191,6 +207,8 @@ void KartAccess(uint32_t address, uint32_t size, bool isWrite) {
                 static const uintptr_t base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
                 Stack& read = g_onlyReads[a];
                 for (USHORT i = 0; i < n; ++i) read.pcs[i] = reinterpret_cast<uintptr_t>(frames[i]) - base + 0x140000000ull;
+#elif defined(__APPLE__)
+                CallersInFile(2, g_onlyReads[a].pcs);
 #endif
                 continue;
             }

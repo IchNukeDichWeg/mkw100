@@ -37,22 +37,24 @@ extern "C" void LapLength_AiManagerUpdate_8073942c(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x8073942C, LapLength_AiManagerUpdate_8073942c, "LapLength_AiManagerUpdate_8073942c");
 
 // float KMP::CKPTSection::CalcTotalDistance(this). race_oracle.cpp has the wrapper: it does the same inside Raceinfo::Update.
-void LapLength_CalcTotalDistance(CpuContext* ctx) {
-    if (!g_lapLengthOn) { MKW_GUEST_NEXT(80512370)(ctx); return; }
-    const uint32_t section = ctx->gpr[3];
-    if (section == g_lapLengthSection) {
-        static const bool verify = std::getenv("MKW100_TEST_VERIFY_LOOPS") != nullptr;
-        if (verify) {
-            static uint32_t asked = 0, wrong = 0;
-            MKW_GUEST_NEXT(80512370)(ctx);
-            const bool same = std::memcmp(&ctx->fpr[1].d, &g_lapLength, sizeof(double)) == 0;
-            wrong += !same;
-            if (++asked == 1 || (!same && wrong < 20) || asked % 100000 == 0) RT_LOGF("lap-length", "%u answers compared, %u wrong\n", asked, wrong);
-        }
+bool LapLength_Known(CpuContext* ctx) {
+    static const bool verify = std::getenv("MKW100_TEST_VERIFY_LOOPS") != nullptr;
+    if (verify || !g_lapLengthOn || ctx->gpr[3] != g_lapLengthSection) return false;
+    ctx->fpr[1].d = g_lapLength;
+    return true;
+}
+
+// The game was asked for the length of this section.
+void LapLength_Answered(CpuContext* ctx, uint32_t section) {
+    if (!g_lapLengthOn) return;
+    if (section == g_lapLengthSection) {  // MKW100_TEST_VERIFY_LOOPS: known already
+        static uint32_t asked = 0, wrong = 0;
+        const bool same = std::memcmp(&ctx->fpr[1].d, &g_lapLength, sizeof(double)) == 0;
+        wrong += !same;
+        if (++asked == 1 || (!same && wrong < 20) || asked % 100000 == 0) RT_LOGF("lap-length", "%u answers compared, %u wrong\n", asked, wrong);
         ctx->fpr[1].d = g_lapLength;
         return;
     }
-    MKW_GUEST_NEXT(80512370)(ctx);
     g_lapLengthSection = section;
     g_lapLength = ctx->fpr[1].d;
 }

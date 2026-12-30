@@ -95,7 +95,7 @@ It does not move, because these have a number of their own:
 | What | From | Setting |
 |---|---|---|
 | Every second picture | 512 | `[local_vs] half_pictures_from` |
-| Far effects and shadows not drawn | 512 | `[video] far_looks_from` |
+| Shadows of far racers not drawn | 512 | `[video] far_looks_from` |
 | Karts pass through each other in crowds, and past 1,100 units (3,000 without the shortcuts) | 600 | `kCrowdRacers`; everybody is solid below it |
 
 So a fair test at 178 racers sets `MKW100_TEST_LARGE_FIELD=100`, once with `half_pictures_from = 0` and once with `100`.

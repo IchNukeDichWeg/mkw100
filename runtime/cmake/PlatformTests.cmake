@@ -198,7 +198,7 @@ add_executable(mkw_indirect_dispatch_registry_tests
     "${MKW_TEST_RUNTIME_DIR}/src/abi_bridge.cpp")
 target_include_directories(mkw_indirect_dispatch_registry_tests PRIVATE
     "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
-target_compile_features(mkw_indirect_dispatch_registry_tests PRIVATE cxx_std_17)
+target_compile_features(mkw_indirect_dispatch_registry_tests PRIVATE cxx_std_20)
 set_target_properties(mkw_indirect_dispatch_registry_tests PROPERTIES UNITY_BUILD OFF)
 add_test(NAME mkw_indirect_dispatch_registry_tests COMMAND mkw_indirect_dispatch_registry_tests)
 add_executable(mkw_indirect_dispatch_registry_crosscheck_tests
@@ -206,7 +206,7 @@ add_executable(mkw_indirect_dispatch_registry_crosscheck_tests
     "${MKW_TEST_RUNTIME_DIR}/src/abi_bridge.cpp")
 target_include_directories(mkw_indirect_dispatch_registry_crosscheck_tests PRIVATE
     "${MKW_TEST_RUNTIME_DIR}/include" "${MKW_TEST_RUNTIME_DIR}/src")
-target_compile_features(mkw_indirect_dispatch_registry_crosscheck_tests PRIVATE cxx_std_17)
+target_compile_features(mkw_indirect_dispatch_registry_crosscheck_tests PRIVATE cxx_std_20)
 target_compile_definitions(mkw_indirect_dispatch_registry_crosscheck_tests PRIVATE MKW_INDIRECT_DISPATCH_CROSSCHECK)
 set_target_properties(mkw_indirect_dispatch_registry_crosscheck_tests PROPERTIES UNITY_BUILD OFF)
 add_test(NAME mkw_indirect_dispatch_registry_crosscheck_tests COMMAND mkw_indirect_dispatch_registry_crosscheck_tests)

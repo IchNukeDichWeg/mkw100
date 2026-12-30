@@ -152,9 +152,8 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | Advanced | No bloom | `[video] disabled_post_processing_paths`, 0x10 | Graphics | next race or menu |
 | Advanced | No copy filter | `[video] disable_copy_filter` | Graphics | at once |
 | Advanced | Draw distance of computer racers | `[video] far_cpu_distance` | Graphics | at once |
-| Advanced | Effects of far racers | `[video] far_effects_distance`, 0 always | new | at once |
 | Advanced | Shadows of far racers | `[video] far_shadows_distance`, 0 always | new | at once |
-| Advanced | Both of these, from how many racers | `[video] far_looks_from` | new | at once |
+| Advanced | Leave them out from, how many racers | `[video] far_looks_from` | new | at once |
 | Advanced | Race frame interpolation | `[video] frame_interpolation_fps` | Graphics | at once |
 | Advanced | MetalFX spatial upscaling | `[video] metalfx_spatial_upscaling` | Graphics | at once; Mac only |
 | Advanced | Skip things whose shaders are not ready | `[video] skip_unready_pipelines` | Graphics | at once |

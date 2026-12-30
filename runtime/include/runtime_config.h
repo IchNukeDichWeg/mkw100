@@ -123,8 +123,7 @@ struct RuntimeUserConfig {
     std::optional<std::string> saveStateFolder;         // [save_states] folder
     std::optional<bool> lowDetailCpus;
     std::optional<uint32_t> farCpuDistance;
-    std::optional<uint32_t> farEffectsDistance;          // hle/far_cpu.cpp: course units, 0 the game's own; from farLooksFrom racers on
-    std::optional<uint32_t> farShadowsDistance;
+    std::optional<uint32_t> farShadowsDistance;          // hle/far_cpu.cpp: course units, 0 the game's own; from farLooksFrom racers on
     std::optional<uint32_t> farLooksFrom;
     std::optional<bool> nearSoundsOnly;                  // [audio] near_sounds_only
     std::optional<bool> lowDetailCourse;
@@ -676,7 +675,6 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.saveStateFolder = FindConfigValue<std::string>(document, "save_states", "folder");
     config.lowDetailCpus = FindConfigValue<bool>(document, "video", "low_detail_cpus");
     config.farCpuDistance = FindConfigUint(document, "video", "far_cpu_distance");
-    config.farEffectsDistance = FindConfigUint(document, "video", "far_effects_distance");
     config.farShadowsDistance = FindConfigUint(document, "video", "far_shadows_distance");
     config.farLooksFrom = FindConfigUint(document, "video", "far_looks_from");
     config.nearSoundsOnly = FindConfigValue<bool>(document, "audio", "near_sounds_only");

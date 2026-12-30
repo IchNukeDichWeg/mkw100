@@ -96,9 +96,8 @@ std::atomic<uint32_t>& FarCpu_Units() {
     return units;
 }
 
-// Effects and shadows of far racers, and whose karts are heard (F10; the drawing and game threads read them).
+// Shadows of far racers, and whose karts are heard (F10; the drawing and game threads read them).
 struct FarCpuLooks {
-    std::atomic<uint32_t> effects{RuntimeConfigFile::Get().farEffectsDistance.value_or(FarCpu::kEffectsDistance)};
     std::atomic<uint32_t> shadows{RuntimeConfigFile::Get().farShadowsDistance.value_or(FarCpu::kShadowsDistance)};
     std::atomic<uint32_t> from{RuntimeConfigFile::Get().farLooksFrom.value_or(FarCpu::kLooksFrom)};
     std::atomic<bool> nearSounds{RuntimeConfigFile::Get().nearSoundsOnly.value_or(true)};
@@ -185,7 +184,6 @@ void FarCpu_ApplyDrawLimit(uint32_t players, uint32_t count, const float* d2, fl
 }  // namespace
 
 bool FarCpu::DrawLimited() { return !g_farCpuOwnFar.empty(); }
-float FarCpu::EffectsLimit() { return FarCpu_LookLimit(FarCpu_Looks().effects.load()); }
 float FarCpu::ShadowsLimit() { return FarCpu_LookLimit(FarCpu_Looks().shadows.load()); }
 
 void FarCpu::BindSettings() {
@@ -200,7 +198,6 @@ void FarCpu::BindSettings() {
                             },
                             .normal = normal == 0 ? kNoLimit : int(normal), .low = kLeast, .high = kNoLimit});
     };
-    distance(FarCpu_Looks().effects, "far_effects_distance", kEffectsDistance);
     distance(FarCpu_Looks().shadows, "far_shadows_distance", kShadowsDistance);
     SettingsMenu::Bind("video.far_looks_from", {.get = [] { return int(FarCpu_Looks().from.load()); },
                                                 .set = [](int to) {

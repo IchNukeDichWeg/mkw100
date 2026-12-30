@@ -4,7 +4,7 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
-## 1.2.0-beta1 (30 December 2026)
+## 1.2.0-beta2 (not out yet)
 
 **This is a beta**: less tested than a normal version. Keep your 1.1.0 folder and install the beta in a folder of its own; INSTALL.md, "Trying the beta", says how. **Update-MKW100.cmd** moves you on to 1.2.0 when it is out.
 
@@ -12,10 +12,16 @@ Built on the newest WiiCompiled. The big speedup for the largest races is by **p
 
 Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay as in the original game.
 
+### New since 1.2.0-beta1
+- **Fixed: the same race could end differently** on several processor cores on tracks with moving floors, such as Rainbow Road, when a racer came back from a fall. (Found and fixed by IchNukeDichWeg)
+- **Your racer with the computer driving goes back to the road** when it is stuck twice in the same place. (By IchNukeDichWeg)
+- **With the minimap off**, its icons cost nothing any more in races of 256 racers and more.
+- **"Effects of far racers" is gone** from F10: leaving them out made races no faster. Every racer's dust and sparks are drawn again.
+
 ### New
 - **Races of 256 racers and more are much faster**: in steps of the race a second (60 is full speed), 1,024 racers went from 10.7 to 51 and 504 racers from 20.8 to 54, with every picture drawn. Measured on one laptop, on Luigi Circuit; other tracks and PCs differ. Karts of the same kind are drawn together, and the work is spread over more processor cores. (By patchzyy; offline, normal game, one player)
 - **Smaller races past 12 racers need less work too**: 255 racers went from 38.7 to 58 steps a second in the same test. Moving floors such as escalators and conveyor belts no longer hold all karts up, a late picture no longer waits for the clock, and models, sounds and effects wait less for memory. (By IchNukeDichWeg)
-- **What it leaves out is up to you**: effects and shadows of far racers, the sounds of far karts, names above the racers, and from how many racers on every second picture is drawn. (F10, Screen and sound)
+- **What it leaves out is up to you**: shadows of far racers, the sounds of far karts, names above the racers, and from how many racers on every second picture is drawn. (F10, Screen and sound)
 - **Long races on disk**: F6 keeps a race from Start-Race.cmd in a file, and Continue-Race.cmd goes on with it, also after a crash. It can save by itself every few minutes. Windows only, and only with the version of the game that saved it. (F10, Recording, "Long races on disk"; off by default)
 - **Update-MKW100.cmd** shows what is new, asks, copies your settings and saves, and then downloads and builds the new version. **Previous-Version.cmd** brings back the one you had.
 - **My-Mii.cmd** puts your own Mii into the game, from Dolphin or a Wii Mii file.

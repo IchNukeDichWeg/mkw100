@@ -309,6 +309,8 @@ extern "C" void ChildDrawOrder_ControlGroupUpdate_805c28d8(CpuContext* ctx) {
     }
     const uint32_t info = Memory::Read32(kHudRaceInfo);
     const uint32_t frame = info ? Memory::Read32(info + 0x20) : 0;
+    // No minimap (F10): nothing of it is drawn (team_ui.cpp), so its icons need no update. Switched on again, they get theirs in the same step.
+    if (frame > 1 && !LocalVs::ShowMinimap()) return;
     MapProjection projection{};
     static uint32_t layoutFrame = 0;
     if (frame > 1 && BatchMapHeads() && !Knockout::Any()) {

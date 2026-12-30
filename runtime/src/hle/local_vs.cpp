@@ -1994,7 +1994,7 @@ void LocalVs::ExpectStartPlaces(uint32_t raceinfo) {
     if (own<count) RankIcons::Expect(WideBytes::Read(Memory::Read32(players+4*own)+0x20),count,total);
 }
 
-static void LocalVsRank(CpuContext* ctx) {
+static void LocalVsRank(CpuContext* ctx, bool placeSet) {
     const uint32_t self=ctx->gpr[3];
     MKW_GUEST_NEXT(807F4A08)(ctx);
     // Any race, the first local player's counter (netplay: this game's own racer, not always racer 0; the racer filmed).
@@ -2012,7 +2012,7 @@ static void LocalVsRank(CpuContext* ctx) {
     // The overlay has one player's digits, and a recorded video has none of the overlay.
     const bool simple=local_vs_detail::simplePlace.load() && LocalVs::LocalPlayers()<=1 && !RaceRecorder::Enabled();
     const RankIcons::Counter counter=simple ? RankIcons::Hide(self)
-        : RankIcons::Show(ctx,self,rank,count,count>0xFF && local_vs_detail::racerTotal.load());
+        : RankIcons::Show(ctx,self,rank,count,count>0xFF && local_vs_detail::racerTotal.load(),placeSet);
     // Without pictures in this race Show hid the counter, and the overlay draws player 1's number. Not while it only waits for one.
     if (id!=mine) return;  // other local players: the picture, or no counter
     local_vs_detail::hudIcons=counter!=RankIcons::Counter::NoPicture;
@@ -2023,8 +2023,10 @@ static void LocalVsRank(CpuContext* ctx) {
 }
 extern "C" void LocalVs_Rank_807f4a08(CpuContext* ctx) {
     const uint32_t self=ctx->gpr[3];
+    RankIcons::BeforeUpdate(self);
+    const uint32_t before=WideBytes::Read(self+0x198);
     RaceDisplay::PlaceCounter(ctx,self,local_vs_detail::OwnRacer());
-    LocalVsRank(ctx);
+    LocalVsRank(ctx,WideBytes::Read(self+0x198)!=before);
     if (RaceDisplay::HidePlaceCounter(self)) local_vs_detail::hudIcons=true;  // nor the number DrawHud draws without an icon
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807F4A08, LocalVs_Rank_807f4a08, "LocalVs_Rank_807f4a08");

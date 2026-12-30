@@ -148,37 +148,59 @@ Mask ResizeWidth(const Mask& m, int width) {
     return out;
 }
 
-// Both filters go through whole rows for each tap, which the compiler turns into a few pixels at a time.
-// Pillow's MaxFilter(2r+1): the square neighbourhood's maximum (separable).
+// The filters go through whole rows for each step, which the compiler turns into a few pixels at a time.
+// Pillow's MaxFilter(2r+1): the square neighbourhood's maximum, row and column on their own. The maximum of n pixels from x on is that
+// of the first half and of the second one, so a width of 27 takes five steps. Outside the mask is 0.
 Mask Grow(const Mask& m, int r) {
-    Mask row(m.w, m.h), out(m.w, m.h);
-    for (int y = 0; y < m.h; ++y) {
-        const float* const from = &m.v[size_t(y) * m.w];
-        float* const to = &row.v[size_t(y) * m.w];
-        for (int d = -r; d <= r; ++d)
-            for (int x = std::max(0, -d), end = std::min(m.w, m.w - d); x < end; ++x) to[x] = std::max(to[x], from[x + d]);
-    }
-    for (int y = 0; y < m.h; ++y) {
-        float* const to = &out.v[size_t(y) * m.w];
-        for (int k = std::max(0, y - r); k <= std::min(m.h - 1, y + r); ++k) {
-            const float* const from = &row.v[size_t(k) * m.w];
-            for (int x = 0; x < m.w; ++x) to[x] = std::max(to[x], from[x]);
+    const int n = 2 * r + 1, w = m.w, h = m.h;
+    Mask row(w, h), out(w, h);
+    std::vector<float> line(size_t(w) + 2 * n);
+    for (int y = 0; y < h; ++y) {
+        std::fill(line.begin(), line.end(), 0.0f);
+        std::copy_n(&m.v[size_t(y) * w], w, line.begin() + r);  // line[x + r] is pixel x: from line[x] on, n pixels are its neighbourhood
+        for (int have = 1; have < n;) {
+            const int more = std::min(have, n - have);
+            float* const to = line.data();
+            for (int x = 0, end = w + 2 * n - more; x < end; ++x) to[x] = std::max(to[x], to[x + more]);
+            have += more;
         }
+        std::copy_n(line.begin(), w, &row.v[size_t(y) * w]);
     }
+    // The same with whole rows. rows[y + r] is row y.
+    std::vector<float> rows(size_t(h + 2 * n) * w);
+    std::copy(row.v.begin(), row.v.end(), rows.begin() + size_t(r) * w);
+    for (int have = 1; have < n;) {
+        const int more = std::min(have, n - have);
+        for (int y = 0; y < h + 2 * n - more; ++y) {
+            float* const to = &rows[size_t(y) * w];
+            const float* const from = to + size_t(more) * w;
+            for (int x = 0; x < w; ++x) to[x] = std::max(to[x], from[x]);
+        }
+        have += more;
+    }
+    std::copy_n(rows.begin(), out.v.size(), out.v.begin());
     return out;
 }
 
-Mask Shift(const Mask& m, int dx, int dy) {
-    Mask out(m.w, m.h);
-    for (int y = 0; y + dy < m.h; ++y)
-        for (int x = 0; x + dx < m.w; ++x) out.at(x + dx, y + dy) = m.at(x, y);
-    return out;
+// `m` moved by (dx, dy), both 0 or more, laid into `to` where it is stronger.
+void LayShifted(Mask& to, const Mask& m, int dx, int dy) {
+    for (int y = 0; y + dy < m.h; ++y) {
+        const float* const from = &m.v[size_t(y) * m.w];
+        float* const at = &to.v[size_t(y + dy) * m.w + dx];
+        for (int x = 0, end = m.w - dx; x < end; ++x) at[x] = std::max(at[x], from[x]);
+    }
 }
 
-Mask Lighter(const Mask& a, const Mask& b) {
-    Mask out(a.w, a.h);
-    for (size_t i = 0; i < a.v.size(); ++i) out.v[i] = std::max(a.v[i], b.v[i]);
-    return out;
+// The rows of a mask with anything in them: first, and one past the last.
+std::array<int, 2> Rows(const Mask& m) {
+    const auto empty = [&m](int y) {
+        const float* const row = &m.v[size_t(y) * m.w];
+        return std::all_of(row, row + m.w, [](float v) { return v <= 0; });
+    };
+    int first = 0, last = m.h;
+    while (first < last && empty(first)) ++first;
+    while (last > first && empty(last - 1)) --last;
+    return {first, last};
 }
 
 Mask Blur(const Mask& m, double sigma) {
@@ -206,37 +228,45 @@ Mask Blur(const Mask& m, double sigma) {
     return out;
 }
 
-// Straight-alpha RGBA canvas, 0..255 floats.
+// An RGBA canvas, 0..255 floats. While it is painted on, the colours are multiplied by the coverage: a layer over another then takes no
+// division, and the way down to 1x needs them like that. Paint's result has them straight again.
 struct Canvas {
     int w, h;
     std::vector<float> r, g, b, a;
     Canvas(int width, int height)
         : w(width), h(height), r(size_t(width) * height), g(r.size()), b(r.size()), a(r.size()) {}
-    // Source over, Pillow's alpha_composite in floats.
-    void Over(size_t i, float sr, float sg, float sb, float sa) {
-        if (sa <= 0) return;
-        const float as = sa / 255.0f, ad = a[i] / 255.0f;
-        const float ao = as + ad * (1.0f - as);
-        r[i] = (sr * as + r[i] * ad * (1.0f - as)) / ao;
-        g[i] = (sg * as + g[i] * ad * (1.0f - as)) / ao;
-        b[i] = (sb * as + b[i] * ad * (1.0f - as)) / ao;
-        a[i] = ao * 255.0f;
+    // One row of a layer in one colour over what is there (source over), its coverage 0..255.
+    void OverRow(int y, const Rgb& c, const float* cover) {
+        const size_t at = size_t(y) * w;
+        float* const pr = &r[at]; float* const pg = &g[at]; float* const pb = &b[at]; float* const pa = &a[at];
+        for (int x = 0; x < w; ++x) {
+            const float as = cover[x] * (1.0f / 255.0f), under = 1.0f - as;
+            pr[x] = c.r * as + pr[x] * under;
+            pg[x] = c.g * as + pg[x] * under;
+            pb[x] = c.b * as + pb[x] * under;
+            pa[x] = cover[x] + pa[x] * under;
+        }
     }
     void Solid(const Rgb& c, const Mask& m, float scale = 1.0f) {
-        for (size_t i = 0; i < m.v.size(); ++i)
-            if (m.v[i] > 0) Over(i, c.r, c.g, c.b, std::round(m.v[i] * scale));
+        std::vector<float> cover(w);
+        const auto [first, last] = Rows(m);
+        for (int y = first; y < last; ++y) {
+            const float* const from = &m.v[size_t(y) * w];
+            for (int x = 0; x < w; ++x) cover[x] = float(int(from[x] * scale + 0.5f));
+            OverRow(y, c, cover.data());
+        }
     }
     // Top to mid over the first half of y0..y1, mid to bottom over the rest.
     void Gradient(const Palette& p, const Mask& m, int y0, int y1) {
-        for (int y = 0; y < h; ++y) {
+        const auto [first, last] = Rows(m);
+        for (int y = first; y < last; ++y) {
             const double t = std::clamp(double(y - y0) / std::max(1, y1 - y0), 0.0, 1.0);
             const Rgb& from = t < 0.5 ? p.top : p.mid;
             const Rgb& to = t < 0.5 ? p.mid : p.bottom;
             const double u = t < 0.5 ? t / 0.5 : (t - 0.5) / 0.5;
-            const float cr = float(std::round(from.r * (1 - u) + to.r * u));
-            const float cg = float(std::round(from.g * (1 - u) + to.g * u));
-            const float cb = float(std::round(from.b * (1 - u) + to.b * u));
-            for (int x = 0; x < w; ++x) Over(size_t(y) * w + x, cr, cg, cb, m.at(x, y));
+            const Rgb c{float(std::round(from.r * (1 - u) + to.r * u)), float(std::round(from.g * (1 - u) + to.g * u)),
+                        float(std::round(from.b * (1 - u) + to.b * u))};
+            OverRow(y, c, &m.v[size_t(y) * w]);
         }
     }
 };
@@ -350,10 +380,13 @@ Canvas Render(uint32_t place, uint32_t racers) {
 // Outline, 3D edge, rim and gradient fill round the ink, then down to 1x.
 Canvas Paint(const Palette& p, const std::vector<Ink>& inks) {
     Mask full = inks[0].mask;
-    for (size_t i = 1; i < inks.size(); ++i) full = Lighter(full, inks[i].mask);
+    for (size_t i = 1; i < inks.size(); ++i) LayShifted(full, inks[i].mask, 0, 0);
     const Mask outline = Grow(full, 13);  // round(3.2 * 4)
-    Mask extrude = Lighter(Shift(outline, 2 * kS, 3 * kS), Shift(outline, 4 * kS, 6 * kS));
-    extrude = Blur(Lighter(extrude, Shift(outline, 3 * kS, 4 * kS)), 0.4 * kS);
+    Mask extrude(kCw, kCh);
+    LayShifted(extrude, outline, 2 * kS, 3 * kS);
+    LayShifted(extrude, outline, 3 * kS, 4 * kS);
+    LayShifted(extrude, outline, 4 * kS, 6 * kS);
+    extrude = Blur(extrude, 0.4 * kS);
     const Mask rim = Grow(full, 4);  // round(1.0 * 4)
 
     Canvas c(kCw, kCh);
@@ -362,39 +395,29 @@ Canvas Paint(const Palette& p, const std::vector<Ink>& inks) {
     c.Solid(p.rim, rim);
     for (const Ink& ink : inks) c.Gradient(p, Blur(ink.mask, 0.25 * kS), ink.top, ink.bottom);
 
-    // Premultiplied Lanczos down to 1x ("RGBa" resize), then straight alpha again.
-    const auto tx = Coefficients(kCw, kW, Lanczos, 3.0);
-    const auto ty = Coefficients(kCh, kH, Lanczos, 3.0);
-    std::array<std::vector<float>*, 4> planes{&c.r, &c.g, &c.b, &c.a};
-    for (size_t i = 0; i < c.a.size(); ++i) {
-        const float k = c.a[i] / 255.0f;
-        c.r[i] *= k; c.g[i] *= k; c.b[i] *= k;
-    }
+    // Lanczos down to 1x, the rows first: a quarter of the picture is left for the columns, which take one pixel at a time.
+    static const auto tx = Coefficients(kCw, kW, Lanczos, 3.0);
+    static const auto ty = Coefficients(kCh, kH, Lanczos, 3.0);
+    const std::array<const std::vector<float>*, 4> planes{&c.r, &c.g, &c.b, &c.a};
     Canvas out(kW, kH);
-    std::array<std::vector<float>*, 4> outPlanes{&out.r, &out.g, &out.b, &out.a};
-    std::vector<float> row(size_t(kW) * kCh);
+    const std::array<std::vector<float>*, 4> outPlanes{&out.r, &out.g, &out.b, &out.a};
+    std::vector<float> row(kCw);
     for (int ch = 0; ch < 4; ++ch) {
-        const std::vector<float>& src = *planes[ch];
-        for (int y = 0; y < kCh; ++y) {
-            const float* const from = &src[size_t(y) * kCw];
-            for (int x = 0; x < kW; ++x) {
-                const Taps& taps = tx[x];
-                const float* const at = from + taps.first;
-                double s = 0;
-                for (size_t k = 0; k < taps.w.size(); ++k) s += taps.w[k] * at[k];
-                row[size_t(y) * kW + x] = float(s);
-            }
-        }
-        std::vector<float>& dst = *outPlanes[ch];
-        std::array<double, kW> sum;
         for (int y = 0; y < kH; ++y) {
-            sum.fill(0);
+            std::fill(row.begin(), row.end(), 0.0f);
             for (size_t k = 0; k < ty[y].w.size(); ++k) {
-                const float* const from = &row[size_t(ty[y].first + int(k)) * kW];
-                const double w = ty[y].w[k];
-                for (int x = 0; x < kW; ++x) sum[x] += w * from[x];
+                const float* const from = &(*planes[ch])[size_t(ty[y].first + int(k)) * kCw];
+                const float w = float(ty[y].w[k]);
+                float* const to = row.data();
+                for (int x = 0; x < kCw; ++x) to[x] += w * from[x];
             }
-            for (int x = 0; x < kW; ++x) dst[size_t(y) * kW + x] = float(std::clamp(sum[x], 0.0, 255.0));
+            float* const dst = &(*outPlanes[ch])[size_t(y) * kW];
+            for (int x = 0; x < kW; ++x) {
+                double s = 0;
+                const float* const at = &row[tx[x].first];
+                for (size_t k = 0; k < tx[x].w.size(); ++k) s += tx[x].w[k] * at[k];
+                dst[x] = float(std::clamp(s, 0.0, 255.0));
+            }
         }
     }
     for (size_t i = 0; i < out.a.size(); ++i) {

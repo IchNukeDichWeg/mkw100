@@ -84,39 +84,39 @@ struct ItemPoints {
         std::vector<float> x, y, z;
     };
     uint32_t section = 0;  // 0: a new race, nothing read yet
-    std::vector<Near> near;
+    std::vector<Near> around;
 
     // Of the point with this number, which has to be below the section's count.
     const Near& Of(uint32_t from, uint32_t count, uint32_t points, uint32_t id) {
-        if (section != from || near.size() != count) {
+        if (section != from || around.size() != count) {
             section = from;
-            near.assign(count, {});
+            around.assign(count, {});
         }
-        if (!near[id].read) near[id] = Read(points, count, id);
-        return near[id];
+        if (!around[id].read) around[id] = Read(points, count, id);
+        return around[id];
     }
 
 private:
     static Near Read(uint32_t points, uint32_t count, uint32_t id) {
         using namespace MemoryInline;
-        Near near;
-        near.read = true;
+        Near around;
+        around.read = true;
         std::vector<uint32_t> found;
         const uint32_t current = FlatRead32(points + 4 * id);
-        if (!current || !Collect(points, count, id, current, found)) return near;
+        if (!current || !Collect(points, count, id, current, found)) return around;
         std::sort(found.begin(), found.end());
         found.erase(std::unique(found.begin(), found.end()), found.end());
         const uint32_t own = FlatRead32(current);
         for (const uint32_t pos : found) {
             // In the same place as the point itself: never farther away.
             if (own && FlatRead32(pos) == FlatRead32(own) && FlatRead32(pos + 4) == FlatRead32(own + 4) &&
-                FlatRead32(pos + 8) == FlatRead32(own + 8)) return near;
-            near.x.push_back(float(FlatReadFloat32(pos)));
-            near.y.push_back(float(FlatReadFloat32(pos + 4)));
-            near.z.push_back(float(FlatReadFloat32(pos + 8)));
+                FlatRead32(pos + 8) == FlatRead32(own + 8)) return around;
+            around.x.push_back(float(FlatReadFloat32(pos)));
+            around.y.push_back(float(FlatReadFloat32(pos + 4)));
+            around.z.push_back(float(FlatReadFloat32(pos + 8)));
         }
-        near.whole = true;
-        return near;
+        around.whole = true;
+        return around;
     }
 
     static bool Collect(uint32_t points, uint32_t count, uint32_t id, uint32_t current, std::vector<uint32_t>& found) {
@@ -166,10 +166,10 @@ bool SameItemPoint(uint32_t point, float x, float y, float z) {
     };
     const float here = distance(FlatReadFloat32(point + 4), FlatReadFloat32(point + 8), FlatReadFloat32(point + 12));
     if (!(here < 144000000.f)) return false;
-    const ItemPoints::Near& near = g_itemPoints.Of(section, count, points, id);
-    if (!near.whole) return false;
-    const float *const nx = near.x.data(), *const ny = near.y.data(), *const nz = near.z.data();
-    const uint32_t all = uint32_t(near.x.size());
+    const ItemPoints::Near& around = g_itemPoints.Of(section, count, points, id);
+    if (!around.whole) return false;
+    const float *const nx = around.x.data(), *const ny = around.y.data(), *const nz = around.z.data();
+    const uint32_t all = uint32_t(around.x.size());
     uint32_t farther = 0;
     for (uint32_t i = 0; i < all; ++i) farther += distance(nx[i], ny[i], nz[i]) > here;
     return farther == all;

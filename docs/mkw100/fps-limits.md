@@ -70,7 +70,7 @@ about 50 µs is simulation. Everything else per frame (course, camera, effects, 
 
 ## Where the shortcuts for the largest races begin
 
-512 racers, offline, one player, no mod (`LocalVs::LargeField()`). `MKW100_TEST_LARGE_FIELD=<13 or more>` moves that for a test; a race of 12 never takes them.
+256 racers, offline, one player, no mod (`LocalVs::LargeField()`; 512 before 30.12.2026). `MKW100_TEST_LARGE_FIELD=<13 or more>` moves that for a test; a race of 12 never takes them.
 
 It moves:
 
@@ -98,7 +98,7 @@ It does not move, because these have a number of their own:
 | Far effects and shadows not drawn | 512 | `[video] far_looks_from` |
 | Karts pass through each other in crowds, and past 1,100 units (3,000 without the shortcuts) | 600 | `kCrowdRacers`; everybody is solid below it |
 
-So a fair test at 178 racers sets `MKW100_TEST_LARGE_FIELD=100`, once with `half_pictures_from = 0` and once with `100`: the 59.6 steps a second at 512 racers had every second picture only.
+So a fair test at 178 racers sets `MKW100_TEST_LARGE_FIELD=100`, once with `half_pictures_from = 0` and once with `100`.
 
 ## What was changed (all on branch `perf-high-count`)
 

@@ -7,8 +7,10 @@
 struct CpuContext;
 namespace LocalVs {
 void Initialize();
-// Offline races of this many racers and more, of the normal game and with one player, take the shortcuts patchzyy made for them.
-inline constexpr uint32_t kLargeField = 512;
+// Offline races of this many racers and more, of the normal game and with one player, take the shortcuts patchzyy made for the largest ones.
+// 256: measured 30.12.2026 on Luigi Circuit, real grid: 384 racers 42 -> 60 steps a second, 504 racers 26 -> 54. A race of up to 255 stays
+// step for step what it is without them.
+inline constexpr uint32_t kLargeField = 256;
 // The number that counts. Tests: MKW100_TEST_LARGE_FIELD=<13 or more> takes them from another one on, to find where they begin to pay.
 // Never with 12 racers. Pictures (half_pictures_from), far looks and the crowd's rule have numbers of their own.
 inline uint32_t LargeFieldFrom() {

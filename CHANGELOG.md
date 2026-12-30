@@ -4,15 +4,17 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
-## 1.2.0 (not released yet)
+## 1.2.0-beta1 (30 December 2026)
+
+**This is a beta**: less tested than a normal version. Keep your 1.1.0 folder and install the beta in a folder of its own; INSTALL.md, "Trying the beta", says how. **Update-MKW100.cmd** moves you on to 1.2.0 when it is out.
 
 Built on the newest WiiCompiled. The big speedup for the largest races is by **patchzyy**, who makes WiiCompiled.
 
 Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay as in the original game.
 
 ### New
-- **Races of 512 racers and more are several times faster** and need far less memory: 1,024 racers went from 11 to about 60 steps a second on the laptop we measure on, with half the memory. Karts of the same kind are drawn together, and the work is spread over more processor cores. (By patchzyy; offline, normal game, one player)
-- **Races of 13 to 511 racers need less work too**: moving floors such as escalators and conveyor belts no longer hold all karts up, a late picture no longer waits for the clock, and models, sounds and effects wait less for memory. (By IchNukeDichWeg)
+- **Races of 256 racers and more are much faster**: in steps of the race a second (60 is full speed), 1,024 racers went from 10.7 to 51 and 504 racers from 20.8 to 54, with every picture drawn. Measured on one laptop, on Luigi Circuit; other tracks and PCs differ. Karts of the same kind are drawn together, and the work is spread over more processor cores. (By patchzyy; offline, normal game, one player)
+- **Smaller races past 12 racers need less work too**: 255 racers went from 38.7 to 58 steps a second in the same test. Moving floors such as escalators and conveyor belts no longer hold all karts up, a late picture no longer waits for the clock, and models, sounds and effects wait less for memory. (By IchNukeDichWeg)
 - **What it leaves out is up to you**: effects and shadows of far racers, the sounds of far karts, names above the racers, and from how many racers on every second picture is drawn. (F10, Screen and sound)
 - **Long races on disk**: F6 keeps a race from Start-Race.cmd in a file, and Continue-Race.cmd goes on with it, also after a crash. It can save by itself every few minutes. Windows only, and only with the version of the game that saved it. (F10, Recording, "Long races on disk"; off by default)
 - **Update-MKW100.cmd** shows what is new, asks, copies your settings and saves, and then downloads and builds the new version. **Previous-Version.cmd** brings back the one you had.
@@ -29,7 +31,7 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 
 ### Changed
 - **30 pictures a second** only in races of 512 racers and more, no longer in all races past 12. The race itself stays at full speed. (F10, Screen and sound, Advanced, "Always every second picture")
-- **Names above the racers** are off in races of 512 racers and more. (F10, Screen and sound)
+- **Names above the racers** are off in races of 256 racers and more, and only the 12 karts nearest to you, yours included, are heard there. (F10, Screen and sound)
 - **A new F10 menu**: eight groups instead of a bar with long lists, the racer count first and biggest, one short line for each setting, and its explanation and FPS cost at the bottom when you point at it. The technical ones are under "Advanced". It shows what you changed, can reset a group, and has a search. It works with mouse, keyboard and gamepad. Your settings stay as they are; `docs/mkw100/f10-menu.md` says where each one is now.
 - **Lightning, POW Blocks, Bloopers and blue shells** come out of your item boxes at the game's normal rate again past 12 racers. Computer racers still get them far less often. Offline.
 - **Item warnings** past 12 racers: a blue shell goes first, and stars or Mega Mushrooms behind you only show when they are close. (F10, Screen and sound, "Item warnings")

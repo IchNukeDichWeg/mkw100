@@ -50,7 +50,7 @@ crash does. A run with `--continue-race` then has to come to the same result as 
 
 ## Karts drawn together
 
-From 512 racers on, karts of the same kind are drawn as one (`hle/kart_archive_share.cpp`, `patches/aurora/0008-racer-instances.patch`). What that needs is not in a state:
+From 256 racers on, karts of the same kind are drawn as one (`hle/kart_archive_share.cpp`, `patches/aurora/0008-racer-instances.patch`). What that needs is not in a state:
 
 - **The shapes on the graphics card** are kept per "epoch". Every load begins a new one, so the first picture after it records them again from the kart files in the game's memory. That holds for F8 and for a file.
 - **Which racers share a kart file**, and the paint of karts in a star, are saved: the game's memory points at them.

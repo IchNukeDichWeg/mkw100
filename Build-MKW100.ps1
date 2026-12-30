@@ -387,7 +387,7 @@ try {
     $sourceId = ''
     # The version shown in the log and F10, and kept beside the staged game (play\version.txt): the number in VERSION.txt (a plain VERSION would be found as the C++ header <version>), and what git knows of the checkout.
     $versionName = [IO.File]::ReadAllText((Join-Path $Repo 'VERSION.txt')).Trim()
-    if ($versionName -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION.txt must hold a number like 1.2.3, not '$versionName'." }
+    if ($versionName -notmatch '^\d+\.\d+\.\d+(-beta\d+)?$') { throw "VERSION.txt must hold a number like 1.2.3 or 1.2.3-beta1, not '$versionName'." }
     $codePaths = @('Build-MKW100.ps1','aurora-main','patches','projects','runtime','translator')
     $gitTool = Get-Command git.exe -ErrorAction SilentlyContinue
     if ($gitTool) {

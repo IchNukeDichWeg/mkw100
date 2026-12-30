@@ -146,6 +146,36 @@ Git-In $player @('switch', '-q', '-c', 'mine') | Out-Null
 Run $update @('-Yes')
 Check ($status -eq 1 -and $text -match "branch 'mine'") 'another branch: stops'
 
+# A beta: branch 1.3.0-beta, two betas, then the finished version on main without the beta's own commits, and the branch gone.
+Git-In $seed @('switch', '-q', '-c', '1.3.0-beta') | Out-Null
+foreach ($n in 1, 2) {
+    Put (Join-Path $seed 'game.txt') "beta$n"
+    Put (Join-Path $seed 'VERSION.txt') "1.3.0-beta$n`n"
+    Git-In $seed @('commit', '-q', '-am', "Beta $n") | Out-Null
+    Git-In $seed @('push', '-q', 'origin', '1.3.0-beta') | Out-Null
+    if ($n -eq 1) {
+        $betaDir = Join-Path $Work 'beta player'
+        Git-In $Work @('clone', '-q', '-b', '1.3.0-beta', $url, $betaDir) | Out-Null
+        $betaUpdate = Join-Path $betaDir 'Update-MKW100.ps1'
+        $betaPlay = Join-Path $betaDir 'play'
+        Run (Join-Path $betaDir 'Install-MKW100.ps1') @()
+        Put (Join-Path $betaPlay 'UserData\NAND\title\rksys.dat') 'betasave'
+        Run $betaUpdate @('-Yes')
+        Check ($status -eq 0 -and $text -match 'You have the newest beta' -and $text -match 'not out yet' -and [IO.File]::ReadAllText((Join-Path $betaPlay 'WiiCompiled.exe')) -eq 'beta1') 'beta, main older: stays, says how to go on'
+    }
+}
+Run $betaUpdate @('-Yes')
+Check ($status -eq 0 -and $text -match 'Newest version: 1\.3\.0-beta2\+' -and [IO.File]::ReadAllText((Join-Path $betaPlay 'WiiCompiled.exe')) -eq 'beta2' -and (Git-In $betaDir @('branch', '--show-current')) -eq '1.3.0-beta') 'beta: gets the next beta'
+Git-In $seed @('switch', '-q', 'main') | Out-Null
+Put (Join-Path $seed 'game.txt') 'final'
+Put (Join-Path $seed 'VERSION.txt') "1.3.0`n"
+Git-In $seed @('commit', '-q', '-am', 'Finished') | Out-Null
+Git-In $seed @('push', '-q', 'origin', 'main') | Out-Null
+Git-In $seed @('push', '-q', 'origin', '--delete', '1.3.0-beta') | Out-Null
+Run $betaUpdate @('-Yes')
+Check ($status -eq 0 -and $text -match 'the finished version is out' -and [IO.File]::ReadAllText((Join-Path $betaPlay 'WiiCompiled.exe')) -eq 'final' -and (Git-In $betaDir @('branch', '--show-current')) -eq 'main') 'beta: goes on to the finished version'
+Check ([IO.File]::ReadAllText((Join-Path $betaPlay 'UserData\NAND\title\rksys.dat')) -eq 'betasave') 'beta: the saves are untouched'
+
 # A folder from a ZIP, inside another git folder: must not touch the outer one.
 $zip = Join-Path $player 'zip'
 New-Item -ItemType Directory (Join-Path $zip 'scripts\mkw100') -Force | Out-Null

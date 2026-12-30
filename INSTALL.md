@@ -79,10 +79,10 @@ Your WiiCompiled folder is only read from; nothing in it is changed, and your no
 Double-click **Play-MKW100.cmd** in the `mkw100` folder.
 
 - On the first launch, create a new licence in the game's menus.
-- Set the number of racers (up to 255) in the **Racers** row of the VS rules page.
+- Set the number of racers in **F10**, Race, or in the **Racers** row of the VS rules page.
 - Press **F10** in the game for MKW100's settings (racers, teams, items, chaos, picture, sound, controls and more). They are saved in `play\UserData\Config.toml`.
 - Online play is turned off.
-- Big races are heavy: around 100–128 racers is a good balance. 255 works but runs slowly.
+- Big races are heavy. Start with about 100 racers and go up while "Game speed" at the bottom right stays near 100%.
 
 ## Updating later
 
@@ -92,6 +92,22 @@ Close the game, then double-click **Update-MKW100.cmd**. It shows what is new an
 - The version you had is kept too: **Previous-Version.cmd** switches back to it, and forward again.
 - Did you save a race to disk (F6)? Finish it first: only the version that saved it can go on with it.
 - F10 (at the top) and the first lines of the log say which version you have.
+
+### Trying the beta
+
+A beta is less tested. Keep the folder you have and give the beta its own. In PowerShell, in the folder that holds `mkw100`:
+
+```powershell
+git clone --recurse-submodules -b 1.2.0-beta https://github.com/vinichenzo279-wq/mkw100 mkw100-beta
+```
+
+Then double-click **Install-MKW100.cmd** in `mkw100-beta`. It builds everything once more and needs its own 5 GB.
+
+- **Your saves:** start the beta once and close it, then copy the folder `mkw100\play\UserData\NAND` over `mkw100-beta\play\UserData\NAND`. Don't copy `Config.toml`: the folder of your saves is written in it, and the beta would use the saves of your old version.
+- **Later:** start **Update-MKW100.cmd** in `mkw100-beta` again. It gets newer betas, and 1.2.0 itself when it is out. Settings and saves stay.
+- **Problems:** say what you did and send `console.log` from the newest folder in `mkw100-beta\play\UserData\Logs`.
+
+### Updating by hand
 
 **Is there no Update-MKW100.cmd in your folder?** Then you have 1.1.0 or older. Open PowerShell in the `mkw100` folder once and run these two, then double-click **Install-MKW100.cmd**:
 

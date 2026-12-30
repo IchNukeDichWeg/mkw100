@@ -12,7 +12,8 @@ param(
 # Gets the newest MKW100 (the main branch on GitHub), then builds and installs it with the choices made
 # before. It asks first. Settings and saves are copied to <play folder>\backups, and the game that was
 # there stays as <play folder>\previous (Previous-Version.cmd). Folders on the old racers-10k branch move
-# to main, which has everything racers-10k had. It never throws away changes: a folder with changed files
+# to main, which has everything racers-10k had. A folder on a beta (branch 1.2.0-beta) gets the newest beta,
+# and moves to main once main has that version or a newer one. It never throws away changes: a folder with changed files
 # or commits of its own is left alone, with the reason.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -53,7 +54,7 @@ function Get-VersionName([string]$Commit) { return Invoke-Git @('log', '-1', '--
 function Get-FullVersion([string]$Commit) {
     $number = Invoke-Git @('show', "${Commit}:VERSION.txt")
     $name = Get-VersionName $Commit
-    if ($number -match '^\d+\.\d+\.\d+$') { return "$number+$name" }
+    if ($number -match '^\d+\.\d+\.\d+(-beta\d+)?$') { return "$number+$name" }
     return $name
 }
 
@@ -63,11 +64,13 @@ $top = Invoke-Git @('rev-parse', '--show-toplevel')
 if (!$gitOk -or !$top -or [IO.Path]::GetFullPath($top).TrimEnd('\') -ine [IO.Path]::GetFullPath($Repo).TrimEnd('\')) {
     Stop-Update ("This folder was not made with git (a ZIP download?), so it can't be updated. Nothing was changed.`n" +
         "Get MKW100 once more, in another folder:`n  git clone --recurse-submodules https://github.com/vinichenzo279-wq/mkw100`n" +
-        'Install it there, then copy play\UserData from here to keep your settings and saves.')
+        'Install it there, then copy the folder play\UserData\NAND from here to the same place there to keep your saves.')
 }
 $branch = Invoke-Git @('symbolic-ref', '--short', '-q', 'HEAD')
-if ($branch -notin @('main', 'racers-10k')) {
-    Stop-Update "This folder is on $(if ($branch) { "the branch '$branch'" } else { 'no branch' }). Only main and racers-10k are updated. Nothing was changed."
+# A beta's branch is its version and -beta.
+$beta = if ($branch -match '^(\d+\.\d+\.\d+)-beta$') { $Matches[1] } else { '' }
+if ($branch -notin @('main', 'racers-10k') -and !$beta) {
+    Stop-Update "This folder is on $(if ($branch) { "the branch '$branch'" } else { 'no branch' }). Only main, racers-10k and betas are updated. Nothing was changed."
 }
 $changed = Invoke-Git @('status', '--porcelain', '--untracked-files=no', '--ignore-submodules=all')
 if (!$gitOk) { Stop-Update "git can't read this folder. Nothing was changed." }
@@ -82,8 +85,19 @@ if (!$gitOk) { Stop-Update 'GitHub could not be reached. Nothing was changed. Ch
 # Commits of one's own would be left behind: stop. racers-10k's own commits are on GitHub too.
 $new = Invoke-Git @('rev-parse', 'refs/remotes/origin/main')
 $old = Invoke-Git @('rev-parse', 'HEAD')
-if ($branch -eq 'racers-10k') {
-    $kept = (Test-Ancestor $old $new)
+$toMain = $branch -eq 'racers-10k'
+if ($beta) {
+    # The beta's branch may be gone from GitHub once the version is out: then what was last seen of it counts.
+    $betaRef = "refs/remotes/origin/$branch"
+    Invoke-Git @('fetch', '--no-tags', 'origin', "+refs/heads/${branch}:$betaRef") | Out-Null
+    $betaTip = Invoke-Git @('rev-parse', '--verify', '-q', $betaRef)
+    if (!(Test-Ancestor $old $new) -and !($betaTip -and (Test-Ancestor $old $betaTip))) { Stop-Update 'This folder has commits of its own. Nothing was changed.' }
+    $onMain = Invoke-Git @('show', "${new}:VERSION.txt")
+    $toMain = $onMain -match '^\d+\.\d+\.\d+$' -and [version]$onMain -ge [version]$beta
+    if (!$toMain) { $new = if ($betaTip) { $betaTip } else { $old } }
+}
+if ($toMain) {
+    $kept = [bool]$beta -or (Test-Ancestor $old $new)
     if (!$kept) {
         Invoke-Git @('fetch', '--no-tags', 'origin', '+refs/heads/racers-10k:refs/remotes/origin/racers-10k') | Out-Null
         $kept = $gitOk -and (Test-Ancestor $old 'refs/remotes/origin/racers-10k')
@@ -92,7 +106,7 @@ if ($branch -eq 'racers-10k') {
     Invoke-Git @('rev-parse', '--verify', '-q', 'refs/heads/main') | Out-Null
     $hasMain = $gitOk
     if ($hasMain -and !(Test-Ancestor 'refs/heads/main' $new)) { Stop-Update 'The main branch in this folder has commits of its own. Nothing was changed.' }
-} elseif (!(Test-Ancestor $old $new)) {
+} elseif (!$beta -and !(Test-Ancestor $old $new)) {
     Stop-Update 'This folder has commits that are not on GitHub. Nothing was changed.'
 }
 
@@ -110,6 +124,16 @@ Write-Host ''
 Write-Host "Your version:   $oldName$(if ($branch -ne 'main') { " (branch $branch)" })"
 Write-Host "Newest version: $newName"
 if (!$sourceNew -and !$buildOld -and $branch -eq 'main') { Write-Host 'You have the newest version.'; exit 0 }
+if ($beta -and !$toMain) {
+    Write-Host ''
+    Write-Host "This folder has the beta of $beta. The finished $beta is not out yet."
+    Write-Host 'When it is, start Update-MKW100.cmd here again: it gets the finished version, and your settings and saves stay.'
+    if (!$sourceNew -and !$buildOld) { Write-Host 'You have the newest beta.'; exit 0 }
+}
+if ($beta -and $toMain) {
+    Write-Host ''
+    Write-Host "The beta of $beta is over: the finished version is out. The update gets it. Your settings and saves stay."
+}
 if ($branch -eq 'racers-10k') {
     Write-Host ''
     Write-Host 'racers-10k is finished: everything in it is now in main, and only main gets new things.'
@@ -157,7 +181,7 @@ foreach ($stage in $stages) {
     if ($copy) { Write-Host "Settings and saves copied to $copy" }
 }
 
-if ($branch -eq 'racers-10k') {
+if ($toMain) {
     # git refuses by itself when a file of yours is in the way; then nothing has changed.
     if ($hasMain) { Invoke-Git @('switch', 'main') -Show }
     else { Invoke-Git @('switch', '--no-track', '-c', 'main', 'refs/remotes/origin/main') -Show }
@@ -167,7 +191,7 @@ if ($branch -eq 'racers-10k') {
     Invoke-Git @('config', 'branch.main.merge', 'refs/heads/main') | Out-Null
 }
 if ((Invoke-Git @('rev-parse', 'HEAD')) -ne $new) {
-    Invoke-Git @('merge', '--ff-only', 'refs/remotes/origin/main') -Show
+    Invoke-Git @('merge', '--ff-only', $new) -Show
     if (!$gitOk) { Stop-Update 'Getting the new version did not work; the reason is above. The game you have still works.' }
 }
 Invoke-Git @('submodule', 'update', '--init') -Show

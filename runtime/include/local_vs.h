@@ -5,7 +5,7 @@
 struct CpuContext;
 namespace LocalVs {
 void Initialize();
-void DrawSettings();
+void BindSettings();  // for the F10 menu (settings_menu.h): these, and those of the files that only have a few
 void DrawHud();
 void TestItems(CpuContext* ctx, uint32_t raceinfo);
 // F10 "Finish race / battle now" and MKW100_TEST_FINISH, polled every race frame.

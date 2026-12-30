@@ -802,7 +802,7 @@ inline std::optional<std::string> RemoveTableText(const std::string& text, std::
 }
 
 // Rewrites the file with edit(text), keeping unrelated settings and user-specific paths. This is
-// used by the in-game F10 settings bar. An unparseable file is left untouched.
+// used by the in-game F10 menu. An unparseable file is left untouched.
 // edit(text) returns the new file text, or nullopt to leave the file alone.
 template <class Operations = RuntimeHostFile::FileOperations, typename Edit>
 inline bool RewriteConfigFile(const std::filesystem::path& path, Edit&& edit) {

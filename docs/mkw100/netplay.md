@@ -210,7 +210,7 @@ link.
 ## Playing from the menus: the online panel (since 02.12.2026)
 
 No command line: start the game as usual. The main menu's online button (Nintendo WFC, 1 or 2
-players) opens the **online panel** instead of WFC, which this game can't reach; F10 > Online opens
+players) opens the **online panel** instead of WFC, which this game can't reach; F10 > Online has the same, and opens
 it too. The panel covers the main menu, whose controls are off while it shows (as with F10); use the
 mouse.
 
@@ -226,7 +226,7 @@ mouse.
 - **The room:** every member's slot, name, racer, and whether they are in the room or still racing.
   The host picks the course (in cup order, or random), the number of racers (players and CPUs: the
   rest are CPUs, at least the players, at most the build's limit) and the input delay, and presses
-  "Start the race". Laps, items, CPU difficulty and teams are the host's Local VS settings (F10),
+  "Start the race". Laps, items, CPU difficulty and teams are the host's settings (F10),
   which every game races with; a joiner gets its own back when it leaves.
 - **The race:** every game in the room starts it from its main menu (the host's race set up as the
   boot race sets it up, then the race section, as a menu page does), waits at the countdown for
@@ -1073,7 +1073,7 @@ Steps, each with a headless test and a play-test:
        players), who join at the next vote. A friend room keeps status 3 while racing, so friends
        can still Join.
      - **Racer count:** the host's own Racers setting (the VS rules page's Racers row, or F10 >
-       Local VS), 2-100 and never fewer than the room's players; CPUs fill the rest. Every game
+       Race), 2-100 and never fewer than the room's players; CPUs fill the rest. Every game
        races with the count in the host's start. A control on the room page itself (the plan) is
        not there yet.
      - **Tests:** `MKW100_NETPLAY_WFC_TEST_FRIENDS=host` now also starts the room (VS) once the
@@ -1103,7 +1103,7 @@ Steps, each with a headless test and a play-test:
        the newcomer raced race 2 with the racers' grid (same grid hash), 3 races agree, a GP of 2
        (`-GpRaces 2`) over after race 2 on every game, races 3-4 the next GP.
      - **GP length (18.12.2026, user: "a setting to choose how many races"):** the host's
-       `[netplay] gp_races` (1-32, default 4; F10 > Local VS "Online friend room GP races"; the host's
+       `[netplay] gp_races` (1-32, default 4; F10 > Online > Advanced "Grand Prix races in a friend room"; the host's
        room page help bar shows "GP: N races"). Each GP takes the setting at its first race;
        the host's Start sends it with every race of the GP (`netplay:gp_races=N`), so every game,
        a newcomer's too, ends the GP after the same race (`Netplay::GpRaces`). A host without the
@@ -1205,7 +1205,7 @@ Steps, each with a headless test and a play-test:
      change N (D-pad Left/Right until 09.12, which the play-test found clashes with moving through
      the page's buttons)
      (held, it repeats after 18 frames, every 3) from the room's players (at least 2) to 100:
-     `LocalVs::SetDesiredCount`, the setting the VS rules page's Racers row and F10 > Local VS edit,
+     `LocalVs::SetDesiredCount`, the setting the VS rules page's Racers row and F10 > Race edit,
      which the host's Start takes (`FriendRoomRacers`). Joiners keep the stock help text.
      - **Input:** in the online menus the section's controller holder for player 0
        (`GetControllerHolder(0)` 0x805EEE0C) is 0 (f9-c), and the input manager's first holder

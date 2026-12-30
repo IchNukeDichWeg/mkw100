@@ -19,7 +19,7 @@
 // racers), and draws that no longer fit are left out (patches/aurora/0006), whatever they are. So once a
 // frame nearly filled one, only the nearest CPU karts are drawn until there is room again.
 //
-// [video] far_cpu_distance (F10, Graphics, "CPU racer draw distance"): drawing only; 0 no limit, the draw
+// [video] far_cpu_distance (F10, Screen and sound, "Draw distance of computer racers"): drawing only; 0 no limit, the draw
 // distance in course units otherwise. Default 0. MKW100_TEST_FAR_CPU=<distance> overrides it and turns
 // the sound part on too, MKW100_TEST_FAR_PARTS=sound / draw limits a test to one part,
 // MKW100_TEST_FAR_LOG prints the CPU camera distances every 10 s.

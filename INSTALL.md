@@ -80,7 +80,7 @@ Double-click **Play-MKW100.cmd** in the `mkw100` folder.
 
 - On the first launch, create a new licence in the game's menus.
 - Set the number of racers (up to 255) in the **Racers** row of the VS rules page.
-- Press **F10** in the game for MKW100's settings (Local VS tab: racers, teams, instant item boxes, 30 FPS rendering and more). They are saved in `play\UserData\Config.toml`.
+- Press **F10** in the game for MKW100's settings (racers, teams, items, chaos, picture, sound, controls and more). They are saved in `play\UserData\Config.toml`.
 - Online play is turned off.
 - Big races are heavy: around 100–128 racers is a good balance. 255 works but runs slowly.
 

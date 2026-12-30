@@ -950,10 +950,10 @@ says nothing about the cost there. Always solid instead of Drive through (Crowds
   would be 47 KB each. The overlay counter (used when a race can have no pictures at all: no glyph file or
   no memory; while the first picture is being composed the counter is hidden) packed place and count
   into 8 + 24 bits: 1021st of 1024 showed as "253/1027"; it now uses 16 bits each and four-digit
-  widths (`local_vs.cpp`). With `[local_vs] racer_total` (F10, "Show the racer count under your place",
+  widths (`local_vs.cpp`). With `[local_vs] racer_total` (F10, "Racer count under your place",
   off by default) the icon has the racer count under the place, from 13th place on. About 256
   pictures are kept.
-- The sound when your place changes hardly ever stops in a big race. `[local_vs] place_sound = false` (F10, "Play a sound when your
+- The sound when your place changes hardly ever stops in a big race. `[local_vs] place_sound = false` (F10, "Sound when your
   place changes", on by default) turns it off in any race, at once (`rank_sound_pitch.cpp`).
 - The game's sound thread goes before the race and follows the clock. With thousands of karts one of its blocks can take longer than
   the 3 ms it lasts; then the next one is always due and the race never gets a turn again (seen once in a while with 2,048 racers,

@@ -14,7 +14,7 @@
 // Its label is the race count's own message (BMG 3450) swapped for "Racers" while the row loads,
 // by answering that one lookup from a runtime string (BMGHolder::GetMsgId 0x805F8C88,
 // GetMsgByMsgId 0x805F8CF0, GetFontIndex 0x805F8D2C). Its value uses message 3451, the number
-// the race count shows; its help line swaps 3465 the same way. Changes go to LocalVs::SetDesiredCount, the setting F10 > Local VS edits.
+// the race count shows; its help line swaps 3465 the same way. Changes go to LocalVs::SetDesiredCount, the setting F10 > Race edits.
 
 #include "abi_bridge.h"
 #include "guest_abi/array_overflow.h"

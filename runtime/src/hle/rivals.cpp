@@ -7,6 +7,7 @@
 #include "local_vs.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "settings_menu.h"
 #include "teams.h"
 
 #include <imgui.h>
@@ -277,24 +278,74 @@ bool Rivals::TeamsInMenuRaces() {
     return RivalsAreTeams(RivalsSetting());
 }
 
-void Rivals::DrawSetting() {
+// ---- The F10 menu. The mix is drawn once: under "Choose who the computer racers are", or, when its kinds are teams, under "Team against team".
+namespace {
+
+void RivalsSave(const RivalMix& mix) { RuntimeConfigFile::WriteSetting("local_vs", "rivals", RuntimeConfigFile::FormatString(mix.kinds.empty() ? "" : RivalsWrite(mix))); }
+bool RivalsHaveColours(const RivalMix& mix) { return !mix.kinds.empty() && mix.kinds.front().team < Teams::kMaxTeams; }
+bool RivalsHaveColours() {
+    std::lock_guard lock(g_rivalsMutex);
+    return RivalsHaveColours(RivalsSetting());
+}
+
+std::optional<RivalMix> g_rivalsBefore;  // what there was before "Team against team" was switched on
+
+void RivalsSetOn(bool on) {
     std::lock_guard lock(g_rivalsMutex);
     RivalMix& mix = RivalsSetting();
-    bool changed = false, on = !mix.kinds.empty();
-    if (ImGui::Checkbox("Choose who the computer racers are", &on)) {
-        mix.kinds.assign(on ? 1 : 0, RivalKind{});
-        changed = true;
+    mix.kinds.assign(on ? 1 : 0, RivalKind{});
+    g_rivalsBefore.reset();
+    RivalsSave(mix);
+}
+
+// On: the kinds there are become teams; with fewer than two, half Marios in red against half Luigis in green.
+void RivalsSetTeams(bool on) {
+    std::lock_guard lock(g_rivalsMutex);
+    RivalMix& mix = RivalsSetting();
+    if (on) {
+        g_rivalsBefore = mix;
+        if (mix.kinds.size() < 2) {
+            constexpr uint32_t kRed = 0, kGreen = 3;
+            const uint32_t half = uint32_t(std::clamp(LocalVs::WantedCount() / 2, 1, int(kRivalShare)));
+            mix.kinds = {RivalKind{0, kRivalAny, half, kRed}, RivalKind{7, kRivalAny, half, kGreen}};
+        } else {
+            RivalsGiveTeams(mix);
+        }
+    } else if (g_rivalsBefore) {
+        mix = *g_rivalsBefore;
+        g_rivalsBefore.reset();
+    } else if (mix.kinds.size() <= 2) {
+        mix = RivalMix{};
+    } else {
+        for (RivalKind& kind : mix.kinds) kind.team = Teams::kNoTeam;
     }
-    if (mix.kinds.empty()) {
-        if (changed) RuntimeConfigFile::WriteSetting("local_vs", "rivals", RuntimeConfigFile::FormatString(""));
+    RivalsSave(mix);
+}
+
+// The next control beside the last one, or under it if there is no room.
+void RivalsBeside(float wide) {
+    ImGui::SameLine();
+    if (ImGui::GetContentRegionAvail().x < wide) ImGui::NewLine();
+}
+
+void RivalsDraw(float width, bool forTeams) {
+    std::lock_guard lock(g_rivalsMutex);
+    RivalMix& mix = RivalsSetting();
+    if (mix.kinds.empty()) return;
+    const bool teams = RivalsHaveColours(mix);
+    if (teams != forTeams) {
+        if (teams) ImGui::TextUnformatted("They are teams now: the list is under \"Team against team\".");
         return;
     }
-    const bool teams = mix.kinds.front().team < Teams::kMaxTeams;
+    const float em = ImGui::GetFontSize(), character = std::min(em * 11.0f, width), vehicle = std::min(em * 14.0f, width), number = std::min(em * 9.0f, width);
+    const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+    bool changed = false;
     size_t gone = mix.kinds.size();
     for (size_t i = 0; i < mix.kinds.size(); ++i) {
         RivalKind& kind = mix.kinds[i];
         ImGui::PushID(int(i) + 1000);
-        ImGui::SetNextItemWidth(170);
+        if (i != 0) ImGui::Separator();
+        ImGui::SetNextItemWidth(character);
         const auto whoName = [](int c) { return c == kRivalAny ? "Any character" : c <= kRivalLight ? kRivalAnyOf[size_t(kRivalLight - c)] : kRivalCharacters[size_t(c)]; };
         if (ImGui::BeginCombo("##character", whoName(kind.character))) {
             constexpr int kBefore = kRivalAny - kRivalHeavy + 1;  // any, light, medium, heavy, then the characters
@@ -307,8 +358,8 @@ void Rivals::DrawSetting() {
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(180);
+        RivalsBeside(vehicle);
+        ImGui::SetNextItemWidth(vehicle);
         if (ImGui::BeginCombo("##vehicle", kind.vehicle == kRivalAny ? "Any vehicle" : kRivalVehicles[size_t(kind.vehicle)])) {
             for (int v = kRivalAny; v < int(kRivalVehicles.size()); ++v) {
                 if (!RivalFits(kind.character, v) || !ImGui::Selectable(v == kRivalAny ? "Any vehicle" : kRivalVehicles[size_t(v)], v == kind.vehicle)) continue;
@@ -317,16 +368,16 @@ void Rivals::DrawSetting() {
             }
             ImGui::EndCombo();
         }
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(110);
+        RivalsBeside(number + gap + ImGui::CalcTextSize("racers").x);
+        ImGui::SetNextItemWidth(number);
         int share = int(kind.share);
-        if (ImGui::InputInt("share", &share)) {
+        if (ImGui::InputInt(teams ? "racers##share" : "share##share", &share)) {
             kind.share = uint32_t(std::clamp(share, 1, int(kRivalShare)));
             changed = true;
         }
         if (teams) {
-            ImGui::SameLine();
-            ImGui::SetNextItemWidth(110);
+            RivalsBeside(number + gap + ImGui::CalcTextSize("team").x);
+            ImGui::SetNextItemWidth(number);
             if (ImGui::BeginCombo("team", Teams::ColourByIndex(kind.team).name)) {
                 for (uint32_t t = 0; t < Teams::kMaxTeams; ++t) {
                     if (!ImGui::Selectable(Teams::ColourByIndex(t).name, t == kind.team)) continue;
@@ -336,8 +387,8 @@ void Rivals::DrawSetting() {
                 ImGui::EndCombo();
             }
         }
-        if (mix.kinds.size() > 1) {
-            ImGui::SameLine();
+        if (mix.kinds.size() > (teams ? 2u : 1u)) {
+            RivalsBeside(ImGui::CalcTextSize("Remove").x + 2.0f * ImGui::GetStyle().FramePadding.x);
             if (ImGui::Button("Remove")) gone = i;
         }
         ImGui::PopID();
@@ -351,19 +402,39 @@ void Rivals::DrawSetting() {
         if (teams) RivalsGiveTeams(mix);
         changed = true;
     }
-    if (mix.kinds.size() > 1) {
-        ImGui::SameLine();
-        changed |= ImGui::Checkbox("Each kind starts together, the first in front", &mix.together);
-    }
-    if (mix.kinds.size() > 1) {
-        bool on2 = teams;
-        if (ImGui::Checkbox("Each has a team, in Team VS with more than 12 racers", &on2)) {
-            if (on2) RivalsGiveTeams(mix); else for (RivalKind& kind : mix.kinds) kind.team = Teams::kNoTeam;
-            changed = true;
+    if (mix.kinds.size() > 1) changed |= ImGui::Checkbox("Each kind starts together, the first in front", &mix.together);
+    if (teams) {
+        uint32_t all = 0;
+        for (const RivalKind& kind : mix.kinds) all += kind.share;
+        if (!RivalsAreTeams(mix)) {
+            ImGui::TextUnformatted("They all have the same colour. Two teams need two colours.");
+        } else if (LocalVs::WantedCount() <= 12) {
+            ImGui::TextUnformatted("The race needs more than 12 racers for this.");
         }
-        if (on2) ImGui::TextWrapped("Such as 1000 Marios in red against 1000 Luigis in green. The shares are the team sizes, and kinds with the same colour are one team. You are in the team of the colour you chose for yourself below, else in the one with your character, else in the first.");
+        if (int(all) != LocalVs::WantedCount()) {
+            ImGui::Text("The race has %d racers, so each team gets its share of those.", LocalVs::WantedCount());
+            if (all > 12 && int(all) <= LocalVs::MaxSetting() && ImGui::Button(("Race with " + std::to_string(all) + " racers").c_str())) LocalVs::SetDesiredCount(int(all));
+        }
     }
     const uint32_t others = uint32_t(std::max(LocalVs::DesiredCount() - 1, 0));
-    ImGui::TextWrapped("From the next series on. Against one player: %s.", RivalsSay(mix, RivalsCount(mix, others)).c_str());
-    if (changed) RuntimeConfigFile::WriteSetting("local_vs", "rivals", RuntimeConfigFile::FormatString(RivalsWrite(mix)));
+    const std::vector<uint32_t> many = RivalsAreTeams(mix) ? RivalsCountTeams(mix, others, {uint8_t(mix.kinds.front().team)}) : RivalsCount(mix, others);
+    ImGui::TextWrapped("From the next series on. Against one player%s: %s.", RivalsAreTeams(mix) ? " in the first team" : "", RivalsSay(mix, many).c_str());
+    if (changed) RivalsSave(mix);
+}
+
+} // namespace
+
+void Rivals::BindSettings() {
+    SettingsMenu::Bind("local_vs.rivals", {.get = [] {
+                                               std::lock_guard lock(g_rivalsMutex);
+                                               return RivalsSetting().kinds.empty() ? 0 : 1;
+                                           },
+                                           .set = [](int to) { RivalsSetOn(to != 0); }});
+    SettingsMenu::Bind("local_vs.rivals.list", {.shown = [] {
+                                                    std::lock_guard lock(g_rivalsMutex);
+                                                    return !RivalsSetting().kinds.empty();
+                                                },
+                                                .draw = [](float width) { RivalsDraw(width, false); }});
+    SettingsMenu::Bind("local_vs.rivals.teams", {.get = [] { return RivalsHaveColours() ? 1 : 0; }, .set = [](int to) { RivalsSetTeams(to != 0); }});
+    SettingsMenu::Bind("local_vs.rivals.team_list", {.shown = [] { return RivalsHaveColours(); }, .draw = [](float width) { RivalsDraw(width, true); }});
 }

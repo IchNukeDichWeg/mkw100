@@ -22,6 +22,7 @@ void SetLabelFromConfig(std::string_view word);
 void RaceFrame(uint32_t raceinfo);               // once a race step, after TvCamera::RaceFrame
 void DrawHud();                                  // on the screen (settings_overlay.cpp); a video has it from race_recorder.h
 void DrawSetting();                              // in the race controls (F9)
+void BindSettings();                             // for the F10 menu (settings_menu.h)
 
 uint32_t ClockControl();                         // CtrlRaceTime of the first screen in this race, 0 before its first update
 

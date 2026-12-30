@@ -50,8 +50,8 @@ bool FullDriver(uint32_t racer);  // one whose light driver is faulty in the fil
 extern uint32_t g_resultRacer;  // whose results row is being filled (netplay.cpp)
 extern uint32_t g_showPicture;  // what MiiGroup::GetMiiTexObj gives while a head is set, 0 otherwise (mii_racers.cpp)
 
-// The "CPU character skins" choice on the VS settings page.
-void DrawSetting();
+// "Custom characters" in the F10 menu (settings_menu.h).
+void BindSettings();
 
 } // namespace BaseSkins
 

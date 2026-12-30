@@ -2,24 +2,26 @@
 
 What changed in each version, newest first. F10 and the first lines of the log show your version; please give it when you report a problem.
 
-Numbers: the middle one goes up with new features, the last one with fixes only.
+Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
 ## 1.1.1 (not released yet)
 
 Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay as in the original game.
 
 ### New
-- **Waiting times of lightning, blue shells, POW Blocks and Bloopers**: how many seconds the item boxes give none after GO, and again after one was used. The game's own times are the default. (F10, Local VS, "Item waiting times"; `--item-waits=`)
-- **Elimination without blue shells**: with "Whoever is hit is out", blue shells can hit without knocking anybody out. (F10, Chaos; off by default)
-- **Elimination: standing still** for 10 seconds puts you out too, with a countdown. (F10, Chaos; on by default, 0 seconds switches it off)
-- **Elimination: the race can end when all players are out**, a few seconds after the last one; the computer racers get the places they have then. In split screen it waits for all of you. (F10, Chaos; off by default)
+- **"Team against team"**, such as 1000 Marios against 1000 Luigis, is one switch now. (F10, Racers, Teams)
+- **Waiting times of lightning, blue shells, POW Blocks and Bloopers**: how many seconds the item boxes give none after GO, and again after one was used. The game's own times are the default. (F10, Items, Advanced, "Item waiting times"; `--item-waits=`)
+- **Elimination without blue shells**: with "Being hit puts you out", blue shells can hit without knocking anybody out. (F10, Chaos, "Blue shells spare you"; off by default)
+- **Elimination: standing still** for 10 seconds puts you out too, with a countdown. (F10, Chaos, "Standing still puts you out"; on by default)
+- **Elimination: the race can end when all players are out**, a few seconds after the last one; the computer racers get the places they have then. In split screen it waits for all of you. (F10, Chaos, "Race ends when all players are out"; off by default)
 - **"OUT!" instead of "FINISH!"** on your screen when you are knocked out. A real finish still says "FINISH!".
 
 ### Changed
+- **A new F10 menu**: eight groups instead of a bar with long lists, the racer count first and biggest, one short line for each setting, and its explanation and FPS cost at the bottom when you point at it. The technical ones are under "Advanced". It shows what you changed, can reset a group, and has a search. It works with mouse, keyboard and gamepad. Your settings stay as they are; `docs/mkw100/f10-menu.md` says where each one is now.
 - **Lightning, POW Blocks, Bloopers and blue shells** come out of your item boxes at the game's normal rate again past 12 racers. Computer racers still get them far less often. Offline.
-- **Item warnings** past 12 racers: a blue shell goes first, and stars or Mega Mushrooms behind you only show when they are close. (F10, Local VS, "Item warnings")
+- **Item warnings** past 12 racers: a blue shell goes first, and stars or Mega Mushrooms behind you only show when they are close. (F10, Screen and sound, "Item warnings")
 - **Wrong game files**: the installer and the game now say what is wrong with them, what they found and that you need the PAL version.
-- **Item rain** drops only a fifth as many stars, Mega Mushrooms and Bullet Bills, and more ordinary items instead. (F10, Chaos, "Stars, megas and Bullet Bills in item rain"; 100% is as before)
+- **Item rain** drops only a fifth as many stars, Mega Mushrooms and Bullet Bills, and more ordinary items instead. (F10, Chaos, Item rain, "Stars, megas and Bullet Bills"; 100% is as before)
 
 ### Fixed
 - The old position digits no longer flash at the start of a race or when your place changes quickly.

@@ -20,6 +20,7 @@
 #include "runtime_log.h"
 #include "runtime_product.h"
 #include "save_state.h"
+#include "settings_menu.h"
 
 #include <imgui.h>
 
@@ -161,9 +162,21 @@ bool ItemWaits::ParseArgument(std::string_view arg) {
     return true;
 }
 
-// F10 > Local VS, folded away under "Item waiting times".
-void ItemWaits::DrawSettings() {
-    static bool unsaved = false;
+// F10, Items, "Item waiting times" (settings_menu.h).
+namespace {
+bool g_waitsUnsaved = false;
+void SaveWaits() {
+    if (!g_waitsUnsaved) return;
+    std::string text;
+    {
+        std::lock_guard lock(g_waitsLock);
+        text = WaitsText(WaitsSetting());
+    }
+    RuntimeConfigFile::WriteSetting("local_vs", "item_waits", RuntimeConfigFile::FormatString(text));
+    g_waitsUnsaved = false;
+}
+void DrawWaits(float) {
+    if (!ImGui::IsAnyItemActive()) SaveWaits();  // not at every key while a number is typed
     Waits waits;
     bool thisRun = false;
     {
@@ -171,19 +184,12 @@ void ItemWaits::DrawSettings() {
         waits = WaitsSetting();
         thisRun = g_waitsThisRun.has_value();
     }
-    if (unsaved && !ImGui::IsAnyItemActive()) {  // not at every key while a number is typed
-        RuntimeConfigFile::WriteSetting("local_vs", "item_waits", RuntimeConfigFile::FormatString(WaitsText(waits)));
-        unsaved = false;
-    }
-    if (!ImGui::CollapsingHeader(waits == UsualWaits() ? "Item waiting times###itemwaits" : "Item waiting times (your own)###itemwaits")) return;
-    ImGui::PushID("itemwaits");
-    ImGui::Indent();
     ImGui::TextUnformatted("Seconds without the item from the boxes: from GO on, and again each time one was used. 0 = no wait. Offline.");
     if (thisRun) ImGui::TextUnformatted("This run was started with waits of its own (--item-waits): those count until you close the game.");
     bool changed = false;
     for (size_t i = 0; i < waits.size(); ++i) {
         int seconds = int(waits[i]);
-        ImGui::SetNextItemWidth(130);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 9.0f);
         if (ImGui::InputInt(kWaitItems[i].name, &seconds, 5, 30)) {
             waits[i] = uint32_t(std::clamp(seconds, 0, int(kMostWait)));
             changed = true;
@@ -200,8 +206,25 @@ void ItemWaits::DrawSettings() {
     if (changed) {
         std::lock_guard lock(g_waitsLock);
         WaitsSetting() = waits;
-        unsaved = true;
+        g_waitsUnsaved = true;
     }
-    ImGui::Unindent();
-    ImGui::PopID();
+}
+} // namespace
+
+void ItemWaits::BindSettings() {
+    SettingsMenu::Bind("local_vs.item_waits", {.shown = [] { return !RuntimeProduct::IsRetroRewind(); },
+                                               .changed = [] {
+                                                   std::lock_guard lock(g_waitsLock);
+                                                   return WaitsSetting() != UsualWaits();
+                                               },
+                                               .reset = [] {
+                                                   {
+                                                       std::lock_guard lock(g_waitsLock);
+                                                       WaitsSetting() = UsualWaits();
+                                                   }
+                                                   g_waitsUnsaved = true;
+                                                   SaveWaits();
+                                               },
+                                               .draw = DrawWaits,
+                                               .leave = SaveWaits});
 }

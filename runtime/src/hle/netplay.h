@@ -171,7 +171,7 @@ constexpr uint32_t kWfcRoomDelay = 4;           // input delay in race frames
 constexpr uint32_t kWorldwideRacers = 24;       // Worldwide rooms: humans and CPUs to fill (user, 04.12.2026)
 constexpr uint32_t kWfcGpRaces = 4;             // races per GP (their points add up), like a cup: the default
 constexpr uint32_t kWfcGpRacesMax = 32;
-// A friend room's GP length: the host's setting ([netplay] gp_races, F10 > Local VS), which the host
+// A friend room's GP length: the host's setting ([netplay] gp_races, F10 > Online), which the host
 // takes at each GP's start and sends with every race of it ("netplay:gp_races="). GpRaces: this
 // race's GP (every game of the race, from the host's Start). 18.12.2026, user: "a setting to choose
 // how many races".

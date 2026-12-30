@@ -16,8 +16,8 @@
 
 #include "hle/base_skins.h"
 #include "hle/chaos.h"
-#include "hle/fps_note.h"
 #include "save_state.h"
+#include "settings_menu.h"
 
 #include "abi_bridge.h"
 #include "boot_race.h"
@@ -34,14 +34,16 @@
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "runtime_product.h"
 
-#include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <stdexcept>
 #include <numeric>
 #include <string>
@@ -713,67 +715,27 @@ bool Chaos::ParseArgument(std::string_view arg) {
     return true;
 }
 
-void Chaos::DrawSettings() {
-    ImGui::TextUnformatted("Offline races, from the next race on. Extreme values can break a race: that is part of the fun.");
-    bool any = false;
+// Their names in the F10 menu are in settings_menu_table.cpp, as "chaos.<key>".
+void Chaos::BindSettings() {
     for (uint32_t i = 0; i < kOptions; ++i) {
         const Entry& e = kEntries[i];
-        int value = ChaosSetting(i);
-        bool changed = false;
-        ImGui::PushID(int(i));
-        ImGui::SetNextItemWidth(260);
-        if (i == kItem) {
-            const std::string now = value == -1 ? "The game's own" : value == -2 ? "Completely random" : value < int(kChaosItems.size()) ? std::string("Only ") + kChaosItems[size_t(value)] : "?";
-            if (ImGui::BeginCombo(e.label, now.c_str())) {
-                for (int choice = -2; choice < int(kChaosItems.size()); ++choice) {
-                    const char* name = choice == -2 ? "Completely random" : choice == -1 ? "The game's own" : kChaosItems[size_t(choice)];
-                    if (ImGui::Selectable(name, choice == value)) { value = choice; changed = true; }
-                }
-                ImGui::EndCombo();
-            }
-        } else if (i == kEveryoneWho) {
-            constexpr std::array<const char*, 4> kWho{{"Everybody", "The light characters", "The medium characters", "The heavy characters"}};
-            changed = ImGui::Combo(e.label, &value, kWho.data(), int(kWho.size()));
-        } else if (i == kKnockoutHit) {
-            constexpr std::array<const char*, 4> kHits{{"No", "By any hit but lightning and POW", "By an explosion", "By any hit, lightning and POW too"}};
-            changed = ImGui::Combo(e.label, &value, kHits.data(), int(kHits.size()));
-        } else if (i == kAllLand) {
-            constexpr std::array<const char*, 3> kLand{{"With more than 12 racers", "No", "Yes, with 12 racers or fewer too"}};
-            int choice = value + 1;
-            changed = ImGui::Combo(e.label, &choice, kLand.data(), int(kLand.size()));
-            value = choice - 1;
-        } else if (i == kEveryone) {
-            constexpr std::array<const char*, 4> kNames{{"Nothing", "A star", "A Mega Mushroom", "A Bullet Bill"}};
-            changed = ImGui::Combo(e.label, &value, kNames.data(), int(kNames.size()));
-        } else if (e.low == 0 && e.high == 1) {
-            bool on = value != 0;
-            changed = ImGui::Checkbox(e.label, &on);
-            value = on ? 1 : 0;
-        } else {
-            const bool logarithmic = e.high >= 200 && e.normal == 100;
-            changed = ImGui::SliderInt(e.label, &value, e.low, e.high, i == kCc && value == 0 ? "The game's own" : "%d",
-                                       ImGuiSliderFlags_AlwaysClamp | (logarithmic || i == kCc ? ImGuiSliderFlags_Logarithmic : 0));
-            if (i == kCc && value != 0) { ImGui::SameLine(); ImGui::Text("x%.1f", SpeedFactor(value)); }
+        SettingsMenu::Value value{.get = [i] { return ChaosSetting(i); },
+                                  .set = [i](int to) {
+                                      g_chaosRunSet[i] = false;
+                                      Settings()[i] = to;
+                                      RuntimeConfigFile::WriteSetting("chaos", kEntries[i].key, std::to_string(to));
+                                  },
+                                  .normal = e.normal, .low = e.low, .high = e.high};
+        if (i == kCc) {
+            value.note = [] {
+                std::array<char, 48> text{};
+                if (const int cc = ChaosSetting(kCc); cc != 0) std::snprintf(text.data(), text.size(), "%.1f times as fast as 150cc.", SpeedFactor(cc));
+                return std::string(text.data());
+            };
         }
-        if (e.help[0] != '\0' && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", e.help);
-        if (i == kRain) FpsNote("FPS: 10 items a second make a race about 30% slower with 255 racers, 15% with 504.");
-        ImGui::PopID();
-        if (changed) {
-            g_chaosRunSet[i] = false;
-            Settings()[i] = value;
-            RuntimeConfigFile::WriteSetting("chaos", e.key, std::to_string(value));
+        if (i == kRainCloud || i == kRainPower) {
+            value.note = [] { return std::string(ChaosSetting(kAllLand) == 0 ? "\"Every item can lie on the road\" (Items) is off." : ""); };
         }
-        any |= value != e.normal;
+        SettingsMenu::Bind(std::string("chaos.") + e.key, std::move(value));
     }
-    ImGui::BeginDisabled(!any);
-    if (ImGui::Button("Everything back to normal")) {
-        for (uint32_t i = 0; i < kOptions; ++i) {
-            if (ChaosSetting(i) == kEntries[i].normal) continue;
-            g_chaosRunSet[i] = false;
-            Settings()[i] = kEntries[i].normal;
-            RuntimeConfigFile::WriteSetting("chaos", kEntries[i].key, std::to_string(kEntries[i].normal));
-        }
-    }
-    ImGui::EndDisabled();
-    ImGui::TextUnformatted("Ctrl+click a slider to type a number.");
 }

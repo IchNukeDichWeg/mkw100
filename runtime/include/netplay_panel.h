@@ -6,7 +6,8 @@
 namespace NetplayPanel {
 // settings_overlay::Draw, every presented frame (ImGui's thread).
 void Draw();
-// The panel is on screen: the game's controls are off, as with the settings bar.
+// The panel is on screen: the game's controls are off, as with the F10 menu.
 bool Visible();
 void Open();
+void BindSettings();  // for the F10 menu (settings_menu.h): hosting and joining are on its Online page too
 } // namespace NetplayPanel

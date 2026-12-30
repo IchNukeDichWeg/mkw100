@@ -63,7 +63,7 @@ reads it:
 
 ## Setting
 
-On by default: an empty or missing folder changes nothing. F10 > VS settings has **My Stuff
+On by default: an empty or missing folder changes nothing. F10 > Screen and sound > Advanced has **My Stuff
 folder: replacement files (needs restart)**, which also shows how many files were loaded;
 `[local_vs] my_stuff = false` in `Config.toml` is the same switch. The folder is read at start, so
 changes (new files, the switch) apply from the next start.

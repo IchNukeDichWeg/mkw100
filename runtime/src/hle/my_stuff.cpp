@@ -14,14 +14,14 @@
 // next start. Every replacement is logged as "[my-stuff] /disc/path <- host file".
 //
 // On by default: an empty or missing folder changes nothing. [local_vs] my_stuff = false (or the
-// checkbox in F10 > VS settings) switches it off; MKW100_MY_STUFF=<folder> or =0 overrides both.
+// checkbox in F10 > Screen and sound) switches it off; MKW100_MY_STUFF=<folder> or =0 overrides both.
 
 #include "hle/my_stuff.h"
 
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "settings_menu.h"
 
-#include <imgui.h>
 
 #include <atomic>
 #include <cstdlib>
@@ -81,25 +81,20 @@ void MyStuff::SetReplacedCount(unsigned replaced, unsigned unmatched) {
     g_unmatched = unmatched;
 }
 
-void MyStuff::DrawSetting() {
-    if (g_chosen.load() < 0) g_chosen = BootOn() ? 1 : 0;
-    bool on = g_chosen.load() == 1;
-    if (ImGui::Checkbox("My Stuff folder: replacement files (needs restart)", &on)) {
-        g_chosen = on ? 1 : 0;
-        RuntimeConfigFile::WriteSetting("local_vs", "my_stuff", on ? "true" : "false");
-    }
-    const std::string folder = RuntimeConfigFile::PathToUtf8(Folder());
-    if (!on) {
-        ImGui::TextUnformatted("Off: the game and its mod load only their own files.");
-    } else if (g_applied.load()) {
-        ImGui::Text("%u file(s) replaced from %s", g_replaced.load(), folder.c_str());
-        if (g_unmatched.load() != 0) {
-            ImGui::Text("%u file(s) there match no game file and are not used (see the log).", g_unmatched.load());
-        }
-    } else {
-        ImGui::Text("Put .szs / .brstm / other game files in %s", folder.c_str());
-    }
-    if (on != BootOn()) {
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Close and start the game again: My Stuff loads only at start.");
-    }
+void MyStuff::BindSettings() {
+    SettingsMenu::Bind("local_vs.my_stuff", {
+        .get = [] { return g_chosen.load() < 0 ? int(BootOn()) : g_chosen.load(); },
+        .set = [](int to) {
+            g_chosen = to;
+            RuntimeConfigFile::WriteSetting("local_vs", "my_stuff", to != 0 ? "true" : "false");
+        },
+        .normal = 1,
+        .note = [] {
+            const std::string folder = RuntimeConfigFile::PathToUtf8(Folder());
+            if (g_chosen.load() == 0 || (g_chosen.load() < 0 && !BootOn())) return std::string("Off: the game and its mod load only their own files.");
+            if (!g_applied.load()) return "Put .szs, .brstm and other game files in " + folder;
+            std::string text = std::to_string(g_replaced.load()) + " files replaced from " + folder;
+            if (g_unmatched.load() != 0) text += "\n" + std::to_string(g_unmatched.load()) + " files there match no game file and are not used (see the log).";
+            return text;
+        }});
 }

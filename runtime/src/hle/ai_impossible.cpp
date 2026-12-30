@@ -1,4 +1,4 @@
-// mkw100: "Impossible" CPUs, a difficulty above Hard (F10 > Local VS, or --race-impossible).
+// mkw100: "Impossible" CPUs, a difficulty above Hard (F10 > Race, or --race-impossible).
 //
 // AI::Params::Load (0x8073ACA8) picks the CPU parameters from two files in Race/Common.szs by
 // the race's cpuMode (settings +0x14, 0 Easy, 1 Normal, 2 Hard; 3 is CPU_NONE, so no 4th mode):

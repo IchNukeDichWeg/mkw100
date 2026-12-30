@@ -3,7 +3,7 @@
 The wider plan: `fps-plan.md`.
 
 Offline GP and VS races of more than 12 racers in the base game update their karts on several CPU cores. To turn it off: F10 >
-Local VS > "Use several CPU cores for the karts", or `several_cores = false` under `[local_vs]` in `Config.toml`. It takes effect
+Race > Advanced > "Use several CPU cores for the karts", or `several_cores = false` under `[local_vs]` in `Config.toml`. It takes effect
 at once. The race should come out the same either way.
 
 It uses half of the threads the PC has, less one, and at most six: 6 on an 8-core CPU, 5 on a 6-core one, 3 on a 4-core one. More than

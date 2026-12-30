@@ -25,7 +25,7 @@ void OnNewScene();
 // tags have only character names for CPUs.
 void NameOnPane(CpuContext* ctx, uint32_t control, uint32_t pane, uint32_t racer);
 
-// The "CPU racers as Miis" choice on the VS settings page.
-void DrawSetting();
+// "Computer racers as Miis" in the F10 menu (settings_menu.h).
+void BindSettings();
 
 } // namespace MiiRacers

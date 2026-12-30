@@ -36,7 +36,7 @@ from values that play well; racers, laps and the rest stay. On the command line 
 fits) and how many of them. The numbers are shares, the field is always full: `Bowser, Daisy` is half and half, `any on Quacker` puts everybody on the Quacker,
 `3 Peach, 1 Funky Kong on Flame Runner` is three to one. You are not counted in, so against 1000 racers it is 999 that are shared out. The kinds are mixed all over the
 start grid; with `, together` at the end each kind stands in one block, the first in front. Vehicles go by the American or the PAL name (Flame Runner is the Bowser Bike).
-For races from the game's menus the same is in F10, VS, "Choose who the computer racers are" (`rivals` under `[local_vs]` in Config.toml), from the next series on:
+For races from the game's menus the same is in F10, Racers, "Choose who the computer racers are" (`rivals` under `[local_vs]` in Config.toml), from the next series on:
 Grand Prix, VS and battle, offline.
 
 **Teams with their own characters and vehicles** (more than 12 racers): put a colour behind each kind, `1000 Mario for red, 1000 Luigi on Mach Bike for green`. The
@@ -198,4 +198,4 @@ Item boxes: `extra_boxes.cpp` adds entries to the track's list of objects before
 series' racers in `local_vs.cpp` for one from the menus.
 
 `MKW100_TEST_STUDIO=<race frame>:<command>,...` works the panel in tests (commands in `race_studio.cpp`). `MKW100_TEST_SHOW=panel` or `=chaos` starts with the
-panel or the Chaos page open, for pictures of them.
+panel or the F10 menu at Chaos open, for pictures of them.

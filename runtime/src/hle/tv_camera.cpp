@@ -279,7 +279,7 @@ void TvCamera::DrawSettings() {
     if (Current() != kLeader) return;
     const auto seconds = [](const char* label, int least, int most, std::atomic<uint32_t>& steps) {
         int value = int(steps.load() / 60);
-        ImGui::SetNextItemWidth(260);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 18.0f);
         if (ImGui::SliderInt(label, &value, least, most, value == 0 ? "Off" : "%d s", ImGuiSliderFlags_AlwaysClamp)) steps = uint32_t(value) * 60;
     };
     seconds("Stay with one who lost the lead", 0, 60, g_tvStay);

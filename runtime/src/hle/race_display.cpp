@@ -18,6 +18,7 @@
 #include "memory.h"
 #include "runtime_log.h"
 #include "save_state.h"
+#include "settings_menu.h"
 #include "race_recorder.h"
 #include "runtime_config.h"
 #include "video_caption.h"
@@ -237,12 +238,21 @@ void RaceDisplay::DrawHud() {
     draw(view.below, place.belowSize, place.belowTop, IM_COL32(235, 235, 235, 255));
 }
 
+namespace {
+void DisplaySetLabel(int label) {
+    g_displayLabel = label;
+    RuntimeConfigFile::WriteSetting("local_vs", "view_label", RuntimeConfigFile::FormatString(kDisplayLabelWords[size_t(label)]));
+}
+} // namespace
+
 void RaceDisplay::DrawSetting() {
     int label = g_displayLabel;
     ImGui::SetNextItemWidth(260);
-    if (!ImGui::Combo("Say whose view it is", &label, kDisplayLabelNames.data(), int(kDisplayLabelNames.size()))) return;
-    g_displayLabel = label;
-    RuntimeConfigFile::WriteSetting("local_vs", "view_label", RuntimeConfigFile::FormatString(kDisplayLabelWords[size_t(label)]));
+    if (ImGui::Combo("Say whose view it is", &label, kDisplayLabelNames.data(), int(kDisplayLabelNames.size()))) DisplaySetLabel(label);
+}
+
+void RaceDisplay::BindSettings() {
+    SettingsMenu::Bind("local_vs.view_label", {.get = [] { return int(g_displayLabel); }, .set = DisplaySetLabel, .high = kLabels - 1});
 }
 
 RaceDisplay::MapMarker::MapMarker(CpuContext* ctx, uint32_t marker, uint32_t racer) {

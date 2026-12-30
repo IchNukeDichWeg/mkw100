@@ -14,6 +14,8 @@ namespace RaceStudio {
 // --race-help=<lap>:<item or repeat=...>,...: help for the player's racer from a lap on (boot_race.cpp).
 bool ParseArgument(std::string_view arg);
 
+void BindSettings();  // for the F10 menu (settings_menu.h)
+
 // The window and the keys (settings_overlay.cpp).
 void DrawPanel();
 void HandleKey(uint32_t scancode, bool down);  // SDL_Scancode

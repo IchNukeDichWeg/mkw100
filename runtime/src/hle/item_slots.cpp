@@ -25,6 +25,7 @@
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "settings_menu.h"
 
 #include <imgui.h>
 
@@ -197,20 +198,26 @@ bool ItemSlots_ParseArgument(std::string_view arg) {
     return take("--item-odds=", true, true) || take("--item-odds-you=", true, false) || take("--item-odds-cpu=", false, true);
 }
 
-// F10 > Local VS, folded away under "Item odds".
-void ItemSlots_DrawSettings() {
-    static bool unsaved = false;
-    static int parts = -1, whose = 0;
-    if (unsaved && !ImGui::IsAnyItemActive()) {  // not at every key while a number is typed
-        std::array<std::string, 2> text;
-        {
-            std::lock_guard lock(g_oddsLock);
-            for (size_t w = 0; w < 2; ++w) text[w] = OddsText(OddsSettings()[w]);
-        }
-        RuntimeConfigFile::WriteSetting("local_vs", "item_odds_you", RuntimeConfigFile::FormatString(text[kOddsYou]));
-        RuntimeConfigFile::WriteSetting("local_vs", "item_odds_cpu", RuntimeConfigFile::FormatString(text[kOddsCpu]));
-        unsaved = false;
+// F10, Items, "Item odds" (settings_menu.h).
+namespace {
+bool g_oddsUnsaved = false;
+void SaveItemOdds() {
+    if (!g_oddsUnsaved) return;
+    std::array<std::string, 2> text;
+    {
+        std::lock_guard lock(g_oddsLock);
+        for (size_t w = 0; w < 2; ++w) text[w] = OddsText(OddsSettings()[w]);
     }
+    RuntimeConfigFile::WriteSetting("local_vs", "item_odds_you", RuntimeConfigFile::FormatString(text[kOddsYou]));
+    RuntimeConfigFile::WriteSetting("local_vs", "item_odds_cpu", RuntimeConfigFile::FormatString(text[kOddsCpu]));
+    g_oddsUnsaved = false;
+}
+int g_oddsParts = -1;  // different ones for the front, middle and back: 1; -1: go by what is set
+
+void DrawItemOdds(float) {
+    static int whose = 0;
+    int& parts = g_oddsParts;
+    if (!ImGui::IsAnyItemActive()) SaveItemOdds();  // not at every key while a number is typed
     std::array<ItemOdds, 2> odds;
     bool thisRun = false;
     {
@@ -220,13 +227,6 @@ void ItemSlots_DrawSettings() {
     }
     const bool usual = odds[kOddsYou] == UsualOdds() && odds[kOddsCpu] == UsualOdds();
     static constexpr ImVec4 kFieldItemColour(1.0f, 0.75f, 0.45f, 1.0f);
-    static const bool show = [] { const char* v = std::getenv("MKW100_TEST_SHOW"); return v != nullptr && std::string_view(v) == "odds"; }();
-    if (show) ImGui::SetNextItemOpen(true);  // for a picture (settings_overlay.cpp)
-    const bool open = ImGui::CollapsingHeader(usual ? "Item odds###itemodds" : "Item odds (your own)###itemodds");
-    if (show) ImGui::SetScrollHereY(0.0f);
-    if (!open) return;
-    ImGui::PushID("itemodds");
-    ImGui::Indent();
     ImGui::TextUnformatted("1 = its usual rate, 2 = about twice that, 0 = never. Offline, from the next race.");
     ImGui::TextUnformatted("The usual rate is not the same for you and computer racers, so 1 and 1 does not mean equal:");
     ImGui::PushStyleColor(ImGuiCol_Text, kFieldItemColour);
@@ -263,7 +263,7 @@ void ItemSlots_DrawSettings() {
     const auto field = [&](int id, double& times) {  // whether it was changed
         ImGui::TableNextColumn();
         ImGui::PushID(id);
-        ImGui::SetNextItemWidth(130);
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.5f);
         const bool own = times != 1.0;
         if (own) ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.85f, 0.3f, 1.0f));
         const bool edited = ImGui::InputDouble("##times", &times, 0.5, 0.0, "%.4g");
@@ -272,6 +272,7 @@ void ItemSlots_DrawSettings() {
         if (edited) times = times >= 0.0 ? std::min(times, kMostOdds) : 0.0;
         return edited;
     };
+    ImGui::PushTextWrapPos(-1.0f);  // text in a table's columns does not wrap
     if (ImGui::BeginTable("odds", byPart ? 4 : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) {
         ImGui::TableSetupColumn("Item");
         for (const char* name : {byPart ? "Front third" : "You", byPart ? "Middle third" : "Computer racers"}) ImGui::TableSetupColumn(name);
@@ -302,13 +303,31 @@ void ItemSlots_DrawSettings() {
         }
         ImGui::EndTable();
     }
+    ImGui::PopTextWrapPos();
     if (changed) {
         std::lock_guard lock(g_oddsLock);
         OddsSettings() = odds;
-        unsaved = true;
+        g_oddsUnsaved = true;
     }
-    ImGui::Unindent();
-    ImGui::PopID();
+}
+} // namespace
+
+void ItemSlots_BindSettings() {
+    SettingsMenu::Bind("local_vs.item_odds", {.changed = [] {
+                                                  std::lock_guard lock(g_oddsLock);
+                                                  return OddsSettings()[kOddsYou] != UsualOdds() || OddsSettings()[kOddsCpu] != UsualOdds();
+                                              },
+                                              .reset = [] {
+                                                  {
+                                                      std::lock_guard lock(g_oddsLock);
+                                                      OddsSettings() = {UsualOdds(), UsualOdds()};
+                                                  }
+                                                  g_oddsParts = 0;
+                                                  g_oddsUnsaved = true;
+                                                  SaveItemOdds();
+                                              },
+                                              .draw = DrawItemOdds,
+                                              .leave = SaveItemOdds});
 }
 
 // void ItemSlotTable::remap(ItemSlotTable* this, {u32 rows; u16* table;}* table)

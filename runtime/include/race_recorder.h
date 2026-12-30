@@ -7,7 +7,7 @@
 #include <string>
 #include <string_view>
 
-// mkw100: records races as video files ([video] record_races, F10, Graphics; off by default).
+// mkw100: records races as video files ([video] record_races, F10, Recording; off by default).
 //
 // Every picture the game draws gets the time of its race step, 60 to a second, and the sound is made at the pace of
 // the race. So the video is smooth and at normal speed however slowly the game runs, and no step of the race is

@@ -14,7 +14,7 @@ const std::vector<SettingsMenu::Row>& SettingsMenu::Table() {
     static constexpr const char* kNextRace = "Offline, from the next race.";
     static const std::vector<Row> rows{
         // ---- Race
-        {.group = Race, .key = "local_vs.players", .kind = Block, .help = "How many race, you included. From the next VS race or cup you start.",
+        {.group = Race, .key = "local_vs.players", .kind = Block, .help = "How many racers, you included. From the next VS race or cup you start.",
          .words = "racers racer count number of players field size"},
         {.group = Race, .key = "local_vs.laps", .kind = Slider, .label = "Laps", .help = "Offline Grand Prix and VS races, from the next race.",
          .least = "Default (3)"},

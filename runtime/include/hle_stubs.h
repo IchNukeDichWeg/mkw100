@@ -28,6 +28,7 @@ void VI_HLE_SetTurbo(bool on);
 bool VI_HLE_TurboEnabled();
 // The scheduler idle loop's retrace poll. Same as VI_HLE_PollRetrace unless lockstep is enabled.
 void VI_HLE_IdlePollRetrace(CpuContext* ctx);
+void VI_HLE_RetraceWhenIdle();
 // Single owner of the Aurora frame presentation sequence (seal, optional pace
 // to the VI retrace boundary, pre-warm the next frame). paceToRetrace is true
 // for the GXCopyDisp producer path and false for retrace-context presents.

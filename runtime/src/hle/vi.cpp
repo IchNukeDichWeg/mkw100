@@ -300,12 +300,17 @@ static std::atomic<bool> s_presentSequenceActive{false};
 // A guest thread may wait inside of both, see SwitchToThread.
 MKW_SAVE_STATE(s_inAdvanceRetrace, s_presentSequenceActive);
 
+// The next retrace is due as soon as the guest idles, see VI_HLE_RetraceWhenIdle. Game thread only.
+bool s_retraceWhenIdle = false;
+MKW_SAVE_STATE(s_retraceWhenIdle);
+
 void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool serviceAurora) {
     // Prevent re-entry - this can happen if OSWakeupThread triggers SelectThread
     // which goes idle and calls ProcessTimerEvents again
     if (s_inAdvanceRetrace.exchange(true)) {
         return;
     }
+    s_retraceWhenIdle = false;
     
     uint32_t preCb = 0;
     uint32_t postCb = 0;
@@ -494,9 +499,23 @@ bool VI_HLE_LockstepEnabled() {
     return s_lockstep.load(std::memory_order_acquire);
 }
 
+// For a guest that is about to wait for a retrace though its frame is late already.
+void VI_HLE_RetraceWhenIdle() {
+    if (!s_lockstep.load(std::memory_order_acquire)) s_retraceWhenIdle = true;
+}
+
 void VI_HLE_IdlePollRetrace(CpuContext* ctx) {
     if (!s_lockstep.load(std::memory_order_acquire)) {
         VI_HLE_PollRetrace(ctx);
+        if (s_retraceWhenIdle) {
+            // The clock's own retraces stay where they are.
+            Clock::time_point last;
+            {
+                std::lock_guard<std::mutex> lock(g_viMutex);
+                last = g_vi.lastRetrace;
+            }
+            AdvanceRetrace(ctx, last, true);
+        }
         return;
     }
     Clock::time_point target;

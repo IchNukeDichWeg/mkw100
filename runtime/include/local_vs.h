@@ -24,6 +24,8 @@ void FinishRace(CpuContext* ctx, uint32_t ms);
 bool ParseEndAfterFirst(std::string_view arg);
 // Adaptive frame skip past 12 racers: 30 FPS rendering while the race cannot keep 60, every race frame.
 void AdaptiveFramerate(CpuContext* ctx);
+// As a frame begins: one that is late does not wait for the next retrace.
+void LateFrame(CpuContext* ctx);
 // The running race at half rendering rate (on) or as AdaptiveFramerate has it (off), for a netplay
 // watcher catching up (netplay.cpp). ctx null: only lets AdaptiveFramerate decide again.
 void ForceHalfRate(CpuContext* ctx, bool on);

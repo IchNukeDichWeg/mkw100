@@ -314,7 +314,9 @@ MKW_MEMORY_FORCE_INLINE uint8_t* ResolveRangeHost(uint32_t base, int32_t minOffs
 MKW_MEMORY_FORCE_INLINE uint8_t* ResolveStackRangeHost(uint32_t address, uint32_t length) {
     constexpr uint32_t window = GuestFlat::kFlatMaxDisplacement - GuestFlat::kFlatMinDisplacement + 1;
     static_assert(!GuestFlat::kFlatFoldsDisplacement || window <= GuestFlat::kFlatWrapGuardSize);
-    if (GuestFlat::RequiresCheckedAccess() || length == 0 || length > window) return nullptr;
+    if (length == 0 || length > window) return nullptr;
+    // The page tables answer for the stack as for any other range. Before, every access to it was a call on Apple silicon.
+    if (GuestFlat::RequiresCheckedAccess()) return ResolveRangeHost(address, 0, length, true, true);
     if constexpr (!GuestFlat::kFlatFoldsDisplacement) {
         if (address > UINT32_MAX - (length - 1)) return nullptr;
     }

@@ -119,7 +119,7 @@ a Wii: the game calculates the next step after it has copied the picture (`EGG::
 calls `GXDrawDone` only after that (`endFrame`).
 
 1,024 racers on Luigi Circuit, 30 pictures a second, on a Mac with an M5 Pro: 35.8 to 38.6 steps a second
-(four races each, +2.9 ± 0.6, built together with the pull requests 40 to 45 and the branch `effects-ahead`). The race is the
+(four races each, +2.9 ± 0.6, built together with the pull requests 40 to 45). The race is the
 same. Pictures from 12 and 255 racers with and without the setting differ no more than those of two races without it.
 
 Off by default because it has not been tried on Windows, and because the order above is the only proof that

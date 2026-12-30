@@ -53,7 +53,9 @@ on the number of cores, so a kart here waits for exactly the earlier karts that 
      if none of them asks. Which floors move is looked up before each loop;
    - if it asks a floor of which it has not listed the triangles in this loop.
 
-   Until 30.12.2026 every kart near a moving floor waited for all earlier karts.
+   Until 30.12.2026 every kart near a moving floor waited for all earlier karts. Without that, on an M5 Pro with six threads and
+   1,000 racers on the course's grid, no window: Toad's Factory 27.6 -> 38.8 steps a second, Coconut Mall 36.3 -> 37.8 (means of two
+   runs, less than 1% apart). With 255 racers both ways reach 60, and one of the two loops takes 3.0 -> 1.3 ms and 2.1 -> 1.3 ms.
 8. **The item roulette** reads one state bit of every other kart. It gets the bits noted at the start of the loop, or the new ones for
    the karts before it, instead of waiting for everybody.
 

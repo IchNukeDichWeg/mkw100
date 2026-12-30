@@ -12,6 +12,7 @@ bool ParseArgument(std::string_view arg);  // --item-waits=lightning:60,pow:0, f
 void BeforeUpdate();                       // round Item::Manager::Update (item_fever.cpp), which counts the waits down
 void AfterUpdate();
 void BeforeChoice(uint32_t slotData);      // before an item is chosen for a box (item_limits.cpp)
+int32_t Frames(uint32_t at);                // the wait that belongs to this place in ItemSlotData, for the human racers' own (item_limits.cpp)
 void DrawSettings();                       // F10 > Local VS
 
 } // namespace ItemWaits

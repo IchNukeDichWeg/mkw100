@@ -187,6 +187,16 @@ static bool IsDvdDataRoot(const fs::path& path) {
     FailDvd("dvd_root", "DVD data is unavailable", details);
 }
 
+static const char* RegionName(char letter) {
+    switch (letter) {
+    case 'P': return "European (PAL)";
+    case 'E': return "American (NTSC-U)";
+    case 'J': return "Japanese (NTSC-J)";
+    case 'K': return "Korean (NTSC-K)";
+    default: return "unknown";
+    }
+}
+
 static const fs::path& GetDvdRoot() {
     std::call_once(g_dvdRootOnce, []() {
         const fs::path path = RuntimeConfigFile::ResolvedDvdRoot();
@@ -206,9 +216,10 @@ static const fs::path& GetDvdRoot() {
             }
             if (std::memcmp(id, "RMC", 3) == 0 && id[3] != ::GuestRegion::CurrentFacts().letter) {
                 FailDvd("dvd_region_mismatch", "DVD region mismatch",
-                        std::string("Configured DVD root has disc ID '") + id +
-                        "', but this build was compiled for region " + ::GuestRegion::CurrentFacts().gameId +
-                        ".\nThe extracted game assets must match the region of the compiled executable.");
+                        std::string("The game files are from another region.\n\nFound: the ") + RegionName(id[3]) +
+                        " version, " + id + "\nNeeded: the " + RegionName(::GuestRegion::CurrentFacts().letter) +
+                        " version, " + ::GuestRegion::CurrentFacts().gameId + "\n\nFolder: " + HostPathText(path) +
+                        "\n\nPoint [paths] dvd_root in Config.toml to the extracted DATA folder of the needed version.");
             }
         }
         g_dvdRoot = path;

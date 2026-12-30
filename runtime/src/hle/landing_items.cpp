@@ -47,6 +47,8 @@
 #include <utility>
 #include <vector>
 
+void ItemLimits_PickedUp(uint32_t itemPlayer, uint32_t object);  // item_limits.cpp
+
 namespace {
 
 constexpr uint32_t kLandingRaceinfo = 0x809BD730;     // Raceinfo*: players +0xC
@@ -120,15 +122,18 @@ bool LandingGive(CpuContext* ctx, uint32_t player, uint32_t racer, uint32_t kind
     case kLightningObj:
         LandingCall(ctx, 0x807B7C20, racer);  // Item::ObjThunder::ApplyToPlayers
         if (Memory::IsObjectRam(slots)) LandingCall(ctx, 0x807BB9BC, slots);  // as the item: no other one from a box for a while
+        ItemLimits_PickedUp(player, kind);
         RaceMoments::Lightning();
         return true;
     case kBlooperObj:
         LandingCall(ctx, 0x807A9128, Memory::Read32(kLandingGessoManager), racer);  // Item::GessoMgr::DeployBlooper; one at a time
         if (Memory::IsObjectRam(slots)) LandingCall(ctx, 0x807BB9D4, slots);
+        ItemLimits_PickedUp(player, kind);
         return true;
     case kPowObj:
         LandingCall(ctx, 0x807B1DB4, Memory::Read32(kLandingPowManager), racer);  // Item::PowMgr::DeployPow; one at a time
         if (Memory::IsObjectRam(slots)) LandingCall(ctx, 0x807BB9E0, slots);
+        ItemLimits_PickedUp(player, kind);
         return true;
     case kMegaObj:
         if (LandingBusy(player)) return LandingIntoHand(ctx, player, kMegaItem);

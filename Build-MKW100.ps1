@@ -204,11 +204,22 @@ try {
     $rel = Join-Path $assets 'StaticR.rel'
     if (-not (Test-Path $dol)) { Copy-Item -LiteralPath (Join-Path $OriginalWorkspace 'Assets\main.dol') -Destination $dol }
     if (-not (Test-Path $rel)) { Copy-Item -LiteralPath (Join-Path $OriginalWorkspace 'Assets\StaticR.rel') -Destination $rel }
-    $expectedDol = '80d18895b39c63bd80f457398bfcbb91b7d16ac116a41a88967e954080155b05'
-    $expectedRel = '16d9d146112541fefea701ecb5bc1a496f9d50e4a752fbb5b6778e7c6399f67d'
-    if ((Get-FileHash $dol -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedDol -or
-        (Get-FileHash $rel -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedRel) {
-        throw 'Clean PAL RMCP01 DOL/REL checksum mismatch; refusing translation.'
+    . (Join-Path $Repo 'Launcher\NativeBuildFlags.ps1')
+    $discData = Join-Path $InstallRoot 'GameAssets\DATA'
+    $problem = Get-MkwGameFilesProblem $Repo $assets $discData 'RMCP01'
+    $installAssets = Join-Path $OriginalWorkspace 'Assets'
+    if ($problem -and (Test-Path -LiteralPath (Join-Path $installAssets 'main.dol')) -and (Test-Path -LiteralPath (Join-Path $installAssets 'StaticR.rel'))) {
+        # The checkout's copies are from its first build. The install may have the right disc by now.
+        $installProblem = Get-MkwGameFilesProblem $Repo $installAssets $discData 'RMCP01'
+        if (-not $installProblem) {
+            Copy-Item -LiteralPath (Join-Path $installAssets 'main.dol') -Destination $dol -Force
+            Copy-Item -LiteralPath (Join-Path $installAssets 'StaticR.rel') -Destination $rel -Force
+            Record 'Assets: the old copies were not from a clean PAL disc; replaced with the WiiCompiled install''s, which are.'
+        }
+        $problem = $installProblem
+    }
+    if ($problem) {
+        throw ($problem + "`nMKW100 only works with the European (PAL) version, also where WiiCompiled itself accepts others. Run the WiiCompiled installer again with an unmodified PAL disc image, then this one.")
     }
     if ($useSubmodule) {
         Record 'Aurora: the repo''s aurora-main submodule'
@@ -298,7 +309,6 @@ try {
         exit 0
     }
     $bin = Join-Path $Toolkit 'llvm-mingw\bin'
-    . (Join-Path $Repo 'Launcher\NativeBuildFlags.ps1')
     $auroraDir = Join-Path $Repo 'aurora-main'
     $auroraPatches = @(Get-ChildItem -LiteralPath (Join-Path $Repo 'patches\aurora') -Filter '*.patch' -File -ErrorAction SilentlyContinue | Sort-Object Name)
     if ($auroraPatches.Count -gt 0) {

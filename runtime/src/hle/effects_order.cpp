@@ -27,6 +27,8 @@
 
 #include <cstdint>
 
+void EffectPools_Frame();  // effect_pools.cpp
+
 namespace {
 
 // Effects::Sub9d8
@@ -104,6 +106,7 @@ bool g_logged = false;
 } // namespace
 
 extern "C" void EffectsOrder_Update_8067de14(CpuContext* ctx) {
+    if (ctx->gpr[4] == 0) EffectPools_Frame();
     if (!WideBytes::Enabled()) {
         MKW_GUEST_NEXT(8067DE14)(ctx);
         return;

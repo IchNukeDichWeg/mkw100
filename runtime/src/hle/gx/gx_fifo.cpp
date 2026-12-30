@@ -610,6 +610,10 @@ parseBufferedPackets:
             const uint32_t listSize = ReadBE32(data + 5);
             if (!consumeBytes(9, sink)) break;
             if (listAddr != 0 && listSize > 0) {
+                if (GxWorker::OnWorker()) {
+                    TraceSailDraw(listAddr, listSize);
+                    TraceModelDraw(listAddr, true);
+                }
                 GX__CallDisplayList_80172f64(listAddr, listSize);
             }
             continue;

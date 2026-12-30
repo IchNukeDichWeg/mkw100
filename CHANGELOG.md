@@ -4,7 +4,9 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes only.
 
-## Next version
+## 1.1.1 (not released yet)
+
+Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay as in the original game.
 
 ### New
 - **Waiting times of lightning, blue shells, POW Blocks and Bloopers**: how many seconds the item boxes give none after GO, and again after one was used. The game's own times are the default. (F10, Local VS, "Item waiting times"; `--item-waits=`)
@@ -14,9 +16,22 @@ Numbers: the middle one goes up with new features, the last one with fixes only.
 - **"OUT!" instead of "FINISH!"** on your screen when you are knocked out. A real finish still says "FINISH!".
 
 ### Changed
+- **Lightning, POW Blocks, Bloopers and blue shells** come out of your item boxes at the game's normal rate again past 12 racers. Computer racers still get them far less often. Offline.
+- **Item warnings** past 12 racers: a blue shell goes first, and stars or Mega Mushrooms behind you only show when they are close. (F10, Local VS, "Item warnings")
+- **Wrong game files**: the installer and the game now say what is wrong with them, what they found and that you need the PAL version.
 - **Item rain** drops only a fifth as many stars, Mega Mushrooms and Bullet Bills, and more ordinary items instead. (F10, Chaos, "Stars, megas and Bullet Bills in item rain"; 100% is as before)
 
 ### Fixed
+- The old position digits no longer flash at the start of a race or when your place changes quickly.
+- Your own lightning bolt, and explosions such as those of Moonview Highway's bomb cars, stayed invisible in big races.
+- The blue shell's warning beep went silent or stuttered in big races.
+- Warnings for stars and Mega Mushrooms behind you mostly stayed hidden past 12 racers.
+- Moonview Highway: past 12 racers, a car that has just hit you spares you for a moment again, as in the original game.
+- Retro Rewind: a battle without teams and with more than 12 racers no longer crashes after the results.
+- Online: you hear the shell warnings for your own racer, not the host's.
+- Results list: the D-pad scrolls with Retro Rewind and similar packs too, and keeps scrolling while held.
+- Installing no longer stops when a security notice is published for one of the build tools.
+- Mac: the packaged app lacked files that the game needs to start.
 - "The computer drives for me" (F9) dodges POW Blocks now, as the game's own computer racers do.
 - In big races, racers who start inside an item box could get lightning right at GO. Now the game's 30 seconds without it count for them too.
 - Computer racers of one chosen character with "Any vehicle" get all 12 vehicles of their weight, not only the standard kart and the standard bike.

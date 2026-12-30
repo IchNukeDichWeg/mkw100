@@ -143,6 +143,13 @@ void ItemWaits::BeforeChoice(uint32_t slotData) {
     WaitsWrite(slotData, WaitsNow());
 }
 
+int32_t ItemWaits::Frames(uint32_t at) {
+    const Waits waits = WaitsNow();
+    for (size_t i = 0; i < waits.size(); ++i)
+        if (kWaitItems[i].at == at) return int32_t(waits[i] * kWaitFrames);
+    return 0;
+}
+
 bool ItemWaits::ParseArgument(std::string_view arg) {
     constexpr std::string_view kStart = "--item-waits=";
     if (!arg.starts_with(kStart)) return false;

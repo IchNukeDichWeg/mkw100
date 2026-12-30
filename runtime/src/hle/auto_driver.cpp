@@ -320,6 +320,26 @@ void AutoDriver::FillPad(PADStatus& status, uint32_t player) {
         static const std::chrono::seconds ownPad{[] { const char* t = std::getenv("MKW100_TEST_RESULTS_PAD"); return t ? std::atoi(t) : 0; }()};
         const auto now = std::chrono::steady_clock::now();
         if (g_finishedAt == std::chrono::steady_clock::time_point{}) g_finishedAt = now;
+        // MKW100_TEST_RESULTS_DPAD=<seconds> (tests): that long after the finish, once, it uses the results list's D-pad:
+        // three taps down, down held for four seconds, right twice, left once, two taps up. "[local-vs] results: row" in the log.
+        static const int dpadAt = [] { const char* t = std::getenv("MKW100_TEST_RESULTS_DPAD"); return t ? std::atoi(t) : 0; }();
+        if (dpadAt > 0) {
+            static uint32_t dpadFrame = 0;
+            MKW_SAVE_STATE_OWN(dpadFrame);
+            if (now - g_finishedAt < std::chrono::seconds(dpadAt)) {
+                dpadFrame = 0;
+                return;
+            }
+            struct Press { uint32_t from, to; u16 button; };
+            static constexpr Press kPresses[] = {{0, 8, PAD_BUTTON_DOWN}, {40, 48, PAD_BUTTON_DOWN}, {80, 88, PAD_BUTTON_DOWN}, {140, 380, PAD_BUTTON_DOWN},
+                                                 {440, 448, PAD_BUTTON_RIGHT}, {480, 488, PAD_BUTTON_RIGHT}, {520, 528, PAD_BUTTON_LEFT},
+                                                 {560, 568, PAD_BUTTON_UP}, {600, 608, PAD_BUTTON_UP}};
+            const uint32_t at = dpadFrame++;
+            for (const Press& press : kPresses) {
+                if (at >= press.from && at < press.to) status.button = press.button;
+            }
+            return;
+        }
         if (now - g_finishedAt < ownPad) {
             if (own.err == PAD_ERR_NONE) status = own;
             return;

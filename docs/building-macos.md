@@ -152,7 +152,7 @@ translator emit-base-manifest \
      -o build/retro-wfc/binary/payload.RMCPD00.bin
 
    # Validate payload signature and integrity
-   translator validate-retro-wfc-payload --directory build/retro-wfc
+   translator validate-retro-wfc-payload --directory build/retro-wfc --game-id RMCP01
    ```
 
 3. Run Retro Rewind translation:

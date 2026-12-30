@@ -78,6 +78,7 @@ struct RuntimeUserConfig {
     std::optional<std::string> localVsTeamScoring;       // "average" or "total"
     std::optional<bool> localVsTeamHits;                 // items hit teammates (default true)
     std::optional<bool> localVsSpeedometer;              // HUD speedometer (default true)
+    std::optional<std::string> localVsWarnings;          // "all", "nearest" (default), "blue" (shell_warning.cpp)
     std::optional<std::string> localVsTeamColour;        // "random" or a colour name ("red".."cyan")
     std::optional<std::string> localVsTeamColourP2, localVsTeamColourP3, localVsTeamColourP4;  // split screen
     std::optional<bool> localVsTeamCustom;               // team_sizes instead of count/size
@@ -577,6 +578,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsTeamScoring = FindConfigValue<std::string>(document, "local_vs", "team_scoring");
     config.localVsTeamHits = FindConfigValue<bool>(document, "local_vs", "team_hits");
     config.localVsSpeedometer = FindConfigValue<bool>(document, "local_vs", "speedometer");
+    config.localVsWarnings = FindConfigValue<std::string>(document, "local_vs", "warnings");
     config.localVsTeamColour = FindConfigValue<std::string>(document, "local_vs", "team_colour");
     config.localVsTeamColourP2 = FindConfigValue<std::string>(document, "local_vs", "team_colour_p2");
     config.localVsTeamColourP3 = FindConfigValue<std::string>(document, "local_vs", "team_colour_p3");

@@ -477,7 +477,7 @@ void ResetBootOptions() {
 }
 int MaxOnlineRacers() { return std::min(MaxRacers(), 0xFF); }
 int DesiredCount() { return std::min(local_vs_detail::desiredCount.load(), MaxRacers()); }
-// What the setting may hold: past MaxRacers it applies from the next start.
+// What the setting may hold: past MaxRacers it needs a restart of the game.
 int MaxSetting() { return RuntimeProduct::IsRetroRewind() ? MaxRacers() : int(PlayerSlots::kMaxPlayers); }
 int WantedCount() { return std::min(local_vs_detail::desiredCount.load(), MaxSetting()); }
 void SetDesiredCount(int count) {
@@ -524,6 +524,13 @@ MenuValue WordSetting(std::atomic<T>& value, const char* key, const std::array<c
     return {.get = [at = &value] { return int(at->load()); },
             .set = [at = &value, key, all = &words](int to) { *at = T(to); SaveSetting(key, RuntimeConfigFile::FormatString((*all)[size_t(to)])); },
             .normal = int(normal), .high = int(N) - 1};
+}
+
+bool RacersNeedRestart() { return WantedCount() > MaxRacers(); }
+std::string GroupedNumber(int number) {  // 10,240
+    std::string text = std::to_string(number);
+    if (number >= 1000) text.insert(text.size() - 3, ",");
+    return text;
 }
 
 int g_typedRacers = 0;
@@ -578,8 +585,12 @@ void DrawRacerCount(float width) {
         if (ImGui::Button(label.c_str())) SetDesiredCount(typed = count);
         if (chosen) ImGui::PopStyleColor(2);
     }
-    if (desiredCount.load() > MaxRacers()) ImGui::Text("Up to %d. More than %d: from the next start of the game.", MaxSetting(), MaxRacers());
-    else ImGui::Text("Type any number up to %d. From the next VS race or cup you start.", MaxSetting());
+    if (RacersNeedRestart()) {
+        const std::string wanted = GroupedNumber(desiredCount.load()), now = GroupedNumber(MaxRacers());
+        SettingsMenu::Warning("Restart the game to race with " + wanted + " racers. Until then: " + now + ".");
+    } else {
+        ImGui::TextWrapped("Type any number up to %s. From the next VS race or cup you start.", GroupedNumber(MaxSetting()).c_str());
+    }
 }
 
 // Your grid position in a series' first race (later GP races go by the standings).
@@ -705,7 +716,7 @@ void BindSettings() {
     const auto never = [] { return false; };
     const auto notRetroRewind = [] { return !RuntimeProduct::IsRetroRewind(); };
     bind("players", {.get = [] { return desiredCount.load(); }, .set = [](int to) { SetDesiredCount(to); }, .normal = 100, .low = 1, .high = int(PlayerSlots::kMaxPlayers),
-                     .draw = DrawRacerCount, .leave = KeepTypedRacers});
+                     .draw = DrawRacerCount, .waiting = RacersNeedRestart, .leave = KeepTypedRacers});
     MenuValue lapCount = NumberSetting(laps, "laps", 0, 0, 99);
     lapCount.shown = notRetroRewind;
     bind("laps", lapCount);

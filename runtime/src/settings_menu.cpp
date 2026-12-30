@@ -50,6 +50,7 @@ struct MenuEntry {
     Value* value = nullptr;
     std::string search;   // lower case
     float height = 0.0f;  // the last time it was drawn, for its background
+    int atFirst = 0;      // its value when the menu was opened first: what the game was started with
 };
 
 std::map<std::string, Value> g_menuValues;
@@ -102,6 +103,7 @@ void MenuPrepare() {
         g_menuEntries.push_back({&g_menuLost.back(), &value});
     }
     for (MenuEntry& e : g_menuEntries) {
+        if (e.value->get) e.atFirst = e.value->get();
         e.search = MenuLower(std::string(kMenuGroups[size_t(e.row->group)]) + " " + e.row->section + " " + e.row->label + " " + e.row->help + " " + e.row->words + " " + e.row->key);
     }
 }
@@ -110,6 +112,10 @@ bool MenuShown(const MenuEntry& e) { return !e.value->shown || e.value->shown();
 bool MenuChanged(const MenuEntry& e) {
     if (e.value->changed) return e.value->changed();
     return e.value->get && e.row->kind != Kind::Button && e.value->get() != e.value->normal;
+}
+bool MenuWaiting(const MenuEntry& e) {
+    if (e.value->waiting) return e.value->waiting();
+    return e.row->restart && e.value->get && e.value->get() != e.atFirst;
 }
 bool MenuLive(const MenuEntry& e) {
     if (e.value->live && !e.value->live()) return false;
@@ -447,11 +453,12 @@ void MenuDrawHelp() {
     }
     const Row& row = *g_menuPointed->row;
     const Value& value = *g_menuPointed->value;
+    if (row.restart && MenuWaiting(*g_menuPointed)) Warning("Restart the game to use this change.");
     if (row.fps != nullptr) ImGui::TextColored(kMenuFps, "FPS: %s", row.fps);
     if (row.help[0] != '\0') ImGui::TextUnformatted(row.help);
     else if (row.label[0] != '\0') ImGui::TextUnformatted(row.label);
     ImGui::PushStyleColor(ImGuiCol_Text, kMenuDim);
-    if (row.restart) ImGui::TextUnformatted("Works from the next start of the game.");
+    if (row.restart && !MenuWaiting(*g_menuPointed)) ImGui::TextUnformatted("Needs a restart of the game.");
     if (value.note) {
         if (const std::string note = value.note(); !note.empty()) ImGui::TextUnformatted(note.c_str());
     }
@@ -636,6 +643,12 @@ Look::~Look() {
 void PushBig() { ImGui::PushFont(g_menuBigFont); }
 void PopBig() { ImGui::PopFont(); }
 
+void Warning(const std::string& text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, kMenuRestart);
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+}
+
 Wishes Draw(const std::string& version, const std::string& build) {
     MenuPrepare();
     Wishes wishes;
@@ -683,7 +696,10 @@ Wishes Draw(const std::string& version, const std::string& build) {
         ImGui::Separator();
 
         const float help = ImGui::GetTextLineHeightWithSpacing() * (size.y < Em(30.0f) ? 2.6f : 4.2f);
-        const float middle = std::max(ImGui::GetContentRegionAvail().y - help - 2.0f * ImGui::GetStyle().ItemSpacing.y, Em(6.0f));
+        // The last line, as long as something changed needs a restart.
+        const bool waiting = std::any_of(g_menuEntries.begin(), g_menuEntries.end(), [](const MenuEntry& e) { return MenuShown(e) && MenuWaiting(e); });
+        const float last = waiting ? ImGui::GetTextLineHeightWithSpacing() : 0.0f;
+        const float middle = std::max(ImGui::GetContentRegionAvail().y - help - last - 2.0f * ImGui::GetStyle().ItemSpacing.y, Em(6.0f));
         if (!narrow) {
             ImGui::PushStyleColor(ImGuiCol_ChildBg, kMenuSide);
             if (ImGui::BeginChild("groups", ImVec2(Em(13.0f), middle), ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding)) MenuDrawGroups(false);
@@ -698,8 +714,9 @@ Wishes Draw(const std::string& version, const std::string& build) {
         }
         ImGui::EndChild();
         ImGui::Separator();
-        if (ImGui::BeginChild("help", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_NoNav)) MenuDrawHelp();
+        if (ImGui::BeginChild("help", ImVec2(0.0f, -last), ImGuiChildFlags_None, ImGuiWindowFlags_NoNav)) MenuDrawHelp();
         ImGui::EndChild();
+        if (waiting) Warning("Restart the game to use your changes.");
     }
     ImGui::End();
     g_menuOpening = false;

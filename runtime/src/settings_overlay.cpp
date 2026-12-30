@@ -496,13 +496,13 @@ void DrawWiiRemoteSetup() {
         g_restartPromptOpen = g_wiiRemotesEnabled != g_wiiRemotesAtLaunch && !g_wiiRemotesSaveFailed;
     }
     if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Takes effect after restarting the game. Turn this off to use a Wii U Pro Controller as a gamepad.");
+        ImGui::SetTooltip("Needs a restart of the game. Turn this off to use a Wii U Pro Controller as a gamepad.");
     }
     if (g_wiiRemotesSaveFailed) {
         ImGui::TextColored(ImVec4(1.0f, 0.4f, 0.4f, 1.0f), "Could not save this setting to Config.toml.");
     }
     if (g_wiiRemotesEnabled != g_wiiRemotesAtLaunch) {
-        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "Restart the game to apply this change.");
+        SettingsMenu::Warning("Restart the game to use this change.");
     }
 }
 
@@ -1540,7 +1540,7 @@ void BindControls() {
     Bind("controls.players", {.draw = [](float) { DrawControllerSettings(); }});
     Bind("controls.unknown", {.shown = controller_mapping_wizard::NeedsSetup, .draw = [](float) { controller_mapping_wizard::DrawSetupList(); }});
     Bind("controller.rumble", SwitchValue(g_rumbleEnabled, true, SetRumble));
-    Bind("controls.wii_remotes", {.draw = [](float) { DrawWiiRemoteSetup(); }});
+    Bind("controls.wii_remotes", {.draw = [](float) { DrawWiiRemoteSetup(); }, .waiting = [] { return g_wiiRemotesEnabled != g_wiiRemotesAtLaunch; }});
     Bind("controls.expressions", {.shown = [] {
                                       const uint32_t port = static_cast<uint32_t>(g_controllerPort);
                                       return port < PAD_MAX_CONTROLLERS && !KeyboardActive(port) && PADGetIndexForPort(port) >= 0;

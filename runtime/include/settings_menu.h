@@ -42,7 +42,7 @@ struct Row {
     int step = 1;                   // of - and +
     bool logarithmic = false;
     const char* fps = nullptr;      // what it costs, in red (measured numbers only: docs/mkw100/racers-1024.md, "What costs FPS")
-    bool restart = false;           // counts from the next start of the game
+    bool restart = false;           // counts from the next start of the game: the menu says so once it is changed
     const char* under = nullptr;    // the key of the setting it belongs to, or several with | between: indented, grey while all of them are 0
     const char* words = "";         // more words to find it by
 };
@@ -59,6 +59,7 @@ struct Value {
     std::function<void()> reset{};             // empty: set(normal)
     std::function<std::string()> note{};       // more for the help bar that depends on something
     std::function<void(float)> draw{};         // Control, Block, Fold: the width there is
+    std::function<bool()> waiting{};           // changed, but it needs a restart of the game. Empty: for a Row with `restart`, get() is not what it was at first
     std::function<void()> leave{};             // the page is left or the menu closed: keep what was typed. Makes no ImGui calls
 };
 void Bind(const std::string& key, Value value);
@@ -83,5 +84,6 @@ public:
 };
 void PushBig();  // for a number or a heading
 void PopBig();
+void Warning(const std::string& text);  // a line in the menu's warning colour, for what still needs a restart
 
 } // namespace SettingsMenu

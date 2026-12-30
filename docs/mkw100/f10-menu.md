@@ -6,6 +6,7 @@ the one you point at. Written on 30.12.2026 from the design the user chose; **no
 - **Racers** stand first on the first page, as the biggest thing in the menu.
 - Each setting has a short name. What it does, when it counts, what it costs in FPS (red) and what it normally is are in the bar at the bottom.
 - **Advanced**, closed at the bottom of a group, has the technical and rarely used ones.
+- Settings with **Restart** behind their name say "Needs a restart of the game." in the bar. Once changed: "Restart the game to use this change." in yellow, and "Restart the game to use your changes." stays at the bottom of the menu. With a racer count that needs one: "Restart the game to race with 1,000 racers. Until then: 255."
 - A setting that needs another one is indented under it and grey while that one is off.
 - A green dot marks a setting that is not as normal; the groups show how many there are. **Reset** at the top right puts one group back, after asking.
 - **Find a setting** (Ctrl+F) searches the names, the help, the Config.toml keys and other words people use ("star", "blue shell", "fullscreen").
@@ -22,7 +23,7 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 
 | Part | Setting | Config.toml | Was in | Counts from |
 |---|---|---|---|---|
-|  | Racers (the big number at the top) | `[local_vs] players` | Local VS | next VS race or cup; past what the game was started for: next start |
+|  | Racers (the big number at the top) | `[local_vs] players` | Local VS | next VS race or cup; more than the game was started for: after a restart |
 |  | Laps | `[local_vs] laps` | Local VS | next race |
 |  | Your start position | `[local_vs] start_position` | Local VS | a series' first race |
 |  | CPU difficulty | `[local_vs] cpu_difficulty` | Local VS | next race |
@@ -45,7 +46,7 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | Who you race against | its list | `[local_vs] rivals` | Local VS | next series |
 | Who you race against | Computer racers as Miis | `[local_vs] cpu_miis` | Local VS | next series; not in Retro Rewind |
 | Who you race against | Read the Miis folder again | none | Local VS | next race |
-| Who you race against | Custom characters | `[local_vs] cpu_skins` | Local VS | next start; not in Retro Rewind |
+| Who you race against | Custom characters | `[local_vs] cpu_skins` | Local VS | after a restart; not in Retro Rewind |
 | Who you race against | All characters, vehicles and cups available | `[local_vs] unlock_all` | Local VS | next character selection |
 | Teams | Team against team | `[local_vs] rivals` (the fourth part of a kind) | Local VS, the box "Each has a team" at the bottom of the kinds | next series, Team VS past 12 racers |
 | Teams | its list | `[local_vs] rivals` | Local VS | next series |
@@ -147,7 +148,7 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | Sound | Hear only the karts near you | `[audio] near_sounds_only` | new | at once |
 | Sound | Sound when your place changes | `[local_vs] place_sound` | Local VS | at once |
 | Sound | Mute the music while other media plays | `[audio] attenuate_music_when_media_plays` | Audio | at once |
-| Advanced | Aspect ratio | `[video] widescreen` | Graphics | next start |
+| Advanced | Aspect ratio | `[video] widescreen` | Graphics | after a restart |
 | Advanced | Keep that aspect ratio | `[video] force_aspect` | Graphics | at once |
 | Advanced | No bloom | `[video] disabled_post_processing_paths`, 0x10 | Graphics | next race or menu |
 | Advanced | No copy filter | `[video] disable_copy_filter` | Graphics | at once |
@@ -159,9 +160,9 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | Advanced | Skip things whose shaders are not ready | `[video] skip_unready_pipelines` | Graphics | at once |
 | Advanced | Every second picture when a race slows down | `[local_vs] adaptive_30fps` | Local VS | at once |
 | Advanced | Always every second picture, from how many racers | `[local_vs] half_pictures_from`, 0 never | Local VS | next race |
-| Advanced | Graphics memory | `[local_vs] graphics_memory` | Local VS | next start |
+| Advanced | Graphics memory | `[local_vs] graphics_memory` | Local VS | after a restart |
 | Advanced | Mix the sound on a thread of its own | `[audio] mix_worker` | Audio | at once |
-| Advanced | My Stuff folder | `[local_vs] my_stuff` | Local VS | next start |
+| Advanced | My Stuff folder | `[local_vs] my_stuff` | Local VS | after a restart |
 | Advanced | Graphics API | `[video] graphics_api` (not changed here) | Graphics | only shown |
 
 ### Controls
@@ -171,7 +172,7 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | Players | Players and their devices, presets, buttons and keys, Shake to trick | `[controller]`, also `motion_trick`, `motion_trick_sensitivity`; keyboard and devices in the pad files | Controller settings | at once |
 | Players | Unrecognized controllers: Set up, Fix mapping | none | Controller settings | at once |
 | All controllers | Vibration | `[controller] rumble` | Controller settings | at once |
-| Advanced | Wii Remote setup (Bluetooth) | `[controller]` wii_remotes, wii_auto_pair, wii_sensor_bar, wii_ir_sensitivity | Controller settings | pairing at once, the rest from the next start |
+| Advanced | Wii Remote setup (Bluetooth) | `[controller]` wii_remotes, wii_auto_pair, wii_sensor_bar, wii_ir_sensitivity | Controller settings | pairing at once, the rest after a restart |
 | Advanced | Dolphin expressions | the expressions file | Controller settings, in "Customize buttons" | at once |
 
 ### Recording
@@ -266,7 +267,7 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Racers | the list of who they are | - | Funky Kong on the Flame Runner: all computer racers are; a second line and "starts together" work |
 | Racers | Computer racers as Miis | `"some"` | All of them: Miis drive in the next series |
 | Racers | Read the Miis folder again | - | put a Mii file in UserData/Miis, press it: the count in the help bar is right after the next race |
-| Racers | Custom characters | `"retro_rewind"` | the help bar counts the skins or names the missing folder; Off counts from the next start |
+| Racers | Custom characters | `"retro_rewind"` | the help bar counts the skins or names the missing folder; Off counts after a restart |
 | Racers | All characters, vehicles and cups available | `false` | on: everything is there once the character selection is opened again |
 | Racers | Team against team | `rivals = "0:any:100:1,7:any:100:4"` | off: the list goes away. On again: Marios in red against Luigis in green, Team VS with 24 racers has those teams |
 | Racers | the list of teams | - | change a colour and a number: the text below counts them right, the race has them |
@@ -350,7 +351,7 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Screen and sound | Mute shortcut | `16` | it shows M. Bind another key: that one mutes |
 | Screen and sound | Sound when your place changes | `false` | the sound comes when your place changes |
 | Screen and sound | Mute the music while other media plays | `true` | play a video in a browser: the music stops, the help bar says so |
-| Screen and sound | Aspect ratio | `false` | 16:9 from the next start |
+| Screen and sound | Aspect ratio | `false` | 16:9 after a restart |
 | Screen and sound | Keep that aspect ratio | `true` | a tall window: black bars; off: none |
 | Screen and sound | No bloom | `disabled_post_processing_paths = 0x10` | the glow is back from the next race |
 | Screen and sound | No copy filter | `false` | a little sharper at once |
@@ -360,7 +361,7 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Screen and sound | Skip things whose shaders are not ready | `false` | on: no stutter with new effects |
 | Screen and sound | Every second picture when a race slows down | `false` | a race of 500 that slows down draws at 30 |
 | Screen and sound | Always every second picture | `300` | a race of 300 draws every second picture, one of 255 all of them |
-| Screen and sound | Graphics memory | `"save"` | Full from the next start (memory in the Task Manager) |
+| Screen and sound | Graphics memory | `"save"` | Full after a restart (memory in the Task Manager) |
 | Screen and sound | Mix the sound on a thread of its own | `false` | no gap in the sound while switching |
 | Screen and sound | My Stuff folder | `false` | on, a course file in the folder: it is there after a new start; the help bar counts it |
 | Screen and sound | Graphics API | - | it names the one in the log |

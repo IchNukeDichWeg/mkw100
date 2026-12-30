@@ -224,6 +224,8 @@ const std::vector<SettingsMenu::Row>& SettingsMenu::Table() {
         {.group = Screen, .section = "During the race", .key = "local_vs.speedometer", .label = "Speedometer", .help = "Your speed, in the game's units."},
         {.group = Screen, .section = "During the race", .key = "local_vs.racer_total", .label = "Racer count under your place",
          .help = "With more than 255 racers, from 13th place on. Counts at once."},
+        {.group = Screen, .section = "During the race", .key = "local_vs.simple_place", .label = "Plain digits for your place",
+         .help = "With more than 12 racers, offline: simple numbers in the same spot. Not in split screen or recorded races. Counts at once.", .words = "position counter simple rank"},
         {.group = Screen, .section = "During the race", .key = "local_vs.big_race_names", .label = "Names above racers in the biggest races",
          .help = "From 512 racers on, offline. With fewer they are always there. Counts at once.", .words = "tags balloons"},
         {.group = Screen, .section = "During the race", .key = "local_vs.results_scroll", .label = "Results scroll by themselves",

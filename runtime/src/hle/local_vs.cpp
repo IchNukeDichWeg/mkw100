@@ -63,6 +63,7 @@ std::atomic<bool> unlocks{true};
 std::atomic<bool> diversity{true};
 std::atomic<int> halfPicturesFrom{LocalVs::kHalfPicturesFrom};
 std::atomic<bool> adaptiveFps{true};
+std::atomic<bool> simplePlace{false};   // DrawHud's digits in place of the game's counter
 std::atomic<bool> bigRaceNames{false};  // names above the racers from LocalVs::kLargeField racers on
 std::atomic<bool> instantBoxes{true};
 std::atomic<int> laps{0};      // [local_vs] laps; 0: the game's count
@@ -220,6 +221,7 @@ void Initialize() {
     local_vs_detail::diversity = c.localVsDiversity.value_or(true);
     local_vs_detail::halfPicturesFrom = std::clamp(int(c.localVsHalfPicturesFrom.value_or(kHalfPicturesFrom)), 0, int(PlayerSlots::kMaxPlayers));
     local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(true);
+    local_vs_detail::simplePlace = c.localVsSimplePlace.value_or(false);
     local_vs_detail::bigRaceNames = c.localVsBigRaceNames.value_or(false);
     KartWorkers::SetAllowed(c.localVsSeveralCores.value_or(true));
     local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
@@ -753,6 +755,7 @@ void BindSettings() {
     bind("minimap", SwitchSetting(minimap, "minimap", true));
     bind("speedometer", SwitchSetting(speedometer, "speedometer", true));
     bind("racer_total", SwitchSetting(racerTotal, "racer_total", false));
+    bind("simple_place", SwitchSetting(simplePlace, "simple_place", false));
     bind("big_race_names", SwitchSetting(bigRaceNames, "big_race_names", false));
     bind("results_scroll", SwitchSetting(resultsScroll, "results_scroll", false));
     bind("warnings", WordSetting(itemWarnings, "warnings", warningKeys, uint32_t(Warnings::Nearest)));
@@ -864,8 +867,9 @@ void DrawHud() {
     const ImU32 fill = rank <= 3 ? IM_COL32(255, 205, 40, 255)
         : IM_COL32(int(230 - 190*f), int(240 - 150*f), 255, 255);
     const ImU32 outline = IM_COL32(15, 15, 30, 235);
-    const float top = !speedometer.load() ? 0.80f : ::HudSpeedometerNative() ? 0.755f : 0.70f;
-    const ImVec2 at(vp->Pos.x + vp->Size.x * 0.04f, vp->Pos.y + vp->Size.y * top);
+    // Where the game's counter stands: its foot at 93% of the height, over the speedometer (one drawn here is taller than the HUD's).
+    const float foot = speedometer.load() && !::HudSpeedometerNative() ? 0.85f : 0.93f;
+    const ImVec2 at(vp->Pos.x + vp->Size.x * 0.06f, vp->Pos.y + vp->Size.y * foot - big);
     const float end = DrawSegmentNumber(list, at, big, rank, fill, outline);
     // "/N" in small digits on the baseline.
     const ImVec2 slash0(end + small*0.25f, at.y + big), slash1(end + small*0.65f, at.y + big - small);
@@ -1990,7 +1994,10 @@ static void LocalVsRank(CpuContext* ctx) {
     const uint32_t rank=WideBytes::Read(player+0x20);
     if (!rank || rank>local_vs_detail::RaceCount()) return;
     const uint32_t count=local_vs_detail::RaceCount();
-    const RankIcons::Counter counter=RankIcons::Show(ctx,self,rank,count,count>0xFF && local_vs_detail::racerTotal.load());
+    // The overlay has one player's digits, and a recorded video has none of the overlay.
+    const bool simple=local_vs_detail::simplePlace.load() && LocalVs::LocalPlayers()<=1 && !RaceRecorder::Enabled();
+    const RankIcons::Counter counter=simple ? RankIcons::Hide(self)
+        : RankIcons::Show(ctx,self,rank,count,count>0xFF && local_vs_detail::racerTotal.load());
     // Without pictures in this race Show hid the counter, and the overlay draws player 1's number. Not while it only waits for one.
     if (id!=mine) return;  // other local players: the picture, or no counter
     local_vs_detail::hudIcons=counter!=RankIcons::Counter::NoPicture;

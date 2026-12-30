@@ -22,6 +22,9 @@ enum class Counter {
 };
 Counter Show(CpuContext* ctx, uint32_t control, uint32_t place, uint32_t racers, bool showRacers = false);
 
+// Hides the counter until the next Show: the place is drawn some other way ([local_vs] simple_place).
+Counter Hide(uint32_t control);
+
 // `place` (any, from 1st) is about to be shown: composes its picture ahead of time, up to 12th the
 // ones from 13th on. At most one place per counter.
 void Expect(uint32_t place, uint32_t racers, bool showRacers = false);

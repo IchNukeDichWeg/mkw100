@@ -42,6 +42,7 @@ struct RuntimeUserConfig {
     std::optional<bool> localVsDiversity;
     std::optional<uint32_t> localVsHalfPicturesFrom;     // racers from which every second picture is drawn, 0 never (render_30fps until 1.1.0: no longer read)
     std::optional<bool> localVsAdaptiveFps;
+    std::optional<bool> localVsSimplePlace;              // plain digits for your place past 12 racers (default false)
     std::optional<bool> localVsBigRaceNames;             // names above the racers also in the biggest races (default false)
     std::optional<bool> localVsSeveralCores;
     std::optional<bool> localVsInstantBoxes;
@@ -552,6 +553,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsDiversity = FindConfigValue<bool>(document, "local_vs", "diverse_roster");
     config.localVsHalfPicturesFrom = FindConfigUint(document, "local_vs", "half_pictures_from");
     config.localVsAdaptiveFps = FindConfigValue<bool>(document, "local_vs", "adaptive_30fps");
+    config.localVsSimplePlace = FindConfigValue<bool>(document, "local_vs", "simple_place");
     config.localVsBigRaceNames = FindConfigValue<bool>(document, "local_vs", "big_race_names");
     config.localVsSeveralCores = FindConfigValue<bool>(document, "local_vs", "several_cores");
     config.localVsInstantBoxes = FindConfigValue<bool>(document, "local_vs", "instant_boxes");

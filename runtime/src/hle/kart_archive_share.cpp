@@ -304,7 +304,7 @@ struct Frame {
     uint32_t templates = 0, lastArchive = 0;
     std::vector<uint32_t> deferred;
     bool trace = false;
-    uint32_t models = 0, repeated = 0, epoch = 0, sequence = 0, cached = 0;
+    uint32_t models = 0, jointed = 0, repeated = 0, epoch = 0, sequence = 0, cached = 0;
     bool capturing = false;
 };
 thread_local Frame frame;
@@ -357,7 +357,7 @@ void BeginFrame() {
     frame.templates = 0;
     frame.materials.clear();
     frame.deferred.clear();
-    frame.models = frame.repeated = frame.cached = 0;
+    frame.models = frame.jointed = frame.repeated = frame.cached = 0;
     ++frame.sequence;
     // only the split-screen cpu archives have rigid kart and driver models
     const std::lock_guard lock(g_lock);
@@ -381,9 +381,9 @@ void EndFrame() {
     if (frame.trace) {
         frame.trace = false;
         LogRacers();
-        RT_LOGF("kart-batch", "archives %zu, draws %u, templates %u, repeats %u, original %zu, materials skipped %zu, cached %u\n",
+        RT_LOGF("kart-batch", "archives %zu, draws %u, templates %u, repeats %u, original %zu, materials skipped %zu, cached %u, more than one part %u\n",
                 frame.ranges.size(), frame.models, frame.templates, frame.repeated,
-                frame.models - frame.repeated - frame.templates, frame.deferred.size(), frame.cached);
+                frame.models - frame.repeated - frame.templates, frame.deferred.size(), frame.cached, frame.jointed);
     }
     frame.ranges.clear();
 }
@@ -443,6 +443,8 @@ bool Draw(CpuContext* ctx, bool simple, void (*draw)(CpuContext*)) {
     // scnmdlsimple::getviewposmtxarray, 0x80072970
     const uint32_t base = MemoryInline::FlatRead32(object + 0xF4);
     const uint32_t count = MemoryInline::FlatRead16(object + 0x102), slot = MemoryInline::FlatRead8(object + 0x101);
+    // A _4 kart and its driver are one solid part each (kart_lod.cpp): the one matrix below is all that differs between two of a kind.
+    frame.jointed += count > 1;
     if (!Memory::IsObjectRam(base) || !count || slot >= MemoryInline::FlatRead8(object + 0x100)) return original();
     const uint32_t pos = base + slot * ((count * 48 + 31) & ~31u);
     std::array<float, 12> view;

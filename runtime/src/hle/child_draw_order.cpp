@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -167,6 +168,25 @@ void DrawMapControl(CpuContext* ctx, uint32_t control, uint32_t pass) {
     InvokeIndirectCpu(Memory::Read32(Memory::Read32(control) + kDrawOrderVtableDraw), ctx);
 }
 
+// CtrlRace2DMapCharacter::OnUpdate (0x807EB250) plays a marker's hit animation (group 0, animation 1: it spins and shrinks) while its
+// kart's state has the bit "hit by an item or an object", and goes back to animation 0 when it is over. Nothing else changes a marker's
+// look. Until then the marker needs its own update every step, and must not be the picture the other markers of its character are drawn
+// from: one racer's hit made every icon with that head spin. 0: still, otherwise the animation and its frame; the same number looks the same.
+constexpr uint32_t kMarkerAnimations = 0x98;  // UIAnimator: AnimationGroup*, 0x44 bytes each
+constexpr uint32_t kMarkerKart = 0x1C8;
+uint64_t MarkerMoves(uint32_t control) {
+    const uint32_t group = Memory::Read32(control + kMarkerAnimations);
+    if (!group) return 0;
+    const uint32_t animation = Memory::Read32(group + 0x38);
+    return animation ? uint64_t(animation) << 32 | Memory::Read32(group + 0x3C) : 0;
+}
+bool MarkerHit(uint32_t control) {
+    if (MarkerMoves(control)) return true;
+    const uint32_t kart = Memory::Read32(control + kMarkerKart);
+    const uint32_t link = kart ? Memory::Read32(kart) : 0, state = link ? Memory::Read32(link + 4) : 0;
+    return state && (Memory::Read32(state + 8) & 1);
+}
+
 // draw the first head through its layout. use that picture's transform and material
 // for the other cpu racers with the same character (picture::drawself, 0x8007b220).
 bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
@@ -241,6 +261,8 @@ bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass
     const uint32_t rd = Memory::Read32(0x809BD728), children = Memory::Read32(group);
     const auto child = [&](uint32_t i) { return Memory::Read32(children + 4 * i); };
     std::vector<std::vector<uint32_t>> heads(MapHeadCount());
+    // Racers in their hit animation: together only with those of the same head at the same frame of it (lightning hits everybody at once).
+    std::map<std::pair<uint32_t, uint64_t>, std::vector<uint32_t>> moving;
     uint32_t drawn = 1;
     DrawMapControl(ctx, child(count - 1), pass);
     for (uint32_t i = 1; i + 1 < count; ++i) {
@@ -249,15 +271,24 @@ bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass
         ++drawn;
         const uint32_t head = MapHeadOf(rd, i);
         if (head >= heads.size()) DrawMapControl(ctx, control, pass);
+        else if (const uint64_t moves = MarkerMoves(control)) moving[{head, moves}].push_back(control);
         else heads[head].push_back(control);
     }
     uint32_t batched = 0;
-    for (const auto& markers : heads) {
-        if (markers.empty()) continue;
+    const auto draw = [&](const std::vector<uint32_t>& markers) {
+        if (markers.empty()) return;
         DrawMapControl(ctx, markers.front(), pass);
-        if (markers.size() == 1) continue;
+        if (markers.size() == 1) return;
         if (DrawMapCopies(ctx, markers)) batched += uint32_t(markers.size() - 1);
         else for (size_t i = 1; i < markers.size(); ++i) DrawMapControl(ctx, markers[i], pass);
+    };
+    for (const auto& markers : heads) draw(markers);
+    for (const auto& [look, markers] : moving) draw(markers);
+    static const bool trace = std::getenv("MKW100_MAP_TRACE") != nullptr;
+    if (trace && !moving.empty()) {
+        size_t racers = 0;
+        for (const auto& [look, markers] : moving) racers += markers.size();
+        RT_LOGF("map-trace", "%zu markers in a hit animation, in %zu groups\n", racers, moving.size());
     }
     DrawMapControl(ctx, child(0), pass);
     static bool logged = false;
@@ -292,7 +323,7 @@ extern "C" void ChildDrawOrder_ControlGroupUpdate_805c28d8(CpuContext* ctx) {
         // keep the local player, start line and each batch's source layout live
         if (projection.karts && i && i + 1 < count && !Memory::Read8(control + 0x80)) {
             const uint32_t head = MapHeadOf(rd, i);
-            if (head < drawn.size()) {
+            if (head < drawn.size() && !MarkerHit(control)) {
                 if (drawn[head] && ((layoutFrame + i) & 15) && projection.Position(control, i)) continue;
                 drawn[head] = 1;
             }

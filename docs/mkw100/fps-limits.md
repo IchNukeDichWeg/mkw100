@@ -371,6 +371,15 @@ A racer whose nearest point changes still goes through the game's code. Mac, M5 
 PRs 56 to 59 included: 48.5 to 49.8 steps a second with 2,500 racers (three pairs of runs, +2.6%), 24.1 to 24.7 with 5,000 (two pairs).
 With 1,000 both are at the limit of 60. The races come out the same.
 
+### Shadow lists (`scene_groups.cpp`)
+
+The shadows are two linked lists of models, walked for every picture. In a big race the walk already remembered the order of the last
+one, to ask memory early for the models ahead, but both lists wrote into the same memory of it, so each found the other's order and
+the early questions were for nothing. Now each list has its own, and the distance data of a model is asked for early too. Mac, M5 Pro,
+8 kart threads, no window, Luigi Circuit, PRs 56 to 60 included: 49.8 to 52.5 steps a second with 2,500 racers (three pairs of runs,
++5%), 24.8 to 26.1 with 5,000 (two pairs). With 1,000 both are at the limit of 60. Which shadows are drawn, and in which order, stays
+the same.
+
 ### Tried and dropped
 
 | Idea | At 1024 | Why it is not in |

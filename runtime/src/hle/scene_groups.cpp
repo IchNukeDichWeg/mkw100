@@ -29,6 +29,7 @@
 #include "save_state.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -337,24 +338,47 @@ bool SwitchAnimations(ScnCallFrame& frame, uint32_t model, uint32_t idx) {
     return true;
 }
 
+// A shadow list as the last picture found it. The next model's address is only known once this one is there, so DrawShadows tells
+// the processor early what comes next: only a hint, a wrong one costs time. Each of the two lists has its own: with one for both,
+// each list found the other's order in it.
+struct ShadowAhead { uint32_t model, clip; };
+std::array<std::vector<ShadowAhead>, 2> g_shadowsAhead;
+constexpr size_t kShadowsAhead = 24;
+
 // limit: squared distance beyond which a racer has no shadow, 0 none ([video] far_shadows_distance).
 void DrawShadows(CpuContext* ctx, uint32_t listOffset, uint32_t base, float limit) {
+    using namespace MemoryInline;
     ScnCallFrame frame(ctx, 0x20);
     const uint32_t mgr = ctx->gpr[3];
-    const uint32_t camera = MemoryInline::FlatRead32(MemoryInline::FlatRead32(0x809C1848) + 0x10);
-    const uint32_t screen = MemoryInline::FlatRead32(camera + 0x68);
-    ForEachDirector(mgr + listOffset, [&](uint32_t model) {
-        const uint32_t flags = MemoryInline::FlatRead32(model + 4);
-        if ((flags & 0x04200000) != 0x04200000 || (MemoryInline::FlatRead16(model + 8) & (1u << screen))) return;
+    const uint32_t camera = FlatRead32(FlatRead32(0x809C1848) + 0x10);
+    const uint32_t screen = FlatRead32(camera + 0x68);
+    const uint32_t list = mgr + listOffset, next = Memory::Read16(list + 0xA) + 4;
+    std::vector<ShadowAhead>& order = g_shadowsAhead[listOffset == 0x14 ? 0 : 1];
+    size_t place = 0;
+    for (uint32_t model = Memory::Read32(list); model; model = FlatRead32(model + next), ++place) {
+#if defined(__clang__) || defined(__GNUC__)
+        if (place + kShadowsAhead < order.size()) {
+            const ShadowAhead& ahead = order[place + kShadowsAhead];
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.model);
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.model + 0x44);
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.model + next);
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.clip + 0xC);
+        }
+#endif
+        const uint32_t clip = FlatRead32(model + 0x44);
+        if (place < order.size()) order[place] = {model, clip};
+        else order.push_back({model, clip});
+        const uint32_t flags = FlatRead32(model + 4);
+        if ((flags & 0x04200000) != 0x04200000 || (FlatRead16(model + 8) & (1u << screen))) continue;
         // only the shadow pass uses a distance limit
-        const uint32_t clip = MemoryInline::FlatRead32(model + 0x44);
-        if (clip && ((Memory::Read8(clip + 0x20 + screen) & 1) || (limit > 0.0f && Memory::ReadFloat32(clip + 0xC + 4 * screen) > limit))) return;
+        if (clip && ((Memory::Read8(clip + 0x20 + screen) & 1) || (limit > 0.0f && Memory::ReadFloat32(clip + 0xC + 4 * screen) > limit))) continue;
         if (flags & 8) {
             frame.Call(0x8055CD10, base + 0x48, model, screen);
-            if (!ctx->gpr[3]) return;
+            if (!ctx->gpr[3]) continue;
         }
-        frame.Call(0x8055F2AC, base + 0xA4, model, MemoryInline::FlatRead32(mgr + 0x44));
-    });
+        frame.Call(0x8055F2AC, base + 0xA4, model, FlatRead32(mgr + 0x44));
+    }
+    order.resize(place);
 }
 
 } // namespace

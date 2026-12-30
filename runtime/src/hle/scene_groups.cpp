@@ -461,7 +461,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x805B8F40, ShadowModels_Draw2_805b8f40, "ShadowModel
 extern "C" void ScnMgr_SwitchScnRoot_805635e4(CpuContext* ctx) {
     const uint32_t mgr = ctx->gpr[3];
     if (!FastRaceScene(mgr)) {
-        MKW_GUEST_NEXT(805635E4)(ctx);
+        ModelUpdate_SwitchScnRoot(ctx);
         return;
     }
     Audio_HLE_PollDeferred();

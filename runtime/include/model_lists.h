@@ -4,3 +4,5 @@
 struct CpuContext;
 
 void ModelLists_UpdateScnRoot(CpuContext* ctx);  // model_lists.cpp: ScnMgr::UpdateScnRoot
+void ModelUpdate_SwitchScnRoot(CpuContext* ctx);  // model_update_ahead.cpp: ScnMgr::SwitchScnRoot
+void ModelUpdate_Update(CpuContext* ctx);         // and ModelDirector::Update

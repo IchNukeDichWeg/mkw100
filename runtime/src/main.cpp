@@ -87,6 +87,7 @@
 #include "linux_graphics_retry.h"
 #endif
 #include "runtime_product.h"
+#include "save_state.h"
 #include "recomp_mod_loader.h"
 #include <aurora/aurora.h>
 #include <aurora/gfx.h>
@@ -1671,8 +1672,21 @@ int RuntimeMain(int argc, char** argv) {
 
     try {
         for (int i = 1; i < argc; ++i) {
-            if (std::string_view(argv[i]) != "--headless" && !BootRace::ParseArgument(argv[i]) &&
-                !Netplay::ParseArgument(argv[i])) {
+            if (std::string_view(argv[i]) == "--headless") continue;
+            // mkw100: a race from a file starts with the options it had (save_state.h).
+            constexpr std::string_view kContinue = "--continue-race";
+            if (std::string_view arg = argv[i]; arg == kContinue || (arg.starts_with(kContinue) && arg[kContinue.size()] == '=')) {
+                if (argc > (g_headless ? 3 : 2)) throw std::invalid_argument("--continue-race goes on with the race as it was, without other options");
+                arg.remove_prefix(std::min(arg.size(), kContinue.size() + 1));
+                for (const std::string& option : SaveState::Continue(arg)) {
+                    if (!BootRace::ParseArgument(option)) throw std::invalid_argument("The saved race has an option this game does not know: " + option);
+                    SaveState::RememberArgument(option);
+                }
+                continue;
+            }
+            if (BootRace::ParseArgument(argv[i])) {
+                SaveState::RememberArgument(argv[i]);
+            } else if (!Netplay::ParseArgument(argv[i])) {
                 throw std::invalid_argument(std::string("Unknown command-line option '") + argv[i] +
                                             "'. If the start window or a launcher started the game, the game is older than its files: run Install-MKW100.cmd again to rebuild it. Options of the game: --race[=<course id>], --race-cpu, --race-auto, --race-teams, --race-players=N, --lockstep, --heap-check, --netplay-* and --headless, use Config.toml through the installed host.");
             }

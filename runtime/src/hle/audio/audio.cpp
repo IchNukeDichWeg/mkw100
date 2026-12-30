@@ -536,6 +536,7 @@ auto AiFields()
                     g_ai.accumulatorSeconds, g_ai.tickActive);
 }
 std::tuple<uint32_t, uint32_t, uint32_t, uint32_t, bool, uint32_t, uint32_t, double, bool> g_aiKept;
+MKW_SAVE_STATE_KEPT(g_aiKept);
 MKW_SAVE_STATE_PART("sound output", nullptr, [] { g_aiKept = AiFields(); },
                     [] { AiFields() = g_aiKept; lastPoll = std::chrono::steady_clock::now(); });
 

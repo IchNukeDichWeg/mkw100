@@ -47,6 +47,8 @@ stays as it was written, and the next recording deletes the unfinished copy (`.m
 
 Recording needs 5 GB of free space to start and ends when less than 2 GB are left.
 
+A race that was saved to disk goes on with its video after a crash: `save-states.md`.
+
 ## Measured
 
 23.12.2026, on a laptop with a Ryzen 7 PRO 6850U and its built-in graphics, at 1920x1080:

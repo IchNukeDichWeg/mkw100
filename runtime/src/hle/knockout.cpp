@@ -83,6 +83,7 @@ struct KnockoutRace {
     uint32_t endsAt = 0;  // no player is left: the race frame it ends at (knockout_players), 0: somebody is
     bool over = false;
     std::vector<KnockoutLeaving> leaving;
+    MKW_SAVE_STATE_FIELDS(raceinfo, frame, next, order, bannerUntil, lap, endsAt, over, leaving)
 };
 KnockoutRace g_knockout;
 // Lap KO in this race, set when it is set up. racers: how many go out at each lap line, 0: as many as it takes for these laps.

@@ -103,6 +103,7 @@ bool OnGround(uint32_t racer) {
 struct Route {
     std::vector<float> x, y, z;
     std::vector<uint32_t> next;  // the point after each one (first next path for a path's last point)
+    MKW_SAVE_STATE_FIELDS(x, y, z, next)
 };
 
 bool LoadRoute(Route& route) {

@@ -65,7 +65,13 @@ constexpr float kSoon = 25.0f;                 // frames ahead
 constexpr float kFast = 40.0f;                 // units a frame; slower ones do not fall by driving
 constexpr uint32_t kMostSteers = 60;           // looks a frame
 
-struct Point { StartGrid::Place at; bool usable; float toLine; std::vector<uint32_t> next; };
+struct Point {
+    StartGrid::Place at;
+    bool usable;
+    float toLine;
+    std::vector<uint32_t> next;
+    MKW_SAVE_STATE_FIELDS(at, usable, toLine, next)
+};
 struct Racer { float x = 0, z = 0; uint32_t slow = 0, again = 0, wall = 0; };
 std::vector<Point> g_points;
 std::vector<Racer> g_racers;

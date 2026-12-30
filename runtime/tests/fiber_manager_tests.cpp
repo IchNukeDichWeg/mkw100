@@ -16,6 +16,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -869,6 +870,32 @@ void PutBack(const Copied& copied)
 {
     FiberTestBackend::PutBack({copied.context, copied.from, copied.stack, copied.registers});
 }
+struct Place {
+    std::string name;
+    std::uintptr_t from = 0;
+    std::uint64_t size = 0;
+    std::uint64_t stamp = 0;
+};
+struct Move {
+    std::uintptr_t from = 0;
+    std::uint64_t size = 0;
+    std::uintptr_t by = 0;
+};
+Place StackOf(Handle handle)
+{
+    const FiberTestBackend::Place place = FiberTestBackend::StackOf(handle);
+    return {place.name, place.from, place.size, place.stamp};
+}
+bool CanPutMoved(const Copied& copied, Handle handle, const void* top)
+{
+    return FiberTestBackend::CanPutMoved({copied.context, copied.from, copied.stack, copied.registers}, handle, top);
+}
+void PutMoved(const Copied& copied, Handle handle, const void* top, const std::vector<Move>& moves)
+{
+    std::vector<FiberTestBackend::Move> same;
+    for (const Move& move : moves) same.push_back({move.from, move.size, move.by});
+    FiberTestBackend::PutMoved({copied.context, copied.from, copied.stack, copied.registers}, handle, top, same);
+}
 bool InitializeScheduler(Handle* scheduler) { return FiberTestBackend::InitializeScheduler(scheduler); }
 void ShutdownScheduler(Handle scheduler) { FiberTestBackend::ShutdownScheduler(scheduler); }
 Handle Create(size_t size, Entry entry, void* argument)
@@ -890,6 +917,72 @@ void Destroy(Handle handle)
 }
 void Switch(Handle target) { FiberTestBackend::Switch(target); }
 } // namespace HostContext
+
+// States on disk: the worker has ended and its stack is gone, so it goes on from its first yield on another one.
+#include "fiber_state.h"
+
+namespace {
+Fiber::GuestThreadsKept g_threadsKept;
+std::vector<HostContext::Place> g_placesKept;
+std::vector<HostContext::Move> g_threadMoves;
+
+void TakeStateOut()
+{
+    g_stateKept = Manager::SaveStateTakeOut(g_mainTop, g_threadsKept, g_placesKept);
+    g_keptMemory = g_memory;
+    g_keptCpu = g_cpu;
+}
+
+void PutStateIn()
+{
+    Manager::SaveStatePutIn(g_threadsKept, g_mainTop, g_threadMoves);
+    g_memory = g_keptMemory;
+    g_cpu = g_keptCpu;
+}
+
+[[gnu::noinline]] void TakeOutAndPutIn()
+{
+    Switch(kWorker, &g_cpu);
+    CHECK(g_stage == 1);
+    CHECK(Manager::SaveStateBeside(TakeStateOut));
+    ++g_savesReturned;
+    CHECK(g_stateKept == FiberTestBackend::CanCopy());
+    CHECK(TryGetCpuContext() == &g_cpu);
+    Switch(kWorker, &g_cpu);
+    CHECK(g_stage == 2);
+    Switch(kWorker, &g_cpu);
+    CHECK(g_stage == 3);
+    Enqueue(kMain);
+    Switch(kWorker, &g_cpu);
+    CHECK(g_stage == 4);
+    CHECK(Manager::IsTerminated(kWorker));
+    if (g_stateKept && g_savesReturned == 1) {
+        std::vector<HostContext::Place> now;
+        CHECK(Manager::SaveStateMakeRoom(g_threadsKept, g_mainTop, now) == nullptr);
+        CHECK(now.size() == g_placesKept.size());
+        for (size_t i = 0; i < now.size(); ++i) {
+            CHECK(now[i].name == g_placesKept[i].name);
+            const HostContext::Place& before = g_placesKept[i];
+            g_threadMoves.push_back({before.from, before.size, now[i].from + now[i].size - (before.from + before.size)});
+        }
+        Manager::SaveStateBeside(PutStateIn);
+        CHECK(false);  // it goes on after the save
+    }
+    CHECK(g_savesReturned == (g_stateKept ? 2 : 1));
+}
+
+void TestSaveStateOnDisk()
+{
+    Fixture fixture;
+    g_savesReturned = 0;
+    Register(kEntry, CountingWorker);
+    Create(kWorker, kEntry, 0, 3);
+    volatile char top = 0;
+    g_mainTop = const_cast<const char*>(&top);
+    TakeOutAndPutIn();
+    g_mainTop = nullptr;
+}
+} // namespace
 
 CpuContext& GetPersistentCpuContext() { return g_cpu; }
 const TranslatedFunctionInfo* TranslatedFunctionRegistry::FindByAddressPtr(uint32_t address)
@@ -1040,6 +1133,7 @@ int main()
     TestDisabledSchedulerFallback(true);
     TestNullAmbientAndSameFiber();
     TestSaveState();
+    TestSaveStateOnDisk();
     TestHostCall(true);
     TestHostCall(false);
     OsHostCall::Shutdown();

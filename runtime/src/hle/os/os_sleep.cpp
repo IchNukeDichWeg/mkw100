@@ -77,6 +77,7 @@ static void PutSleepTimersBack()
     strandFirstSeen.clear();
 }
 MKW_SAVE_STATE(gOutstandingParks);
+MKW_SAVE_STATE_KEPT(keptSleepTimers);
 MKW_SAVE_STATE_PART("sleeping threads", nullptr, KeepSleepTimers, PutSleepTimersBack);
 
 void MarkParkOutstanding(uint32_t threadPtr)

@@ -183,6 +183,10 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | Video | High quality | `[video] record_high_quality` | Graphics | next race |
 | Video | Your videos | none | Graphics | at once |
 | Video | "The game cannot record videos on this system." | none | new (the part was just missing) | systems that cannot record |
+| Long races on disk | Save by itself | `[save_states] autosave_minutes` | new | at once; Windows only |
+| Long races on disk | Save the race | none | new (F6) | at once; Windows only |
+| Long races on disk | Saved races | none | new | at once; Windows only |
+| Long races on disk | Where they are kept | `[save_states] folder` | new | at once; Windows only |
 | During an offline race | The computer drives for me | not saved | F9 only | at once |
 | During an offline race | Camera | not saved | F9 only | at once |
 | During an offline race | when the camera on the leader changes over | not saved | F9 only | at once |
@@ -370,6 +374,10 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Recording | High quality | `true` | off: the next video is smaller |
 | Recording | Your videos | - | the folder opens |
 | Recording | "The game cannot record videos on this system." | - | Linux only: the text instead of the four above |
+| Recording | Save by itself | `5` | a race from Start-Race.cmd is saved every 5 minutes |
+| Recording | Save the race | - | "Race saved to disk", as with F6 |
+| Recording | Saved races | - | the folder opens |
+| Recording | Where they are kept | the folder | Windows' own window; the help bar shows the folder picked |
 | Recording | The computer drives for me | - | the computer drives; F9 shows the same |
 | Recording | Camera | - | each of the four; V does the same with F9 open |
 | Recording | when the camera on the leader changes over | - | there with "Behind the leader": the seconds count |

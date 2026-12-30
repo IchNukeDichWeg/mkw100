@@ -69,7 +69,11 @@ constexpr uint32_t IconId(uint32_t place, uint32_t racers, bool showRacers) {
 constexpr uint32_t IdPlace(uint32_t icon) { return icon & kIdMask; }
 constexpr uint32_t IdRacers(uint32_t icon) { return icon >> kIdBits & kIdMask; }
 constexpr bool IdShowRacers(uint32_t icon) { return (icon >> (2 * kIdBits) & 1) != 0; }
-struct IconSlot { uint32_t tpl = 0, icon = 0; std::chrono::steady_clock::time_point shown{}; };
+struct IconSlot {
+    uint32_t tpl = 0, icon = 0;
+    std::chrono::steady_clock::time_point shown{};
+    MKW_SAVE_STATE_FIELDS(tpl, icon, shown)
+};
 std::array<IconSlot, kSlots> g_slots{};
 MKW_SAVE_STATE(g_slots);
 
@@ -253,6 +257,7 @@ struct IconCounter {
     bool hidden = false, stockShown = false;
     uint32_t held = 0;                                  // past kWholeField racers: the place it is on, see ShowIcon
     std::chrono::steady_clock::time_point heldSince{};
+    MKW_SAVE_STATE_FIELDS(control, entry, stock, hidden, stockShown, held, heldSince)
 };
 constexpr uint32_t kControlHidden = 0x80;  // LayoutUIControl: hidden
 std::array<IconCounter, 4> g_counters{};

@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <vector>
 
 // mkw100: the video file of a recorded race (race_recorder.cpp): MP4 with H.264 pictures and AAC sound, made with the
 // video functions that come with Windows (Media Foundation), on the graphics card where it can. Nothing has to be
@@ -32,6 +33,14 @@ public:
     // `count` pairs of a left and a right sample at kSoundRate.
     bool Sound(const int16_t* samples, uint32_t count, int64_t time);
     bool Close();
+
+    // Several files of one video in a new one, without encoding anything again. Each piece says when its pictures and its sound begin in the
+    // whole; what a file has after the beginning of the next one is left out. All have to be of the same size and from the same encoder.
+    struct Piece {
+        std::filesystem::path path;
+        int64_t pictures = 0, sound = 0;
+    };
+    static bool Join(const std::vector<Piece>& pieces, const std::filesystem::path& whole, std::string& error);
 
     // What went wrong in the call that returned false, and how the pictures are encoded.
     const std::string& Error() const;

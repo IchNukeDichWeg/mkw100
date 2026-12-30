@@ -28,6 +28,7 @@
 #include "wiimote_host.h"
 
 #include <imgui.h>
+#include <SDL3/SDL_dialog.h>
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_keyboard.h>
@@ -44,7 +45,9 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <filesystem>
 #include <functional>
+#include <mutex>
 #include <limits>
 #include <iostream>
 #include <string>
@@ -1327,13 +1330,15 @@ void BindSound() {
 }
 
 // On a thread of its own: the shell can take long, and more stack than a game thread has.
-void OpenRecordingsFolder() {
+void OpenFolder(std::filesystem::path which) {
 #if defined(_WIN32)
-    std::thread([folder = RaceRecorder::Folder()] {
+    std::thread([folder = std::move(which)] {
         std::error_code ignored;
         std::filesystem::create_directories(folder, ignored);
         ShellExecuteW(nullptr, L"open", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
     }).detach();
+#else
+    (void)which;
 #endif
 }
 
@@ -1359,9 +1364,48 @@ void BindRecording() {
     Bind("video.record_high_quality", {.get = [] { return RuntimeConfigFile::RecordHighQuality() ? 1 : 0; },
                                        .set = [](int to) { RuntimeConfigFile::SetRecordHighQuality(to != 0); }, .shown = available,
                                        .note = [] { return std::string("A minute takes up to about 400 MB with it, 100 MB without."); }});
-    Bind("recording.folder", {.set = [](int) { OpenRecordingsFolder(); }, .shown = available, .note = RecordingNote});
+    Bind("recording.folder", {.set = [](int) { OpenFolder(RaceRecorder::Folder()); }, .shown = available, .note = RecordingNote});
     Bind("recording.none", {.shown = [] { return !RaceRecorder::Available(); },
                             .draw = [](float) { ImGui::TextUnformatted("The game cannot record videos on this system."); }});
+}
+
+#if defined(_WIN32)
+// The folder the player picked in Windows' own window, which answers on any thread.
+std::mutex g_pickedFolderMutex;
+std::string g_pickedFolder;
+
+void SDLCALL OnFolderPicked(void*, const char* const* files, int) {
+    if (files == nullptr || files[0] == nullptr) return;  // an error, or cancelled
+    std::lock_guard lock(g_pickedFolderMutex);
+    g_pickedFolder = files[0];
+}
+#endif
+
+// States in files: only on Windows, and only for races that Start-Race.cmd started.
+void BindSaveStates() {
+    using SettingsMenu::Bind;
+#if defined(_WIN32)
+    static const auto available = [] { return true; };
+    static const auto pick = [] { SDL_ShowOpenFolderDialog(&OnFolderPicked, nullptr, nullptr, nullptr, false); };
+    static const auto folder = [] {
+        std::lock_guard lock(g_pickedFolderMutex);
+        if (!g_pickedFolder.empty()) RuntimeConfigFile::SetSaveStateFolder(std::exchange(g_pickedFolder, {}));
+        return RuntimeConfigFile::PathToUtf8(SaveState::Folder());
+    };
+#else
+    static const auto available = [] { return false; };
+    static const auto pick = [] {};
+    static const auto folder = [] { return std::string(); };
+#endif
+    static constexpr std::array<uint32_t, 6> kMinutes = {0, 5, 10, 15, 30, 60};
+    Bind("save_states.minutes", {.get = [] {
+                                     const auto it = std::find(kMinutes.begin(), kMinutes.end(), RuntimeConfigFile::SaveStateMinutes());
+                                     return it != kMinutes.end() ? int(it - kMinutes.begin()) : -1;  // -1: another one, from Config.toml
+                                 },
+                                 .set = [](int to) { RuntimeConfigFile::SetSaveStateMinutes(kMinutes[size_t(to)]); }, .high = int(kMinutes.size()) - 1, .shown = available});
+    Bind("save_states.now", {.set = [](int) { SaveState::SaveToDisk(); }, .shown = available});
+    Bind("save_states.folder", {.set = [](int) { OpenFolder(SaveState::Folder()); }, .shown = available, .note = folder});
+    Bind("save_states.pick", {.set = [](int) { pick(); }, .shown = available, .note = folder});
 }
 
 int ResolutionChoice() {
@@ -2087,6 +2131,7 @@ void DrawSettingsMenu() {
         NetplayPanel::BindSettings();
         BindSound();
         BindRecording();
+        BindSaveStates();
         BindPicture();
         BindControls();
         if (shown != kShow.end()) SettingsMenu::Show(shown->second, show == "odds" ? "local_vs.item_odds" : nullptr);

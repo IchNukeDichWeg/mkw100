@@ -75,7 +75,11 @@ constexpr uint32_t kLightModelLight = 0x40;  // ModelDirector: the Light it was 
 constexpr uint32_t kLightSet = 0x10, kLightManager = 0x14, kLightNumberBefore = 0x20, kLightNumber = 0x21, kLightColour = 0x44, kLightAmbient = 0x48, kLightShown = 0x4C;
 
 std::unordered_set<uint32_t> g_realKartLights;                       // real ones that belong to a kart
-struct OwnLight { std::vector<uint32_t> plain; uint32_t number = kLightNumbers; };  // its one-material models; the number shown, none yet
+struct OwnLight {
+    std::vector<uint32_t> plain;
+    uint32_t number = kLightNumbers;
+    MKW_SAVE_STATE_FIELDS(plain, number)
+};  // its one-material models; the number shown, none yet
 std::unordered_map<uint32_t, OwnLight> g_ownLights;
 std::unordered_map<uint32_t, uint32_t> g_drawLights;              // ScnObj of a kart's model -> the kart's light
 thread_local uint32_t t_drawLight = 0;

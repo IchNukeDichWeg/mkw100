@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstring>
+#include <iterator>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -13,8 +14,16 @@
 #endif
 #include <windows.h>
 #elif defined(__APPLE__) && defined(__aarch64__)
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
+
+// What the compiler puts at the end of a function's variables and compares before it returns. Another number in every run.
+extern "C" std::uintptr_t __stack_chk_guard;
 
 extern "C" void mkw_co_switch(void** targetSp, void** sourceSp);
 extern "C" void* mkw_co_init(void* stackTop, void (*entry)(void*), void* argument);
@@ -284,6 +293,7 @@ struct Context {
     void* savedStackPointer = nullptr;
     void* stack = nullptr;
     std::size_t stackSize = 0;
+    std::uintptr_t limit = 0, base = 0;  // the part that can be used; the scheduler's is the thread's own, not in `stack`
 };
 
 // Guest scheduling is confined to the initialized main host thread. Keeping
@@ -295,6 +305,8 @@ Context* g_current = nullptr;
 bool InitializeScheduler(Handle* scheduler)
 {
     auto* context = new Context();
+    context->base = reinterpret_cast<std::uintptr_t>(pthread_get_stackaddr_np(pthread_self()));
+    context->limit = context->base - pthread_get_stacksize_np(pthread_self());
     g_current = context;
     *scheduler = context;
     return true;
@@ -327,6 +339,8 @@ Handle Create(std::size_t stackSize, Entry entry, void* argument)
         return nullptr;
     }
     context->stackSize = totalSize;
+    context->base = reinterpret_cast<std::uintptr_t>(context->stack) + totalSize;
+    context->limit = reinterpret_cast<std::uintptr_t>(context->stack) + guardSize;
 
     auto* stackTop = static_cast<char*>(context->stack) + totalSize;
     context->savedStackPointer = mkw_co_init(stackTop, entry, argument);
@@ -358,9 +372,17 @@ void Switch(Handle target)
         return;
     }
 
+    // Whoever switches back sets g_current. Not from `source` here: a stack from another run may go on in another context.
     g_current = destination;
     mkw_co_switch(&destination->savedStackPointer, &source->savedStackPointer);
-    g_current = source;
+}
+
+namespace {
+// The end of the part that is copied, in whole words.
+std::uintptr_t TopFor(const Context& context, const void* top)
+{
+    return top ? (reinterpret_cast<std::uintptr_t>(top) + sizeof(void*) - 1) & ~(sizeof(void*) - 1) : context.base;
+}
 }
 
 // mkw_co_switch leaves the registers on the stack, so the stack and where it ends are all there is to a context. The floating-point mode
@@ -373,12 +395,9 @@ bool Copy(Handle handle, const void* top, Copied& out)
     if (!context || context == g_current || !context->savedStackPointer) {
         return false;
     }
-    // The scheduler's stack is the thread's own, whose end is not known here: that one needs `top`.
-    const auto base = reinterpret_cast<std::uintptr_t>(context->stack) + context->stackSize;
-    const std::uintptr_t end = top ? reinterpret_cast<std::uintptr_t>(top) : base;
+    const std::uintptr_t end = TopFor(*context, top);
     const auto from = reinterpret_cast<std::uintptr_t>(context->savedStackPointer);
-    if (from % 16 != 0 || from >= end ||
-        (context->stack && (from < reinterpret_cast<std::uintptr_t>(context->stack) || end > base))) {
+    if (from % 16 != 0 || from < context->limit || from >= end || end > context->base) {
         return false;
     }
     out.context = handle;
@@ -393,6 +412,184 @@ void PutBack(const Copied& copied)
 {
     std::memcpy(reinterpret_cast<void*>(copied.from), copied.stack.data(), copied.stack.size());
     static_cast<Context*>(copied.context)->savedStackPointer = reinterpret_cast<void*>(copied.from);
+}
+
+namespace {
+// What mkw_co_switch (platform/macos/co_switch.S) stores last, at the saved stack pointer. x18 is the first word.
+constexpr std::size_t kSwitchFrame = 240;
+
+template <class Visit>
+void EachCommand(const mach_header_64* image, Visit visit)
+{
+    const auto* command = reinterpret_cast<const load_command*>(image + 1);
+    for (std::uint32_t i = 0; i < image->ncmds; ++i) {
+        visit(command);
+        command = reinterpret_cast<const load_command*>(reinterpret_cast<const unsigned char*>(command) + command->cmdsize);
+    }
+}
+
+std::uint64_t StampOf(const unsigned char* uuid)
+{
+    std::uint64_t halves[2];
+    std::memcpy(halves, uuid, sizeof halves);
+    return halves[0] ^ halves[1] * 0x9E3779B97F4A7C15ull;
+}
+
+constexpr const char* kSystemLibraries[] = {"libc++.1.dylib",          "libc++abi.dylib",         "libsystem_c.dylib",
+                                            "libsystem_kernel.dylib",  "libsystem_malloc.dylib",  "libsystem_platform.dylib",
+                                            "libsystem_pthread.dylib", "libdyld.dylib"};
+
+void AddLibrary(std::vector<Place>& places, const std::string& name, const mach_header_64* library, std::uintptr_t slide)
+{
+    const std::size_t first = places.size();
+    std::uint64_t stamp = 0;
+    EachCommand(library, [&](const load_command* command) {
+        if (command->cmd == LC_UUID) {
+            stamp = StampOf(reinterpret_cast<const uuid_command*>(command)->uuid);
+        } else if (command->cmd == LC_SEGMENT_64) {
+            const auto* const segment = reinterpret_cast<const segment_command_64*>(command);
+            if (std::strcmp(segment->segname, SEG_LINKEDIT) != 0) {  // that one belongs to all libraries together
+                places.push_back({name + " " + std::string(segment->segname, strnlen(segment->segname, sizeof segment->segname)),
+                                  segment->vmaddr + slide, segment->vmsize, 0});
+            }
+        }
+    });
+    for (std::size_t i = first; i < places.size(); ++i) {
+        places[i].stamp = stamp;
+    }
+}
+
+// A thread-local variable in the program: dyld's function for it, given its descriptor, has its address. The words after the function
+// are dyld's own and not the same in every macOS.
+struct ThreadVariable {
+    void* (*address)(ThreadVariable*);
+    std::uint64_t words[2];
+};
+}
+
+std::vector<Place> Places()
+{
+    std::vector<Place> places;
+    const mach_header_64* program = nullptr;
+    std::uintptr_t slide = 0;
+    for (std::uint32_t i = 0; i < _dyld_image_count() && !program; ++i) {
+        if (_dyld_get_image_header(i)->filetype == MH_EXECUTE) {
+            program = reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(i));
+            slide = static_cast<std::uintptr_t>(_dyld_get_image_vmaddr_slide(i));
+        }
+    }
+    if (!program) {
+        return places;
+    }
+
+    Place image{"program", reinterpret_cast<std::uintptr_t>(program), 0, 0};
+    std::uintptr_t variables = 0, variablesEnd = 0, firstByte = ~std::uintptr_t{0}, lastByte = 0;
+    EachCommand(program, [&](const load_command* command) {
+        if (command->cmd == LC_UUID) {
+            image.stamp = StampOf(reinterpret_cast<const uuid_command*>(command)->uuid);
+        } else if (command->cmd == LC_SEGMENT_64) {
+            const auto* const segment = reinterpret_cast<const segment_command_64*>(command);
+            if (std::strcmp(segment->segname, SEG_PAGEZERO) == 0) {
+                return;
+            }
+            image.size = std::max<std::uint64_t>(image.size, segment->vmaddr + segment->vmsize + slide - image.from);
+            const auto* const sections = reinterpret_cast<const section_64*>(segment + 1);
+            for (std::uint32_t i = 0; i < segment->nsects; ++i) {
+                const section_64& section = sections[i];
+                const std::uint32_t type = section.flags & SECTION_TYPE;
+                if (type == S_THREAD_LOCAL_VARIABLES) {
+                    variables = section.addr + slide;
+                    variablesEnd = variables + section.size;
+                } else if (type == S_THREAD_LOCAL_REGULAR || type == S_THREAD_LOCAL_ZEROFILL) {
+                    firstByte = std::min<std::uintptr_t>(firstByte, section.addr);
+                    lastByte = std::max<std::uintptr_t>(lastByte, section.addr + section.size);
+                }
+            }
+        }
+    });
+    places.push_back(std::move(image));
+
+    // The system's libraries that a stack may name, piece by piece. All of them are in one block of 7 GB near 0x180000000, but as a whole
+    // it cannot be a place: two 32-bit values next to each other, such as 2 and 3, would be an address in it, and be changed after the
+    // Mac was started again.
+    for (std::uint32_t i = 0; i < _dyld_image_count(); ++i) {
+        const char* const path = _dyld_get_image_name(i);
+        const char* const slash = path ? std::strrchr(path, '/') : nullptr;
+        const std::string name = slash ? slash + 1 : "";
+        if (std::find(std::begin(kSystemLibraries), std::end(kSystemLibraries), name) != std::end(kSystemLibraries)) {
+            AddLibrary(places, name, reinterpret_cast<const mach_header_64*>(_dyld_get_image_header(i)),
+                       static_cast<std::uintptr_t>(_dyld_get_image_vmaddr_slide(i)));
+        }
+    }
+
+    // The program's variables of this thread are one block, in the order of the sections, and the first of them is at its beginning.
+    std::uintptr_t block = ~std::uintptr_t{0};
+    for (auto* v = reinterpret_cast<ThreadVariable*>(variables); reinterpret_cast<std::uintptr_t>(v + 1) <= variablesEnd; ++v) {
+        block = std::min(block, reinterpret_cast<std::uintptr_t>(v->address(v)));
+    }
+    if (lastByte > firstByte && block != ~std::uintptr_t{0}) {
+        places.push_back({"thread variables", block, lastByte - firstByte, 0});
+    }
+    // No address, but every function that goes on has to find this run's.
+    places.push_back({"guard", __stack_chk_guard, 1, 0});
+    return places;
+}
+
+Place StackOf(Handle handle)
+{
+    const Context& context = *static_cast<const Context*>(handle);
+    return {{}, context.limit, context.base - context.limit, 0};
+}
+
+bool CanPutMoved(const Copied& copied, Handle handle, const void* top)
+{
+    const Context& context = *static_cast<const Context*>(handle);
+    const std::uintptr_t end = TopFor(context, top);
+    return copied.registers.empty() && copied.stack.size() % sizeof(void*) == 0 && copied.stack.size() >= kSwitchFrame &&
+           (end - (copied.from + copied.stack.size())) % 0x1000 == 0 && end <= context.base && end > context.limit &&
+           end - context.limit >= copied.stack.size();
+}
+
+void PutMoved(const Copied& copied, Handle handle, const void* top, const std::vector<Move>& moves)
+{
+    auto* const context = static_cast<Context*>(handle);
+    auto* const to = reinterpret_cast<unsigned char*>(TopFor(*context, top) - copied.stack.size());
+    for (std::size_t i = 0; i < copied.stack.size(); i += sizeof(std::uintptr_t)) {
+        std::uintptr_t word = 0;
+        std::memcpy(&word, copied.stack.data() + i, sizeof word);
+        word = Moved(word, moves);
+        std::memcpy(to + i, &word, sizeof word);
+    }
+    // x18 is the system's and may be another one in this run.
+    std::uintptr_t platform = 0;
+    __asm__("mov %0, x18" : "=r"(platform));
+    std::memcpy(to, &platform, sizeof platform);
+    context->savedStackPointer = to;
+}
+
+std::vector<std::uintptr_t> Strays(const Copied& copied, const std::vector<Place>& places)
+{
+    std::vector<std::uintptr_t> strays;
+    for (std::size_t i = sizeof(std::uintptr_t); i + sizeof(std::uintptr_t) <= copied.stack.size(); i += sizeof(std::uintptr_t)) {
+        std::uintptr_t word = 0;
+        std::memcpy(&word, copied.stack.data() + i, sizeof word);
+        if (word < 0x100000000 || word >= MACH_VM_MAX_ADDRESS) {
+            continue;
+        }
+        if (std::any_of(places.begin(), places.end(), [&](const Place& p) { return word - p.from < p.size; })) {
+            continue;
+        }
+        mach_vm_address_t from = word;
+        mach_vm_size_t size = 0;
+        vm_region_basic_info_data_64_t info{};
+        mach_msg_type_number_t count = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t object = MACH_PORT_NULL;
+        if (mach_vm_region(mach_task_self(), &from, &size, VM_REGION_BASIC_INFO_64, reinterpret_cast<vm_region_info_t>(&info), &count,
+                           &object) == KERN_SUCCESS && from <= word && info.protection != VM_PROT_NONE) {
+            strays.push_back(word);
+        }
+    }
+    return strays;
 }
 
 #define MKW_HOST_CONTEXT_COPIES 1

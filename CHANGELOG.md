@@ -8,10 +8,15 @@ Numbers: the middle one goes up with new features, the last one with fixes only.
 
 ### New
 - **Waiting times of lightning, blue shells, POW Blocks and Bloopers**: how many seconds the item boxes give none after GO, and again after one was used. The game's own times are the default. (F10, Local VS, "Item waiting times"; `--item-waits=`)
+- **Elimination without blue shells**: with "Whoever is hit is out", blue shells can hit without knocking anybody out. (F10, Chaos; off by default)
+- **Elimination: standing still** for 10 seconds puts you out too, with a countdown. (F10, Chaos; on by default, 0 seconds switches it off)
 
 ### Fixed
 - In big races, racers who start inside an item box could get lightning right at GO. Now the game's 30 seconds without it count for them too.
+- Computer racers of one chosen character with "Any vehicle" get all 12 vehicles of their weight, not only the standard kart and the standard bike.
+- The sound when your place changes no longer jumps to a much higher note at exactly 255th place.
 - The lap counter shows laps above 8, up to 99.
+- Elimination: when somebody has driven all laps, they are named the winner, and the race ends once only one is still driving. `--race-end-after-first` waits for a real finish, not for the first knockout.
 - After a race started with Start-Race.cmd without a licence, the results show your character's name instead of an empty line.
 
 ## 1.1.0 (29 December 2026)

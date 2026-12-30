@@ -260,8 +260,16 @@ REGISTER_NATIVE_WRAPPER_AS(0x80573170, LandingItems_Noop_80573170, "LandingItems
 extern "C" void LandingItems_BlueShell_805731b0(CpuContext* ctx) {
     if (LandingTouched(ctx->gpr[3], ctx->gpr[4])) { ctx->gpr[3] = 0xFFFFFFFFu; return; }
     MKW_GUEST_NEXT(805731B0)(ctx);
+    Knockout::Exploded(ctx->gpr[3] == 7);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805731B0, LandingItems_BlueShell_805731b0, "LandingItems_BlueShell_805731b0");
+
+// The same for a Bob-omb: its explosion is no blue shell's (knockout.cpp).
+extern "C" void LandingItems_Bomb_805731c8(CpuContext* ctx) {
+    MKW_GUEST_NEXT(805731C8)(ctx);
+    Knockout::Exploded(false);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x805731C8, LandingItems_Bomb_805731c8, "LandingItems_Bomb_805731c8");
 
 // Item::ObjKouraTogezo::OnKill(this): the explosion. A dropped one goes the way of the other items, Item::Obj::OnKill.
 extern "C" void LandingItems_BlueShellKill_807ae414(CpuContext* ctx) {

@@ -149,6 +149,8 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `knockout_me` | 0, 1 | 1 | 0: you cannot be sent out before the last knockout |
 | `knockout_fall` | 0, 1 | 0 | elimination: whoever falls off is out, and the last one driving wins. Also together with `knockout`. With `knockout_me:0` you stay in |
 | `knockout_hit` | 0 to 3 | 0 | whoever is hit is out: 1 by anything (items, stars, giants, things on the course) but lightning and POW, 2 only by an explosion, 3 by lightning and POW too, which can end the race at once |
+| `knockout_no_blue` | 0, 1 | 0 | with `knockout_hit`: a blue shell knocks nobody out, neither the leader nor those near its explosion. They still get hit, and a fall after it still counts with `knockout_fall`. Bob-ombs count as before |
+| `knockout_still` | 0 to 120 s | 10 | with `knockout_fall` or `knockout_hit`: whoever stays in one place for so long is out too. Time after a hit or with Lakitu does not count, and a countdown warns you for the last 5 seconds. 0: off |
 | `mega_swap` | 0 to 120 s | 0 | you and the others take turns as giants, that many seconds each, you first: a Mega Mushroom for the one side, half size for the other |
 | `random_hits` | 0, 1 | 0 | every hit does something else |
 | `go` | 0, 1 | 0 | you never stop accelerating |

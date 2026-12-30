@@ -1905,7 +1905,7 @@ static void EndAfterFirst(CpuContext* ctx, uint32_t info) {
     const uint32_t players = Memory::Read32(info + 0xC), count = local_vs_detail::RaceCount();
     for (uint32_t i = 0; i < count && g_firstFinish.frame == 0; ++i) {
         const uint32_t p = Memory::Read32(players + 4 * i);
-        if (p >= 0x80000000u && (Memory::Read32(p + 0x38) & 2)) g_firstFinish.frame = frame;
+        if (p >= 0x80000000u && (Memory::Read32(p + 0x38) & 2) && !Knockout::Out(i)) g_firstFinish.frame = frame;  // who was knocked out has that bit too
     }
     if (g_firstFinish.frame == 0 || frame < g_firstFinish.frame + uint32_t(g_endAfterFirst) * 60) return;
     g_firstFinish.ended = 1;

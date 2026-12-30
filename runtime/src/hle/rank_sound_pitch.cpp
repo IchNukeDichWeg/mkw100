@@ -9,6 +9,8 @@
 // negative (200th = -188), a range the sequence was never written for, and the jingle comes out
 // as a very high, piercing tone. Places past 12 are given 12th place's value instead, so they
 // sound like 12th did. Places 1-12 are untouched, so a 12-player race plays exactly as before.
+// Place 255 is the game's "none" in a byte, so it comes as -1 and gives 13, higher than 1st place: one
+// high jingle on the way past it (heard by the user in a video, 30.12.2026). It is held as well.
 //
 // In a big race the place changes all the time, so the jingle hardly ever stops. With [local_vs] place_sound = false (F10) PlaySound
 // starts neither sound and returns no handle, as it does itself with these two once the race is over (0x807166A0).
@@ -30,12 +32,13 @@ constexpr uint32_t kPlaceGainedSound = 229, kPlaceLostSound = 230;
 
 extern "C" void RankSoundPitch_80717c48(CpuContext* ctx) {
     if (ctx->lr == kPlaceSoundPitchReturn && ctx->gpr[5] == 0 &&
-        static_cast<int32_t>(ctx->gpr[4]) < 0) {
-        static bool logged = false;
-        if (!logged) {
-            logged = true;
+        (static_cast<int32_t>(ctx->gpr[4]) < 0 || ctx->gpr[4] == 13)) {
+        const bool none = ctx->gpr[4] == 13;  // place 255
+        static bool logged[2] = {};
+        if (!logged[none]) {
+            logged[none] = true;
             std::fprintf(stderr, "[rank-sound] place %d: jingle pitch held at 12th place's\n",
-                         12 - static_cast<int32_t>(ctx->gpr[4]));
+                         none ? 255 : 12 - static_cast<int32_t>(ctx->gpr[4]));
         }
         ctx->gpr[4] = 0;  // 12 - 12: 12th place's pitch
     }

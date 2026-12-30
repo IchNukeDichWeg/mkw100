@@ -14,6 +14,7 @@
 #include "abi_bridge.h"
 #include "boot_race.h"
 #include "guest_function_imports.h"
+#include "hle/knockout.h"
 #include "hle/rivals.h"
 #include "local_vs.h"
 #include "guest_abi/player_slots.h"
@@ -614,7 +615,9 @@ struct TeamsHitScope {
 
 extern "C" void Teams_ItemCollision_8057257c(CpuContext* ctx) {
     TeamsHitScope scope;
+    Knockout::ItemsBegin(ctx->gpr[3]);
     MKW_GUEST_NEXT(8057257C)(ctx);
+    Knockout::ItemsEnd();
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8057257C, Teams_ItemCollision_8057257c, "Teams_ItemCollision_8057257c");
 

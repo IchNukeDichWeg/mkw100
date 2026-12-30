@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <charconv>
 #include <cstdint>
 #include <mutex>
@@ -214,13 +215,16 @@ std::vector<Rivals::Pick> RivalsDeal(const RivalMix& mix, uint32_t racers, uint3
     for (uint32_t k = 0; k < racers; ++k) {
         const size_t kind = order[racers - 1 - k];  // the last slot starts in front
         const uint32_t n = given[kind]++, all = uint32_t(who[kind].size()), character = who[kind][n % all];
-        // Every character once, then again on the next vehicle of its class.
+        // Every character once, then again on the next vehicle of its class. A single character goes through all 12 by itself: with the
+        // step of the others it got 6 further each time, so only the standard kart and the standard bike.
         const int vehicle = mix.kinds[kind].vehicle;
-        const uint32_t any = uint32_t(kRivalClass[character]) + 3 * ((n * 5 + n / all + shift) % 12);
+        const uint32_t any = uint32_t(kRivalClass[character]) + 3 * ((n * 5 + (all == 1 ? 0 : n / all) + shift) % 12);
         picks.push_back({character, vehicle == kRivalAny ? any : uint32_t(vehicle)});
         if (teams) g_rivalsTeams.push_back(uint8_t(mix.kinds[kind].team));
     }
-    RT_LOGF("rivals", "%u computer racers: %s%s\n", racers, RivalsSay(mix, many).c_str(), mix.together && many.size() > 1 ? ", each kind together" : "");
+    uint64_t vehicles = 0;
+    for (const Rivals::Pick& pick : picks) vehicles |= uint64_t(1) << pick.vehicle;
+    RT_LOGF("rivals", "%u computer racers: %s%s; %d different vehicles\n", racers, RivalsSay(mix, many).c_str(), mix.together && many.size() > 1 ? ", each kind together" : "", std::popcount(vehicles));
     return picks;
 }
 

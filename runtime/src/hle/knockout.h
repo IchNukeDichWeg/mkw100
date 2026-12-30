@@ -14,6 +14,11 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo);
 
 // The rest from any thread while the race steps.
 void Hit(uint32_t racer, uint32_t kind);  // a hit counted: out after this step, if the race has that (chaos.h: knockout_hit)
+// Which hits are a blue shell's: the kind of a hit is the same as a Bob-omb's. Round Kart::Collision::CheckItemCollision (teams.cpp):
+void ItemsBegin(uint32_t collision);
+void ItemsEnd();
+void Exploded(bool blueShell);    // the kart touches the explosion of one, its hit comes next (landing_items.cpp)
+bool ByBlueShell(bool any);       // the hit that is being given is one that does not count (chaos.h: knockout_no_blue); any: the game's "also when mega"
 bool Any();                       // somebody is out
 uint32_t StillIn(uint32_t racers);  // how many of them are not
 // For what a place is worth (the items in a box): the place in the whole field with as large a share of it ahead. 500th of 1,000 still

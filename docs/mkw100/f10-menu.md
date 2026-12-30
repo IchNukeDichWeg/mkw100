@@ -127,6 +127,8 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | During the race | Minimap | `[local_vs] minimap` | Local VS | at once |
 | During the race | Speedometer | `[local_vs] speedometer` | Local VS | at once |
 | During the race | Racer count under your place | `[local_vs] racer_total` | Local VS | at once |
+| During the race | Plain digits for your place | `[local_vs] simple_place` | new | at once |
+| During the race | Names above racers in the biggest races | `[local_vs] big_race_names` | new | at once |
 | During the race | Results scroll by themselves | `[local_vs] results_scroll` | Local VS | at once |
 | During the race | Item warnings | `[local_vs] warnings` | Local VS | at once |
 | Picture | Resolution | `[video] resolution_multiplier` | Resolution | at once |
@@ -142,6 +144,7 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | Sound | Voices | `[audio] voices_volume` | Audio | at once |
 | Sound | Mute | `[audio] muted` | Audio | at once |
 | Sound | Mute shortcut | `[audio] mute_key` | Audio | at once |
+| Sound | Hear only the karts near you | `[audio] near_sounds_only` | new | at once |
 | Sound | Sound when your place changes | `[local_vs] place_sound` | Local VS | at once |
 | Sound | Mute the music while other media plays | `[audio] attenuate_music_when_media_plays` | Audio | at once |
 | Advanced | Aspect ratio | `[video] widescreen` | Graphics | next start |
@@ -149,6 +152,9 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | Advanced | No bloom | `[video] disabled_post_processing_paths`, 0x10 | Graphics | next race or menu |
 | Advanced | No copy filter | `[video] disable_copy_filter` | Graphics | at once |
 | Advanced | Draw distance of computer racers | `[video] far_cpu_distance` | Graphics | at once |
+| Advanced | Effects of far racers | `[video] far_effects_distance`, 0 always | new | at once |
+| Advanced | Shadows of far racers | `[video] far_shadows_distance`, 0 always | new | at once |
+| Advanced | Both of these, from how many racers | `[video] far_looks_from` | new | at once |
 | Advanced | Race frame interpolation | `[video] frame_interpolation_fps` | Graphics | at once |
 | Advanced | MetalFX spatial upscaling | `[video] metalfx_spatial_upscaling` | Graphics | at once; Mac only |
 | Advanced | Skip things whose shaders are not ready | `[video] skip_unready_pipelines` | Graphics | at once |
@@ -215,7 +221,7 @@ When the PC is free, in this order. First build: all of it was only written.
 
 `docs/mkw100/f10-menu-test.toml` has every setting of the menu that 1.1.0 kept, with another value than the usual one. "Use Wii Remotes" is left on, and "Custom sizes" off.
 
-1. Keep your own `play/UserData/Config.toml` as a copy. Put the test file in its place, start the game and open F10 without changing anything. Every group shows the values in the third column of the big table below, and what is new in 1.1.1 is at its normal value.
+1. Keep your own `play/UserData/Config.toml` as a copy. Put the test file in its place, start the game and open F10 without changing anything. Every group shows the values in the third column of the big table below, and what is new in 1.2.0 is at its normal value.
 2. Go through all groups, close the game, and compare the file with the test file (`fc.exe`): the same settings with the same values. Opening the menu writes nothing; only the window's place and size may be new.
 3. The same file with 1.1.0 itself shows the same values in its old menu.
 4. Add `[local_vs] unknown = 1` and a comment, change one setting: the unknown setting is still there.
@@ -276,21 +282,21 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Items | Thunder Cloud makes you giant | `true` | the Thunder Cloud strikes you: you are giant; off: small |
 | Items | Items out at once | `"field"` | 30: with 24 racers as in the original |
 | Items | Every item can lie on the road | `0` | the first choice: with 24 racers a racer who is hit drops lightning and the like |
-| Items | Item waiting times | the game's own times (new in 1.1.1) | Lightning 0: it can come right at GO. Not there in Retro Rewind |
+| Items | Item waiting times | the game's own times (new in 1.2.0) | Lightning 0: it can come right at GO. Not there in Retro Rewind |
 | Items | Bullet Bills at once | `12` | The game's own (far left): one at a time |
 | Items | Item cycler | `"debug"` | Y and D-pad picks an item in a race; Infinite items: it is not used up |
-| Chaos | Lap KO: the last ones go out after every lap | off (new in 1.1.1) | the Lap KO list below |
-| Chaos | Racers out each lap | Fits the field (new in 1.1.1) | the Lap KO list below |
+| Chaos | Lap KO: the last ones go out after every lap | off (new in 1.2.0) | the Lap KO list below |
+| Chaos | Racers out each lap | Fits the field (new in 1.2.0) | the Lap KO list below |
 | Chaos | Knockout every | `30` | a round every 30 s; Off: none |
 | Chaos | Racers out at a time | `2` | two go each time; grey while Knockout is off |
 | Chaos | Falling off puts you out | `1` | you fall: "OUT!" |
 | Chaos | Being hit puts you out | `2` | the four choices; By any hit: a banana puts you out |
-| Chaos | Blue shells spare you | off (new in 1.1.1) | you lead and a blue shell comes: you fly but stay in |
-| Chaos | Standing still puts you out | after 10 s (new in 1.1.1) | stand still: a countdown, then out. Grey while falls and hits are both off |
+| Chaos | Blue shells spare you | off (new in 1.2.0) | you lead and a blue shell comes: you fly but stay in |
+| Chaos | Standing still puts you out | after 10 s (new in 1.2.0) | stand still: a countdown, then out. Grey while falls and hits are both off |
 | Chaos | You can be knocked out | `0` | with it off you stay in after a fall |
-| Chaos | Race ends when all players are out | off (new in 1.1.1) | you go out: the race ends after a few seconds |
+| Chaos | Race ends when all players are out | off (new in 1.2.0) | you go out: the race ends after a few seconds |
 | Chaos | Items a second | `10` | items fall; the FPS line is red in the help bar |
-| Chaos | Stars, megas and Bullet Bills | 20% (new in 1.1.1) | None: no stars, megas and Bullet Bills fall |
+| Chaos | Stars, megas and Bullet Bills | 20% (new in 1.2.0) | None: no stars, megas and Bullet Bills fall |
 | Chaos | Thunder Clouds too | `1` | with item rain: a Thunder Cloud comes now and then |
 | Chaos | Item boxes a second | `3` | boxes fall and go after 12 s, also without item rain |
 | Chaos | Engine class | `500` | the help bar says how many times as fast; The game's own: normal speed |
@@ -325,7 +331,7 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Screen and sound | Speedometer | `false` | the same |
 | Screen and sound | Racer count under your place | `true` | the count under your place with 300 racers from 13th on |
 | Screen and sound | Results scroll by themselves | `true` | the results roll up to the winner |
-| Screen and sound | Item warnings | the second choice (new in 1.1.1) | All: a warning for a red shell behind you too |
+| Screen and sound | Item warnings | the second choice (new in 1.2.0) | All: a warning for a red shell behind you too |
 | Screen and sound | Resolution | `1.5` | 4x: sharper at once. 6x and 8x are grey with 120 FPS |
 | Screen and sound | Display mode | `"borderless"` | each of the three; Alt+Enter changes what the menu shows |
 | Screen and sound | VSync | `true` | at once |

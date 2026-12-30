@@ -4,11 +4,16 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
-## 1.1.1 (not released yet)
+## 1.2.0 (not released yet)
+
+Built on the newest WiiCompiled. The big speedup for the largest races is by **patchzyy**, who makes WiiCompiled.
 
 Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay as in the original game.
 
 ### New
+- **Races of 512 racers and more are several times faster** and need far less memory: 1,024 racers went from 11 to about 60 steps a second on the laptop we measure on, with half the memory. Karts of the same kind are drawn together, and the work is spread over more processor cores. (By patchzyy; offline, normal game, one player)
+- **What it leaves out is up to you**: effects and shadows of far racers, the sounds of far karts, names above the racers, and from how many racers on every second picture is drawn. (F10, Screen and sound)
+- **Plain digits for your place**, in the same spot as the usual numbers. (F10, Screen and sound; off by default)
 - **Lap KO in the normal game**: after every lap the last racers go out, until one is left. You choose how many go each lap, or leave it to the game; the race gets the laps to match. Offline Grand Prix and VS, 2 to 10,240 racers, also in split screen. (F10, Chaos, "Lap KO"; off by default. Retro Rewind keeps its own.)
 - **"Team against team"**, such as 1000 Marios against 1000 Luigis, is one switch now. (F10, Racers, Teams)
 - **Waiting times of lightning, blue shells, POW Blocks and Bloopers**: how many seconds the item boxes give none after GO, and again after one was used. The game's own times are the default. (F10, Items, Advanced, "Item waiting times"; `--item-waits=`)
@@ -18,6 +23,8 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - **"OUT!" instead of "FINISH!"** on your screen when you are knocked out. A real finish still says "FINISH!".
 
 ### Changed
+- **30 pictures a second** only in races of 512 racers and more, no longer in all races past 12. The race itself stays at full speed. (F10, Screen and sound, Advanced, "Always every second picture")
+- **Names above the racers** are off in races of 512 racers and more. (F10, Screen and sound)
 - **A new F10 menu**: eight groups instead of a bar with long lists, the racer count first and biggest, one short line for each setting, and its explanation and FPS cost at the bottom when you point at it. The technical ones are under "Advanced". It shows what you changed, can reset a group, and has a search. It works with mouse, keyboard and gamepad. Your settings stay as they are; `docs/mkw100/f10-menu.md` says where each one is now.
 - **Lightning, POW Blocks, Bloopers and blue shells** come out of your item boxes at the game's normal rate again past 12 racers. Computer racers still get them far less often. Offline.
 - **Item warnings** past 12 racers: a blue shell goes first, and stars or Mega Mushrooms behind you only show when they are close. (F10, Screen and sound, "Item warnings")

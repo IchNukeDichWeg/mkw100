@@ -9,6 +9,7 @@
 #include <iterator>
 #include <memory>
 #include <thread>
+#include <utility>
 
 #if defined(__x86_64__)
 #include <immintrin.h>
@@ -67,6 +68,7 @@ alignas(64) std::atomic<uint32_t> g_generation{0};
 thread_local int t_thread = -1;
 thread_local uint32_t t_kart = 0;
 void (*g_ordered)() = nullptr;                    // RunAlone
+thread_local KartWorkers::Turn* t_turn = nullptr;  // TakeTurn
 
 template <typename Ready>
 void WaitUntil(PerThread& me, Ready ready) {
@@ -206,12 +208,29 @@ int CurrentThread() { return t_thread; }
 uint32_t CurrentKart() { return t_kart; }
 void Relax() { Pause(); }
 
+void TakeTurn(Turn& turn) {
+    if (t_thread < 0 || t_turn == &turn || g_ordered != nullptr) return;
+    EndTurn();
+    WaitUntil(g_perThread[t_thread], [&] { return !turn.taken.load(std::memory_order_relaxed) && !turn.taken.exchange(true, std::memory_order_acquire); });
+    t_turn = &turn;
+}
+
+void EndTurn() {
+    if (Turn* turn = std::exchange(t_turn, nullptr)) turn->taken.store(false, std::memory_order_release);
+}
+
 void WaitForEarlier(const char* who) {
     if (t_thread < 0) return;
     if (g_ordered != nullptr) return g_ordered();
     PerThread& me = g_perThread[t_thread];
     const uint32_t kart = t_kart;
     if (g_loop.low.load(std::memory_order_acquire) >= kart) return;
+    // The earlier karts may be waiting for this one's turn.
+    const struct Away {
+        Turn* had = t_turn;
+        Away() { EndTurn(); }
+        ~Away() { if (had != nullptr) TakeTurn(*had); }
+    } away;
     ++me.laterWaits;
     const double before = me.wait;
     WaitUntil(me, [&] { return g_loop.low.load(std::memory_order_acquire) >= kart; });

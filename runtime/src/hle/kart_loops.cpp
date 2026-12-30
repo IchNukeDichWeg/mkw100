@@ -13,7 +13,7 @@
 //    course object both are at. In the first loop CPU drivers also look at karts elsewhere: KartLoops_DriverPairs.
 //  - UpdateSlipStream (0x80586FA8) looks at every kart, but only for the kart that Raceinfo +0x38 names: that one runs alone.
 //  - A helper thread has its own CPU context, guest stack, search results and copy of the scratch memory (kart_scratch.h).
-//  - Sounds, effects, items and random numbers wait for the karts before (kart_gates.cpp).
+//  - Sounds, effects, items and random numbers wait for the karts before; one kart at a time asks a moving floor (kart_gates.cpp).
 //  - A CPU driver at a route point asks where on the road all others are heading (0x8073C394): KartLoops_RoutePlace answers from notes.
 //  - Karts can share scene lights (light_pool.cpp) and changing one's models calls the game, so lights are set after the loop.
 //  - The last kart runs on the game's thread after all others, so shared scratch memory ends up as the game leaves it.
@@ -70,6 +70,9 @@ void KartOrdered();
 // entity_manager.cpp
 void EntityManager_OwnResults(int thread, bool on);
 void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std::pair<uint32_t, uint32_t>>& pairs);
+// kart_gates.cpp
+void KartGates_BeginFloors(CpuContext* ctx, uint32_t karts);
+void KartGates_EndFloors();
 void KartSums_Note(uint32_t phase, uint32_t players, uint32_t count);  // kart_sums.cpp, tests only
 void ScnGroups_Check();                                                 // scene_groups.cpp, tests only
 
@@ -596,6 +599,7 @@ void KartLoops_RunParallel(CpuContext* ctx, uint32_t mgr, const KartWorkers::Pla
     const uint32_t count = WideBytes::Read(mgr + KartLoops_Count);
     if (phase == 1) KartLoops_NoteStates(g_kartLoop.players, count);
     g_kartLights.assign(count, {});
+    KartGates_BeginFloors(ctx, count);
     if (KartLoops_CheckPlan()) {
         g_kartRecord = record;
         AccessTrace::KartPlan(KartLoops_Ordered(plan, count), count);
@@ -605,6 +609,7 @@ void KartLoops_RunParallel(CpuContext* ctx, uint32_t mgr, const KartWorkers::Pla
     } else {
         KartWorkers::Run(plan, count, KartLoops_Kart, KartLoops_Around, nullptr, true);
     }
+    KartGates_EndFloors();
     GxSendKartDmaWrites();
     g_kartRoutes.holder = 0;
     KartLoops_SetLights();

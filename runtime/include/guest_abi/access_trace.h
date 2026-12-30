@@ -9,6 +9,7 @@
 // then every guest load/store pays one unsigned range compare. Normal builds compile it away.
 
 #include <cstdint>
+#include <utility>
 
 namespace AccessTrace {
 
@@ -43,6 +44,7 @@ void KartPhase(int phase, uint32_t stackTop);
 inline void KartBegin(int kart) { t_kart = kart; }
 inline void KartEnd() { t_kart = -1; }
 [[gnu::noinline]] void KartAccess(uint32_t address, uint32_t size, bool isWrite);
+void KartHolds(const std::pair<uint32_t, uint32_t>* memory, int count);
 // Prints one "[kart-trace]" line per conflicting place in the code to stdout.
 void KartDump(uint32_t frames, uint32_t karts);
 

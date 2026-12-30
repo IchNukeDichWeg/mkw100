@@ -160,8 +160,8 @@ void TestRanges() {
     }
 
     Require(MemoryInline::ResolveStackRangeHost(0x80010000u, 16) ==
-                (GuestFlat::RequiresCheckedAccess() ? nullptr : MKW_FLAT_GUEST_BASE + 0x80010000u),
-            "stack range did not follow host page policy");
+                MKW_FLAT_GUEST_BASE + 0x80010000u,
+            "stack range in plain memory failed");
     Require(!MemoryInline::ResolveStackRangeHost(0u, 0) && !MemoryInline::ResolveStackRangeHost(0u, 0x10001),
             "stack range exceeded the displacement window");
     Require(MemoryInline::ResolveStackRangeHost(kTopBase, 0x10000) ==
@@ -498,6 +498,16 @@ void TestCheckedDirectAccess() {
     Require(host == MKW_FLAT_GUEST_BASE + plain + 0xF0, "resolved range of plain memory failed");
     MemoryInline::WriteResolved32(host, 0x10, plain + 0x100, 0xA1B2C3D4u);
     Require(Memory::Read32(plain + 0x100) == 0xA1B2C3D4u, "direct store is not what the checked read sees");
+    // Saved registers on the stack.
+    uint8_t* const slots = MemoryInline::ResolveStackRangeHost(plain + 0x200, 32);
+    Require(slots == MKW_FLAT_GUEST_BASE + plain + 0x200, "stack range of plain memory failed");
+    MemoryInline::WriteStackGprs(slots, MemoryInline::StackGprBlock<8>{{1, 2, 3, 4, 5, 6, 7, 0xA1B2C3D4u}});
+    for (uint32_t i = 0; i < 8; ++i) {
+        Require(Memory::Read32(plain + 0x200 + 4 * i) == (i < 7 ? i + 1 : 0xA1B2C3D4u), "saved registers are not what the checked read sees");
+    }
+    Memory::Write32(plain + 0x204, 0x01020304u);
+    const auto quad = MemoryInline::ReadStackGprs(slots);
+    Require(quad.words[0] == 1 && quad.words[1] == 0x01020304u && quad.words[3] == 4, "restored registers are not what the checked store wrote");
     MemoryInline::FlatWrite16(plain + 0x102, 0x1122);
     MemoryInline::FlatWrite8(plain + 0x100, 0x33);
     Require(MemoryInline::ReadResolved32(host, 0x10, plain + 0x100) == 0x33B21122u, "direct read missed a store");

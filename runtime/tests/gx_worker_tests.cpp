@@ -17,6 +17,16 @@ void AddWait(std::chrono::steady_clock::duration) noexcept {}
 } // namespace PerfStats
 
 namespace {
+int g_finishedFrames = 0;
+}
+// gx_frame.cpp: here only the part the callers rely on.
+void GxWorker::FinishFrame() {
+    detail::g_frameOpen = false;
+    ++g_finishedFrames;
+    Sync();
+}
+
+namespace {
 std::vector<std::pair<uint32_t, uint32_t>> g_fifoReplay;
 std::function<void()> g_service;
 std::function<void()> g_beforeRecheck;
@@ -242,6 +252,25 @@ TEST_F(GxWorkerTest, FifoFlushInlineAndRestartRetainTheirBoundaries) {
     GxWorker::Submit([&] { ran = false; });
     GxWorker::Sync();
     EXPECT_FALSE(ran);
+}
+
+// mkw100: [video] gx_async_frame. The next recorded or inline call finishes a picture that is still open, once.
+TEST_F(GxWorkerTest, AnOpenPictureIsFinishedByTheNextCall) {
+    g_finishedFrames = 0;
+    bool ran = false;
+    GxWorker::Submit([&] { ran = true; });
+    GxWorker::Publish();
+    EXPECT_TRUE(WaitUntil([] { return GxWorker::g_tail.load() == GxWorker::g_write; }));
+    EXPECT_TRUE(ran);
+    GxWorker::detail::g_frameOpen = true;
+    EXPECT_TRUE(GxWorker::ShouldDefer());
+    EXPECT_FALSE(GxWorker::FrameOpen());
+    EXPECT_TRUE(GxWorker::ShouldDefer());
+    EXPECT_EQ(g_finishedFrames, 1);
+    GxWorker::detail::g_frameOpen = true;
+    { GxWorker::InlineScope scope; }
+    EXPECT_EQ(g_finishedFrames, 2);
+    EXPECT_FALSE(GxWorker::FrameOpen());
 }
 
 TEST_F(GxWorkerTest, ThrowingCommandsStillCompleteTheirRecordAndReleaseTheirPayload) {

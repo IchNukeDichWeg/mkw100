@@ -33,6 +33,7 @@ std::atomic<bool> g_active{false};
 constinit thread_local bool t_onWorker = false;
 constinit thread_local int t_inlineDepth = 0;
 }
+void FinishFrame() { detail::g_frameOpen = false; }  // no pictures here
 void FifoBurst(const uint8_t* bytes, uint32_t size) { g_deferredBursts.emplace_back(bytes, bytes + size); }
 }
 

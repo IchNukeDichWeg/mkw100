@@ -97,6 +97,7 @@ void Sync() {
 }
 void BeginInline() { Sync(); ++detail::t_inlineDepth; }
 void EndInline() { --detail::t_inlineDepth; }
+void FinishFrame() { detail::g_frameOpen = false; }  // no pictures here
 } // namespace GxWorker
 
 void InvalidateEfbCopyDestinationsForRange(uint32_t address, uint32_t size) {

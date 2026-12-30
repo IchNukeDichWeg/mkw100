@@ -386,9 +386,7 @@ void* NativeThreadHandle() {
 
 void BeginInline() {
     if (detail::t_inlineDepth == 0 && Active() && !detail::t_onWorker) {
-#if !defined(MKW_GX_WORKER_TESTING)
         if (FrameOpen()) FinishFrame();
-#endif
         Sync();
     }
     ++detail::t_inlineDepth;

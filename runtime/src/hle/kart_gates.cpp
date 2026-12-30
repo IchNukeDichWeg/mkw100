@@ -7,6 +7,7 @@
 #include "guest_function_imports.h"
 #include "kart_workers.h"
 #include "memory.h"
+#include "start_grid.h"
 #include "guest_abi/wide_bytes.h"
 #include "runtime_log.h"
 
@@ -650,6 +651,7 @@ extern "C" void KartGate_Floor_8081bd70(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x8081BD70, KartGate_Floor_8081bd70, "KartGate_Floor_8081bd70");
 
 extern "C" void KartGate_Floor_8081be48(CpuContext* ctx) {
+    if (StartGrid::OnlyCourseFloor()) { ctx->gpr[3] = 0; return; }  // what it answers on a course without moving floors
     const FloorQuestion question(ctx, true);
     MKW_GUEST_NEXT(8081BE48)(ctx);
 }

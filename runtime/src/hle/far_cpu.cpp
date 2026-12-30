@@ -37,6 +37,7 @@
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "sound_ahead.h"
 #include "save_state.h"
 
 #include <algorithm>
@@ -351,7 +352,7 @@ void FarCpu_UpdateSoundActors(CpuContext* ctx, uint32_t list, bool scenery, std:
 
 extern "C" void FarCpu_CharacterActorUpdate_80864000(CpuContext* ctx) {
     if (g_farCpuLimitSound && LocalVs::LargeField() && FarCpu_MutedCharacter(ctx->gpr[3])) return;
-    MKW_GUEST_NEXT(80864000)(ctx);
+    SoundAhead::DriverActorUpdate(ctx, MKW_GUEST_NEXT(80864000));
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80864000, FarCpu_CharacterActorUpdate_80864000, "FarCpu_CharacterActorUpdate_80864000");
 
@@ -359,6 +360,6 @@ extern "C" void FarCpu_KartActorUpdate_807076d0(CpuContext* ctx) {
     const uint32_t link = Memory::Read32(ctx->gpr[3] + FarCpu_ActorLink);
     if (Knockout::GoneKart(link) || (g_farCpuLimitSound && FarCpu_MutedLink(link))) return;
     TvSound::BeforeKart(ctx);
-    MKW_GUEST_NEXT(807076D0)(ctx);
+    SoundAhead::KartActorUpdate(ctx, MKW_GUEST_NEXT(807076D0));
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807076D0, FarCpu_KartActorUpdate_807076d0, "FarCpu_KartActorUpdate_807076d0");

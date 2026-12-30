@@ -362,7 +362,10 @@ bool KnockoutStoodStill(uint32_t id, uint32_t frame, uint32_t seconds) {
     const float x = now.x - spot.x, y = now.y - spot.y, z = now.z - spot.z;
     g_knockoutSpots = true;
     const bool player = id < KnockoutLocals(), lakitu = (Memory::Read32(state + 4) & 0x10u) != 0;
-    const bool idle = player && std::exchange(g_knockoutPressed[id], uint8_t(0)) == 0;
+    // MKW100_TEST_STILL=1 logs what a player's kart does; =old by the rule up to beta1, where only the distance counted.
+    static const std::string test = [] { const char* t = std::getenv("MKW100_TEST_STILL"); return std::string(t ? t : ""); }();
+    const bool trace = !test.empty();
+    const bool idle = player && test != "old" && std::exchange(g_knockoutPressed[id], uint8_t(0)) == 0;
     const float moved = x * x + y * y + z * z;
     const uint32_t before = spot.since;
     if (spot.since == 0 || lakitu || (!idle && moved > kKnockoutSpot * kKnockoutSpot)) spot = now;  // Lakitu has it: from anew
@@ -375,10 +378,9 @@ bool KnockoutStoodStill(uint32_t id, uint32_t frame, uint32_t seconds) {
     if (player && before != 0 && spot.since == frame && frame - before >= 180)
         RT_LOGF("knockout", "race frame %u: player %u no longer stands still after %u frames (%s, %.0f units)\n", frame, id + 1, frame - before,
                 lakitu ? "Lakitu" : idle ? "hit" : "drives", std::sqrt(moved));
-    static const bool trace = std::getenv("MKW100_TEST_STILL") != nullptr;
     if (trace && player && frame % 60 < kKnockoutStillEvery)
-        RT_LOGF("knockout", "race frame %u: player %u at (%.0f, %.0f, %.0f), %.0f units, %s, state %08X, damage %d, stood %u\n", frame, id + 1, now.x, now.y, now.z,
-                std::sqrt(moved), idle ? "no pedal" : "a pedal", Memory::Read32(state + 4), int32_t(Memory::Read32(damage + 0x1C)), stood);
+        RT_LOGF("knockout", "race frame %u: player %u at (%.0f, %.0f, %.0f), %.0f units, %s, state %08X, damage %d, stood %u, left %u\n", frame, id + 1, now.x, now.y, now.z,
+                std::sqrt(moved), idle ? "no pedal" : "a pedal", Memory::Read32(state + 4), int32_t(Memory::Read32(damage + 0x1C)), stood, g_knockoutWarn[id]);
     if (id < g_knockoutWarn.size()) {
         const uint32_t left = stood >= seconds * 60 ? 0 : (seconds * 60 - stood + 59) / 60;
         g_knockoutWarn[id] = left <= kKnockoutStillWarning && stood >= 60 && Chaos::Value(Chaos::kKnockoutMe) != 0 ? uint8_t(left) : 0;

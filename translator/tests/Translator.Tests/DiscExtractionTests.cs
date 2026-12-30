@@ -417,14 +417,17 @@ public sealed class DiscExtractionTests : IDisposable
         if (OperatingSystem.IsWindows()) return;
         var stage = Directory.CreateDirectory(Path.Combine(_root, ".extract-stage-99999999")).FullName;
         var tool = Path.Combine(_root, "nodtool");
-        File.Copy("/bin/sleep", tool);
         if (OperatingSystem.IsMacOS())
         {
-            // macOS ends a copy of its own programs at once, unless the copy has a signature of its own.
-            using var sign = Process.Start(new ProcessStartInfo("/usr/bin/codesign", ["-f", "-s", "-", tool]) { UseShellExecute = false })!;
-            await sign.WaitForExitAsync();
-            Assert.Equal(0, sign.ExitCode);
+            // macOS does not run copies of its own programs: it ends them at once, up to macOS 15 even with a new signature.
+            var source = Path.Combine(_root, "nodtool.c");
+            File.WriteAllText(source, "#include <unistd.h>\nint main(void) { sleep(30); return 0; }\n");
+            using var compiler = Process.Start(new ProcessStartInfo("/usr/bin/cc", [source, "-o", tool]) { UseShellExecute = false })!;
+            await compiler.WaitForExitAsync();
+            Assert.Equal(0, compiler.ExitCode);
+            File.Delete(source);
         }
+        else File.Copy("/bin/sleep", tool);
         using var writer = Process.Start(new ProcessStartInfo(tool, "30") { UseShellExecute = false })!;
         try
         {

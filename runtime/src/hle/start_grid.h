@@ -37,6 +37,8 @@ float LapsBack(uint32_t place, uint32_t racers);
 // columns further out, where the road goes on (respawn_point.cpp). back: the way the game's rows go.
 struct Place { float x, y, z; };
 std::vector<Place> RespawnPlaces(CpuContext* ctx, const Place& at, float backX, float backZ);
+// Whether this thread asks for the course's own floor just now, without those that belong to objects (kart_gates.cpp).
+bool OnlyCourseFloor();
 // The floor under (x, z), looked for from y down to y - depth, to 20 units.
 bool FloorBelow(CpuContext* ctx, float x, float y, float z, float depth, float& floor);
 // Whether a ball there touches the road or a wall one can see (tv_camera.cpp).

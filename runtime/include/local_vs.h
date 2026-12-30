@@ -1,13 +1,27 @@
 #pragma once
-#include <string_view>
+#include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <string_view>
 #include <vector>
 struct CpuContext;
 namespace LocalVs {
 void Initialize();
 // Offline races of this many racers and more, of the normal game and with one player, take the shortcuts patchzyy made for them.
 inline constexpr uint32_t kLargeField = 512;
+// The number that counts. Tests: MKW100_TEST_LARGE_FIELD=<13 or more> takes them from another one on, to find where they begin to pay.
+// Never with 12 racers. Pictures (half_pictures_from), far looks and the crowd's rule have numbers of their own.
+inline uint32_t LargeFieldFrom() {
+    static const uint32_t from = [] {
+        const char* const text = std::getenv("MKW100_TEST_LARGE_FIELD");
+        return text != nullptr ? uint32_t(std::max(std::atoi(text), 13)) : kLargeField;
+    }();
+    return from;
+}
 bool LargeField();
+// Whether a race of so many needs racer numbers past a byte (guest_abi/wide_bytes.h). The shared kart archives, without which karts
+// cannot be drawn together, come with them, so a lower start needs them too.
+inline bool NeedsWideBytes(uint32_t racers) { return racers > 0xFF || (LargeFieldFrom() <= 0xFF && racers >= LargeFieldFrom()); }
 bool HideNames();  // no names above the racers in this race ([local_vs] big_race_names)
 bool SimulationOnlyTick();
 // From this many racers on only every second picture is drawn, the race itself the same (F10, Screen and sound, Advanced;

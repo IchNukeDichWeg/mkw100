@@ -234,7 +234,7 @@ extern "C" void FarCpu_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
     FarPairs_Frame(ctx, mgr);
     const bool race = FarCpu_InRam(mgr) && FarCpu_InRam(rd) && WideBytes::Read(rd + FarCpu_RacerCount) > 12;
     const uint32_t count = race ? std::min<uint32_t>(WideBytes::Read(mgr + 0x24), FarCpu_Racers) : 0;
-    const bool large = count >= LocalVs::kLargeField && LocalVs::LargeField();
+    const bool large = count >= LocalVs::LargeFieldFrom() && LocalVs::LargeField();
     g_farCpuLimitSound = (large && FarCpu_Looks().nearSounds.load()) || c.sound;
     if (static bool logged = false; large && !logged) {
         logged = true;

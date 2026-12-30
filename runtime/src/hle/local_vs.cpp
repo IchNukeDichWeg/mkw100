@@ -209,7 +209,7 @@ bool SimulationOnlyTick() {
 bool LargeField() {
     if (!WideBytes::Enabled() || Netplay::Active() || ModBuild::Current() != ModBuild::Kind::None) return false;
     const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
-    if (!rd || WideBytes::Read(rd + 0x24) < kLargeField || Memory::Read8(rd + 0x26) > 1) return false;
+    if (!rd || WideBytes::Read(rd + 0x24) < LargeFieldFrom() || Memory::Read8(rd + 0x26) > 1) return false;
     const uint32_t type = Memory::Read32(rd + 0xB74);
     return Memory::Read32(rd + 0xB70) <= 1 && (type == 0 || type == 5);
 }
@@ -217,7 +217,7 @@ bool LargeField() {
 void Initialize() {
     const auto& c = RuntimeConfigFile::Get();
     local_vs_detail::desiredCount = std::clamp(int(c.localVsPlayers.value_or(100)), 1, int(PlayerSlots::kMaxPlayers));
-    if (local_vs_detail::desiredCount > 0xFF) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
+    if (NeedsWideBytes(uint32_t(local_vs_detail::desiredCount))) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
     local_vs_detail::unlocks = c.localVsUnlocks.value_or(true);
     local_vs_detail::diversity = c.localVsDiversity.value_or(true);
     local_vs_detail::halfPicturesFrom = std::clamp(int(c.localVsHalfPicturesFrom.value_or(kHalfPicturesFrom)), 0, int(PlayerSlots::kMaxPlayers));
@@ -483,7 +483,7 @@ int WantedCount() { return std::min(local_vs_detail::desiredCount.load(), MaxSet
 void SetDesiredCount(int count) {
     count = std::clamp(count, 1, MaxSetting());
     local_vs_detail::desiredCount = count;
-    if (DesiredCount() > 0xFF) WideBytes::Enable(true);
+    if (LocalVs::NeedsWideBytes(uint32_t(DesiredCount()))) WideBytes::Enable(true);
     RuntimeConfigFile::WriteSetting("local_vs", "players", std::to_string(count));
 }
 void KoKeep(const std::vector<uint32_t>& kept) {

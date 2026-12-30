@@ -795,7 +795,7 @@ bool KartLoops_Update(CpuContext* ctx) {
     if (plans != nullptr && KartLoops_Parallel(1)) KartLoops_RunParallel(ctx, mgr, plans->physics, 0x805900B0u, update2, 1, record);
     else KartLoops_ForEach(ctx, mgr, record, 1, 0x805900B0u, update2);
     KartSums_Note(1, players, count);
-    if (count >= LocalVs::kLargeField && LocalVs::LargeField()) Audio_HLE_PollDeferred();
+    if (count >= LocalVs::LargeFieldFrom() && LocalVs::LargeField()) Audio_HLE_PollDeferred();
     ScnGroups_Check();
     if (plans != nullptr) KartLoops_Report(*plans, count, planSeconds);
 

@@ -68,6 +68,38 @@ racer: kart physics/collision 42 µs, HUD 9 µs, AI 8 µs, audio 6 µs, model ca
 about 50 µs is simulation. Everything else per frame (course, camera, effects, present) is roughly
 8-9 ms.
 
+## Where the shortcuts for the largest races begin
+
+512 racers, offline, one player, no mod (`LocalVs::LargeField()`). `MKW100_TEST_LARGE_FIELD=<13 or more>` moves that for a test; a race of 12 never takes them.
+
+It moves:
+
+| What | Where | Can the race end differently? |
+|---|---|---|
+| Models are updated and gathered by our own code; karts of a kind are drawn together | `scene_groups.cpp`, `kart_archive_share.cpp` | no |
+| Computer racers look at the standings every fourth step, not every step | `ai_rank.cpp` | **yes** |
+| Far drivers skip most of their animations | `draw_distance.cpp` | no |
+| Karts run on up to 11 helper threads instead of 6, in a freer order | `kart_loops.cpp`, `kart_workers.cpp` | no |
+| Moving floors on several threads | `entity_manager.cpp` | should not; compare the results |
+| Sectors for the places of all racers, worked out at once | `race_oracle.cpp` | should not; compare the results |
+| Effects: none in a step without a picture, hidden ones every 15th step | `effects_order.cpp` | no |
+| Sound sources sorted by our own code; only the nearest 11 computer racers are heard | `audio_source_cap.cpp`, `far_cpu.cpp` | no |
+| Minimap heads drawn together | `child_draw_order.cpp` | no |
+| Names above the racers off, unless switched on | `local_vs.cpp` | no |
+| The step's clock (`VI_HLE_PaceLargeRace`) | `save_state.cpp` | no |
+
+Sharing kart files needs racer numbers past a byte, which otherwise come past 255 racers only. A test number below 256 switches them on too.
+
+It does not move, because these have a number of their own:
+
+| What | From | Setting |
+|---|---|---|
+| Every second picture | 512 | `[local_vs] half_pictures_from` |
+| Far effects and shadows not drawn | 512 | `[video] far_looks_from` |
+| Karts pass through each other in crowds, and past 1,100 units (3,000 without the shortcuts) | 600 | `kCrowdRacers`; everybody is solid below it |
+
+So a fair test at 178 racers sets `MKW100_TEST_LARGE_FIELD=100`, once with `half_pictures_from = 0` and once with `100`: the 59.6 steps a second at 512 racers had every second picture only.
+
 ## What was changed (all on branch `perf-high-count`)
 
 ### 1. Display-list and FIFO layout following — `[video] gx_follow_layout`, default on

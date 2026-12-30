@@ -179,7 +179,7 @@ extern "C" void RaceConfigScenario_ComputePlayerCounts_8052f788(CpuContext* ctx)
         }
         ++count;
     }
-    if (count > 0xFF) WideBytes::Enable(true);  // a race past 255 racers (guest_abi/wide_bytes.h)
+    if (LocalVs::NeedsWideBytes(uint32_t(count))) WideBytes::Enable(true);  // a race past 255 racers (guest_abi/wide_bytes.h)
     WideBytes::Write(playerCountOut, count);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8052F788, RaceConfigScenario_ComputePlayerCounts_8052f788,

@@ -109,7 +109,7 @@ bool HudFast() {
 }
 
 bool HudMapGroup(uint32_t group, uint32_t count) {
-    return count > LocalVs::kLargeField && group == Memory::Read32(kHudMap) + 0x68 && HudFast() &&
+    return count > LocalVs::LargeFieldFrom() && group == Memory::Read32(kHudMap) + 0x68 && HudFast() &&
            count == WideBytes::Read(Memory::Read32(0x809BD728) + 0x24) + 1;
 }
 

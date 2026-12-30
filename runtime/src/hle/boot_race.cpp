@@ -301,7 +301,7 @@ bool ParseArgument(std::string_view arg) {
     }
     if (arg.starts_with(kPlayersOption)) {
         g_players = ParsePlayers(arg.substr(kPlayersOption.size()));
-        if (g_players > 0xFF) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
+        if (LocalVs::NeedsWideBytes(uint32_t(g_players))) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
         return true;
     }
     if (arg.starts_with("--race-laps=")) {

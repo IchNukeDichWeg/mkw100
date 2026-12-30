@@ -10,10 +10,11 @@
 //
 // For more than 12 players each limit is scaled by players / 12, rounded up, before the
 // capacities are computed from it. Items that hit the whole field (blue shell,
-// lightning, blooper, POW) keep their stock limit, and the cooldown that blocks pulling them
-// again after one was pulled (300 frames, Item::ItemSlotData::CanItemNotBeObtained 0x807BB380)
-// is scaled by the same factor: at 100 players 2,500 frames, about 42 seconds. A gameplay choice:
-// the game has no data for 13+ players. Up to 12 players everything runs unchanged.
+// lightning, blooper, POW) keep their stock limit and the game's waits (item_waits.cpp). A gameplay
+// choice: the game has no data for 13+ players. Up to 12 players everything runs unchanged.
+// Until 1.1.0 a wrapper of Item::ItemSlotData::CanItemNotBeObtained (0x807BB380) was to make the wait
+// longer with the field. It had it the wrong way round (the game counts down: an item in use is
+// refused while more than 300 frames are left), and the boxes never ask that function.
 
 #include "kart_workers.h"
 #include "abi_bridge.h"
@@ -24,6 +25,7 @@
 #include "hle/base_skins.h"
 #include "hle/chaos.h"
 #include "hle/knockout.h"
+#include "hle/item_waits.h"
 #include "hle/landing_items.h"
 #include "hle/netplay.h"
 #include "local_vs.h"
@@ -40,11 +42,11 @@
 
 namespace {
 
-// Toggle for the whole change; off runs the game's own limits and cooldown at every player count.
+// Toggle for the whole change; off runs the game's own limits at every player count.
 constexpr bool kScaleItemLimits = true;
 // Toggle: past 12 players a pulled field-hitting item (blue shell, lightning, blooper, POW) is kept
 // with probability sqrt(12 / players), otherwise the roll is redone (up to 4 times). Every one of
-// them hits most of a 100-kart field, so their per-pull rate drops too, not only their cooldown.
+// them hits most of a 100-kart field, so their per-pull rate drops too.
 // 100-racer oracle race: 14 of 648 pulls (2.2%) -> 8 of 662 (1.2%).
 constexpr bool kRarerFieldItems = true;
 constexpr uint32_t kItemStockPlayers = 12;
@@ -54,10 +56,8 @@ constexpr uint32_t kItemObjStride = 0x74;
 constexpr uint32_t kItemObjLimit = 0x4;
 constexpr uint32_t kItemObjKinds = 15;
 constexpr uint32_t kItemTable = 0x809C36A0;         // by ItemId, stride 0x1C: ItemObjId +0x4, how many +0x8
-constexpr uint32_t kItemCooldownFrames = 300;       // the game's own constant in 0x807BB380
 
-// ItemObjId: 5 blue shell, 6 lightning, 10 blooper, 11 POW. Their cooldown timers are
-// ItemSlotData +0x34 +0x38 +0x3C +0x40, the order 0x807BB380 reads them in.
+// ItemObjId: 5 blue shell, 6 lightning, 10 blooper, 11 POW.
 constexpr bool IsFieldItem(uint32_t id) { return id == 5 || id == 6 || id == 10 || id == 11; }
 
 // Item Fever reworks the Thunder Cloud (ItemObjId 14) with its own per-cloud data, made for the
@@ -170,22 +170,6 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80790FB8, ItemObjProperties_ComputeCapacities_80790fb8, "ItemObjProperties_ComputeCapacities_80790fb8");
 
-// bool ItemSlotData::CanItemNotBeObtained(this, ItemObjId id, bool useCooldown): true while the
-// item's timer is below the cooldown. Only the cooldown length changes past 12 players.
-extern "C" void ItemSlot_CanItemNotBeObtained_807bb380(CpuContext* ctx) {
-    const uint32_t players = ItemPlayerCount();
-    const uint32_t id = ctx->gpr[4];
-    if (!kScaleItemLimits || players <= kItemStockPlayers || (ctx->gpr[5] & 0xFF) == 0 || !IsFieldItem(id)) {
-        MKW_GUEST_NEXT(807BB380)(ctx);
-        return;
-    }
-    const uint32_t timer = id == 6 ? 0x34 : id == 5 ? 0x38 : id == 10 ? 0x3C : 0x40;
-    const int32_t frames = static_cast<int32_t>(Memory::Read32(ctx->gpr[3] + timer));
-    const int32_t cooldown = static_cast<int32_t>(kItemCooldownFrames * players / kItemStockPlayers);
-    ctx->gpr[3] = frames < cooldown ? 1 : 0;
-}
-REGISTER_NATIVE_WRAPPER_AS(0x807BB380, ItemSlot_CanItemNotBeObtained_807bb380, "ItemSlot_CanItemNotBeObtained_807bb380");
-
 namespace {
 // ItemId (not ItemObjId): 7 blue shell, 8 lightning, 12 blooper, 13 POW.
 constexpr bool IsFieldItemId(uint32_t id) { return id == 7 || id == 8 || id == 12 || id == 13; }
@@ -229,6 +213,7 @@ extern "C" void ItemSlot_DecideItem_807bb42c(CpuContext* ctx) {
     KartWorkers::WaitForEarlier();  // karts may run on several threads (kart_loops.cpp): in the game's order
     static const bool logged = std::getenv("MKW100_TEST_ITEM_PULLS") != nullptr;  // tests: which place gets what
     const uint32_t place = ctx->gpr[5];
+    ItemWaits::BeforeChoice(ctx->gpr[3]);
     ItemSlot_DecideForRace(ctx);
     if (logged) RT_LOGF("item-pulls", "race frame %u: place %u of %u: item %u (%d items over the limit)\n", Memory::Read32(Memory::Read32(0x809BD730) + 0x20), place, Knockout::StillIn(ItemPlayerCount()), ctx->gpr[3],
                         int32_t(Memory::Read32(Memory::Read32(0x809C3618) + 0x42C)));

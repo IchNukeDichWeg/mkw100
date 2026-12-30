@@ -12,6 +12,7 @@
 
 #include "hle/mod_build.h"
 #include "hle/item_fever.h"
+#include "hle/item_waits.h"
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "memory.h"
@@ -654,7 +655,9 @@ void BlooperInkRest(CpuContext* ctx, uint32_t timer);  // blooper_places.cpp
 uint32_t BlooperTimer();
 extern "C" void ItemManager_Update_80799850(CpuContext* ctx) {
     const uint32_t blooper = BlooperTimer();
+    ItemWaits::BeforeUpdate();
     ApplyReserveImmediate(ctx, 0x8079992C, MKW_GUEST_NEXT(80799850));
+    ItemWaits::AfterUpdate();
     BlooperInkRest(ctx, blooper);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80799850, ItemManager_Update_80799850, "ItemManager_Update_80799850");

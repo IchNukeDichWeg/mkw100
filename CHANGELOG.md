@@ -4,6 +4,16 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes only.
 
+## Next version
+
+### New
+- **Waiting times of lightning, blue shells, POW Blocks and Bloopers**: how many seconds the item boxes give none after GO, and again after one was used. The game's own times are the default. (F10, Local VS, "Item waiting times"; `--item-waits=`)
+
+### Fixed
+- In big races, racers who start inside an item box could get lightning right at GO. Now the game's 30 seconds without it count for them too.
+- The lap counter shows laps above 8, up to 99.
+- After a race started with Start-Race.cmd without a licence, the results show your character's name instead of an empty line.
+
 ## 1.1.0 (29 December 2026)
 
 Races of more than 12 racers can end differently than in 1.0.0. Races of 12 stay as in the original game.

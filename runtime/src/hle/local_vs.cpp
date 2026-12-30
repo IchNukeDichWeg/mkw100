@@ -1,4 +1,5 @@
 // Local offline VS integration. Guest memory is only touched on the game thread.
+#include "hle/item_waits.h"
 #include "kart_workers.h"
 #include "local_vs.h"
 #include "abi_bridge.h"
@@ -761,6 +762,7 @@ void DrawSettings() {
         ImGui::TextUnformatted("For your own items; CPUs always use Even. Applies from the next race.");
     }
     ItemSlots_DrawSettings();
+    ItemWaits::DrawSettings();
     ImGui::Separator();
     int cycler = int(itemCycler.load());
     ImGui::SetNextItemWidth(280);

@@ -21,6 +21,7 @@
 
 #include "abi_bridge.h"
 #include "boot_race.h"
+#include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "hle/knockout.h"
@@ -110,6 +111,7 @@ constexpr uint32_t kChaosRacedata = 0x809BD728;
 constexpr uint32_t kChaosThunder = 0x807B7C20;      // Item::ObjThunder::ApplyToPlayers(racer who used it)
 constexpr uint32_t kChaosSetItem = 0x807BC940;      // Item::PlayerInventory::SetItem(inventory, item, 0)
 constexpr uint32_t kChaosDecideItem = 0x80798C38;   // Item::Player::DecideItem(player, box set of a human, of a computer, 0): what a box calls
+constexpr uint32_t kChaosLeaveCourse = 0x80573B00, kChaosCollision = 0x30;  // Kart::Collision::ActivateOOB(collision, 0, 0, 0, 0): back with Lakitu
 constexpr uint32_t kChaosBlueShell = 7, kChaosBobomb = 6, kChaosNoItem = 0x14;  // by item, not by object
 constexpr uint32_t kChaosStar = 0x80798684, kChaosMega = 0x807986B4, kChaosBullet = 0x807986E4;
 
@@ -318,6 +320,38 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
     *ctx = saved;
 }
 
+// A Bullet Bill against a wall ends after a few seconds and the kart gets free. With one after the other for everybody it never ends (30.12.2026,
+// GCN DK Mountain at 1000cc: a racer stood for 80 seconds). So whoever moved no further than this in that time goes back with Lakitu.
+constexpr float kChaosJammed = 2500.0f;
+constexpr uint32_t kChaosJammedFrames = 240, kChaosJammedEvery = 10;
+struct ChaosSpot { float x, y, z; uint32_t since; };
+std::array<ChaosSpot, PlayerSlots::kMaxPlayers> g_chaosSpot{};
+uint32_t g_chaosBacks = 0;
+MKW_SAVE_STATE(g_chaosSpot, g_chaosBacks);
+
+void ChaosJammedBullet(CpuContext* ctx, uint32_t player, uint32_t racer, uint32_t raceinfo) {
+    if (racer >= g_chaosSpot.size() || g_chaosFrame % kChaosJammedEvery != racer % kChaosJammedEvery) return;
+    const uint32_t pointers = Memory::Read32(player), players = Memory::Read32(raceinfo + 0xC);
+    if (!Memory::IsObjectRam(pointers) || !Memory::IsObjectRam(players)) return;
+    const uint32_t state = Memory::Read32(pointers + 4), collision = Memory::Read32(pointers + kChaosCollision), info = Memory::Read32(players + 4 * racer);
+    const uint32_t body = Memory::Read32(pointers + 8), holder = Memory::IsObjectRam(body) ? Memory::Read32(body + 0x90) : 0;
+    const uint32_t physics = Memory::IsObjectRam(holder) ? Memory::Read32(holder + 4) : 0;
+    if (!Memory::IsObjectRam(state) || !Memory::IsObjectRam(collision) || !Memory::IsObjectRam(info) || !Memory::IsObjectRam(physics)) return;
+    ChaosSpot& spot = g_chaosSpot[racer];
+    const ChaosSpot now{Memory::ReadFloat32(physics + 0x68), Memory::ReadFloat32(physics + 0x6C), Memory::ReadFloat32(physics + 0x70), g_chaosFrame};
+    const float x = now.x - spot.x, y = now.y - spot.y, z = now.z - spot.z;
+    if (spot.since == 0 || spot.since > g_chaosFrame || x * x + y * y + z * z > kChaosJammed * kChaosJammed || (Memory::Read32(state + 4) & 0x10u) != 0 || (Memory::Read32(info + 0x38) & 2) != 0) {
+        spot = now;  // it moves, or Lakitu has it, or it is over the line
+        return;
+    }
+    if (g_chaosFrame - spot.since < kChaosJammedFrames) return;
+    spot = {};
+    if (++g_chaosBacks <= 10 || g_chaosBacks % 500 == 0) RT_LOGF("chaos", "race frame %u: racer %u is jammed as a Bullet Bill and goes back (%u so far)\n", g_chaosFrame, racer, g_chaosBacks);
+    const CpuContext saved = *ctx;
+    ChaosCall(ctx, kChaosLeaveCourse, collision, 0, 0, 0, 0);
+    *ctx = saved;
+}
+
 // Not in a Bullet Bill or while Lakitu has the kart, and not past the finish line: they get it as soon as that is over, until the turn ends.
 void ChaosMegaTurn(CpuContext* ctx, uint32_t player, uint32_t racer, uint32_t raceinfo) {
     const uint32_t turn = ChaosSwapTurn();
@@ -356,6 +390,8 @@ void Chaos::OnInitRace(uint32_t racedata) {
     g_chaosFrame = g_chaosEffect = g_chaosStrike = g_chaosFirst = g_chaosCount = 0;
     g_chaosRainDue = g_chaosShellsDue = 0;
     g_chaosRainTurn = 0;
+    g_chaosSpot.fill({});
+    g_chaosBacks = 0;
     g_chaosRandom = 0x2545F491 ^ BootRace::RaceNumberMix();
     if (g_chaosRandom == 0) g_chaosRandom = 1;  // it would stay 0
     g_chaosBombs = 0;
@@ -504,6 +540,7 @@ void Chaos::RacerFrame(CpuContext* ctx, uint32_t player) {
         }
     }
     if (ChaosIs(kMegaSwap)) ChaosMegaTurn(ctx, player, racer, raceinfo);
+    if (g_chaos[kEveryone] == 3 && g_chaos[kEveryoneAgain] != 0 && !Knockout::Out(racer) && ChaosGets(racer)) ChaosJammedBullet(ctx, player, racer, raceinfo);
     if (!ChaosIs(kEveryone) || g_chaosEffect != g_chaosFrame || Knockout::Out(racer) || !ChaosGets(racer)) return;
     const CpuContext saved = *ctx;
     ChaosCall(ctx, g_chaos[kEveryone] == 1 ? kChaosStar : g_chaos[kEveryone] == 2 ? kChaosMega : kChaosBullet, player);

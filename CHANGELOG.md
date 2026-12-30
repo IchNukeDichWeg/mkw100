@@ -35,6 +35,7 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - Gecko codes: a code with a damaged or missing line is left out completely, with a message that names the line.
 - "The computer drives for me" (F9) dodges POW Blocks now, as the game's own computer racers do.
 - In big races, racers who start inside an item box could get lightning right at GO. Now the game's 30 seconds without it count for them too.
+- When everybody keeps getting Bullet Bills, a racer jammed as a Bullet Bill for 4 seconds is now put back on the track by Lakitu. Before, it could be stuck there for more than a minute.
 - Computer racers of one chosen character with "Any vehicle" get all 12 vehicles of their weight, not only the standard kart and the standard bike.
 - The sound when your place changes no longer jumps to a much higher note at exactly 255th place.
 - The lap counter shows laps above 8, up to 99.

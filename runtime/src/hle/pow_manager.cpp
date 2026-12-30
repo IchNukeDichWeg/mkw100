@@ -55,7 +55,7 @@ void WithClampedCount(CpuContext* ctx, void (*next)(CpuContext*)) {
 // PowMgr+0 counts down from 159 with every race frame; the shocks come at 143, 95 and 45 (Item::PowMgr::Update 0x807B22F8), only the
 // last one hits (Kart::Damage::SetPOWParams 0x80567524).
 int32_t PowBlock::FramesUntilSmash(uint32_t racer) {
-    const uint32_t self = Memory::Read32(MKW_GADDR(809C3660));
+    const uint32_t self = Memory::Read32(0x809C3660u);
     if (!Memory::IsObjectRam(self)) return kNoPow;
     const int32_t left = static_cast<int32_t>(Memory::Read32(self));
     if (left <= 0) return kNoPow;

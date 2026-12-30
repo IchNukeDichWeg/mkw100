@@ -983,7 +983,7 @@ void TestItems(CpuContext* ctx, uint32_t info) {
     // Tests: MKW100_TEST_POW=<race frame> fires a POW Block of the racer in last place there, with any number of racers.
     static const uint32_t powFrame = [] { const char* t = std::getenv("MKW100_TEST_POW"); return t ? uint32_t(std::strtoul(t, nullptr, 0)) : 0u; }();
     if (powFrame != 0 && frame == powFrame && Memory::Read32(info + 0x28) == 2 && BootRace::Scripted()) {
-        const uint32_t manager = Memory::Read32(MKW_GADDR(809C3660)), racers = local_vs_detail::RaceCount();
+        const uint32_t manager = Memory::Read32(0x809C3660u), racers = local_vs_detail::RaceCount();
         uint32_t owner = 0;
         for (uint32_t i = 1, last = 0; i < racers; ++i) {
             const uint32_t place = WideBytes::Read(Memory::Read32(Memory::Read32(info + 0xC) + 4 * i) + 0x20);

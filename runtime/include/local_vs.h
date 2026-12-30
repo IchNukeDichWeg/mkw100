@@ -110,6 +110,7 @@ ItemsOut CurrentItemsOut();
 std::vector<uint32_t> PlayerCharacters();  // of the human racers, 1 to 4, as the menus have them
 bool CarefulCpus();  // computer racers fall off and get stuck less (cpu_way.cpp)
 void CarefulCpusThisRun();  // --race-careful-cpus
+bool PlainMap();    // every head on the minimap drawn on its own, as the game does ([local_vs] plain_map)
 bool PlaceSound();  // the sound when a player's place changes, in any race (rank_sound_pitch.cpp)
 void SetBootLaps(int laps);  // --race-laps, for this run only
 // The results after the race roll by themselves from your place up to the winner ([local_vs] results_scroll, F10; --race-results=scroll for

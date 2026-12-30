@@ -64,6 +64,7 @@ std::atomic<bool> unlocks{true};
 std::atomic<bool> diversity{true};
 std::atomic<int> halfPicturesFrom{LocalVs::kHalfPicturesFrom};
 std::atomic<bool> adaptiveFps{true};
+std::atomic<bool> plainMap{false};
 std::atomic<bool> simplePlace{false};   // DrawHud's digits in place of the game's counter
 std::atomic<bool> bigRaceNames{false};  // names above the racers from LocalVs::kLargeField racers on
 std::atomic<bool> instantBoxes{true};
@@ -225,6 +226,7 @@ void Initialize() {
     local_vs_detail::diversity = c.localVsDiversity.value_or(true);
     local_vs_detail::halfPicturesFrom = std::clamp(int(c.localVsHalfPicturesFrom.value_or(kHalfPicturesFrom)), 0, int(PlayerSlots::kMaxPlayers));
     local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(false);
+    local_vs_detail::plainMap = c.localVsPlainMap.value_or(false);
     local_vs_detail::simplePlace = c.localVsSimplePlace.value_or(false);
     local_vs_detail::bigRaceNames = c.localVsBigRaceNames.value_or(false);
     KartWorkers::SetAllowed(c.localVsSeveralCores.value_or(true));
@@ -462,6 +464,7 @@ std::vector<uint32_t> PlayerCharacters() {
 }
 bool CarefulCpus() { return local_vs_detail::carefulCpus.load(); }
 void CarefulCpusThisRun() { local_vs_detail::carefulCpus = true; }
+bool PlainMap() { return local_vs_detail::plainMap.load(std::memory_order_relaxed); }
 bool PlaceSound() { return local_vs_detail::placeSound.load(); }
 
 // SectionMgr (0x809C1E38) +0x98 -> +0x124, low byte.
@@ -770,6 +773,7 @@ void BindSettings() {
     bind("minimap", SwitchSetting(minimap, "minimap", true));
     bind("speedometer", SwitchSetting(speedometer, "speedometer", true));
     bind("racer_total", SwitchSetting(racerTotal, "racer_total", false));
+    bind("plain_map", SwitchSetting(plainMap, "plain_map", false));
     bind("simple_place", SwitchSetting(simplePlace, "simple_place", false));
     bind("big_race_names", SwitchSetting(bigRaceNames, "big_race_names", false));
     bind("results_scroll", SwitchSetting(resultsScroll, "results_scroll", false));

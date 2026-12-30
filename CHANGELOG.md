@@ -15,8 +15,9 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 ### New since 1.2.0-beta1
 - **Fixed: the same race could end differently** on several processor cores on tracks with moving floors, such as Rainbow Road, when a racer came back from a fall. (Found and fixed by IchNukeDichWeg)
 - **Your racer with the computer driving goes back to the road** when it is stuck twice in the same place. (By IchNukeDichWeg)
-- **Fixed: your vehicle was missing in the course menu** between two races of a VS with 256 racers and more.
+- **Fixed: vehicles were missing in the menus** after a race of 256 racers and more: yours in the course menu, and some in the vehicle menu.
 - **Fixed: minimap icons beside the road** in races of 256 racers and more, when racers were hit. Hit icons also spin at their normal speed again, and drawing them takes less work.
+- **Minimap icons are mixed again** in the biggest races: the leaders lie on top, as in the game, instead of one character above all others. F10 has the game's own way of drawing them too, which is slower. (F10, Screen and sound, "Minimap drawn the game's own way"; off by default)
 - **Knocked out, you hear the race on**: the music no longer stops, and a new leader no longer brings the place jingle in its lowest pitch.
 - **Every picture is drawn again**: both settings that leave out every second one are off by default. They stay in F10. If you never changed them, they switch off by themselves.
 - **The sound no longer stays late after a hitch**: what had piled up is played a little faster until it is gone.

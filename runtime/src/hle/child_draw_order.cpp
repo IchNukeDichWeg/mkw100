@@ -128,7 +128,7 @@ uint32_t MapHeadOf(uint32_t racedata, uint32_t racer) {
 
 bool BatchMapHeads() {
     static const bool plain = std::getenv("MKW100_TEST_PLAIN_MAP") != nullptr;
-    return !plain && !(Memory::Read32(Memory::Read32(0x809BD728) + 0xB90) & 2);
+    return !plain && !LocalVs::PlainMap() && !(Memory::Read32(Memory::Read32(0x809BD728) + 0xB90) & 2);
 }
 
 // project the copies every tick, even between animation updates (807e08e4 and 807eb3cc)
@@ -189,12 +189,11 @@ bool MarkerHit(uint32_t control) {
     return state && (Memory::Read32(state + 8) & 1);
 }
 
-// draw the first head through its layout. use that picture's size and material
-// for the other cpu racers with the same character (picture::drawself, 0x8007b220).
+// `first` was drawn through its layout in this picture. use that picture's size and material
+// for `markers`, cpu racers with the same character (picture::drawself, 0x8007b220).
 // The copies are placed in the map's own pane, not in the first head's: that one turns when its racer is hit, and the pictures in
 // between (video.frame_interpolation_fps) blend its matrix, which swung every copy around the map.
-bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
-    const uint32_t first = markers.front();
+bool DrawMapCopies(CpuContext* ctx, uint32_t first, const std::vector<uint32_t>& markers) {
     const uint32_t pane = Memory::Read32(first + 0x1B8);
     const uint32_t pos = Memory::Read32(first + 0x198);
     if (!pane || !pos || !(Memory::Read8(pane + 0xBB) & 1)) return false;
@@ -207,13 +206,13 @@ bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
     if (!std::isfinite(det) || std::abs(det) < 1e-6f) return false;
     const auto onMap = [&](float u, float v) { return MapPoint{(p11 * u - p01 * v) / det, (p00 * v - p10 * u) / det}; };
     std::vector<MapCopy> offsets;
-    offsets.reserve(markers.size() - 1);
+    offsets.reserve(markers.size());
     const float turned = MarkerAngle(first);
-    for (size_t i = 1; i < markers.size(); ++i) {
-        const uint32_t other = Memory::Read32(markers[i] + 0x198);
+    for (const uint32_t marker : markers) {
+        const uint32_t other = Memory::Read32(marker + 0x198);
         if (!other) return false;
         MapCopy copy{Memory::ReadFloat32(other + 0x2C), Memory::ReadFloat32(other + 0x30)};
-        if (const float turn = MarkerAngle(markers[i]) - turned; turn != 0.0f) {
+        if (const float turn = MarkerAngle(marker) - turned; turn != 0.0f) {
             copy.sin = std::sin(turn);
             copy.cos = std::cos(turn);
         }
@@ -276,37 +275,62 @@ bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
     return true;
 }
 
+// The game draws the heads by place (their z, 0x807EB3CC), the last first, so that the leaders lie on top. One batch per character would
+// put all of one character above all of another everywhere on the map. So the field is cut into parts by place, drawn from the last part to
+// the first, and only within a part it goes by character. Each part costs a batch per character in it, so with many different heads
+// (custom characters for everyone) there are fewer.
+constexpr uint32_t kMapParts = 8, kMapBatches = 200;
+
 bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass) {
     if (!HudMapGroup(group, count) || count > PlayerSlots::kMaxPlayers + 1 || !BatchMapHeads()) return false;
     const uint32_t rd = Memory::Read32(0x809BD728), children = Memory::Read32(group);
     const auto child = [&](uint32_t i) { return Memory::Read32(children + 4 * i); };
     static const bool trace = std::getenv("MKW100_MAP_TRACE") != nullptr;
-    std::vector<std::vector<uint32_t>> heads(MapHeadCount());
-    uint32_t drawn = 1, turning = 0;
+    const uint32_t racers = count - 1, players = Memory::Read32(Memory::Read32(kHudRaceInfo) + 0xC);
+    struct Marker { uint32_t control, head, place; };
+    std::vector<Marker> markers;
+    markers.reserve(racers);
+    std::vector<uint32_t> sources(MapHeadCount());  // of each head the first marker: the update keeps its layout live
+    uint32_t drawn = 1, turning = 0, batched = 0, batches = 0, kinds = 0;
     DrawMapControl(ctx, child(count - 1), pass);
     for (uint32_t i = 1; i + 1 < count; ++i) {
         const uint32_t control = child(i);
         if (Memory::Read8(control + 0x80)) continue;
         ++drawn;
         const uint32_t head = MapHeadOf(rd, i);
-        if (head >= heads.size()) DrawMapControl(ctx, control, pass);
-        else heads[head].push_back(control);
+        if (head < sources.size() && sources[head] == 0) {
+            sources[head] = control;
+            ++kinds;
+        }
+        markers.push_back({control, head, std::clamp(WideBytes::Read(Memory::Read32(players + 4 * i) + 0x20), 1u, racers)});
         if (trace && MarkerTurns(control)) ++turning;
     }
-    uint32_t batched = 0;
-    const auto draw = [&](const std::vector<uint32_t>& markers) {
-        if (markers.empty()) return;
-        DrawMapControl(ctx, markers.front(), pass);
-        if (markers.size() == 1) return;
-        if (DrawMapCopies(ctx, markers)) batched += uint32_t(markers.size() - 1);
-        else for (size_t i = 1; i < markers.size(); ++i) DrawMapControl(ctx, markers[i], pass);
-    };
-    for (const auto& markers : heads) draw(markers);
-    if (turning != 0) RT_LOGF("map-trace", "%u markers in a hit animation, %u of %u drawn together\n", turning, batched, drawn);
+    // The heads the copies are made from lie below all others, under their own copies.
+    for (const uint32_t source : sources) if (source != 0) DrawMapControl(ctx, source, pass);
+    const uint32_t parts = std::clamp(kMapBatches / std::max(kinds, 1u), 1u, kMapParts);
+    std::vector<std::vector<uint32_t>> heads(sources.size());
+    for (uint32_t part = 0; part < parts; ++part) {
+        for (const Marker& marker : markers) {
+            if ((racers - marker.place) * parts / racers != part) continue;
+            if (marker.head < heads.size()) heads[marker.head].push_back(marker.control);
+            else DrawMapControl(ctx, marker.control, pass);
+        }
+        for (size_t head = 0; head < heads.size(); ++head) {
+            if (heads[head].empty()) continue;
+            if (DrawMapCopies(ctx, sources[head], heads[head])) {
+                batched += uint32_t(heads[head].size());
+                ++batches;
+            } else {
+                for (const uint32_t control : heads[head]) DrawMapControl(ctx, control, pass);
+            }
+            heads[head].clear();
+        }
+    }
+    if (turning != 0) RT_LOGF("map-trace", "%u markers in a hit animation, %u of %u drawn in %u batches\n", turning, batched, drawn, batches);
     DrawMapControl(ctx, child(0), pass);
     static bool logged = false;
     if (!logged && drawn == count - 1) {
-        RT_LOGF("draw-order", "%u map markers drawn, %u of them batched\n", drawn, batched);
+        RT_LOGF("draw-order", "%u map markers drawn, %u of them in %u batches, %u parts\n", drawn, batched, batches, parts);
         logged = true;
     }
     return true;

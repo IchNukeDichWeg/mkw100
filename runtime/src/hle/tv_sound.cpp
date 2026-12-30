@@ -55,7 +55,8 @@ bool TvsPlayerOut() {
 }
 
 int g_tvsItems = 0;  // whose items are heard
-MKW_SAVE_STATE(g_tvsUsed, g_tvsItems);
+uint32_t g_tvsMusic = 0;  // the race's music: 5 the last lap's jingle, 6 its music, 7 the finish (Audio::RaceMgr +0x40)
+MKW_SAVE_STATE(g_tvsUsed, g_tvsItems, g_tvsMusic);
 
 } // namespace
 
@@ -92,10 +93,10 @@ void TvSound::BeforeKart(CpuContext* ctx) {
     if (!own) return;
     RT_LOGF("tv-sound", "racer %u has the player's sounds\n", racer);
     // The lap it was heard in last (+0xDB) may be an old one, as far karts' sounds rest: no lap jingle for a mere change of the racer.
-    // In the last lap it stays, for the last lap's music.
+    // In the last lap it stays until that lap's music is on; after that every new leader would bring its jingle again.
     const uint32_t player = Memory::Read32(Memory::Read32(Memory::Read32(kTvsRaceinfo) + 0xC) + 4 * racer);
     const uint8_t lap = Memory::Read8(player + 0x26);
-    if (lap != Memory::Read8(Memory::Read32(kTvsRacedata) + kTvsLapCount)) Memory::Write8(actor + kTvsLap, lap);
+    if (g_tvsMusic >= 5 || lap != Memory::Read8(Memory::Read32(kTvsRacedata) + kTvsLapCount)) Memory::Write8(actor + kTvsLap, lap);
 }
 
 // Audio::KartActor::UpdateLapSounds(this): the lap jingle and the last lap's music for the racer filmed. Who has finished is the
@@ -122,7 +123,14 @@ REGISTER_NATIVE_WRAPPER_AS(0x8070B250, TvSound_LapSounds_8070b250, "TvSound_LapS
 // Audio::RaceMgr::CheckRaceState(this), every step. With the last lap's music on (state 6) it only waits for the player's finished bit,
 // then the music stops and the finish's begins (state 7). A player knocked out has the bit as well: that waits for the race's end.
 extern "C" void TvSound_RaceState_807125d4(CpuContext* ctx) {
-    if (Memory::Read32(ctx->gpr[3] + 0x40) == 6 && TvsPlayerOut()) return;
+    const uint32_t mgr = ctx->gpr[3], raceinfo = Memory::Read32(kTvsRaceinfo);
+    // Told for reports of music that stops.
+    if (const uint32_t state = Memory::Read32(mgr + 0x40); state != g_tvsMusic) {
+        g_tvsMusic = state;
+        RT_LOGF("tv-sound", "race frame %u: the race's music is in state %u%s\n", raceinfo ? Memory::Read32(raceinfo + 0x20) : 0, state,
+                TvsPlayerOut() ? ", player 1 is out" : "");
+    }
+    if (Memory::Read32(mgr + 0x40) == 6 && TvsPlayerOut()) return;
     MKW_GUEST_NEXT(807125D4)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807125D4, TvSound_RaceState_807125d4, "TvSound_RaceState_807125d4");

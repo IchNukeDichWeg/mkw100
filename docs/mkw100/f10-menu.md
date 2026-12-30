@@ -128,6 +128,7 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | During the race | Minimap | `[local_vs] minimap` | Local VS | at once |
 | During the race | Speedometer | `[local_vs] speedometer` | Local VS | at once |
 | During the race | Racer count under your place | `[local_vs] racer_total` | Local VS | at once |
+| During the race | Minimap drawn the game's own way | `[local_vs] plain_map` | new | at once |
 | During the race | Plain digits for your place | `[local_vs] simple_place` | new | at once |
 | During the race | Names above racers in the biggest races | `[local_vs] big_race_names` | new | at once |
 | During the race | Results scroll by themselves | `[local_vs] results_scroll` | Local VS | at once |

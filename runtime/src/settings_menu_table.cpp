@@ -221,6 +221,8 @@ const std::vector<SettingsMenu::Row>& SettingsMenu::Table() {
 
         // ---- Screen and sound
         {.group = Screen, .section = "During the race", .key = "local_vs.minimap", .label = "Minimap", .help = "Counts at once.", .words = "map"},
+        {.group = Screen, .section = "During the race", .key = "local_vs.plain_map", .label = "Minimap drawn the game's own way",
+         .help = "From 256 racers on, offline: every icon on its own, exactly by place. Slower. Counts at once.", .words = "map icons heads order"},
         {.group = Screen, .section = "During the race", .key = "local_vs.speedometer", .label = "Speedometer", .help = "Your speed, in the game's units."},
         {.group = Screen, .section = "During the race", .key = "local_vs.racer_total", .label = "Racer count under your place",
          .help = "With more than 255 racers, from 13th place on. Counts at once."},

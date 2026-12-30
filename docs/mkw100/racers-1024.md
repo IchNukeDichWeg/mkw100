@@ -942,10 +942,9 @@ says nothing about the cost there. Always solid instead of Drive through (Crowds
 - Position counter: every place past 12th is composed at run time (`rank_compose.cpp`) from
   `rank_icons/rank_glyphs.bin` (digits and suffixes as 4x ink masks, 1.5 MB), coloured by its share of
   the field (`PaletteFor`; until 25.12 the places to 255th were `rankNNN.tpl` files in green and blue);
-  a worker thread composes the asked place and the 8 either side (about 0.05 s each), or the whole field up
-  to 255 racers, and the counter keeps its icon meanwhile. In a race with thousands of racers a frame takes
-  up to seconds and the place is another one each time, so there the game waits for the picture (at most half
-  a frame's time, 0.3 s). `MKW100_TEST_RANK_ICONS=1` logs how often the counter was late
+  a worker thread composes the asked place. Like the game's own counter, it takes a new place only when it is turned away: one picture is
+  asked for halfway through turning away and goes in at the hidden moment, and until it is ready the counter keeps its icon.
+  If the place has moved on by then, the counter turns again. `MKW100_TEST_RANK_ICONS=1` logs how often the counter was late
   and what it shows at its first 10 frames of each race. A picture per place
   would be 47 KB each. The overlay counter (used when a race can have no pictures at all: no glyph file or
   no memory; while the first picture is being composed the counter is hidden) packed place and count

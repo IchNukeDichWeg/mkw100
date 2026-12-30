@@ -2,11 +2,14 @@
 //
 // The game's counter only has pictures for 1st..12th. The later ones (180x128 like the game's own) are
 // drawn from rank_icons/rank_glyphs.bin next to the executable by rank_compose.cpp, coloured by how
-// far up the field the place is. That takes about 0.1 s a place, so a worker thread does it: a place
-// asked for is composed first, then the places round it (the next ones a racer passes). Until a place
-// is ready the counter keeps the picture it shows, 1st..12th's included (with none yet in this race it is
-// hidden), so the race never waits for it. The starting place is asked for while the race
-// loads, and 13th while a player is 1st..12th (Expect). The same way with the racer count under the
+// far up the field the place is. A worker thread does it, so the race never waits.
+//
+// The counter goes the way of the game's own. When the place changes, the game turns the counter away (animation group 1: 16 frames),
+// takes the place of that moment and turns it back (11 frames). Halfway through turning away the picture of the place then is asked
+// for, and it is put in at the hidden moment: one picture a turn, however many places go by. Nothing else is painted. A picture that is not ready
+// leaves the old one where it is. When the counter is at rest with another place than the game took, the game is told the one it
+// really shows (BeforeUpdate), and so turns it again. The starting place is asked for while the race loads (Expect); only
+// then can the counter be without a picture, and it is hidden until it has one. The same way with the racer count under the
 // place (local_vs.cpp's setting, past 255 racers). The HUD overlay's vector digits are only for a race without
 // pictures: the glyph file is missing, or there is no memory for them.
 //
@@ -25,6 +28,7 @@
 
 #include "abi_bridge.h"
 #include "guest_abi/player_slots.h"
+#include "guest_abi/wide_bytes.h"
 #include "gx_guest_write.h"
 #include "memory.h"
 #include "runtime_config.h"
@@ -32,6 +36,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <chrono>
 #include <condition_variable>
@@ -59,7 +64,6 @@ constexpr uint32_t kIconAllocFromExpHeap = 0x80198D88;  // MEMAllocFromExpHeapEx
 // This race's buffers: the bound copy of `place` at `tpl` (0: not allocated yet).
 constexpr uint32_t kSlots = 12;
 constexpr auto kReuseAfter = std::chrono::milliseconds(250);
-constexpr auto kHoldPlace = std::chrono::milliseconds(100);  // ShowIcon
 // An icon: the place, the racer count (it decides the colour), and whether the count is drawn too.
 constexpr uint32_t kIdBits = 14, kIdMask = (1u << kIdBits) - 1;
 static_assert(kLastPlace <= kIdMask);
@@ -79,19 +83,14 @@ MKW_SAVE_STATE(g_slots);
 
 // Composed places (rank_compose.cpp), filled by the worker thread.
 namespace composer {
-constexpr uint32_t kAround = 8;  // places either side composed ahead of time,
-constexpr uint32_t kWholeField = 255;  // or the whole field up to this many racers: a place can change every frame
-constexpr size_t kMostReady = 256;  // pictures kept, about (46 KB each; a 10240-racer race has 470 MB of them)
+constexpr size_t kMostReady = 256;  // pictures kept (46 KB each)
 std::mutex g_mutex;
 std::condition_variable g_wake;
 std::unordered_map<uint32_t, std::vector<uint8_t>> g_ready;
-// The icons asked for last (IconId), newest first: one per split-screen counter, which ask in turn each
-// frame. With only the newest kept, the worker could miss the other players' for good.
+// The icons asked for last (IconId), newest first: one per split-screen counter. A counter asks again each frame until it has its picture.
 std::array<uint32_t, 4> g_wanted{};
 bool g_started = false, g_glyphs = false;
-
-// Of the race on screen now, and that one small enough to have all its places composed.
-bool WholeField(uint32_t icon) { return IdRacers(icon) <= kWholeField && icon >> kIdBits == g_wanted[0] >> kIdBits; }
+std::atomic<uint32_t> g_painted{0};  // for the test log
 
 void Worker() {
     for (;;) {
@@ -101,36 +100,22 @@ void Worker() {
             for (;;) {
                 for (uint32_t wanted : g_wanted)
                     if (wanted && !icon && !g_ready.count(wanted)) icon = wanted;
-                // Then the places round them, nearest first.
-                for (uint32_t wanted : g_wanted) {
-                    if (!wanted) continue;
-                    const uint32_t place = IdPlace(wanted), last = IdRacers(wanted);
-                    for (uint32_t d = 1, around = WholeField(wanted) ? last : kAround; d <= around && !icon; ++d) {
-                        if (place + d <= last && !g_ready.count(wanted + d)) icon = wanted + d;
-                        else if (place >= kFirstPlace + d && !g_ready.count(wanted - d)) icon = wanted - d;
-                    }
-                }
                 if (icon) break;
                 g_wake.wait(lock);
             }
         }
         std::vector<uint8_t> tpl = RankCompose::Tpl(IdPlace(icon), IdRacers(icon), IdShowRacers(icon));
+        ++g_painted;
         std::lock_guard lock(g_mutex);
-        g_ready[icon] = std::move(tpl);
         // Never a wanted one: the game thread may be copying it.
-        if (g_ready.size() > kMostReady) {
-            std::erase_if(g_ready, [](const auto& e) {
-                if (WholeField(e.first)) return false;
-                for (uint32_t wanted : g_wanted)
-                    if ((e.first > wanted ? e.first - wanted : wanted - e.first) <= 4 * kAround) return false;
-                return true;
-            });
-        }
+        if (g_ready.size() >= kMostReady)
+            std::erase_if(g_ready, [](const auto& e) { return std::find(g_wanted.begin(), g_wanted.end(), e.first) == g_wanted.end(); });
+        g_ready[icon] = std::move(tpl);
     }
 }
 
-// Asks for an icon; true once it is composed. Loads the glyphs and starts the worker the first time.
-bool Want(uint32_t icon) {
+// Whether there are glyphs to compose from. Loads them and starts the worker the first time.
+bool Glyphs() {
     if (!g_started) {
         g_started = true;
         const auto dir = RuntimeConfigFile::ExecutableDirectory();
@@ -144,7 +129,12 @@ bool Want(uint32_t icon) {
         else RT_LOGF("rank-icons", "rank_icons/rank_glyphs.bin missing or invalid: using the overlay counter\n");
         if (g_glyphs) std::thread(Worker).detach();
     }
-    if (!g_glyphs) return false;
+    return g_glyphs;
+}
+
+// Asks for an icon; true once it is composed.
+bool Want(uint32_t icon) {
+    if (!Glyphs()) return false;
     std::lock_guard lock(g_mutex);
     if (g_wanted[0] != icon) {
         const auto at = std::find(g_wanted.begin(), g_wanted.end(), icon);
@@ -154,6 +144,18 @@ bool Want(uint32_t icon) {
         if (!asked) g_wake.notify_one();
     }
     return g_ready.count(icon) != 0;
+}
+
+// Whether an icon is composed already, without asking for it.
+bool Has(uint32_t icon) {
+    std::lock_guard lock(g_mutex);
+    return g_ready.count(icon) != 0;
+}
+
+// An icon nobody waits for any more: not composed unless the worker is at it. Another counter that wants it asks again.
+void Drop(uint32_t icon) {
+    std::lock_guard lock(g_mutex);
+    std::replace(g_wanted.begin(), g_wanted.end(), icon, 0u);
 }
 
 // The picture of the icon asked for last.
@@ -231,11 +233,6 @@ uint32_t GuestCopy(CpuContext* ctx, uint32_t icon, const std::array<uint32_t, 4>
 
 namespace RankIcons {
 
-bool Available(uint32_t place, uint32_t racers, bool showRacers) {
-    return place >= kFirstPlace && place <= kLastPlace && racers <= kLastPlace &&
-           IconBytes(IconId(place, racers, showRacers)) != nullptr;
-}
-
 namespace {
 // CtrlRaceRankNum's three pictures (position_sha, position, position_l_00 in Race_E.szs
 // game_image_position.brlyt) are switched by a texture pattern, animation group 0 (eRank), whose
@@ -249,15 +246,26 @@ constexpr uint32_t kTransform = 0x0;      // Animation: AnimTransformBasic*
 constexpr uint32_t kTextureTable = 0x14;  // AnimTransformBasic: TPL* per pattern texture
 constexpr uint32_t kLastStock = 11;       // the 12th place's entry
 
-// One per local player's counter (split screen: up to 4): its table entry and original TPL, and
-// whether Show hid it (no icon for its place), and whether it has shown 1st..12th in this race (without an
-// entry of ours the game's animation then stands on one of those pictures).
+// The other one, group 1 (eRankTransition), turns the counter: its animations in the order they follow each other, each going on to
+// the next by itself. At rest the game starts the first when the place is another one than +0x198.
+constexpr uint32_t kGroupSize = 0x44, kGroupAnimation = 0x38, kGroupFrame = 0x3C;
+constexpr uint32_t kTurningAway = 0, kTurningBack = 1, kAtRest = 2;
+constexpr float kAskFrame = 8.0f;             // of the 16 turning away: 0.13 s before the picture is needed
+constexpr uint32_t kGamePlace = 0x198;        // CtrlRaceRankNum: the place the game has taken
+constexpr uint32_t kPlayAtFrame = 0x8063CB20;  // AnimationGroup::PlayAnimationAtFrameAndDisable(group, id, frame)
+
+// One per local player's counter (split screen: up to 4): its table entry and original TPL (0: the game's own), and
+// whether Show hid it (no icon for its place).
 struct IconCounter {
     uint32_t control = 0, entry = 0, stock = 0;
-    bool hidden = false, stockShown = false;
-    uint32_t held = 0;                                  // past kWholeField racers: the place it is on, see ShowIcon
-    std::chrono::steady_clock::time_point heldSince{};
-    MKW_SAVE_STATE_FIELDS(control, entry, stock, hidden, stockShown, held, heldSince)
+    bool hidden = false;
+    bool total = false;     // the picture shown has the racer count
+    bool atOnce = false;    // the next picture goes in as soon as it is ready, not at the hidden moment
+    bool turned = false;    // this turn has had its picture
+    bool asked = false;     // and this one has asked for it
+    uint32_t place = 0;     // the picture shown is of this one, 0: none yet
+    uint32_t next = 0;      // the place whose picture is asked for, 0: none
+    MKW_SAVE_STATE_FIELDS(control, entry, stock, hidden, total, atOnce, turned, asked, place, next)
 };
 constexpr uint32_t kControlHidden = 0x80;  // LayoutUIControl: hidden
 std::array<IconCounter, 4> g_counters{};
@@ -481,86 +489,148 @@ Counter Shown(IconCounter& counter, Counter state) {
     return state;
 }
 
-// Whether the counter has a picture of a place shown a moment ago, to keep until the right one can be shown.
-bool HasPicture(const IconCounter& counter) {
-    return counter.stockShown || (counter.entry != 0 && Memory::Read32(counter.entry) != counter.stock);
+// An animation group of the control, 0 before it has any.
+uint32_t Group(uint32_t control, uint32_t group) {
+    const uint32_t groups = Memory::Read32(control + kAnimator);
+    return RankInRam(groups) ? groups + group * kGroupSize : 0;
+}
+float GroupFrame(uint32_t group) { return std::bit_cast<float>(Memory::Read32(group + kGroupFrame)); }
+
+// Puts the picture of `place` into the counter. False when there is no buffer for it now.
+bool PutPicture(CpuContext* ctx, IconCounter& counter, uint32_t place, uint32_t racers, bool showRacers) {
+    if (place < kFirstPlace) {
+        if (counter.entry) Memory::Write32(counter.entry, counter.stock);
+        counter.entry = 0;
+    } else {
+        const uint32_t entry = TableEntry(counter.control);
+        if (!entry) return false;
+        // The copies the other counters hold (split screen) stay put; this counter's own may be reused.
+        std::array<uint32_t, 4> shown{};
+        for (size_t i = 0; i < g_counters.size(); ++i) {
+            const IconCounter& c = g_counters[i];
+            if (&c != &counter && c.entry) shown[i] = Memory::Read32(c.entry);
+        }
+        const uint32_t tpl = GuestCopy(ctx, IconId(place, racers, showRacers), shown);
+        if (!tpl) return false;
+        if (!counter.entry) {
+            counter.entry = entry;
+            counter.stock = Memory::Read32(entry);
+        }
+        Memory::Write32(entry, tpl);
+    }
+    counter.place = place;
+    counter.total = showRacers;
+    counter.atOnce = false;
+    counter.turned = true;
+    return true;
+}
+
+// The game sets its texture pattern to the place it has taken, which can be another one than the counter shows.
+void KeepPattern(CpuContext* ctx, const IconCounter& counter) {
+    const uint32_t group = Group(counter.control, 0);
+    if (!group || !counter.place) return;
+    const float frame = float(std::min(counter.place, kFirstPlace - 1) - 1);
+    if (std::min(GroupFrame(group), float(kLastStock)) == frame) return;
+    const CpuContext saved = *ctx;
+    ctx->gpr[3] = group;
+    ctx->gpr[4] = 0;
+    ctx->fpr[1].d = double(frame);
+    InvokeIndirectCpu(kPlayAtFrame, ctx);
+    *ctx = saved;
 }
 } // namespace
 
-// `place` is about to be shown: have its picture composed, and up to 12th the ones from 13th on.
-// One icon per counter, as Show asks for: g_wanted has room for one each.
+// `place` is about to be shown: have its picture composed. Up to 12th that of 13th, so that the glyphs are loaded.
 void Expect(uint32_t place, uint32_t racers, bool showRacers) {
     if (racers < kFirstPlace || racers > kLastPlace || place > racers) return;
     composer::Want(IconId(std::max(place, kFirstPlace), racers, showRacers));
 }
 
-static Counter ShowIcon(CpuContext* ctx, uint32_t control, uint32_t place, uint32_t racers, bool showRacers) {
+void BeforeUpdate(uint32_t control) {
+    for (const IconCounter& c : g_counters) {
+        if (c.control != control || !c.place || c.atOnce) continue;
+        const uint32_t turn = Group(control, 1);
+        if (turn && Memory::Read32(turn + kGroupAnimation) == kAtRest && WideBytes::Read(control + kGamePlace) != c.place)
+            WideBytes::Write(control + kGamePlace, c.place);
+    }
+}
+
+static Counter ShowIcon(CpuContext* ctx, uint32_t control, uint32_t live, uint32_t racers, bool showRacers, bool atOnce) {
     IconCounter& counter = CounterFor(control);
-    if (place < kFirstPlace) {
-        counter.held = 0;
-        if (counter.entry) Memory::Write32(counter.entry, counter.stock);
-        counter.entry = 0;
-        counter.stockShown = true;
-        Expect(place, racers, showRacers);  // a hit can drop the player past 12th at any time
-        return Shown(counter, Counter::Picture);
+    const uint32_t place = WideBytes::Read(control + kGamePlace), turn = Group(control, 1);
+    if (place == 0 || place > racers || racers > kLastPlace) return Shown(counter, counter.place ? Counter::Picture : Counter::Waiting);
+    const auto icon = [&](uint32_t of) { return IconId(of, racers, showRacers); };
+    const auto drop = [&] {
+        if (counter.next) composer::Drop(icon(counter.next));
+        counter.next = 0;
+    };
+    // Shows the picture of `of` if there is one.
+    const auto put = [&](uint32_t of) {
+        if (of >= kFirstPlace && !composer::Has(icon(of))) return false;
+        if (!PutPicture(ctx, counter, of, racers, showRacers)) return false;
+        if (counter.next && counter.next != of) drop();
+        counter.next = 0;
+        return true;
+    };
+    if (place >= kFirstPlace && !composer::Glyphs()) {
+        counter.place = 0;
+        return Shown(counter, Counter::NoPicture);
     }
-    if (place > kLastPlace) return Shown(counter, Counter::NoPicture);
-    // Among many racers the place is another one nearly every step. Nobody can read that, and each new picture is composed and copied to
-    // the graphics card (a tenth of the frame time at 1,000 racers, by patchzyy's measuring). So the counter stays on a place until its
-    // picture has been ready and kHoldPlace is over, and then takes the one of that moment.
-    if (racers > composer::kWholeField) {
-        const auto now = std::chrono::steady_clock::now();
-        if (counter.held >= kFirstPlace && counter.held <= racers && counter.held != place &&
-            (now - counter.heldSince < kHoldPlace || !Available(counter.held, racers, showRacers))) {
-            place = counter.held;
-        } else if (counter.held != place) {
-            counter.held = place;
-            counter.heldSince = now;
+    // The camera films another racer, or the racer count was switched on or off: the old picture says something else.
+    if (atOnce || (counter.place >= kFirstPlace && counter.total != showRacers && !counter.atOnce)) {
+        drop();
+        counter.atOnce = true;
+    }
+    // Asked for again each frame until it is there: a loaded save state can wait for one this program has not composed.
+    const bool ready = counter.next != 0 && composer::Want(icon(counter.next));
+    const uint32_t state = turn ? Memory::Read32(turn + kGroupAnimation) : kAtRest;
+    if (counter.place == 0 || counter.atOnce) {
+        if (!put(place) && !(ready && put(counter.next)) && counter.next == 0) {
+            counter.next = place;
+            composer::Want(icon(place));
         }
+    } else if (state == kTurningAway) {
+        counter.turned = false;
+        // An earlier one that is still not ready comes first, or a slow computer would never get to see any.
+        if (!counter.asked && live != counter.place && live >= kFirstPlace && live <= racers && GroupFrame(turn) >= kAskFrame) {
+            counter.asked = true;
+            if (counter.next == 0 || ready) {
+                counter.next = live;
+                composer::Want(icon(live));
+            }
+        }
+    } else if (state == kTurningBack) {
+        counter.asked = false;
+        if (place == counter.place) {
+            drop();  // it is back where it was
+        } else if (place < kFirstPlace) {
+            put(place);  // the game's own pictures are always there
+        } else if (!counter.turned && !put(place) && !(ready && put(counter.next)) && counter.next == 0) {
+            counter.next = place;
+            composer::Want(icon(place));
+        }
+    } else {
+        counter.asked = false;
+        counter.turned = false;
     }
-    if (!Available(place, racers, showRacers)) {
-        // Being composed: keep the picture this counter shows until it is ready. Without one, nothing: the overlay
-        // digits here were a flash of one or two frames at the start of a race (play-test 28.12., 50 to 100 racers).
-        if (!composer::g_glyphs) return Shown(counter, Counter::NoPicture);
-        return Shown(counter, HasPicture(counter) ? Counter::Picture : Counter::Waiting);
-    }
-    const uint32_t entry = TableEntry(control);
-    if (!entry) return Shown(counter, Counter::NoPicture);
-    if (!counter.entry) {
-        counter.entry = entry;
-        counter.stock = Memory::Read32(entry);
-    }
-    // The copies the other counters hold (split screen) stay put; this counter's own may be reused.
-    std::array<uint32_t, 4> shown{};
-    for (size_t i = 0; i < g_counters.size(); ++i) {
-        const IconCounter& c = g_counters[i];
-        if (&c != &counter && c.entry) shown[i] = Memory::Read32(c.entry);
-    }
-    const uint32_t tpl = GuestCopy(ctx, IconId(place, racers, showRacers), shown);
-    // No buffer free this frame: keep the picture. No buffer at all (the heap is full): the overlay digits.
-    if (!tpl) {
-        if (g_slots[0].tpl == 0) return Shown(counter, Counter::NoPicture);
-        return Shown(counter, HasPicture(counter) ? Counter::Picture : Counter::Waiting);
-    }
-    Memory::Write32(entry, tpl);
-    return Shown(counter, Counter::Picture);
+    if (counter.place) KeepPattern(ctx, counter);
+    // No memory for a single picture, or nowhere to put it: the overlay digits.
+    if (!counter.place && ready && (g_slots[0].tpl == 0 || TableEntry(control) == 0)) return Shown(counter, Counter::NoPicture);
+    return Shown(counter, counter.place ? Counter::Picture : Counter::Waiting);
 }
 
 namespace {
-// MKW100_TEST_RANK_ICONS=1: each counter's place every 60 frames, and how often and how long it did not show the right picture.
+// MKW100_TEST_RANK_ICONS=1: each counter's place every 60 frames, how often and how long it showed another one than the racer has
+// (a turn takes 27 frames), and how many pictures were composed.
 // Also what it shows at each of its first 10 frames of a race, and every frame with the overlay digits.
 struct IconWatch { uint32_t race = 0, frames = 0, digits = 0, late = 0, run = 0, longest = 0, hidden = 0; double longestMs = 0; std::chrono::steady_clock::time_point since{}; };
 std::array<IconWatch, 4> g_watch{};
 
-void WatchIcon(size_t index, const IconCounter& counter, uint32_t place, uint32_t racers, bool showRacers, Counter state) {
+void WatchIcon(size_t index, const IconCounter& counter, uint32_t place, uint32_t racers, Counter state) {
     IconWatch& w = g_watch[index];
     if (w.race != g_race) w = IconWatch{g_race};
     const auto now = std::chrono::steady_clock::now();
-    bool right = place < kFirstPlace;
-    if (!right && counter.entry && !counter.hidden) {
-        const uint32_t tpl = Memory::Read32(counter.entry);
-        for (const IconSlot& s : g_slots) right |= s.tpl != 0 && s.tpl == tpl && s.icon == IconId(place, racers, showRacers);
-    }
+    const bool right = counter.place == place && !counter.hidden;
     ++w.frames;
     w.hidden += counter.hidden;
     if (right) {
@@ -578,20 +648,24 @@ void WatchIcon(size_t index, const IconCounter& counter, uint32_t place, uint32_
                 racers, state == Counter::NoPicture ? "DIGITS" : state == Counter::Waiting ? "hidden" : right ? "right" : "an earlier picture");
     }
     if (w.frames % 60 == 0) {
-        RT_LOGF("rank-icons", "counter %zu frame %u: place %u of %u, %s; %u of %u frames late, longest %u (%.0f ms), hidden %u, digits %u\n", index, frame,
-                place, racers, right ? "right" : "late", w.late, w.frames, w.longest, w.longestMs, w.hidden, w.digits);
+        RT_LOGF("rank-icons", "counter %zu frame %u: place %u of %u, %s; %u of %u frames late, longest %u (%.0f ms), hidden %u, digits %u, shows %u, composed %u\n", index, frame,
+                place, racers, right ? "right" : "late", w.late, w.frames, w.longest, w.longestMs, w.hidden, w.digits, counter.place, composer::g_painted.load());
     }
 }
 } // namespace
 
-Counter Hide(uint32_t control) { return Shown(CounterFor(control), Counter::NoPicture); }
+Counter Hide(uint32_t control) {
+    IconCounter& counter = CounterFor(control);
+    counter.place = counter.next = 0;  // the next Show starts afresh
+    return Shown(counter, Counter::NoPicture);
+}
 
-Counter Show(CpuContext* ctx, uint32_t control, uint32_t place, uint32_t racers, bool showRacers) {
-    const Counter state = ShowIcon(ctx, control, place, racers, showRacers);
+Counter Show(CpuContext* ctx, uint32_t control, uint32_t place, uint32_t racers, bool showRacers, bool atOnce) {
+    const Counter state = ShowIcon(ctx, control, place, racers, showRacers, atOnce);
     static const bool watch = std::getenv("MKW100_TEST_RANK_ICONS") != nullptr;
     if (watch) {
         const IconCounter& counter = CounterFor(control);
-        WatchIcon(size_t(&counter - g_counters.data()), counter, place, racers, showRacers, state);
+        WatchIcon(size_t(&counter - g_counters.data()), counter, place, racers, state);
     }
     return state;
 }

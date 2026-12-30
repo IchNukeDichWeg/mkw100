@@ -87,6 +87,8 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"box_rain", 0, 10, 0, "Item box rain, boxes a second", "They fall around you and stay on the road for 12 seconds."},
     {"knockout", 0, 600, 0, "Knockout every, seconds", "The racers at the back go out until one is left. Set enough laps: whoever finishes them ends the race. 0: no knockout."},
     {"knockout_racers", 0, 5000, 0, "Racers out at a time", "0: a tenth of the field, which makes ten rounds."},
+    {"knockout_lap", 0, 1, 0, "Lap KO: knockout after every lap", "The last ones over the line go out until one is left. The race gets the laps that takes. Grand Prix and VS. Not in Retro Rewind, which has its own."},
+    {"knockout_lap_racers", 0, 5000, 0, "Lap KO: racers out each lap", "0: fits the field, a tenth of it, or as many as it takes for the laps you set. With a number of your own the laps follow from it, 99 at most: a field too big for that loses a few more each lap."},
     {"knockout_me", 0, 1, 1, "You can be knocked out", "Off: you stay in until the last knockout, which ends the race."},
     {"knockout_fall", 0, 1, 0, "Whoever falls off is out", "The last one driving wins. With or without the knockout every so many seconds."},
     {"knockout_hit", 0, 3, 0, "Whoever is hit is out", "By an item, a star or a giant, or by something on the course. The last one driving wins. Lightning and POW hit nearly everybody at once, which can end the race with one item, so they only count if you say so."},
@@ -375,6 +377,7 @@ void Chaos::OnInitRace(uint32_t racedata) {
         text += std::string(text.empty() ? "" : ", ") + kEntries[i].key + " " + std::to_string(g_chaos[i]);
     }
     if (g_chaosOn) RT_LOGF("chaos", "this race: %s\n", text.c_str());
+    Knockout::PlanLaps(racedata);
 }
 
 bool Chaos::OfflineRace() { return g_chaosOffline; }
@@ -726,6 +729,7 @@ void Chaos::BindSettings() {
                                       RuntimeConfigFile::WriteSetting("chaos", kEntries[i].key, std::to_string(to));
                                   },
                                   .normal = e.normal, .low = e.low, .high = e.high};
+        if (i == kKnockoutLap || i == kKnockoutLapRacers) value.shown = [] { return !RuntimeProduct::IsRetroRewind(); };  // it has a Lap KO of its own
         if (i == kCc) {
             value.note = [] {
                 std::array<char, 48> text{};

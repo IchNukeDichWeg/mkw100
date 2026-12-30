@@ -9,6 +9,7 @@ Numbers: the middle one goes up with new features, the last one with fixes and s
 Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay as in the original game.
 
 ### New
+- **Lap KO in the normal game**: after every lap the last racers go out, until one is left. You choose how many go each lap, or leave it to the game; the race gets the laps to match. Offline Grand Prix and VS, 2 to 10,240 racers, also in split screen. (F10, Chaos, "Lap KO"; off by default. Retro Rewind keeps its own.)
 - **"Team against team"**, such as 1000 Marios against 1000 Luigis, is one switch now. (F10, Racers, Teams)
 - **Waiting times of lightning, blue shells, POW Blocks and Bloopers**: how many seconds the item boxes give none after GO, and again after one was used. The game's own times are the default. (F10, Items, Advanced, "Item waiting times"; `--item-waits=`)
 - **Elimination without blue shells**: with "Being hit puts you out", blue shells can hit without knocking anybody out. (F10, Chaos, "Blue shells spare you"; off by default)

@@ -77,6 +77,8 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 
 | Part | Setting | Config.toml | Was in | Counts from |
 |---|---|---|---|---|
+| Elimination | Lap KO: the last ones go out after every lap | `[chaos] knockout_lap` | Chaos | next race |
+| Elimination | Racers out each lap | `[chaos] knockout_lap_racers` | Chaos | next race |
 | Elimination | Knockout every | `[chaos] knockout` | Chaos | next race |
 | Elimination | Racers out at a time | `[chaos] knockout_racers` | Chaos | next race |
 | Elimination | Falling off puts you out | `[chaos] knockout_fall` | Chaos | next race |
@@ -277,6 +279,8 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Items | Item waiting times | the game's own times (new in 1.1.1) | Lightning 0: it can come right at GO. Not there in Retro Rewind |
 | Items | Bullet Bills at once | `12` | The game's own (far left): one at a time |
 | Items | Item cycler | `"debug"` | Y and D-pad picks an item in a race; Infinite items: it is not used up |
+| Chaos | Lap KO: the last ones go out after every lap | off (new in 1.1.1) | the Lap KO list below |
+| Chaos | Racers out each lap | Fits the field (new in 1.1.1) | the Lap KO list below |
 | Chaos | Knockout every | `30` | a round every 30 s; Off: none |
 | Chaos | Racers out at a time | `2` | two go each time; grey while Knockout is off |
 | Chaos | Falling off puts you out | `1` | you fall: "OUT!" |
@@ -368,3 +372,13 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Recording | Race controls (F9) | - | the menu closes, the F9 window is there |
 | Online | You, Host a room, Join a room | as in its `[netplay]` part | Name "Tester", Luigi on the Standard Kart M, port 7200, delay 6, 40% for 45 s, address 100.64.0.9:7200. Open a room for this PC only: the menu closes, the room's window comes |
 | Online | Grand Prix races in a friend room | `8` | 2: the friend room's next Grand Prix has 2 races |
+
+### Lap KO
+1. 12 racers, Lap KO on, "Fits the field": 6 laps, two go out after each; the last one left wins; the results have everybody in the right place.
+2. 150 racers: 10 laps, 15 each. Racers set to 3 each lap, and laps set to 5: the numbers fit.
+3. You are among the last over the line: "OUT!". With "You can be knocked out" off you stay in.
+4. Split screen with two players; "Race ends when all players are out".
+5. Together with "Falling off puts you out" and "Being hit puts you out".
+6. A Grand Prix of four races: points and standings.
+7. Save state (F5, F8) in the middle of a Lap KO race.
+8. Retro Rewind, online and battle: nothing of it happens.

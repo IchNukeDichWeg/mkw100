@@ -1,4 +1,4 @@
-// mkw100: the number of laps of offline GP and VS races ([local_vs] laps, F10 "Laps", --race-laps).
+// mkw100: the number of laps of offline GP and VS races ([local_vs] laps, F10 "Laps", --race-laps), or of Lap KO (knockout.cpp).
 //
 // The race scenario has a lap count (RacedataSettings +0x25, 3 from the menu), but the game reads it
 // only when the race's mode flags have bit 0x4 (the competition bit; about 50 other functions test
@@ -20,6 +20,7 @@
 #include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
+#include "hle/knockout.h"
 #include "local_vs.h"
 #include "rank_icons.h"
 #include "rr_ko_modes.h"
@@ -43,7 +44,8 @@ constexpr uint32_t kRaceLapsCompetition = 0x4;
 
 // The laps for this race, or 0 to leave the game alone.
 uint32_t RaceLaps_Wanted(uint32_t* race = nullptr) {
-    const int n = LocalVs::Laps();
+    const int lapKo = int(Knockout::Laps());
+    const int n = lapKo != 0 ? lapKo : LocalVs::Laps();
     // Base game only: in Retro Rewind (and Item Fever, the same Pulsar loader) a 2-lap race was won
     // in 0:52 against 2:14 for 3 laps, so Pulsar's own lap code disagrees with these hooks.
     if (n <= 0 || RuntimeProduct::IsRetroRewind()) return 0;

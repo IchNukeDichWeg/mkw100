@@ -13,6 +13,13 @@
 // Places: whoever goes out is behind everybody still in and ahead of those who went before (race_positions.cpp). The last knockout
 // ends the race: those who are left finish in the order they are in. Somebody who drives all laps finishes as in any race, which
 // ends it by the game's own rules: with enough laps the knockout decides.
+//
+// Lap KO (chaos.h: knockout_lap, knockout_lap_racers): the same at the end of each lap. Lap r is over once all but those who go out
+// have driven it, so whoever comes over the line last is out, as in Retro Rewind's (rr_ko_modes.cpp). In a big field the leader can be
+// at the end of the next lap before that: then those in the last places go at once, or the race would end with rounds to spare. The
+// race gets the laps this takes (Knockout::Laps, race_laps.cpp), so the first to drive them all has won and ends the race. With the
+// knockout every so many seconds, falls or hits as well, everything counts together; without a number of its own the lap knockout
+// spreads whoever is left over the laps that are left.
 
 #include "hle/knockout.h"
 #include "save_state.h"
@@ -30,6 +37,7 @@
 #include "memory.h"
 #include "race_recorder.h"
 #include "runtime_log.h"
+#include "runtime_product.h"
 
 #include <imgui.h>
 
@@ -71,11 +79,17 @@ struct KnockoutRace {
     uint32_t raceinfo = 0, frame = 0, next = 0;
     uint32_t order = 0;  // how many went out
     uint32_t bannerUntil = 0;
+    uint32_t lap = 1;    // Lap KO: the lap whose end knocks out next
     uint32_t endsAt = 0;  // no player is left: the race frame it ends at (knockout_players), 0: somebody is
     bool over = false;
     std::vector<KnockoutLeaving> leaving;
 };
 KnockoutRace g_knockout;
+// Lap KO in this race, set when it is set up. racers: how many go out at each lap line, 0: as many as it takes for these laps.
+struct KnockoutPlan { uint32_t laps = 0, racers = 0; };
+KnockoutPlan g_knockoutPlan;
+MKW_SAVE_STATE(g_knockoutPlan);
+constexpr uint32_t kKnockoutMostLaps = 99;         // the lap counter's most (race_laps.cpp)
 struct KnockoutSpot { float x, y, z; uint32_t since; };  // where a racer has been since that race frame; 0: not looked at yet
 std::array<KnockoutSpot, PlayerSlots::kMaxPlayers> g_knockoutSpot{};
 bool g_knockoutSpots = false;
@@ -92,10 +106,11 @@ MKW_SAVE_STATE(g_knockout, g_knockoutOrder, g_knockoutGone, g_knockoutAny, g_kno
 // For the text on the screen.
 uint32_t g_knockoutLeft = 0;     // racers still in, 0: no text
 uint32_t g_knockoutNext = 0;     // of them go next
+uint32_t g_knockoutNextLap = 0;  // and of them at the end of this lap
 bool g_knockoutDanger = false;   // the player is one of them
 std::mutex g_knockoutTextMutex;
 VideoCaption::Text g_knockoutText;  // read by the thread that draws
-MKW_SAVE_STATE(g_knockoutLeft, g_knockoutNext, g_knockoutDanger, g_knockoutText);
+MKW_SAVE_STATE(g_knockoutLeft, g_knockoutNext, g_knockoutNextLap, g_knockoutDanger, g_knockoutText);
 std::atomic<uint32_t> g_knockoutShown{0};    // counts up while the race runs
 
 void KnockoutShow(const VideoCaption::Text& text);
@@ -178,6 +193,14 @@ uint32_t KnockoutAmount(uint32_t left, uint32_t racers) {
     return left < 2 ? 0 : std::min(set != 0 ? set : (racers + 9) / 10, left - 1);
 }
 
+// The same at the end of this lap.
+uint32_t KnockoutLapAmount(uint32_t left) {
+    if (g_knockoutPlan.laps == 0 || left < 2) return 0;
+    if (g_knockoutPlan.racers != 0) return std::min(g_knockoutPlan.racers, left - 1);
+    const uint32_t rounds = g_knockoutPlan.laps > g_knockout.lap ? g_knockoutPlan.laps - g_knockout.lap + 1 : 1;
+    return (left - 1 + rounds - 1) / rounds;
+}
+
 void KnockoutOut(CpuContext* ctx, const KnockoutRacer& racer, uint32_t ms, uint32_t frame) {
     if (const uint32_t timer = Memory::Read32(racer.player + 0x40); Memory::IsObjectRam(timer)) {
         Memory::Write16(timer + 4, uint16_t(std::min(ms / 60000, 99u)));
@@ -246,9 +269,10 @@ void KnockoutAfterFinish(CpuContext* ctx, uint32_t frame, uint32_t ms, uint32_t 
     LocalVs::FinishRace(ctx, ms);
 }
 
-void KnockoutRound(CpuContext* ctx, uint32_t raceinfo, uint32_t racers, uint32_t frame) {
+// The last ones go out. lap: at the end of a lap, else because the time is up.
+void KnockoutRound(CpuContext* ctx, uint32_t raceinfo, uint32_t racers, uint32_t frame, bool lap) {
     std::vector<KnockoutRacer> field = KnockoutField(raceinfo, racers);
-    const uint32_t left = uint32_t(field.size()), amount = KnockoutAmount(left, racers);
+    const uint32_t left = uint32_t(field.size()), amount = lap ? KnockoutLapAmount(left) : KnockoutAmount(left, racers);
     if (amount == 0) return;
     const uint32_t ms = KnockoutClock(raceinfo);
     if (left - amount <= 1) {
@@ -285,6 +309,34 @@ void KnockoutRound(CpuContext* ctx, uint32_t raceinfo, uint32_t racers, uint32_t
     g_knockoutBanner = "LAST " + KnockoutNumber(out) + " ELIMINATED!";
     g_knockoutBelow = KnockoutNumber(left - out) + " left";
     RaceMoments::Add((me && locals < 2 ? "Knocked out, " : "Knockout: " + std::to_string(out) + " out, ") + std::to_string(left - out) + " left");
+}
+
+// Lap KO: whether this lap is over (see the top), and who has won.
+void KnockoutLap(CpuContext* ctx, uint32_t raceinfo, uint32_t racers, uint32_t frame) {
+    if (const int64_t winner = KnockoutFinisher(raceinfo, racers); winner >= 0) {
+        g_knockout.over = true;
+        RT_LOGF("knockout", "race frame %u: racer %u has driven all %u laps and wins\n", frame, uint32_t(winner), g_knockoutPlan.laps);
+        RaceMoments::Add("The last lap is over: " + (uint32_t(winner) >= KnockoutLocals() ? std::string("the leader wins") : KnockoutLocals() < 2 ? std::string("you win") : KnockoutWho(uint32_t(winner), "", "wins")));
+        LocalVs::FinishRace(ctx, KnockoutClock(raceinfo));
+        return;
+    }
+    const uint32_t players = Memory::Read32(raceinfo + 0xC);
+    if (!Memory::IsObjectRam(players)) return;
+    uint32_t left = 0, driven = 0;  // still in; and of them over the line at the end of this lap
+    bool lapAhead = false;          // somebody is a whole lap further
+    for (uint32_t id = 0; id < racers; ++id) {
+        const uint32_t player = g_knockoutOrder[id] == 0 ? Memory::Read32(players + 4 * id) : 0;
+        if (!Memory::IsObjectRam(player)) continue;
+        const int lap = int16_t(Memory::Read16(player + 0x24));  // 0 on the grid, 1 from the start line on
+        ++left;
+        driven += lap > int(g_knockout.lap);
+        lapAhead |= lap > int(g_knockout.lap) + 1;
+    }
+    const uint32_t amount = KnockoutLapAmount(left);
+    if (amount == 0 || (driven + amount < left && !lapAhead)) return;
+    RT_LOGF("knockout", "race frame %u: lap %u of %u is over, %u of %u have driven it\n", frame, g_knockout.lap, g_knockoutPlan.laps, driven, left);
+    KnockoutRound(ctx, raceinfo, racers, frame, true);
+    ++g_knockout.lap;
 }
 
 // Whether this racer has stood in one place for `seconds`. Looked at every few race frames.
@@ -394,16 +446,22 @@ void KnockoutTexts(uint32_t frame) {
         text.alarm = true;
         return KnockoutShow(text);
     }
-    if (g_knockout.next == 0 && g_knockoutLeft >= 2) {  // no rounds: only how many are left
+    if (g_knockout.next == 0 && g_knockoutPlan.laps == 0 && g_knockoutLeft >= 2) {  // no rounds: only how many are left
         VideoCaption::Text text;
         text.line = KnockoutNumber(g_knockoutLeft) + " left";
         return KnockoutShow(text);
     }
-    if (g_knockoutLeft < 2 || g_knockoutNext == 0) return KnockoutShow({});
-    const uint32_t seconds = (g_knockout.next - std::min(frame, g_knockout.next) + 59) / 60;
+    if (g_knockoutLeft < 2 || (g_knockoutNext == 0 && g_knockoutNextLap == 0)) return KnockoutShow({});
     VideoCaption::Text text;
-    text.line = KnockoutNumber(g_knockoutLeft) + " left    last " + KnockoutNumber(g_knockoutNext) + " out in " + std::to_string(seconds);
-    text.alarm = g_knockoutDanger || seconds <= 5;
+    text.line = KnockoutNumber(g_knockoutLeft) + " left";
+    text.alarm = g_knockoutDanger;
+    if (g_knockoutNext != 0) {
+        const uint32_t seconds = (g_knockout.next - std::min(frame, g_knockout.next) + 59) / 60;
+        text.line += "    last " + KnockoutNumber(g_knockoutNext) + " out in " + std::to_string(seconds);
+        text.alarm |= seconds <= 5;
+    }
+    if (g_knockoutNextLap + 1 == g_knockoutLeft) text.line += "    lap " + std::to_string(g_knockout.lap) + ": the first one wins";
+    else if (g_knockoutNextLap != 0) text.line += "    last " + KnockoutNumber(g_knockoutNextLap) + " out after lap " + std::to_string(g_knockout.lap);
     if (frame < g_knockout.bannerUntil) {
         text.line.clear();  // in its place, so that it covers nothing more of the race
         text.banner = g_knockoutBanner + "   " + g_knockoutBelow;
@@ -413,7 +471,30 @@ void KnockoutTexts(uint32_t frame) {
 
 } // namespace
 
-void Knockout::NewRace() { KnockoutReset(); }
+void Knockout::NewRace() {
+    KnockoutReset();
+    g_knockoutPlan = {};
+}
+
+// 150 racers: 15 a lap make 10 laps, 12: 2 a lap and 6 laps. 10,240 at 1 a lap would take 10,239 laps: 104 go out in each of 99 then.
+void Knockout::PlanLaps(uint32_t racedata) {
+    g_knockoutPlan = {};
+    if (Chaos::Value(Chaos::kKnockoutLap) == 0 || RuntimeProduct::IsRetroRewind()) return;  // that one has a Lap KO of its own
+    if (Memory::Read32(racedata + 0xB70) > 1 || Memory::Read32(racedata + 0xB74) != 0) return;  // Grand Prix and VS, a race (not its intro)
+    const uint32_t racers = std::min<uint32_t>(WideBytes::Read(racedata + 0x24), PlayerSlots::kMaxPlayers);
+    if (racers < 2) return;
+    const uint32_t others = racers - 1, set = uint32_t(Chaos::Value(Chaos::kKnockoutLapRacers)), laps = uint32_t(std::max(LocalVs::Laps(), 0));
+    if (set != 0) {
+        const uint32_t out = std::max(set, (others + kKnockoutMostLaps - 1) / kKnockoutMostLaps);
+        g_knockoutPlan = {(others + out - 1) / out, out};
+    } else {
+        const uint32_t tenth = (racers + 9) / 10;
+        g_knockoutPlan = {std::min(laps != 0 ? laps : (others + tenth - 1) / tenth, others), 0};
+    }
+    RT_LOGF("knockout", "Lap KO: %u racers, %u laps, %u out after the first\n", racers, g_knockoutPlan.laps, KnockoutLapAmount(racers));
+}
+
+uint32_t Knockout::Laps() { return g_knockoutPlan.laps; }
 
 void Knockout::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     const uint32_t frame = Memory::Read32(raceinfo + 0x20), stage = Memory::Read32(raceinfo + 0x28);
@@ -425,7 +506,7 @@ void Knockout::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     g_knockout.frame = frame;
     const uint32_t every = uint32_t(Chaos::Value(Chaos::kKnockout)) * 60, racedata = Memory::Read32(kKnockoutRacedata);
     const bool once = Chaos::Value(Chaos::kKnockoutFall) != 0 || Chaos::Value(Chaos::kKnockoutHit) != 0;
-    if ((every == 0 && !once) || stage != 2 || g_knockout.over || !Memory::IsObjectRam(racedata) || Memory::Read32(racedata + 0xB70) > 1) {
+    if ((every == 0 && !once && g_knockoutPlan.laps == 0) || stage != 2 || g_knockout.over || !Memory::IsObjectRam(racedata) || Memory::Read32(racedata + 0xB70) > 1) {
         if (g_knockoutLeft != 0) KnockoutShow({});
         g_knockoutLeft = 0;
         return;
@@ -442,8 +523,9 @@ void Knockout::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     KnockoutStruck(ctx, raceinfo, racers, frame);
     if (every != 0 && !g_knockout.over && frame >= g_knockout.next) {
         g_knockout.next += every;
-        KnockoutRound(ctx, raceinfo, racers, frame);
+        KnockoutRound(ctx, raceinfo, racers, frame, false);
     }
+    if (g_knockoutPlan.laps != 0 && !g_knockout.over) KnockoutLap(ctx, raceinfo, racers, frame);
     if (KnockoutPlayersOut(ctx, raceinfo, frame)) return;
     ++g_knockoutShown;
     if (frame % 15 != 0 && g_knockoutLeft != 0) {
@@ -452,12 +534,16 @@ void Knockout::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     }
     const std::vector<KnockoutRacer> field = KnockoutField(raceinfo, racers);
     const uint32_t left = uint32_t(field.size()), amount = every != 0 ? KnockoutAmount(left, racers) : 0;
+    const uint32_t lapAmount = KnockoutLapAmount(left);
     if (left == 1 && racers > 1) {  // the others are over the line or out
         if (const int64_t winner = KnockoutFinisher(raceinfo, racers); winner >= 0) return KnockoutAfterFinish(ctx, frame, KnockoutClock(raceinfo), field.front().id, winner);
     }
     const uint32_t locals = KnockoutLocals();
-    g_knockoutDanger = every != 0 && Chaos::Value(Chaos::kKnockoutMe) != 0 && std::any_of(field.begin() + (left - amount), field.end(), [&](const KnockoutRacer& r) { return r.id < locals; });
+    // In the last lap everybody but the leader is among them: no alarm for that.
+    const uint32_t last = std::max(amount, lapAmount + 1 < left ? lapAmount : 0);
+    g_knockoutDanger = last != 0 && Chaos::Value(Chaos::kKnockoutMe) != 0 && std::any_of(field.begin() + (left - last), field.end(), [&](const KnockoutRacer& r) { return r.id < locals; });
     g_knockoutNext = amount;
+    g_knockoutNextLap = lapAmount;
     g_knockoutLeft = left;
     KnockoutTexts(frame);
 }

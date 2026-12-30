@@ -147,6 +147,8 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `box_rain` | 0 to 10 | 0 | item boxes a second that fall onto the road around you; each stays there for 12 seconds, or until somebody takes it when item boxes do not come back at once |
 | `knockout` | 0 to 600 s | 0 | every so many seconds the racers at the back go out, see below |
 | `knockout_racers` | 0 to 5000 | 0 | how many at a time; 0 is a tenth of the field, which makes ten rounds |
+| `knockout_lap` | 0, 1 | 0 | Lap KO: at the end of each lap the last ones go out, see below. Not in Retro Rewind, which has its own |
+| `knockout_lap_racers` | 0 to 5000 | 0 | how many each lap; 0 fits the field and the laps |
 | `knockout_me` | 0, 1 | 1 | 0: you cannot be sent out before the last knockout |
 | `knockout_fall` | 0, 1 | 0 | elimination: whoever falls off is out, and the last one driving wins. Also together with `knockout`. With `knockout_me:0` you stay in |
 | `knockout_hit` | 0 to 3 | 0 | whoever is hit is out: 1 by anything (items, stars, giants, things on the course) but lightning and POW, 2 only by an explosion, 3 by lightning and POW too, which can end the race at once |
@@ -164,6 +166,13 @@ laps before that ends the race as usual, so set enough laps; the start window sa
 In split screen with 2 to 4 players, whoever goes out watches the leader on their own part of the screen while the others drive on. Item rain falls near each player still in, in turns, and `knockout_me:0` keeps all of you in.
 Item boxes go by the place among those still in, so the back of what is left gets lightning, stars and Bullet Bills as the back of the whole field did.
 For Grand Prix and VS, offline.
+
+**Lap KO.** The same at the end of each lap: once all the others have driven the lap, those still on it go out, until one is left. The race gets the laps that takes and the lap counter shows them.
+With `knockout_lap_racers:0` the laps you set (F10 or `--race-laps`; Start-Race.cmd always sets them) are shared out evenly; without any, a tenth of the field goes each lap: 12 racers have 6 laps with 2 out,
+150 have 10 with 15, 10,240 have 10 with 1,024. With a number the laps follow from it and the Laps setting does not count: 150 racers at 25 have 6. There are 99 laps at most, so 10,240 racers lose 104 a lap even at 1.
+Whoever is first over the last line has won, and the race ends there. In a very big field the leader can be a whole lap further before a lap is settled; then the last places go at once.
+It goes together with the knockout every so many seconds and with elimination by falls and hits: whatever comes first counts, and with 0 the rest of the field is shared out over the laps that are left. With a number the race can then end before its last lap.
+A player who is out watches the others, or the race ends then (`knockout_players`). `knockout_me:0` works here too.
 
 **Every item on the road** (`all_land`). A racer who is hit drops what it holds. In the game only shells, bananas, mushrooms, stars, fake boxes and Bob-ombs
 stay on the road; now lightning, POW Blocks, Bloopers, Mega and Golden Mushrooms, Bullet Bills and blue shells do too. Whoever drives over one, you or a computer

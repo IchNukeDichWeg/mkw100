@@ -70,7 +70,8 @@ $options = @(
     @('explosions', 10, 2000, 100, 'Size of explosions %'), @('blue_shells', 0, 300, 0, 'Blue shells a minute'),
     @('bombs_every', 0, 600, 0, 'Bob-ombs for others, seconds'), @('bombs_racers', 1, 100, 10, '... for how many %'),
     @('extra_boxes', 0, 20, 0, 'Extra rows of item boxes'), @('box_rain', 0, 10, 0, 'Item box rain, a second'), @('knockout', 0, 600, 0, 'Knockout every, seconds'),
-    @('knockout_racers', 0, 5000, 0, '... racers out (0: a tenth)'), @('knockout_me', 0, 1, 1, '... it can be you'),
+    @('knockout_racers', 0, 5000, 0, '... racers out (0: a tenth)'), @('knockout_lap', 0, 1, 0, 'Lap KO: knockout after every lap'),
+    @('knockout_lap_racers', 0, 5000, 0, '... racers out each lap (0: fits the laps)'), @('knockout_me', 0, 1, 1, '... it can be you'),
     @('knockout_fall', 0, 1, 0, 'Whoever falls off is out'), @('knockout_hit', 0, 3, 0, 'Whoever is hit is out', @('No', 'By any hit but lightning, POW', 'By an explosion', 'By any hit')), @('knockout_no_blue', 0, 1, 0, '... but not by a blue shell'), @('knockout_still', 0, 120, 10, '... or stands still, seconds (0: no)'),
     @('knockout_players', 0, 1, 0, 'Race ends when all players are out'),
     @('mega_swap', 0, 120, 0, 'Giants in turn, seconds'),
@@ -425,6 +426,11 @@ function Set-Note {
     if ($n -gt 4096) { $lines += 'More than 4096 racers: a race takes hours on most PCs and needs a lot of memory. A recorded video still runs at full speed.' }
     elseif ($n -gt 255) { $lines += 'More than 255 racers: the race runs in slow motion on most PCs. A recorded video still runs at full speed.' }
     if ($bRivals.SelectedIndex -eq 2 -and $script:mix -and $n -gt 1) { $lines += "Against you: $(Count-Rivals (Read-Rivals $script:mix) ($n - 1))." }
+    if ($bChaos['knockout_lap'].Checked -and $n -gt 1) {  # as Knockout::PlanLaps
+        $out = [int]$bChaos['knockout_lap_racers'].Value
+        if ($out) { $out = [Math]::Max($out, [int][Math]::Ceiling(($n - 1) / 99)); $lines += "Lap KO: $out out after each lap, $([int][Math]::Ceiling(($n - 1) / $out)) laps whatever Laps says." }
+        else { $l = [Math]::Min([int]$bLaps.Value, $n - 1); $lines += "Lap KO: about $([int][Math]::Ceiling(($n - 1) / $l)) out after each of $l laps. More laps: fewer at a time." }
+    }
     if ($every = [int]$bChaos['knockout'].Value) {
         $out = [int]$bChaos['knockout_racers'].Value; if (!$out) { $out = [int][Math]::Ceiling($n / 10) }
         $time = $every * [int][Math]::Ceiling([Math]::Max($n - 1, 1) / $out); $laps = [int][Math]::Ceiling($time / 25)
@@ -508,7 +514,7 @@ function Show-Error { [void][Windows.Forms.MessageBox]::Show($_.Exception.Messag
 Show-Choices; Show-Setups
 $bCharacter.add_SelectedIndexChanged({ Set-Vehicles $script:shown[$bVehicle.SelectedIndex] })
 $bRacers.add_ValueChanged({ Set-Note }); $bLooks.add_SelectedIndexChanged({ Set-Note })
-$bChaos['knockout'].add_ValueChanged({ Set-Note }); $bChaos['knockout_racers'].add_ValueChanged({ Set-Note })
+$bChaos['knockout'].add_ValueChanged({ Set-Note }); $bChaos['knockout_racers'].add_ValueChanged({ Set-Note }); $bChaos['knockout_lap'].add_CheckedChanged({ Set-Note }); $bChaos['knockout_lap_racers'].add_ValueChanged({ Set-Note })
 $choose.add_Click({ Select-Rivals })
 $bRivals.add_SelectionChangeCommitted({ if ($bRivals.SelectedIndex -eq 2 -and !$script:mix) { Select-Rivals } else { Set-Note } })
 $calm.add_Click({ Set-Chaos @{} })

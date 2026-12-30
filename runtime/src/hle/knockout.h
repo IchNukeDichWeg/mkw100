@@ -5,10 +5,12 @@
 struct CpuContext;
 
 // mkw100 knockout: every so many seconds the racers at the back go out, until one is left (chaos.h: knockout, knockout_racers,
-// knockout_me); and whoever falls off or is hit goes out at once (knockout_fall, knockout_hit), with or without the rounds. Offline Grand Prix and VS races with any number of racers.
+// knockout_me), or at the end of each lap (Lap KO: knockout_lap, knockout_lap_racers); and whoever falls off or is hit goes out at once (knockout_fall, knockout_hit), with or without the rounds. Offline Grand Prix and VS races with any number of racers.
 namespace Knockout {
 
 void NewRace();  // a race is set up: nobody is out (chaos.cpp)
+void PlanLaps(uint32_t racedata);  // and, once its options are known: the laps and rounds of Lap KO (chaos.cpp)
+uint32_t Laps();  // Lap KO: the laps of this race, 0 without it (race_laps.cpp)
 // Game thread, once a race step after Raceinfo::Update (race_oracle.cpp).
 void RaceFrame(CpuContext* ctx, uint32_t raceinfo);
 

@@ -317,6 +317,16 @@ frames, old and new sort alike: 1024 `ffc87fdc42febb7f`, 2048 `7f9163db466d26ee`
 their own at 1024 (`bcf9af4acc856121`), with and without the draw limit. Probably the far-pair skip, whose
 camera distances then change only on rendered frames; not checked.
 
+### Model lists (`model_lists.cpp`)
+
+Every step `ScnMgr::UpdateScnRoot` goes through all models of the scene up to three times, to note which are too far
+away or hidden. The models are a linked list, so the next one's address is only known once the one before it has come
+from memory, and most of the time went on waiting for that. The walks now remember the order from the step before and
+ask for the next models early. In a profile on an M5 Pro with 1024 racers, the function went from 9.7% of the game
+thread's time to 6.0%. Going through the list natively but without asking early only gave about 0.4 points.
+`MKW100_TEST_OLD_LOOPS=1` keeps the game's walks, `MKW100_TEST_VERIFY_LOOPS=1` lets the game do each one again and
+compares.
+
 ### Tried and dropped
 
 | Idea | At 1024 | Why it is not in |

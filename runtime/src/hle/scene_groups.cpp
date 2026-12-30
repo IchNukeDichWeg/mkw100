@@ -24,6 +24,7 @@
 #include "far_cpu.h"
 #include "local_vs.h"
 #include "memory.h"
+#include "model_lists.h"
 #include "runtime_log.h"
 #include "save_state.h"
 
@@ -490,7 +491,7 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     if (!FastRaceScene(mgr) || (MemoryInline::FlatRead16(mgr + 0x40) & 6) ||
         (Memory::Read8(0x802A40E9) && Memory::Read8(0x802A40E8)) ||
         MemoryInline::FlatRead32(0x808B4BF0) != 1 || int32_t(MemoryInline::FlatRead32(0x809C186C)) <= 0) {
-        MKW_GUEST_NEXT(80562888)(ctx);
+        ModelLists_UpdateScnRoot(ctx);
         return;
     }
     Audio_HLE_PollDeferred();

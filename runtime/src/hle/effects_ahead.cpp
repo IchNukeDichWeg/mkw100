@@ -1,4 +1,4 @@
-// mkw100: Effects::Mgr::Update without waiting for memory at each kart.
+// mkw100: Effects::Mgr::Update without waiting for memory at each kart, and partly on several threads.
 //
 // Every step it updates the effects of all karts one after the other (Effects::Player::Update): where the kart is and how it moves,
 // then about a dozen effects such as the star, lightning and Bullet Bill, nearly all of them off. That reads some forty places in
@@ -6,17 +6,26 @@
 // more. The karts come in the same order every step: the wrappers below remember where the data of each one is and ask for that of
 // the one kEffectsAheadPlaces further on, then call the game's function as it is.
 //
-// They read guest memory and never write it. What they remember is only a hint: where it is out of date, that costs time.
+// That part reads guest memory and never writes it. What it remembers is only a hint: where it is out of date, that costs time.
 //
-// Tests: MKW100_TEST_OLD_LOOPS=1 leaves it out. At 1024 racers on an M5 Pro the karts' part takes 10 to 13% less time with it. The rest is
-// not waiting any more but calculating (UpdateValues alone is half of it).
+// About half of the rest is Effects::Player::UpdateValues, the first thing that Player::Update does: it reads the kart and the race's
+// cameras and writes only the Effects::Player itself. So when the first kart gets there it is done for all of them at once, on the threads that run karts
+// (KartWorkers::ForEachObject), and each kart then finds its own done. The effects themselves stay in the game's order: they share
+// memory, sounds and random numbers.
+//
+// Tests: MKW100_TEST_OLD_LOOPS=1 leaves all of it out. MKW100_TEST_VERIFY_LOOPS=1 lets the game's thread work out the values at their own
+// place as well and compares. At 1024 racers on an M5 Pro the first part alone saved 10 to 13% of the karts' part.
 
 #include "abi_bridge.h"
 #include "guest_flat_memory.h"
 #include "guest_function_imports.h"
+#include "kart_workers.h"
+#include "memory.h"
+#include "runtime_log.h"
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <vector>
 
 namespace {
@@ -91,7 +100,48 @@ struct EffectsAheadKart {
 std::vector<EffectsAheadKart> g_effectsAheadKarts;
 size_t g_effectsAheadPlace = 0;
 bool g_effectsAheadOn = false;  // inside Mgr::Update
+uint32_t g_effectsAheadMgr = 0;
 uint32_t g_effectsAheadStep = 0;
+
+// Effects::Player
+constexpr uint32_t kEffectsPlayerSize = 0x848;  // all that UpdateValues writes
+constexpr uint32_t kEffectsPlayerSteps = 304, kEffectsPlayerNone = 245;  // written by Player::Update just before: a counter, a flag
+struct EffectsValues {
+    std::vector<uint32_t> players;  // whose values are there, in the game's order
+    size_t next = 0;                // the one whose turn it is
+    std::vector<uint8_t> verify;    // MKW100_TEST_VERIFY_LOOPS: how each looked afterwards
+};
+EffectsValues g_effectsValues;
+
+bool EffectsAhead_Verify() {
+    static const bool verify = std::getenv("MKW100_TEST_VERIFY_LOOPS") != nullptr;
+    return verify;
+}
+
+void EffectsAhead_Values(CpuContext* ctx) {
+    EffectsValues& v = g_effectsValues;
+    v.players.clear();
+    v.next = 0;
+    const uint32_t count = Memory::Read32(g_effectsAheadMgr), players = Memory::Read32(g_effectsAheadMgr + 104);
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t player = Memory::Read32(players + 4 * i);
+        const uint32_t status = Memory::Read32(Memory::Read32(Memory::Read32(player + 280)) + 4);
+        // As Player::Update asks: such a kart only gets its effects ended.
+        if ((Memory::Read32(status + 12) & 0x80000) == 0) v.players.push_back(player);
+    }
+    const size_t n = v.players.size();
+    std::vector<uint8_t> before;
+    const auto each = [&](std::vector<uint8_t>& bytes, bool out) {
+        bytes.resize(n * kEffectsPlayerSize);
+        for (size_t i = 0; i < n; ++i) {
+            uint8_t* const at = Memory::GetPointer(v.players[i], kEffectsPlayerSize);
+            std::memcpy(out ? bytes.data() + i * kEffectsPlayerSize : at, out ? at : bytes.data() + i * kEffectsPlayerSize, kEffectsPlayerSize);
+        }
+    };
+    if (EffectsAhead_Verify()) each(before, true);
+    if (!KartWorkers::ForEachObject(ctx, v.players.data(), uint32_t(n), [](CpuContext* c) { MKW_GUEST_NEXT(80693E94)(c); })) v.players.clear();
+    else if (EffectsAhead_Verify()) each(v.verify, true), each(before, false);
+}
 
 }  // namespace
 
@@ -101,14 +151,17 @@ extern "C" void EffectsAhead_MgrUpdate_8067cb88(CpuContext* ctx) {
     ++g_effectsAheadStep;
     g_effectsAheadPlace = 0;
     g_effectsAheadOn = !old;
+    g_effectsAheadMgr = ctx->gpr[3];
     MKW_GUEST_NEXT(8067CB88)(ctx);
     g_effectsAheadOn = false;
+    g_effectsValues.players.clear();
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8067CB88, EffectsAhead_MgrUpdate_8067cb88, "EffectsAhead_MgrUpdate_8067cb88");
 
 // Effects::Player::Update(this)
 extern "C" void EffectsAhead_PlayerUpdate_80693d84(CpuContext* ctx) {
     if (!g_effectsAheadOn || g_effectsAheadPlace >= kEffectsAheadMost) { MKW_GUEST_NEXT(80693D84)(ctx); return; }
+    if (g_effectsAheadPlace == 0) EffectsAhead_Values(ctx);
     const uint32_t player = ctx->gpr[3];
     const size_t place = g_effectsAheadPlace++;
     // Half of a kart's data at a time: a processor drops requests past what it can keep open.
@@ -126,3 +179,29 @@ extern "C" void EffectsAhead_PlayerUpdate_80693d84(CpuContext* ctx) {
     kart.Look();
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80693D84, EffectsAhead_PlayerUpdate_80693d84, "EffectsAhead_PlayerUpdate_80693d84");
+
+// Effects::Player::UpdateValues(this)
+extern "C" void EffectsAhead_UpdateValues_80693e94(CpuContext* ctx) {
+    EffectsValues& v = g_effectsValues;
+    const uint32_t player = ctx->gpr[3];
+    // Nearly always the next one. Never a second time for a kart whose values are there: some of them count steps.
+    size_t place = v.next;
+    while (place < v.players.size() && v.players[place] != player) ++place;
+    if (place >= v.players.size()) { MKW_GUEST_NEXT(80693E94)(ctx); return; }
+    v.next = place + 1;
+    if (!EffectsAhead_Verify()) return;
+    static uint64_t asked = 0, wrong = 0;
+    MKW_GUEST_NEXT(80693E94)(ctx);
+    const uint8_t* const ours = v.verify.data() + place * kEffectsPlayerSize;
+    const uint8_t* const game = Memory::GetPointer(player, kEffectsPlayerSize);
+    uint32_t first = kEffectsPlayerSize;
+    for (uint32_t i = 0; i < kEffectsPlayerSize && first == kEffectsPlayerSize; ++i) {
+        if (ours[i] != game[i] && i != kEffectsPlayerNone && i - kEffectsPlayerSteps >= 4) first = i;
+    }
+    const bool same = first == kEffectsPlayerSize;
+    wrong += !same;
+    if (++asked == 1 || (!same && wrong < 20) || asked % 100000 == 0) {
+        RT_LOGF("effects-values", "%llu karts checked, %llu wrong (this one from +0x%X)\n", (unsigned long long)asked, (unsigned long long)wrong, first);
+    }
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80693E94, EffectsAhead_UpdateValues_80693e94, "EffectsAhead_UpdateValues_80693e94");

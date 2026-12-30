@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <vector>
 
+struct CpuContext;
+
 namespace KartWorkers {
 
 struct Plan {
@@ -41,6 +43,8 @@ using Around = void (*)(void* user, int thread, bool begin);
 // Runs work for karts 0 .. count - 1 and returns when all are done. The caller is thread 0. `lastOnCaller`: the last kart runs on
 // the caller after all others, so what karts leave behind in shared scratch memory is the last kart's, as in the game.
 void Run(const Plan& plan, uint32_t count, Work work, Around around, void* user, bool lastOnCaller);
+// The same for work that never waits for another: 0 .. count - 1 in any order. Not in the statistics.
+void RunFree(uint32_t count, Work work, Around around, void* user);
 
 // Tests: the same on the caller alone, in order and without waiting: all but the last kart as thread 1, the last as thread 0.
 // WaitForEarlier calls `ordered` instead.
@@ -60,6 +64,11 @@ Stats TakeStats();
 // The setting ([local_vs] several_cores, F10): on unless switched off. How many threads that gives is up to the PC (kart_loops.cpp).
 bool Allowed();
 void SetAllowed(bool on);
+
+// kart_loops.cpp: calls one of the game's functions for each of these objects (r3) on the karts' threads, in any order, and returns when
+// all are done. Only for functions that write nothing but their own object, and read nothing that another object's call writes. False if
+// the karts of this race run on one thread (see KartLoops_MayShare): nothing was called.
+bool ForEachObject(CpuContext* ctx, const uint32_t* objects, uint32_t count, void (*function)(CpuContext*));
 
 }  // namespace KartWorkers
 

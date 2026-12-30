@@ -19,6 +19,7 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - The blue shell's warning beep went silent or stuttered in big races.
 - Warnings for stars and Mega Mushrooms behind you mostly stayed hidden past 12 racers.
 - Moonview Highway: past 12 racers, a car that has just hit you spares you for a moment again, as in the original game.
+- Retro Rewind: a battle without teams and with more than 12 racers no longer crashes after the results.
 - Online: you hear the shell warnings for your own racer, not the host's.
 - Results list: the D-pad scrolls with Retro Rewind and similar packs too, and keeps scrolling while held.
 - Installing no longer stops when a security notice is published for one of the build tools.

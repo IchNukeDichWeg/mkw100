@@ -1238,6 +1238,11 @@ bool ExpandedOfflineBattle() {
     return rd && RaceCount() > 12 && RaceCount() <= PlayerSlots::kMaxPlayers &&
            Memory::Read32(rd + 0x20 + 0xB50) == 3 && Memory::Read32(rd + 0x20 + 0xB54) == 0;
 }
+
+// The after-race and standings pages past 12 racers. A stock battle has pages of its own, but Retro Rewind shows a battle without teams
+// on these two. The game's own standings page makes room for its 12 rows and then writes one for every racer, over the list of its row
+// controls: 60 and 160 racers, crash "Missing indirect jump target" (issue 47).
+bool ExpandedResults() { return local_vs_detail::ExpandedOffline() || ExpandedOfflineBattle(); }
 } // namespace
 
 // Between races RacedataScenario::AdvanceRace (0x8052E770) counts the race number up and, for each
@@ -1320,6 +1325,7 @@ extern "C" void LocalVs_UpdatePoints_8052e950(CpuContext* ctx) {
         const uint32_t menu = ctx->gpr[3];
         const uint32_t infos = Memory::Read32(Memory::Read32(MKW_GADDR(809BD730)) + 0xC);
         const uint32_t count = RaceCount();
+        std::vector<Entry> rows;  // for ExpandedResults' pages
         for (uint32_t i = 0; i < count; ++i) {
             const uint32_t p = Player(menu, i), info = Memory::Read32(infos + 4 * i);
             const uint32_t place = WideBytes::Read(info + 0x20);
@@ -1329,7 +1335,11 @@ extern "C" void LocalVs_UpdatePoints_8052e950(CpuContext* ctx) {
             }
             const uint32_t rating = Memory::Read16(p + 0xE8);  // RKSYS::Rating::AddPoints(+0xE4, 0)
             Memory::Write16(p + 0xE8, uint16_t(std::clamp(rating, 1u, 9999u)));
+            const uint32_t before = Memory::Read16(p + 0xD8), total = Memory::Read16(p + 0xDA);
+            rows.push_back({i, Memory::Read32(p + 0xC), place != 0 ? place : count, total - before, total});
         }
+        std::stable_sort(rows.begin(), rows.end(), [](const Entry& a, const Entry& b) { return a.place < b.place; });
+        { std::lock_guard lock(standingsMutex); standings = std::move(rows); }
         RT_LOGF("local-vs", "battle: scored %u racers without the vanilla 12-entry array\n", count);
         return;
     }
@@ -1666,7 +1676,7 @@ uint32_t OffsetAround(uint32_t place, uint32_t total) {
 extern "C" void LocalVs_UpdatePoints_8052e950(CpuContext* ctx);
 extern "C" void LocalVs_UpdateRows_8085c858(CpuContext* ctx) {
     using namespace results_scroll;
-    if (!local_vs_detail::ExpandedOffline()) { MKW_GUEST_NEXT(8085C858)(ctx); return; }
+    if (!ExpandedResults()) { MKW_GUEST_NEXT(8085C858)(ctx); return; }
     const uint32_t pg = ctx->gpr[3];
     const CpuContext saved = *ctx;
     ctx->gpr[3] = Memory::Read32(MKW_GADDR(809BD728)) + 0xC10;  // menu scenario
@@ -1687,7 +1697,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8085C858, LocalVs_UpdateRows_8085c858, "LocalVs_Upd
 // GPVSLeaderboardTotal::FillRows: the series standings, by total, around the player.
 extern "C" void LocalVs_TotalRows_8085cae8(CpuContext* ctx) {
     using namespace results_scroll;
-    if (!local_vs_detail::ExpandedOffline()) { MKW_GUEST_NEXT(8085CAE8)(ctx); return; }
+    if (!ExpandedResults()) { MKW_GUEST_NEXT(8085CAE8)(ctx); return; }
     const uint32_t pg = ctx->gpr[3];
     const auto rows = StandingsByTotal();
     {
@@ -1738,7 +1748,7 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
     using namespace results_scroll;
     const uint32_t pg = ctx->gpr[3];
     MKW_GUEST_NEXT(8085C0C4)(ctx);
-    if (pg != page || !local_vs_detail::ExpandedOffline()) return;
+    if (pg != page || !ExpandedResults()) return;
     if (Teams::Active()) {  // the rows' own animations repaint them every frame
         const CpuContext before = *ctx;
         for (uint32_t row = 0; row < kRows && row < count; ++row) Teams::TintResultRow(ctx, Control(pg, row), rowPlayer[row]);

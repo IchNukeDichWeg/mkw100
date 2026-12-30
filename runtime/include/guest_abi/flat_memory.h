@@ -71,8 +71,17 @@ inline constexpr bool RequiresCheckedAccess() noexcept { return false; }
 // Always 16 KiB pages.
 inline constexpr bool RequiresCheckedAccess() noexcept { return true; }
 #else
+#define MKW_GUEST_FLAT_ASKS_PAGE_SIZE 1
 extern bool g_requiresCheckedAccess;
 inline bool RequiresCheckedAccess() noexcept { return g_requiresCheckedAccess; }
 #endif
+
+// The checked path is the only one here, so it is worth its room at every access.
+#if defined(MKW_GUEST_FLAT_ASKS_PAGE_SIZE)
+inline constexpr bool kAlwaysChecked = false;
+#else
+inline constexpr bool kAlwaysChecked = RequiresCheckedAccess();
+#endif
+#undef MKW_GUEST_FLAT_ASKS_PAGE_SIZE
 
 } // namespace GuestFlat

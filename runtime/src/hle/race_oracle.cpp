@@ -368,6 +368,8 @@ extern "C" void RaceinfoPlayer_Update_80535304(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80535304, RaceinfoPlayer_Update_80535304, "RaceinfoPlayer_Update_80535304");
 
+void LapLength_CalcTotalDistance(CpuContext* ctx);  // lap_length.cpp: inside AI::Manager::Update
+
 extern "C" void CourseLength_80512370(CpuContext* ctx) {
     auto* cache = currentUpdate ? &currentUpdate->length : nullptr;
     const uint32_t checkpoints = ctx->gpr[3];
@@ -375,7 +377,7 @@ extern "C" void CourseLength_80512370(CpuContext* ctx) {
         ctx->fpr[1].d = cache->distance;
         return;
     }
-    MKW_GUEST_NEXT(80512370)(ctx);
+    LapLength_CalcTotalDistance(ctx);
     if (cache) *cache = {checkpoints, ctx->fpr[1].d};
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80512370, CourseLength_80512370, "CourseLength_80512370");

@@ -283,7 +283,7 @@ const std::vector<SettingsMenu::Row>& SettingsMenu::Table() {
          .help = "With fewer racers every shadow is drawn, as far as the game itself goes. Counts at once.", .format = "From %d racers", .step = 50,
          .logarithmic = true, .under = "video.far_shadows_distance", .words = "shadows far distance"},
         {.group = Screen, .advanced = true, .key = "video.frame_interpolation_fps", .kind = Choice, .label = "Smoother picture (frame rate)",
-         .help = "Draws pictures in between; the game itself still runs at 60. \"My monitor\" is the smoothest. You may see small errors.",
+         .help = "Draws pictures in between; the game itself still runs at 60. \"My monitor\" is the smoothest. You may see small errors. It makes races of hundreds of racers much slower: better off there.",
          .choices = {"Off", "My monitor", "75 FPS", "90 FPS", "100 FPS", "120 FPS", "144 FPS", "165 FPS", "180 FPS", "200 FPS", "240 FPS", "300 FPS", "360 FPS"},
          .words = "smooth interpolation framerate 120 144 180 240"},
         {.group = Screen, .advanced = true, .key = "video.frame_interpolation_ahead", .kind = Choice, .label = "Delay of the smoother picture",

@@ -10,6 +10,7 @@
 //    (random numbers, sounds, effects). Two karts are never past it at the same time as long as both call it first.
 // No deadlock is possible: a kart only ever waits for lower numbers, and the lowest one running waits for nobody.
 
+#include <atomic>
 #include <cstdint>
 #include <vector>
 
@@ -48,6 +49,12 @@ void RunAlone(uint32_t count, Work work, Around around, void* user, void (*order
 
 // From inside work: returns once every kart below the running one is done. Outside a parallel loop it returns at once.
 void WaitForEarlier(const char* who = __builtin_FUNCTION());  // who: for the statistics
+// For something karts share whose order does not matter: one kart at a time has it, from TakeTurn until EndTurn. A kart has one at a
+// time: taking another ends the first. Outside a parallel loop both do nothing. A kart that has to WaitForEarlier meanwhile gives it
+// away until then.
+struct Turn { std::atomic<bool> taken{false}; };
+void TakeTurn(Turn& turn);
+void EndTurn();
 // One step of a short busy wait.
 void Relax();
 // The thread running a kart of a parallel loop (0: the caller), -1 outside one.

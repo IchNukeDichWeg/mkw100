@@ -52,6 +52,7 @@ struct Touched {  // one guest byte in the current phase
     int32_t writer = kNone;
     int32_t reader = kNone;  // kSeveral: more than one
     int32_t readerBefore = kNone;  // plan check: the reader before the last
+    int32_t holder = kNone;        // the last kart that touched it while it had the floor (KartHolds)
 };
 
 enum Kind { kRaw, kWar, kWw, kKinds };
@@ -105,6 +106,8 @@ int OnlyKart() {
 
 const uint8_t* g_ordered = nullptr;  // KartPlan; null: every conflict counts
 uint32_t g_orderedCount = 0;
+std::pair<uint32_t, uint32_t> g_held[16];  // KartHolds: address, size
+int g_heldCount = 0;
 int g_waited = kNone;  // the kart that has waited for all before it
 bool g_checked = false;
 uint32_t g_loop = 0;                 // recorded loops so far, for the first place a conflict turns up
@@ -165,6 +168,11 @@ void KartPhase(int phase, uint32_t stackTop) {
 // The next two are for kart_loops.cpp alone, which declares them itself. KartOrdered: the running kart has waited for all before it.
 // KartPlan: ordered[later * count + earlier] != 0: `later` waits for `earlier`; null: no check.
 void KartOrdered() { g_waited = t_kart; }
+// For kart_gates.cpp: from now on the running kart alone has this memory; null: no longer. What it does there is in no order.
+void KartHolds(const std::pair<uint32_t, uint32_t>* memory, int count) {
+    g_heldCount = 0;
+    for (int i = 0; i < count && memory != nullptr; ++i) g_held[g_heldCount++] = memory[i];
+}
 void KartPlan(const uint8_t* ordered, uint32_t count) {
     g_ordered = ordered;
     g_checked |= ordered != nullptr;
@@ -179,6 +187,8 @@ void KartAccess(uint32_t address, uint32_t size, bool isWrite) {
     const int kart = t_kart;
     ++g_accesses[g_phase & 1][isWrite];
     bool told[kKinds] = {};  // one conflict of a kind per access, not per byte
+    bool held = false;
+    for (int i = 0; i < g_heldCount; ++i) held |= address - g_held[i].first < g_held[i].second;
     for (uint32_t a = address; a < address + size; ++a) {
         if (g_used * 2 > g_table.size()) GrowTable();
         Touched& t = *FindSlot(g_table, a);
@@ -186,6 +196,13 @@ void KartAccess(uint32_t address, uint32_t size, bool isWrite) {
             t = {a, g_epoch, kNone, kNone};
             ++g_used;
         }
+        if (held) {  // one kart at a time: only touching it without the floor is a conflict
+            if (t.writer != kNone && t.writer != kart && !told[kRaw]) told[kRaw] = Conflict(kRaw, t.writer, a);
+            if (isWrite && t.reader != kNone && t.reader != kart && !told[kWar]) told[kWar] = Conflict(kWar, t.reader, a);
+            t.holder = kart;
+            continue;
+        }
+        if (t.holder != kNone && t.holder != kart && !told[kRaw]) told[kRaw] = Conflict(kRaw, t.holder, a);
         const bool otherWrote = t.writer != kNone && t.writer != kart;
         if (isWrite) {
             const bool otherRead = t.reader != kNone && t.reader != kart;

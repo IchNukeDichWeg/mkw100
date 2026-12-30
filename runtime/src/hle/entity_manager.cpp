@@ -497,6 +497,8 @@ void SearchSphere(float radius, uint32_t posAddr, uint32_t flag) {
 
 } // namespace
 
+void KartGates_FoundFloor(uint32_t address);  // kart_gates.cpp
+
 // Karts on several threads (kart_loops.cpp): a helper thread's searches keep their results to themselves.
 void EntityManager_OwnResults(int thread, bool on) {
     t_found = on ? &g_found[size_t(thread)] : nullptr;
@@ -510,7 +512,7 @@ void EntityManager_OwnResults(int thread, bool on) {
 // object whose box, as Update left it, overlaps the searching kart's, so these are all the pairs that can touch:
 //  - two karts with overlapping boxes, unless both pass through others (FarPairs_Units);
 //  - karts whose boxes overlap the same item or course object: each waits for its predecessor there, which is enough, as that one
-//    waits for its own. Not at drivable course parts: whoever finds one waits for all karts before it (GetNextObjectKCL below);
+//    waits for its own. Not at drivable course parts: one kart at a time asks those (GetNextObjectKCL below);
 //  - a kart whose box overlaps an item's and the kart that item belongs to.
 // A pair (a, b) means b waits for a, a < b.
 void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std::pair<uint32_t, uint32_t>>& pairs) {
@@ -648,8 +650,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x80785E5C, EntityManager_GetNext_80785e5c, "EntityMa
 extern "C" void EntityManager_GetNext_80785ec4(CpuContext* ctx) {
     if (!Ours(ctx->gpr[3])) { MKW_GUEST_NEXT(80785EC4)(ctx); return; }
     ctx->gpr[3] = GetNext(3);
-    // Such a course part keeps notes from one collision question to the next, and karts can move it.
-    if (ctx->gpr[3] != 0) KartWorkers::WaitForEarlier();
+    if (ctx->gpr[3] != 0) KartGates_FoundFloor(ctx->gpr[3]);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80785EC4, EntityManager_GetNext_80785ec4, "EntityManager_GetNext_80785ec4");
 

@@ -12,11 +12,16 @@
 // Place 255 is the game's "none" in a byte, so it comes as -1 and gives 13, higher than 1st place: one
 // high jingle on the way past it (heard by the user in a video, 30.12.2026). It is held as well.
 //
+// While the camera is with another racer the counter shows that one's place, but the pitch would still come from the player's: a player
+// knocked out in 900th place heard every change of the leader as the lowest, slowest jingle. No place sounds then.
+//
 // In a big race the place changes all the time, so the jingle hardly ever stops. With [local_vs] place_sound = false (F10) PlaySound
 // starts neither sound and returns no handle, as it does itself with these two once the race is over (0x807166A0).
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
+#include "hle/netplay.h"
+#include "hle/tv_camera.h"
 #include "local_vs.h"
 
 #include <cstdint>
@@ -49,6 +54,10 @@ REGISTER_NATIVE_WRAPPER_AS(0x80717C48, RankSoundPitch_80717c48, "RankSoundPitch_
 // SoundHandle* Audio::RaceRSARPlayer::PlaySound(this, u32 sound, u8 screen).
 extern "C" void RankSound_Play_80716608(CpuContext* ctx) {
     const uint32_t sound = ctx->gpr[4];
+    if ((sound == kPlaceGainedSound || sound == kPlaceLostSound) && !Netplay::Active() && TvCamera::Shown() > 0) {
+        ctx->gpr[3] = 0;
+        return;
+    }
     if ((sound == kPlaceGainedSound || sound == kPlaceLostSound) && !LocalVs::PlaceSound()) {
         static bool logged = false;
         if (!logged) {

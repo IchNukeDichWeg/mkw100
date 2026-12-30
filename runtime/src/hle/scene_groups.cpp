@@ -461,6 +461,8 @@ REGISTER_NATIVE_WRAPPER_AS(0x805B8F40, ShadowModels_Draw2_805b8f40, "ShadowModel
 extern "C" void ScnMgr_SwitchScnRoot_805635e4(CpuContext* ctx) {
     const uint32_t mgr = ctx->gpr[3];
     if (!FastRaceScene(mgr)) {
+        // A race's last step may have left its list of shared models. During a race other scenes come here too: leave it to them.
+        if (!LocalVs::LargeField()) KartBatch::EndFrame();
         ModelUpdate_SwitchScnRoot(ctx);
         return;
     }
@@ -491,6 +493,7 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     if (!FastRaceScene(mgr) || (MemoryInline::FlatRead16(mgr + 0x40) & 6) ||
         (Memory::Read8(0x802A40E9) && Memory::Read8(0x802A40E8)) ||
         MemoryInline::FlatRead32(0x808B4BF0) != 1 || int32_t(MemoryInline::FlatRead32(0x809C186C)) <= 0) {
+        if (!LocalVs::LargeField()) KartBatch::EndFrame();
         ModelLists_UpdateScnRoot(ctx);
         return;
     }

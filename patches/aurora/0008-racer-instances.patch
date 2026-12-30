@@ -12,7 +12,7 @@ index e676d76..297935a 100644
  #include <array>
  #include <cstring>
  #include <new>
-@@ -562,7 +565,179 @@ void enqueue_op(FramePacket& frame, uint32_t opIndex) {
+@@ -562,7 +565,182 @@ void enqueue_op(FramePacket& frame, uint32_t opIndex) {
                                       [packet = &frame, op] { encode_op(packet->encoder, *packet, *op); });
  }
  
@@ -104,7 +104,8 @@ index e676d76..297935a 100644
 +void replay_racer(uint32_t key, RacerMesh& mesh) {
 +  const auto it = sSnapshots.find(key);
 +  if (it == sSnapshots.end()) {
-+    Log.warn("missing racer mesh {}", key);
++    static uint32_t missed = 0;
++    if ((++missed & (missed - 1)) == 0) Log.warn("missing racer mesh {} ({} so far)", key, missed);
 +    return;
 +  }
 +  auto& snapshot = *it->second;
@@ -183,7 +184,9 @@ index e676d76..297935a 100644
 +    mesh.commands.clear();
 +    mesh.instances.clear();
 +  }
-+  if (missing || (submitted && (audit || (log && ++passes % 60 == 0))))
++  static uint32_t incomplete = 0;
++  const bool tell = missing != 0 && (++incomplete & (incomplete - 1)) == 0;
++  if (tell || (missing != 0 && audit) || (submitted && (audit || (log && ++passes % 60 == 0))))
 +    Log.info("racer pass: {} model instances in {} gpu draws, {} without a mesh", submitted, draws, missing);
 +}
 +
@@ -192,7 +195,7 @@ index e676d76..297935a 100644
    seal_pass(frame, passIndex);
    auto& pass = frame.renderPasses[passIndex];
    pass.captureDepthSnapshot = pass.captureDepthSnapshot && depth_peek::claim_snapshot();
-@@ -575,7 +750,44 @@ void enqueue_pass(FramePacket& frame, uint32_t passIndex) {
+@@ -575,7 +753,44 @@ void enqueue_pass(FramePacket& frame, uint32_t passIndex) {
  
  namespace detail {
  
@@ -237,7 +240,7 @@ index e676d76..297935a 100644
    CHECK(!g_recorder.active(), "A recording session is already active");
    if (g_recorder.normalRequested && webgpu::enable_normal_buffer()) {
      g_recorder.normalRequested = false;
-@@ -652,6 +864,11 @@ RecordedFrame end_recording() {
+@@ -652,6 +867,11 @@ RecordedFrame end_recording() {
  }
  
  void shutdown_recording() {
@@ -249,7 +252,7 @@ index e676d76..297935a 100644
    for (auto& pool : g_passSnapshotPools) {
      pool = {};
    }
-@@ -1235,6 +1452,20 @@ bool push_encoder_task_from_fifo(EncoderTaskId type, const void* payload, size_t
+@@ -1235,6 +1455,20 @@ bool push_encoder_task_from_fifo(EncoderTaskId type, const void* payload, size_t
  
  template <>
  void push_draw_command(gx::DrawData data) {
@@ -270,7 +273,7 @@ index e676d76..297935a 100644
    push_draw_command(make_draw_command<gx::render>(data));
  }
  
-@@ -1277,7 +1508,9 @@ Range push_verts(const uint8_t* data, size_t length, size_t alignment) {
+@@ -1277,7 +1511,9 @@ Range push_verts(const uint8_t* data, size_t length, size_t alignment) {
    if (!check_recording("push_verts")) {
      return {};
    }
@@ -281,7 +284,7 @@ index e676d76..297935a 100644
  }
  
  Range push_indices(const uint8_t* data, size_t length, size_t alignment) {
-@@ -1285,7 +1518,9 @@ Range push_indices(const uint8_t* data, size_t length, size_t alignment) {
+@@ -1285,7 +1521,9 @@ Range push_indices(const uint8_t* data, size_t length, size_t alignment) {
    if (!check_recording("push_indices")) {
      return {};
    }
@@ -292,7 +295,7 @@ index e676d76..297935a 100644
  }
  
  Range push_uniform(const uint8_t* data, size_t length) {
-@@ -1293,7 +1528,9 @@ Range push_uniform(const uint8_t* data, size_t length) {
+@@ -1293,7 +1531,9 @@ Range push_uniform(const uint8_t* data, size_t length) {
    if (!check_recording("push_uniform")) {
      return {};
    }

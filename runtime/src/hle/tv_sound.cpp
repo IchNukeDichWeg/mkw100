@@ -11,6 +11,7 @@
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "kart_workers.h"
+#include "hle/knockout.h"
 #include "hle/netplay.h"
 #include "hle/tv_camera.h"
 #include "local_vs.h"
@@ -26,6 +27,8 @@
 namespace {
 
 constexpr uint32_t kTvsRaceinfo = 0x809BD730;  // Raceinfo*: players +0xC, each: finished +0x38 bit 1
+constexpr uint32_t kTvsRacedata = 0x809BD728, kTvsLapCount = 0x20 + 0xB48 + 0x25;  // u8, what race_laps.cpp sets
+constexpr uint32_t kTvsLap = 0xDB;            // KartActor: u8, its racer's lap as UpdateLapSounds saw it last
 constexpr uint32_t kTvsFlags = 0x60;           // KartActor: how its sounds are played; Link sets these two for a local one
 constexpr uint32_t kTvsOwnFlags = 0x300;
 constexpr uint32_t kTvsScreen = 0xB3, kTvsLink = 0xDC, kTvsOwn = 0xE0, kTvsGhost = 0xE1;
@@ -43,6 +46,12 @@ uint32_t TvsRacer(uint32_t actor) { return WideBytes::Read(Memory::Read32(Memory
 void TvsSet(uint32_t actor, bool own) {
     Memory::Write8(actor + kTvsOwn, own ? 1 : 0);
     Memory::Write8(actor + kTvsScreen, own ? 0 : 0xFF);
+}
+
+// The only player is knocked out while others still race. The finished bit (knockout.cpp) is no finish then: the race's music goes on.
+bool TvsPlayerOut() {
+    const uint32_t raceinfo = Memory::Read32(kTvsRaceinfo);
+    return raceinfo != 0 && Memory::Read32(raceinfo + 0x28) < 4 && !Netplay::Active() && LocalVs::LocalPlayers() <= 1 && Knockout::Out(0);
 }
 
 int g_tvsItems = 0;  // whose items are heard
@@ -80,13 +89,21 @@ void TvSound::BeforeKart(CpuContext* ctx) {
     const uint32_t flags = Memory::Read32(actor + kTvsFlags);
     Memory::Write32(actor + kTvsFlags, own ? flags | kTvsOwnFlags : flags & ~kTvsOwnFlags);
     TvsSet(actor, own);
-    if (own) RT_LOGF("tv-sound", "racer %u has the player's sounds\n", racer);
+    if (!own) return;
+    RT_LOGF("tv-sound", "racer %u has the player's sounds\n", racer);
+    // The lap it was heard in last (+0xDB) may be an old one, as far karts' sounds rest: no lap jingle for a mere change of the racer.
+    // In the last lap it stays, for the last lap's music.
+    const uint32_t player = Memory::Read32(Memory::Read32(Memory::Read32(kTvsRaceinfo) + 0xC) + 4 * racer);
+    const uint8_t lap = Memory::Read8(player + 0x26);
+    if (lap != Memory::Read8(Memory::Read32(kTvsRacedata) + kTvsLapCount)) Memory::Write8(actor + kTvsLap, lap);
 }
 
 // Audio::KartActor::UpdateLapSounds(this): the lap jingle and the last lap's music for the racer filmed. Who has finished is the
 // game's business as always: it turns the course's sounds down by the number of the screen, which only the player has.
 extern "C" void TvSound_LapSounds_8070b250(CpuContext* ctx) {
     const uint32_t actor = ctx->gpr[3];
+    // Out is not finished: no goal jingle, and the course's sounds stay up. Its turn comes when the race is over.
+    if (TvsPlayerOut() && Memory::Read8(actor + kTvsGhost) == 0 && TvsRacer(actor) == 0) return;
     if (g_tvsUsed.load(std::memory_order_relaxed) && Memory::Read8(actor + kTvsGhost) == 0 && TvsWanted()) {
         const uint32_t racer = TvsRacer(actor);
         const bool own = Memory::Read8(actor + kTvsOwn) != 0;
@@ -101,6 +118,14 @@ extern "C" void TvSound_LapSounds_8070b250(CpuContext* ctx) {
     MKW_GUEST_NEXT(8070B250)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8070B250, TvSound_LapSounds_8070b250, "TvSound_LapSounds_8070b250");
+
+// Audio::RaceMgr::CheckRaceState(this), every step. With the last lap's music on (state 6) it only waits for the player's finished bit,
+// then the music stops and the finish's begins (state 7). A player knocked out has the bit as well: that waits for the race's end.
+extern "C" void TvSound_RaceState_807125d4(CpuContext* ctx) {
+    if (Memory::Read32(ctx->gpr[3] + 0x40) == 6 && TvsPlayerOut()) return;
+    MKW_GUEST_NEXT(807125D4)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807125D4, TvSound_RaceState_807125d4, "TvSound_RaceState_807125d4");
 
 // Effects::Player's hit by another kart (this, place, the other racer): it plays the knock too, but only where it has a spark to show
 // (+0x29C), and only the player's racer has one. For the racer filmed: the knock without the spark, a sixth of a second apart.

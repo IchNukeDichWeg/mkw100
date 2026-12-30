@@ -299,7 +299,8 @@ namespace {
 struct Frame {
     std::vector<std::pair<uint32_t, uint32_t>> ranges;
     std::unordered_set<uint32_t> submitted, materials;
-    std::unordered_map<uint32_t, uint32_t> recorded;
+    struct Recorded { uint32_t sequence, object; };
+    std::unordered_map<uint32_t, Recorded> recorded;
     std::array<uint32_t, 4096> known{};
     uint32_t templates = 0, lastArchive = 0;
     std::vector<uint32_t> deferred;
@@ -386,6 +387,7 @@ void EndFrame() {
                 frame.models - frame.repeated - frame.templates, frame.deferred.size(), frame.cached, frame.jointed);
     }
     frame.ranges.clear();
+    frame.deferred.clear();
 }
 
 bool CpuResource(uint32_t res) {
@@ -459,13 +461,14 @@ bool Draw(CpuContext* ctx, bool simple, void (*draw)(CpuContext*)) {
 
     const uint32_t key = res | (task - 6);
     if (!frame.templates) GxWorker::Run([epoch = frame.epoch] { aurora_racer_model(0, epoch, nullptr); });
-    auto& last = frame.recorded.try_emplace(key, frame.sequence - 1).first->second;
-    if (last == frame.sequence) {
+    auto& last = frame.recorded.try_emplace(key, Frame::Recorded{frame.sequence - 1, 0}).first->second;
+    // The model the others were drawn from comes a second time: another pass over the scene, where nothing is recorded yet.
+    if (last.sequence == frame.sequence && last.object != object) {
         GxWorker::Run([key, view] { aurora_racer_model(3, key, view.data()); });
         ++frame.repeated;
         return true;
     }
-    last = frame.sequence;
+    last = {frame.sequence, object};
     ++frame.templates;
     // stagger pose refreshes. every draw still uses the racer's current transform.
     if (frame.epoch && ((frame.sequence + (key >> 5)) % 64) &&

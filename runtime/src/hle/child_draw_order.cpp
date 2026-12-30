@@ -114,7 +114,7 @@ bool HudMapGroup(uint32_t group, uint32_t count) {
 }
 
 struct MapPoint { float x, y; };
-struct MapCopy { float x, y, sin = 0.0f, cos = 1.0f; };  // turned against the first one
+struct MapCopy { float x, y, sin = 0.0f, cos = 1.0f; };  // place on the map, and turned against the first one
 constexpr uint32_t kMapCharacters = 24;
 
 // Racers whose markers show the same picture have the same number: the character's, or with a custom character for everyone
@@ -189,8 +189,10 @@ bool MarkerHit(uint32_t control) {
     return state && (Memory::Read32(state + 8) & 1);
 }
 
-// draw the first head through its layout. use that picture's transform and material
+// draw the first head through its layout. use that picture's size and material
 // for the other cpu racers with the same character (picture::drawself, 0x8007b220).
+// The copies are placed in the map's own pane, not in the first head's: that one turns when its racer is hit, and the pictures in
+// between (video.frame_interpolation_fps) blend its matrix, which swung every copy around the map.
 bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
     const uint32_t first = markers.front();
     const uint32_t pane = Memory::Read32(first + 0x1B8);
@@ -199,24 +201,18 @@ bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
     const uint32_t parent = Memory::Read32(pos + 0xC), material = Memory::Read32(pane + 0x28);
     const uint32_t sets = Memory::Read8(pane + 0xE9), coords = Memory::Read32(pane + 0xEC);
     if (!parent || !material || !coords || !sets || sets > 8) return false;
-    const float a = Memory::ReadFloat32(pane + 0x84), b = Memory::ReadFloat32(pane + 0x88);
-    const float c = Memory::ReadFloat32(pane + 0x94), d = Memory::ReadFloat32(pane + 0x98);
-    const float det = a * d - b * c;
-    if (!std::isfinite(det) || std::abs(det) < 1e-6f) return false;
-    const float x = Memory::ReadFloat32(pos + 0x2C), y = Memory::ReadFloat32(pos + 0x30);
     const float p00 = Memory::ReadFloat32(parent + 0x84), p01 = Memory::ReadFloat32(parent + 0x88);
     const float p10 = Memory::ReadFloat32(parent + 0x94), p11 = Memory::ReadFloat32(parent + 0x98);
+    const float det = p00 * p11 - p01 * p10;
+    if (!std::isfinite(det) || std::abs(det) < 1e-6f) return false;
+    const auto onMap = [&](float u, float v) { return MapPoint{(p11 * u - p01 * v) / det, (p00 * v - p10 * u) / det}; };
     std::vector<MapCopy> offsets;
     offsets.reserve(markers.size() - 1);
     const float turned = MarkerAngle(first);
-    // convert changes in the map pane's translation to offsets in the picture's local space
     for (size_t i = 1; i < markers.size(); ++i) {
         const uint32_t other = Memory::Read32(markers[i] + 0x198);
         if (!other) return false;
-        const float dx = Memory::ReadFloat32(other + 0x2C) - x, dy = Memory::ReadFloat32(other + 0x30) - y;
-        const float u = p00 * dx + p01 * dy;
-        const float v = p10 * dx + p11 * dy;
-        MapCopy copy{(d * u - b * v) / det, (a * v - c * u) / det};
+        MapCopy copy{Memory::ReadFloat32(other + 0x2C), Memory::ReadFloat32(other + 0x30)};
         if (const float turn = MarkerAngle(markers[i]) - turned; turn != 0.0f) {
             copy.sin = std::sin(turn);
             copy.cos = std::cos(turn);
@@ -226,6 +222,17 @@ bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
     const float w = Memory::ReadFloat32(pane + 0x4C), h = Memory::ReadFloat32(pane + 0x50);
     const uint32_t anchor = Memory::Read8(pane + 0xBA), alpha = Memory::Read8(pane + 0xB9);
     const float left = -0.5f * float(anchor % 3) * w, top = 0.5f * float(anchor / 3) * h;
+    // the first head's corners on the map, seen from its place there
+    std::array<MapPoint, 4> corners;
+    for (uint32_t i = 0; i < 4; ++i) {
+        const float cx = left + ((i & 1) ? w : 0), cy = top - ((i & 2) ? h : 0);
+        const auto row = [&](uint32_t at) {
+            return Memory::ReadFloat32(pane + at) * cx + Memory::ReadFloat32(pane + at + 4) * cy +
+                   Memory::ReadFloat32(pane + at + 12) - Memory::ReadFloat32(parent + at + 12);
+        };
+        const MapPoint at = onMap(row(0x84), row(0x94));
+        corners[i] = {at.x - Memory::ReadFloat32(pos + 0x2C), at.y - Memory::ReadFloat32(pos + 0x30)};
+    }
     std::array<MapPoint, 32> uv{};
     std::array<uint32_t, 4> colors;
     for (uint32_t i = 0; i < 4 * sets; ++i)
@@ -240,7 +247,11 @@ bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
         InvokeIndirectCpu(target, ctx);
         return ctx->gpr[3];
     };
-    call(Memory::Read32(Memory::Read32(pane) + 0x70), pane, section + 0x390);
+    // Pane::LoadMtx reads the matrix at once. As deep as the first head.
+    const float depth = Memory::ReadFloat32(parent + 0xB0);
+    Memory::WriteFloat32(parent + 0xB0, Memory::ReadFloat32(pane + 0xB0));
+    call(Memory::Read32(Memory::Read32(parent) + 0x70), parent, section + 0x390);
+    Memory::WriteFloat32(parent + 0xB0, depth);
     const uint32_t modulate = call(0x80084610, pane + 0xD8, alpha);
     const uint32_t colored = call(Memory::Read32(Memory::Read32(material) + 0xC), material, modulate, alpha);
     call(0x800846D0, colored, sets);
@@ -248,8 +259,8 @@ bool DrawMapCopies(CpuContext* ctx, const std::vector<uint32_t>& markers) {
         GXBegin(GX_QUADS, GX_VTXFMT0, uint16_t(offsets.size() * 4));
         for (const MapCopy& p : offsets) {
             for (const unsigned i : {0u, 1u, 3u, 2u}) {
-                const float cornerX = left + ((i & 1) ? w : 0), cornerY = top - ((i & 2) ? h : 0);
-                GXPosition2f32(p.x + cornerX * p.cos - cornerY * p.sin, p.y + cornerX * p.sin + cornerY * p.cos);
+                const MapPoint& c = corners[i];
+                GXPosition2f32(p.x + c.x * p.cos - c.y * p.sin, p.y + c.x * p.sin + c.y * p.cos);
                 if (colored) {
                     const uint32_t rgb = colors[i];
                     GXColor4u8(uint8_t(rgb >> 24), uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t((rgb & 255) * alpha / 255));
@@ -316,7 +327,16 @@ extern "C" void ChildDrawOrder_ControlGroupUpdate_805c28d8(CpuContext* ctx) {
     MapProjection projection{};
     static uint32_t layoutFrame = 0;
     if (frame > 1 && BatchMapHeads() && !Knockout::Any()) {
-        if (LocalVs::SimulationOnlyTick()) return;
+        if (LocalVs::SimulationOnlyTick()) {  // no picture: only the hit animations go on, at their own speed
+            const uint32_t icons = Memory::Read32(group);
+            for (uint32_t i = 1; i + 1 < count; ++i) {
+                const uint32_t control = Memory::Read32(icons + 4 * i);
+                if (Memory::Read8(control + 0x80) || !MarkerHit(control)) continue;
+                ctx->gpr[3] = control;
+                InvokeIndirectCpu(Memory::Read32(Memory::Read32(control) + 0x10), ctx);
+            }
+            return;
+        }
         ++layoutFrame;
         projection.Prepare();
     }

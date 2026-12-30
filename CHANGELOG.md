@@ -15,6 +15,9 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 ### New since 1.2.0-beta1
 - **Fixed: the same race could end differently** on several processor cores on tracks with moving floors, such as Rainbow Road, when a racer came back from a fall. (Found and fixed by IchNukeDichWeg)
 - **Your racer with the computer driving goes back to the road** when it is stuck twice in the same place. (By IchNukeDichWeg)
+- **Fixed: your vehicle was missing in the course menu** between two races of a VS with 256 racers and more.
+- **Fixed: minimap icons beside the road** in races of 256 racers and more, when racers were hit. Hit icons also spin at their normal speed again, and drawing them takes less work.
+- **Knocked out, you hear the race on**: the music no longer stops, and a new leader no longer brings the place jingle in its lowest pitch.
 - **With the minimap off**, its icons cost nothing any more in races of 256 racers and more.
 - **F10 says plainly when a change needs a restart of the game**, in yellow: next to the racer count, at the setting, and at the bottom of the menu for as long as one is waiting.
 - **"Effects of far racers" is gone** from F10: leaving them out made races no faster. Every racer's dust and sparks are drawn again.

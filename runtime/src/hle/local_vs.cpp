@@ -208,6 +208,9 @@ bool SimulationOnlyTick() {
 
 bool LargeField() {
     if (!WideBytes::Enabled() || Netplay::Active() || ModBuild::Current() != ModBuild::Kind::None) return false;
+    // Racedata keeps the last race's count and mode in the menus after it. Raceinfo is there only while a race is: without this the
+    // vehicle in the course menu before the next race of a VS was drawn as one of the racers, and was missing.
+    if (!Memory::Read32(MKW_GADDR(809BD730))) return false;
     const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
     if (!rd || WideBytes::Read(rd + 0x24) < LargeFieldFrom() || Memory::Read8(rd + 0x26) > 1) return false;
     const uint32_t type = Memory::Read32(rd + 0xB74);

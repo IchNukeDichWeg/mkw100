@@ -471,6 +471,32 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
                     introStage, Memory::Read32(raceinfo + kRaceinfoFrames));
         }
     }
+    // How long the countdown's 240 steps took: a second each 60, whatever the number of racers and pictures.
+    {
+        using Clock = std::chrono::steady_clock;
+        static uint32_t race = 0, last = 0;
+        static Clock::time_point marks[5], before;
+        static double longest = 0.0;
+        MKW_SAVE_STATE_OWN(race, last);
+        const uint32_t frame = Memory::Read32(raceinfo + kRaceinfoFrames);
+        const auto now = Clock::now();
+        const auto seconds = [](Clock::time_point from, Clock::time_point to) { return std::chrono::duration<double>(to - from).count(); };
+        if (raceinfo != race || frame < last) race = 0;
+        if (Memory::Read32(raceinfo + kRaceinfoStage) == 1 && race == 0 && frame <= 1) {
+            race = raceinfo;
+            marks[0] = before = now;
+            longest = 0.0;
+        } else if (race != 0 && frame != last && frame <= 240) {
+            longest = std::max(longest, seconds(before, now));
+            before = now;
+            if (frame % 60 == 0) marks[frame / 60] = now;
+            if (frame == 240)
+                RT_LOGF("race-oracle", "countdown: %.2f s to GO, its seconds took %.2f, %.2f, %.2f and %.2f; longest step %.0f ms\n",
+                        seconds(marks[0], now), seconds(marks[0], marks[1]), seconds(marks[1], marks[2]), seconds(marks[2], marks[3]),
+                        seconds(marks[3], now), longest * 1000.0);
+        }
+        last = frame;
+    }
     Netplay::TestWatchFast(ctx, Memory::Read32(raceinfo + kRaceinfoFrames));
     LocalVs::TestItems(ctx, raceinfo);
     ItemFever::RaceFrame(ctx, raceinfo);

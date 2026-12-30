@@ -21,6 +21,7 @@
 #include "hle_stubs.h"
 #include "kart_view.h"
 #include "kart_workers.h"
+#include "far_cpu.h"
 #include "local_vs.h"
 #include "memory.h"
 #include "runtime_log.h"
@@ -335,7 +336,8 @@ bool SwitchAnimations(ScnCallFrame& frame, uint32_t model, uint32_t idx) {
     return true;
 }
 
-void DrawShadows(CpuContext* ctx, uint32_t listOffset, uint32_t base) {
+// limit: squared distance beyond which a racer has no shadow, 0 none ([video] far_shadows_distance).
+void DrawShadows(CpuContext* ctx, uint32_t listOffset, uint32_t base, float limit) {
     ScnCallFrame frame(ctx, 0x20);
     const uint32_t mgr = ctx->gpr[3];
     const uint32_t camera = MemoryInline::FlatRead32(MemoryInline::FlatRead32(0x809C1848) + 0x10);
@@ -345,7 +347,7 @@ void DrawShadows(CpuContext* ctx, uint32_t listOffset, uint32_t base) {
         if ((flags & 0x04200000) != 0x04200000 || (MemoryInline::FlatRead16(model + 8) & (1u << screen))) return;
         // only the shadow pass uses a distance limit
         const uint32_t clip = MemoryInline::FlatRead32(model + 0x44);
-        if (clip && ((Memory::Read8(clip + 0x20) & 1) || Memory::ReadFloat32(clip + 0xC) > 1800.f * 1800.f)) return;
+        if (clip && ((Memory::Read8(clip + 0x20 + screen) & 1) || (limit > 0.0f && Memory::ReadFloat32(clip + 0xC + 4 * screen) > limit))) return;
         if (flags & 8) {
             frame.Call(0x8055CD10, base + 0x48, model, screen);
             if (!ctx->gpr[3]) return;
@@ -444,13 +446,13 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x8006E6F0, ScnGroup_DefG3dProc_8006e6f0, "ScnGroup_DefG3dProc_8006e6f0");
 
 extern "C" void ShadowModels_Draw_805b8e70(CpuContext* ctx) {
-    if (LocalVs::LargeField()) DrawShadows(ctx, 0x14, 0x805B8E70);
+    if (const float limit = FarCpu::ShadowsLimit(); limit > 0.0f || LocalVs::LargeField()) DrawShadows(ctx, 0x14, 0x805B8E70, limit);
     else MKW_GUEST_NEXT(805B8E70)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805B8E70, ShadowModels_Draw_805b8e70, "ShadowModels_Draw_805b8e70");
 
 extern "C" void ShadowModels_Draw2_805b8f40(CpuContext* ctx) {
-    if (LocalVs::LargeField()) DrawShadows(ctx, 0x2C, 0x805B8F40);
+    if (const float limit = FarCpu::ShadowsLimit(); limit > 0.0f || LocalVs::LargeField()) DrawShadows(ctx, 0x2C, 0x805B8F40, limit);
     else MKW_GUEST_NEXT(805B8F40)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805B8F40, ShadowModels_Draw2_805b8f40, "ShadowModels_Draw2_805b8f40");

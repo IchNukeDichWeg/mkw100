@@ -5,7 +5,10 @@
 struct CpuContext;
 namespace LocalVs {
 void Initialize();
+// Offline races of this many racers and more, of the normal game and with one player, take the shortcuts patchzyy made for them.
+inline constexpr uint32_t kLargeField = 512;
 bool LargeField();
+bool HideNames();  // no names above the racers in this race ([local_vs] big_race_names)
 bool SimulationOnlyTick();
 // From this many racers on only every second picture is drawn, the race itself the same (F10, Screen and sound, Advanced;
 // [local_vs] half_pictures_from, 0 never). The default is here only.

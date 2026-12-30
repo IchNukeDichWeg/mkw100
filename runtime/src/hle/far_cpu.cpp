@@ -27,6 +27,8 @@
 #include "abi_bridge.h"
 #include "far_cpu.h"
 #include "local_vs.h"
+#include "hle/netplay.h"
+#include "settings_menu.h"
 #include "guest_function_imports.h"
 #include "hle/knockout.h"
 #include "hle/tv_sound.h"
@@ -91,6 +93,27 @@ std::atomic<uint32_t>& FarCpu_Units() {
         return forced ? uint32_t(std::max(std::atoi(forced), 0)) : RuntimeConfigFile::FarCpuDistance(0);
     }()};
     return units;
+}
+
+// Effects and shadows of far racers, and whose karts are heard (F10; the drawing and game threads read them).
+struct FarCpuLooks {
+    std::atomic<uint32_t> effects{RuntimeConfigFile::Get().farEffectsDistance.value_or(FarCpu::kEffectsDistance)};
+    std::atomic<uint32_t> shadows{RuntimeConfigFile::Get().farShadowsDistance.value_or(FarCpu::kShadowsDistance)};
+    std::atomic<uint32_t> from{RuntimeConfigFile::Get().farLooksFrom.value_or(FarCpu::kLooksFrom)};
+    std::atomic<bool> nearSounds{RuntimeConfigFile::Get().nearSoundsOnly.value_or(true)};
+};
+FarCpuLooks& FarCpu_Looks() {
+    static FarCpuLooks looks;
+    return looks;
+}
+
+// Offline GP and VS races with enough racers.
+float FarCpu_LookLimit(uint32_t units) {
+    if (units == 0 || Netplay::Active()) return 0.0f;
+    const uint32_t rd = Memory::Read32(FarCpu_Racedata);
+    if (!FarCpu_InRam(rd) || Memory::Read32(rd + 0xB70) > 1) return 0.0f;
+    const uint32_t racers = WideBytes::Read(rd + FarCpu_RacerCount);
+    return racers > 12 && racers >= FarCpu_Looks().from.load() ? float(units) * float(units) : 0.0f;
 }
 
 bool g_farCpuLimitSound = false;
@@ -160,6 +183,38 @@ void FarCpu_ApplyDrawLimit(uint32_t players, uint32_t count, const float* d2, fl
 
 }  // namespace
 
+bool FarCpu::DrawLimited() { return !g_farCpuOwnFar.empty(); }
+float FarCpu::EffectsLimit() { return FarCpu_LookLimit(FarCpu_Looks().effects.load()); }
+float FarCpu::ShadowsLimit() { return FarCpu_LookLimit(FarCpu_Looks().shadows.load()); }
+
+void FarCpu::BindSettings() {
+    // The right end, a step past the most, is no limit (0).
+    static constexpr int kStep = 500, kLeast = 1000, kMost = 30000, kNoLimit = kMost + kStep;
+    const auto distance = [](std::atomic<uint32_t>& value, const char* key, uint32_t normal) {
+        SettingsMenu::Bind(std::string("video.") + key,
+                           {.get = [at = &value] { const uint32_t units = at->load(); return units == 0 ? kNoLimit : int(std::min<uint32_t>(units, kMost)); },
+                            .set = [at = &value, key](int to) {
+                                *at = to > kMost ? 0 : uint32_t(to);
+                                RuntimeConfigFile::WriteSetting("video", key, std::to_string(at->load()));
+                            },
+                            .normal = normal == 0 ? kNoLimit : int(normal), .low = kLeast, .high = kNoLimit});
+    };
+    distance(FarCpu_Looks().effects, "far_effects_distance", kEffectsDistance);
+    distance(FarCpu_Looks().shadows, "far_shadows_distance", kShadowsDistance);
+    SettingsMenu::Bind("video.far_looks_from", {.get = [] { return int(FarCpu_Looks().from.load()); },
+                                                .set = [](int to) {
+                                                    FarCpu_Looks().from = uint32_t(to);
+                                                    RuntimeConfigFile::WriteSetting("video", "far_looks_from", std::to_string(to));
+                                                },
+                                                .normal = int(kLooksFrom), .low = 13, .high = int(PlayerSlots::kMaxPlayers)});
+    SettingsMenu::Bind("audio.near_sounds_only", {.get = [] { return FarCpu_Looks().nearSounds.load() ? 1 : 0; },
+                                                  .set = [](int to) {
+                                                      FarCpu_Looks().nearSounds = to != 0;
+                                                      RuntimeConfigFile::WriteSetting("audio", "near_sounds_only", to != 0 ? "true" : "false");
+                                                  },
+                                                  .normal = 1});
+}
+
 uint32_t FarCpu::DrawDistance() { return FarCpu_Units().load(); }
 
 void FarCpu::SetDrawDistance(uint32_t units) {
@@ -178,15 +233,15 @@ extern "C" void FarCpu_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
     FarPairs_Frame(ctx, mgr);
     const bool race = FarCpu_InRam(mgr) && FarCpu_InRam(rd) && WideBytes::Read(rd + FarCpu_RacerCount) > 12;
     const uint32_t count = race ? std::min<uint32_t>(WideBytes::Read(mgr + 0x24), FarCpu_Racers) : 0;
-    const bool large = count >= 512 && LocalVs::LargeField();
-    g_farCpuLimitSound = large || c.sound;
+    const bool large = count >= LocalVs::kLargeField && LocalVs::LargeField();
+    g_farCpuLimitSound = (large && FarCpu_Looks().nearSounds.load()) || c.sound;
     if (static bool logged = false; large && !logged) {
         logged = true;
-        RT_LOGF("far-cpu", "large field: all racer models, nearest %u CPU kart sounds\n", FarCpu_KeepOpponents);
+        RT_LOGF("far-cpu", "large field: every kart is drawn, %s\n", g_farCpuLimitSound ? "the nearest 11 computer karts are heard" : "all are heard");
     }
-    const bool fewer = FarCpu_DrawLimit(count) && !large;
-    const uint32_t drawn = large ? count : g_farCpuDrawn;
-    const uint32_t units = c.draw && !large ? FarCpu_Units().load() : 0;
+    const bool fewer = FarCpu_DrawLimit(count);
+    const uint32_t drawn = g_farCpuDrawn;
+    const uint32_t units = c.draw ? FarCpu_Units().load() : 0;
     const bool limits = units > 0 || fewer || !g_farCpuOwnFar.empty();
     if (race && (limits || g_farCpuLimitSound || c.log)) {
         const uint32_t players = Memory::Read32(mgr + 0x20);

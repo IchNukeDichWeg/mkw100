@@ -109,7 +109,7 @@ bool HudFast() {
 }
 
 bool HudMapGroup(uint32_t group, uint32_t count) {
-    return count >= 513 && group == Memory::Read32(kHudMap) + 0x68 && HudFast() &&
+    return count > LocalVs::kLargeField && group == Memory::Read32(kHudMap) + 0x68 && HudFast() &&
            count == WideBytes::Read(Memory::Read32(0x809BD728) + 0x24) + 1;
 }
 
@@ -305,19 +305,19 @@ REGISTER_NATIVE_WRAPPER_AS(0x805C28D8, ChildDrawOrder_ControlGroupUpdate_805c28d
 
 // skip the controls as well as the projection of every kart for name selection.
 extern "C" void Hud_VsNameCount_80633a88(CpuContext* ctx) {
-    if (LocalVs::LargeField()) ctx->gpr[3] = 0;
+    if (LocalVs::HideNames()) ctx->gpr[3] = 0;
     else MKW_GUEST_NEXT(80633A88)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80633A88, Hud_VsNameCount_80633a88, "Hud_VsNameCount_80633a88");
 
 extern "C" void Hud_GpNameCount_80633b18(CpuContext* ctx) {
-    if (LocalVs::LargeField()) ctx->gpr[3] = 0;
+    if (LocalVs::HideNames()) ctx->gpr[3] = 0;
     else MKW_GUEST_NEXT(80633B18)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80633B18, Hud_GpNameCount_80633b18, "Hud_GpNameCount_80633b18");
 
 extern "C" void Hud_RaceBalloonsUpdate_807f132c(CpuContext* ctx) {
-    if (!LocalVs::LargeField()) MKW_GUEST_NEXT(807F132C)(ctx);
+    if (!LocalVs::HideNames()) MKW_GUEST_NEXT(807F132C)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807F132C, Hud_RaceBalloonsUpdate_807f132c, "Hud_RaceBalloonsUpdate_807f132c");
 

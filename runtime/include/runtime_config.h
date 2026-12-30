@@ -42,6 +42,7 @@ struct RuntimeUserConfig {
     std::optional<bool> localVsDiversity;
     std::optional<uint32_t> localVsHalfPicturesFrom;     // racers from which every second picture is drawn, 0 never (render_30fps until 1.1.0: no longer read)
     std::optional<bool> localVsAdaptiveFps;
+    std::optional<bool> localVsBigRaceNames;             // names above the racers also in the biggest races (default false)
     std::optional<bool> localVsSeveralCores;
     std::optional<bool> localVsInstantBoxes;
     std::optional<std::string> localVsRivals;            // who the computer racers are (hle/rivals.h)
@@ -119,6 +120,10 @@ struct RuntimeUserConfig {
     std::optional<bool> recordHighQuality;
     std::optional<bool> lowDetailCpus;
     std::optional<uint32_t> farCpuDistance;
+    std::optional<uint32_t> farEffectsDistance;          // hle/far_cpu.cpp: course units, 0 the game's own; from farLooksFrom racers on
+    std::optional<uint32_t> farShadowsDistance;
+    std::optional<uint32_t> farLooksFrom;
+    std::optional<bool> nearSoundsOnly;                  // [audio] near_sounds_only
     std::optional<bool> lowDetailCourse;
     std::optional<bool> debugOverlay;
     // Unlocks the Advanced debug options in the settings overlay; hand-edited only.
@@ -547,6 +552,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsDiversity = FindConfigValue<bool>(document, "local_vs", "diverse_roster");
     config.localVsHalfPicturesFrom = FindConfigUint(document, "local_vs", "half_pictures_from");
     config.localVsAdaptiveFps = FindConfigValue<bool>(document, "local_vs", "adaptive_30fps");
+    config.localVsBigRaceNames = FindConfigValue<bool>(document, "local_vs", "big_race_names");
     config.localVsSeveralCores = FindConfigValue<bool>(document, "local_vs", "several_cores");
     config.localVsInstantBoxes = FindConfigValue<bool>(document, "local_vs", "instant_boxes");
     config.localVsRivals = FindConfigValue<std::string>(document, "local_vs", "rivals");
@@ -664,6 +670,10 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.recordHighQuality = FindConfigValue<bool>(document, "video", "record_high_quality");
     config.lowDetailCpus = FindConfigValue<bool>(document, "video", "low_detail_cpus");
     config.farCpuDistance = FindConfigUint(document, "video", "far_cpu_distance");
+    config.farEffectsDistance = FindConfigUint(document, "video", "far_effects_distance");
+    config.farShadowsDistance = FindConfigUint(document, "video", "far_shadows_distance");
+    config.farLooksFrom = FindConfigUint(document, "video", "far_looks_from");
+    config.nearSoundsOnly = FindConfigValue<bool>(document, "audio", "near_sounds_only");
     config.lowDetailCourse = FindConfigValue<bool>(document, "video", "low_detail_course");
     config.debugOverlay = FindConfigValue<bool>(document, "video", "debug_overlay");
     config.debugOptions = FindConfigValue<bool>(document, "video", "debug_options");

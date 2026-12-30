@@ -534,7 +534,7 @@ void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std
         const char* v = std::getenv("MKW100_TEST_PARALLEL_FLOORS");
         return !v || std::atoi(v) != 0;
     }();
-    g_parallelFloors = parallelFloors && units.size() >= 512 && LocalVs::LargeField();
+    g_parallelFloors = parallelFloors && units.size() >= LocalVs::kLargeField && LocalVs::LargeField();
     g_poles.clear();
     for (auto& copies : g_poleCopies) copies.ready = 0;
     kartOf.assign(kMaxUnits, -1);

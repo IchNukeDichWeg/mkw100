@@ -2,6 +2,7 @@
 #include "guest_function_imports.h"
 #include "memory.h"
 #include "guest_abi/wide_bytes.h"
+#include "far_cpu.h"
 #include "local_vs.h"
 
 #include <cstdint>
@@ -35,7 +36,7 @@ constexpr uint32_t kDriverIsFarOffset = 0xB4;
 extern "C" void ClipInfoMgr_Update_80787774(CpuContext* ctx) {
     // expanded grids own their clip distances in far_cpu.cpp
     const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
-    if (rd && WideBytes::Read(rd + 0x24) > 12 && !LocalVs::LargeField()) {
+    if (rd && WideBytes::Read(rd + 0x24) > 12 && (!LocalVs::LargeField() || FarCpu::DrawLimited())) {
         MKW_GUEST_NEXT(80787774)(ctx);
         return;
     }

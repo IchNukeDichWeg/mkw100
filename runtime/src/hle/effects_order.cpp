@@ -22,10 +22,12 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
+#include "far_cpu.h"
 #include "local_vs.h"
 #include "memory.h"
 #include "runtime_log.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdlib>
 
@@ -109,8 +111,13 @@ bool g_logged = false;
 
 extern "C" void EffectsOrder_Update_8067de14(CpuContext* ctx) {
     if (ctx->gpr[4] == 0) EffectPools_Frame();
+    // Effects of racers farther away than this are not drawn: the game's own distance, or the setting's if that is nearer.
+    const float own = Memory::ReadFloat32(kFarDistance), set = FarCpu::EffectsLimit();
+    const float farLimit = set > 0.0f ? std::min(own, set) : own;
     if (!WideBytes::Enabled()) {
+        if (farLimit != own) Memory::WriteFloat32(kFarDistance, farLimit);
         MKW_GUEST_NEXT(8067DE14)(ctx);
+        if (farLimit != own) Memory::WriteFloat32(kFarDistance, own);
         return;
     }
     if (LocalVs::LargeField() && LocalVs::SimulationOnlyTick()) return;
@@ -123,7 +130,6 @@ extern "C" void EffectsOrder_Update_8067de14(CpuContext* ctx) {
         RT_LOGF("effects-order", "past 255 racers: screen %u orders %d karts natively\n", screen, o.count);
     }
 
-    const float farLimit = LocalVs::LargeField() ? 2000.f * 2000.f : Memory::ReadFloat32(kFarDistance);
     const float ownDistance = Memory::ReadFloat32(kConstants + 0x34);
     const float clippedDistance = Memory::ReadFloat32(kConstants + 0x38);
     const float farDistance = Memory::ReadFloat32(kConstants + 0x3C);

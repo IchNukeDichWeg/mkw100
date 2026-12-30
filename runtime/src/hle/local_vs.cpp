@@ -30,6 +30,7 @@
 #include "race_recorder.h"
 #include "runtime_log.h"
 #include "save_state.h"
+#include "far_cpu.h"
 #include "settings_menu.h"
 #include "rr_ko_modes.h"
 #include <SDL3/SDL_cpuinfo.h>
@@ -62,6 +63,7 @@ std::atomic<bool> unlocks{true};
 std::atomic<bool> diversity{true};
 std::atomic<int> halfPicturesFrom{LocalVs::kHalfPicturesFrom};
 std::atomic<bool> adaptiveFps{true};
+std::atomic<bool> bigRaceNames{false};  // names above the racers from LocalVs::kLargeField racers on
 std::atomic<bool> instantBoxes{true};
 std::atomic<int> laps{0};      // [local_vs] laps; 0: the game's count
 // [local_vs] start_position: your place on the grid of a series' first race. 0: last (the game's
@@ -195,6 +197,8 @@ bool ExpandedOffline() {
 }
 
 namespace LocalVs {
+bool HideNames() { return !local_vs_detail::bigRaceNames.load() && LargeField(); }
+
 bool SimulationOnlyTick() {
     const uint32_t system = Memory::Read32(0x80385FC8);
     return system && Memory::Read16(system + 0x68) == 0x0101;
@@ -203,7 +207,7 @@ bool SimulationOnlyTick() {
 bool LargeField() {
     if (!WideBytes::Enabled() || Netplay::Active() || ModBuild::Current() != ModBuild::Kind::None) return false;
     const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
-    if (!rd || WideBytes::Read(rd + 0x24) < 512 || Memory::Read8(rd + 0x26) > 1) return false;
+    if (!rd || WideBytes::Read(rd + 0x24) < kLargeField || Memory::Read8(rd + 0x26) > 1) return false;
     const uint32_t type = Memory::Read32(rd + 0xB74);
     return Memory::Read32(rd + 0xB70) <= 1 && (type == 0 || type == 5);
 }
@@ -216,6 +220,7 @@ void Initialize() {
     local_vs_detail::diversity = c.localVsDiversity.value_or(true);
     local_vs_detail::halfPicturesFrom = std::clamp(int(c.localVsHalfPicturesFrom.value_or(kHalfPicturesFrom)), 0, int(PlayerSlots::kMaxPlayers));
     local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(true);
+    local_vs_detail::bigRaceNames = c.localVsBigRaceNames.value_or(false);
     KartWorkers::SetAllowed(c.localVsSeveralCores.value_or(true));
     local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
     local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
@@ -748,6 +753,7 @@ void BindSettings() {
     bind("minimap", SwitchSetting(minimap, "minimap", true));
     bind("speedometer", SwitchSetting(speedometer, "speedometer", true));
     bind("racer_total", SwitchSetting(racerTotal, "racer_total", false));
+    bind("big_race_names", SwitchSetting(bigRaceNames, "big_race_names", false));
     bind("results_scroll", SwitchSetting(resultsScroll, "results_scroll", false));
     bind("warnings", WordSetting(itemWarnings, "warnings", warningKeys, uint32_t(Warnings::Nearest)));
     bind("place_sound", SwitchSetting(placeSound, "place_sound", true));
@@ -767,6 +773,7 @@ void BindSettings() {
 
     SettingsMenu::Bind("netplay.gp_races", {.get = [] { return int(Netplay::GpRacesSetting()); }, .set = [](int to) { Netplay::SetGpRacesSetting(uint32_t(to)); },
                                             .normal = int(Netplay::kWfcGpRaces), .low = 1, .high = int(Netplay::kWfcGpRacesMax)});
+    FarCpu::BindSettings();
     Rivals::BindSettings();
     BaseSkins::BindSettings();
     MiiRacers::BindSettings();

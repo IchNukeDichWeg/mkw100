@@ -684,6 +684,46 @@ KartScratch::Kept::~Kept() {
 bool KartWorkers::Allowed() { return g_kartAllowed; }
 void KartWorkers::SetAllowed(bool on) { g_kartAllowed = on; }
 
+namespace {
+struct KartLoops_Free {
+    CpuContext start;  // the game thread's
+    const uint32_t* objects;
+    uint32_t count, hostFp;
+    KartLoops_Guest call;
+};
+KartLoops_Free g_kartFree;
+constexpr uint32_t kFreeAtOnce = 16;  // handing out each one alone costs about as much as the call
+
+void KartLoops_FreeAround(void*, int thread, bool begin) {
+    if (thread == 0) return;
+    KartLoops_Helper& h = g_kartHelpers[thread];
+    if (!begin) { h.scope.reset(); return; }
+    h.ctx = g_kartFree.start;
+    h.ctx.gpr[1] = kThreadMemory + kThreadMemoryEach * uint32_t(thread + 1) - 0x100;
+    Memory::Write32(h.ctx.gpr[1], 0);  // the end of the back chain
+    MkwSetHostFpControl(g_kartFree.hostFp);
+    h.scope.emplace(&h.ctx);
+}
+
+void KartLoops_FreeSome(void*, int thread, uint32_t part) {
+    CpuContext* const c = thread == 0 ? g_kartGameCtx : &g_kartHelpers[thread].ctx;
+    for (uint32_t i = part * kFreeAtOnce; i < std::min((part + 1) * kFreeAtOnce, g_kartFree.count); ++i) {
+        c->gpr[3] = g_kartFree.objects[i];
+        g_kartFree.call(c);
+    }
+}
+}  // namespace
+
+bool KartWorkers::ForEachObject(CpuContext* ctx, const uint32_t* objects, uint32_t count, void (*function)(CpuContext*)) {
+    if (AccessTrace::kEnabled || !KartLoops_MayShare(count)) return false;
+    KartWorkers::SetThreads(KartLoops_Threads());
+    g_kartGameCtx = ctx;
+    g_kartFree = {*ctx, objects, count, MkwGetHostFpControl(), function};
+    KartWorkers::RunFree((count + kFreeAtOnce - 1) / kFreeAtOnce, KartLoops_FreeSome, KartLoops_FreeAround, nullptr);
+    *ctx = g_kartFree.start;
+    return true;
+}
+
 // From far_cpu.cpp's wrapper. False: the caller runs the game's own function.
 bool KartLoops_Update(CpuContext* ctx) {
     // MKW100_TEST_KART_SWITCH=<n>: every n frames as if someone clicked the F10 checkbox.

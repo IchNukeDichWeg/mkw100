@@ -136,6 +136,11 @@ void WaitForDependencies(uint32_t kart, PerThread& me) {
 }
 
 void RunKart(uint32_t kart, int thread, PerThread& me) {
+    if (g_loop.plan == nullptr) {  // RunFree
+        t_kart = 0;  // waits for nobody
+        g_loop.work(g_loop.user, thread, kart);
+        return;
+    }
     if (!g_loop.schedule) WaitForDependencies(kart, me);
     t_kart = kart;
     g_loop.work(g_loop.user, thread, kart);
@@ -159,7 +164,7 @@ void TakeKarts(int thread) {
     }
     if (begun && g_loop.around != nullptr) g_loop.around(g_loop.user, thread, false);
     t_thread = -1;
-    me.work += std::chrono::duration<double>(Clock::now() - from).count() - (me.wait - waited);
+    if (g_loop.plan != nullptr) me.work += std::chrono::duration<double>(Clock::now() - from).count() - (me.wait - waited);
 }
 
 void Helper(int thread) {
@@ -175,6 +180,21 @@ void Helper(int thread) {
         if (thread > int(seen & 0xFF)) continue;
         TakeKarts(thread);
         g_loop.inside.fetch_sub(1, std::memory_order_release);
+    }
+}
+
+// Tells the helper threads about a loop; the caller joins in with TakeKarts(0).
+void Start(int helpers, Work work, Around around, void* user) {
+    g_loop.work = work;
+    g_loop.around = around;
+    g_loop.user = user;
+    g_loop.next.store(0, std::memory_order_relaxed);
+    g_loop.low.store(0, std::memory_order_relaxed);
+    g_loop.inside.store(helpers, std::memory_order_relaxed);
+    if (helpers > 0) {
+        const uint32_t number = (g_generation.load(std::memory_order_relaxed) >> 8) + 1;
+        g_generation.store(number << 8 | uint32_t(helpers), std::memory_order_release);
+        g_generation.notify_all();
     }
 }
 
@@ -243,18 +263,7 @@ void Run(const Plan& plan, uint32_t count, Work work, Around around, void* user,
             }
         }
     }
-    g_loop.work = work;
-    g_loop.around = around;
-    g_loop.user = user;
-    g_loop.next.store(0, std::memory_order_relaxed);
-    g_loop.low.store(0, std::memory_order_relaxed);
-    g_loop.inside.store(helpers, std::memory_order_relaxed);
-    if (helpers > 0) {
-        const uint32_t number = (g_generation.load(std::memory_order_relaxed) >> 8) + 1;
-        g_generation.store(number << 8 | uint32_t(helpers), std::memory_order_release);
-        g_generation.notify_all();
-    }
-
+    Start(helpers, work, around, user);
     TakeKarts(0);
     PerThread& me = g_perThread[0];
     if (lastOnCaller) {
@@ -270,6 +279,20 @@ void Run(const Plan& plan, uint32_t count, Work work, Around around, void* user,
     ++g_stats.loops;
     g_stats.karts += count;
     g_stats.wallSeconds += std::chrono::duration<double>(Clock::now() - from).count();
+}
+
+void RunFree(uint32_t count, Work work, Around around, void* user) {
+    if (count == 0) return;
+    const int helpers = std::min<int>(g_threads - 1, int(count) - 1);
+    for (; g_started < helpers; ++g_started) std::thread(Helper, g_started + 1).detach();
+    g_loop.schedule = false;
+    g_loop.plan = nullptr;
+    g_loop.count = g_loop.end = count;
+    Start(helpers, work, around, user);
+    TakeKarts(0);
+    for (int spins = 0; g_loop.inside.load(std::memory_order_acquire) != 0; ++spins) {
+        if (spins < kSpinsBeforeYield) Pause(); else std::this_thread::yield();
+    }
 }
 
 void RunAlone(uint32_t count, Work work, Around around, void* user, void (*ordered)()) {

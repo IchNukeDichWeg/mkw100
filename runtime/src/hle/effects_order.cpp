@@ -22,6 +22,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
+#include "effects_ahead.h"
 #include "far_cpu.h"
 #include "local_vs.h"
 #include "memory.h"
@@ -234,21 +235,23 @@ static void TraceThunderEffects(uint32_t holder) {
     overdue += flash && !bolt && !cloud;
 }
 
+bool EffectsOrder_Skips(uint32_t holder) {
+    if (LocalVs::SimulationOnlyTick() && LocalVs::LargeField()) return true;
+    // stagger offscreen emitters and keep their clocks in step with the race
+    return EffectsOrder_Hidden(holder) && (Memory::Read32(holder + 0x130) + (holder >> 3)) % 15 != 0;
+}
+
 extern "C" void EffectsOrder_PlayerUpdate_80693d84(CpuContext* ctx) {
+    EffectsAhead_Begin(ctx);
     const uint32_t holder = ctx->gpr[3];
     static const bool trace = std::getenv("MKW100_TEST_ITEMS") != nullptr;
-    const bool skipped = LocalVs::SimulationOnlyTick() && LocalVs::LargeField();
-    if (skipped || EffectsOrder_Hidden(holder)) {
-        const uint32_t frame = Memory::Read32(holder + 0x130);
-        // stagger offscreen emitters and keep their clocks in step with the race
-        if (skipped || ((frame + (holder >> 3)) % 15) != 0) {
-            Memory::Write32(holder + 0x130, frame + 1);
-            AdvanceThunderTimers(ctx, holder);
-            if (trace) TraceThunderEffects(holder);
-            return;
-        }
+    if (EffectsOrder_Skips(holder)) {
+        Memory::Write32(holder + 0x130, Memory::Read32(holder + 0x130) + 1);
+        AdvanceThunderTimers(ctx, holder);
+        if (trace) TraceThunderEffects(holder);
+        return;
     }
-    MKW_GUEST_NEXT(80693D84)(ctx);
+    EffectsAhead_PlayerUpdate(ctx);
     if (trace) TraceThunderEffects(holder);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80693D84, EffectsOrder_PlayerUpdate_80693d84, "EffectsOrder_PlayerUpdate_80693d84");

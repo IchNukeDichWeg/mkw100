@@ -1,6 +1,6 @@
 # Save states
 
-For offline races on Windows. Two kinds:
+For offline races on Windows and on Macs with Apple silicon. Two kinds:
 
 | | F5 and F8 | On disk |
 |---|---|---|
@@ -17,8 +17,11 @@ as it did the first time, which takes as long as then, and then goes on from the
 
 - **Only the build of the game that saved a race can go on with it.** After an update the game says so and does nothing to the file. Finish a
   long race before you update.
-- **A Windows update can end it too.** The saved race has addresses in Windows' own files. If those files are others now, the game says so instead
-  of going on. Finish a long race before you let Windows restart for updates.
+- **A system update can end it too.** The saved race has addresses inside files of Windows or macOS. If an update changed those files, the game says so
+  instead of going on. Finish a long race before you let the computer restart for updates.
+- **On a Mac** there is no `Start-Race.cmd` and no `Continue-Race.cmd`. A race can be saved when the program was started with the race's options
+  (`--race=0x08 --race-players=100`), and it goes on when you start the program with `--continue-race`, or `--continue-race=<file>`, and no other
+  option. The files are in `~/Library/Application Support/WiiCompiled/SaveStates`, or in `UserData/SaveStates` of a portable folder.
 - **The last good save is safe.** A new one is written under another name (`.part`), checked to be complete, and only then takes the place of the
   last one, which stays as "... (before).mkwstate". Automatic saves (" auto" in the name) never replace one you made with F6. When
   the newest file is damaged, `Continue-Race.cmd` takes the one before it.

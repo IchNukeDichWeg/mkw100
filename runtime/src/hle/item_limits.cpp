@@ -194,7 +194,10 @@ extern bool g_itemsOutUnscaled;
 // Item::ObjProperties::ComputeCapacities. The Item::Manager constructor (0x807992D8) copies every
 // race's properties fresh from StaticR (0x80790AFC) and then calls this, so the limits read here
 // are always the stock ones.
+void ItemCycler_NewRace();  // item_cycler.cpp
+
 extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
+    ItemCycler_NewRace();
     const uint32_t players = ItemPlayerCount();
     gItemsOut = Netplay::Active() ? LocalVs::kItemsOutDefault : LocalVs::CurrentItemsOut();
     gFieldRollState = kFieldRollSeed ^ BootRace::RaceNumberMix();

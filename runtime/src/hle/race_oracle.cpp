@@ -302,10 +302,31 @@ struct RaceUpdate {
 };
 thread_local RaceUpdate* currentUpdate = nullptr;
 
+// What UpdateInSector read for each racer in the last step. The karts' threads wrote it last, so each racer waited for it to come
+// over from another core. Only a hint, to ask for it early.
+struct SectorAhead { uint32_t player, state, holder, physics; };
+std::vector<SectorAhead> g_sectorsAhead;
+constexpr uint32_t kSectorsAhead = 12;
+
+void AskSectorAhead(uint32_t id) {
+#if defined(__clang__) || defined(__GNUC__)
+    if (id + kSectorsAhead >= g_sectorsAhead.size()) return;
+    const SectorAhead& ahead = g_sectorsAhead[id + kSectorsAhead];
+    __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.player);
+    __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.player + 0x38);
+    __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.state + 4);
+    __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.holder + 4);
+    __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.holder + 0xA4);
+    __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.holder + 0xC4);
+    __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.physics + 0x68);
+#endif
+}
+
 // most karts stay in the same sector. leave transitions, forks and respawns to the game.
 bool UpdateInSector(const RaceUpdate& frame, uint32_t player) {
     const uint32_t id = WideBytes::Read(player + 8);
     if (!id || id >= frame.playerCount) return false;
+    AskSectorAhead(id);
     const uint32_t flags = Memory::Read32(player + kPlayerStateFlags);
     const uint32_t index = Memory::Read16(player + 0xA);
     const float factor = Memory::ReadFloat32(player + 0x14);
@@ -323,6 +344,8 @@ bool UpdateInSector(const RaceUpdate& frame, uint32_t player) {
     const uint32_t body = Memory::Read32(pointers + 8);
     const uint32_t holder = Memory::Read32(body + 0x90);
     const uint32_t physics = Memory::Read32(holder + 4);
+    if (g_sectorsAhead.size() != frame.playerCount) g_sectorsAhead.assign(frame.playerCount, {});
+    g_sectorsAhead[id] = {player, state, holder, physics};
     const float x = Memory::ReadFloat32(physics + 0x68);
     const float z = Memory::ReadFloat32(physics + 0x70);
 

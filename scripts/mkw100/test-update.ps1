@@ -1,0 +1,158 @@
+# Tests Update-MKW100.ps1 and previous-version.ps1 with made-up repositories in a new, empty folder:
+#   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\mkw100\test-update.ps1 -Work G:\tmp\update-test
+# No game, no build, no network. The folder must not exist yet; delete it afterwards.
+param([Parameter(Mandatory)][string]$Work)
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+$Source = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+if (Test-Path -LiteralPath $Work) { throw "Choose a folder that does not exist yet: $Work" }
+New-Item -ItemType Directory $Work | Out-Null
+$script:failed = 0
+function Check([bool]$Good, [string]$What) {
+    if ($Good) { Write-Host "ok    $What" } else { Write-Host "FAIL  $What" -ForegroundColor Red; $script:failed++ }
+}
+function Git-In([string]$Folder, [string[]]$Arguments) {
+    $ErrorActionPreference = 'Continue'
+    $text = & git -C $Folder -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false @Arguments 2>&1 | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "git $($Arguments -join ' '): $text" }
+    return $text.Trim()
+}
+function Put([string]$Path, [string]$Text) {
+    New-Item -ItemType Directory -Force (Split-Path -Parent $Path) | Out-Null
+    [IO.File]::WriteAllText($Path, $Text)
+}
+function Run([string]$Script, [string[]]$Arguments = @()) {
+    $ErrorActionPreference = 'Continue'
+    $script:text = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $Script @Arguments 2>&1 | Out-String
+    $script:status = $LASTEXITCODE
+}
+
+# The remote: racers-10k is contained in main, as on GitHub. The installer is a stand-in that stages a
+# made-up exe with the real functions.
+$seed = Join-Path $Work 'seed'
+$remote = Join-Path $Work 'remote.git'
+New-Item -ItemType Directory $seed | Out-Null
+Git-In $seed @('init', '-q', '-b', 'main') | Out-Null
+foreach ($file in @('Update-MKW100.ps1', 'scripts\mkw100\stage-files.ps1', 'scripts\mkw100\previous-version.ps1')) {
+    New-Item -ItemType Directory -Force (Split-Path -Parent (Join-Path $seed $file)) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $Source $file) -Destination (Join-Path $seed $file)
+}
+Put (Join-Path $seed '.gitignore') "/play/`n/play-*/`n/fail`n"
+Put (Join-Path $seed 'Install-MKW100.ps1') @'
+param([int]$Jobs = 0)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'scripts\mkw100\stage-files.ps1')
+if (Test-Path (Join-Path $PSScriptRoot 'fail')) { throw 'build failed on purpose' }
+$play = Join-Path $PSScriptRoot 'play'
+$new = Join-Path $PSScriptRoot '..\new.exe'
+[IO.File]::WriteAllText($new, [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'game.txt')))
+New-Item -ItemType Directory -Force $play | Out-Null
+Save-PreviousVersion $play 'WiiCompiled.exe' $new
+Copy-Item $new (Join-Path $play 'WiiCompiled.exe') -Force
+[IO.File]::WriteAllText((Join-Path $play 'portable.txt'), '')
+# As Build-MKW100.ps1 names it.
+$number = Join-Path $PSScriptRoot 'VERSION.txt'
+$number = if (Test-Path $number) { [IO.File]::ReadAllText($number).Trim() + '+' } else { '' }
+[IO.File]::WriteAllText((Join-Path $play 'version.txt'), $number + (& git -C $PSScriptRoot log -1 --abbrev=7 --format=%cs-%h))
+Get-RetiredNotes $PSScriptRoot | ForEach-Object { Write-Host $_ }
+'@
+Put (Join-Path $seed 'game.txt') 'one'
+Git-In $seed @('add', '-A') | Out-Null
+Git-In $seed @('commit', '-q', '-m', 'one') | Out-Null
+Git-In $seed @('branch', 'racers-10k') | Out-Null
+Git-In $Work @('clone', '-q', '--bare', $seed, $remote) | Out-Null
+Git-In $seed @('remote', 'add', 'origin', $remote) | Out-Null
+$url = $remote
+
+$player = Join-Path $Work 'player with space'
+Git-In $Work @('clone', '-q', '-b', 'racers-10k', '--single-branch', $url, $player) | Out-Null
+$update = Join-Path $player 'Update-MKW100.ps1'
+$play = Join-Path $player 'play'
+# What an old installation looks like: no version.txt.
+Put (Join-Path $play 'WiiCompiled.exe') 'zero'
+Put (Join-Path $play 'portable.txt') ''
+Put (Join-Path $play 'old.dll') 'dll'
+Put (Join-Path $play 'UserData\Config.toml') "[paths]`nnand_root = `"$($play.Replace('\','/'))/UserData/NAND`"`n"
+Put (Join-Path $play 'UserData\NAND\title\rksys.dat') 'save'
+Put (Join-Path $play 'riivolution\save\rr.dat') 'rrsave'
+Put (Join-Path $play 'UserData\SaveStates\race.mkwstate') 'race'
+# A game MKW100 no longer builds, with its own save and a link to the player's download.
+$retired = Join-Path $player 'play-ikw'
+$download = Join-Path $Work 'download'
+Put (Join-Path $download 'track.szs') 'track'
+Put (Join-Path $retired 'OldMod.exe') 'mod'
+Put (Join-Path $retired 'portable.txt') ''
+Put (Join-Path $retired 'UserData\NAND\title\rksys.dat') 'modsave'
+New-Item -ItemType Directory (Join-Path $retired 'pack') | Out-Null
+New-Item -ItemType Junction -Path (Join-Path $retired 'pack\Tracks') -Target $download | Out-Null
+function Get-Sums([string]$Folder) { return (@(Get-ChildItem -LiteralPath $Folder -Recurse -File | Sort-Object FullName | ForEach-Object { $_.FullName + (Get-FileHash -LiteralPath $_.FullName).Hash + $_.LastWriteTimeUtc.Ticks }) -join ';') }
+$retiredBefore = Get-Sums $retired
+
+Put (Join-Path $seed 'game.txt') 'two'
+Put (Join-Path $seed 'VERSION.txt') "1.2.0`n"
+Git-In $seed @('add', 'VERSION.txt') | Out-Null
+Git-In $seed @('commit', '-q', '-am', 'Two is better') | Out-Null
+Git-In $seed @('push', '-q', 'origin', 'main') | Out-Null
+
+Run $update @('-CheckOnly')
+Check ($status -eq 0 -and $text -match 'Two is better' -and $text -match 'racers-10k is finished' -and $text -match 'Newest version: 1\.2\.0\+\d') 'check only: says what is new'
+Check ($text -match 'race saved to disk') 'check only: warns about a saved race'
+Check ((Git-In $player @('branch', '--show-current')) -eq 'racers-10k' -and !(Test-Path (Join-Path $play 'backups'))) 'check only: changes nothing'
+
+Put (Join-Path $player 'game.txt') 'mine'
+Run $update @('-Yes')
+Check ($status -eq 1 -and $text -match 'changed by hand' -and [IO.File]::ReadAllText((Join-Path $player 'game.txt')) -eq 'mine') 'changed file: stops and keeps it'
+Git-In $player @('checkout', '-q', '--', 'game.txt') | Out-Null
+
+Put (Join-Path $player 'fail') ''
+Run $update @('-Yes')
+Check ($status -eq 1 -and $text -match 'could not be built' -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq 'zero') 'failed build: the old game stays'
+Remove-Item (Join-Path $player 'fail')
+Check ((Git-In $player @('branch', '--show-current')) -eq 'main') 'moved to main'
+Run $update @('-Yes')
+Check ($status -eq 0 -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq 'two') 'second try after a failed build works'
+Check (($text -replace '\s+', ' ') -match 'The game in play-ikw was not updated' -and $text -match 'OldMod\.exe') 'a game no longer built: one line says so'
+Check ([IO.File]::ReadAllText((Join-Path $play 'previous\WiiCompiled.exe')) -eq 'zero' -and (Test-Path (Join-Path $play 'previous\old.dll'))) 'the old version is kept'
+$backup = @(Get-ChildItem (Join-Path $play 'backups') -Directory | Sort-Object Name)[-1].FullName
+Check ([IO.File]::ReadAllText((Join-Path $backup 'UserData\NAND\title\rksys.dat')) -eq 'save' -and [IO.File]::ReadAllText((Join-Path $backup 'riivolution\save\rr.dat')) -eq 'rrsave' -and (Test-Path (Join-Path $backup 'UserData\Config.toml'))) 'saves and settings are copied'
+Check ([IO.File]::ReadAllText((Join-Path $play 'UserData\NAND\title\rksys.dat')) -eq 'save') 'the saves in use are untouched'
+Run $update @('-Yes')
+Check ($status -eq 0 -and $text -match 'You have the newest version') 'nothing new: says so'
+
+$swap = Join-Path $player 'scripts\mkw100\previous-version.ps1'
+Run $swap @('-Yes')
+Check ($status -eq 0 -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq 'zero' -and !(Test-Path (Join-Path $play 'version.txt'))) 'back to the earlier version'
+Run $swap @('-Yes')
+Check ($status -eq 0 -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq 'two' -and (Test-Path (Join-Path $play 'version.txt')) -and [IO.File]::ReadAllText((Join-Path $play 'previous\WiiCompiled.exe')) -eq 'zero') 'and forward again'
+
+for ($i = 3; $i -le 6; ++$i) {
+    Put (Join-Path $seed 'game.txt') "$i"
+    Git-In $seed @('commit', '-q', '-am', "Version $i") | Out-Null
+    Git-In $seed @('push', '-q', 'origin', 'main') | Out-Null
+    Run $update @('-Yes')
+    Start-Sleep -Milliseconds 1100
+}
+Check ($status -eq 0 -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq '6' -and [IO.File]::ReadAllText((Join-Path $play 'previous\WiiCompiled.exe')) -eq '5') 'several updates on main'
+Check (@(Get-ChildItem (Join-Path $play 'backups') -Directory).Count -eq 3) 'three copies of the saves are kept'
+Check ((Get-Sums $retired) -eq $retiredBefore -and [IO.File]::ReadAllText((Join-Path $download 'track.szs')) -eq 'track') 'a game no longer built: nothing in its folder changed'
+
+Put (Join-Path $player 'own.txt') 'own'
+Git-In $player @('add', 'own.txt') | Out-Null
+Git-In $player @('commit', '-q', '-m', 'own') | Out-Null
+$head = Git-In $player @('rev-parse', 'HEAD')
+Run $update @('-Yes')
+Check ($status -eq 1 -and $text -match 'not on GitHub' -and (Git-In $player @('rev-parse', 'HEAD')) -eq $head) 'own commits: stops and keeps them'
+Git-In $player @('switch', '-q', '-c', 'mine') | Out-Null
+Run $update @('-Yes')
+Check ($status -eq 1 -and $text -match "branch 'mine'") 'another branch: stops'
+
+# A folder from a ZIP, inside another git folder: must not touch the outer one.
+$zip = Join-Path $player 'zip'
+New-Item -ItemType Directory (Join-Path $zip 'scripts\mkw100') -Force | Out-Null
+Copy-Item $update $zip
+Copy-Item (Join-Path $player 'scripts\mkw100\stage-files.ps1') (Join-Path $zip 'scripts\mkw100')
+Run (Join-Path $zip 'Update-MKW100.ps1') @('-Yes')
+Check ($status -eq 1 -and $text -match 'not made with git') 'ZIP folder: says how to get a real one'
+
+if ($failed) { Write-Host "$failed test(s) failed"; Write-Host $text; exit 1 }
+Write-Host 'All update tests passed.'

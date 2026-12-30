@@ -1,5 +1,7 @@
 # CPU racers as Miis
 
+For your own Mii, see `My-Mii.cmd` in INSTALL.md; this page is about the computer racers.
+
 `[local_vs] cpu_miis = "none"` (default), `"some"` (every second CPU) or `"all"`; F10, Racers,
 "CPU racers as Miis". Offline GP, VS and battles of the base game, from the next series. Not online,
 not in Retro Rewind. Code: `runtime/src/hle/mii_racers.cpp`.

@@ -86,14 +86,32 @@ Double-click **Play-MKW100.cmd** in the `mkw100` folder.
 
 ## Updating later
 
-Open PowerShell in the `mkw100` folder and run:
+Close the game, then double-click **Update-MKW100.cmd**. It shows what is new and asks before it does anything. Then it downloads the new version and builds it with the choices you made before.
+
+- Your settings and saves stay. Copies of them go to `play\backups` first (the last three are kept).
+- The version you had is kept too: **Previous-Version.cmd** switches back to it, and forward again.
+- Did you save a race to disk (F6)? Finish it first: only the version that saved it can go on with it.
+- F10 (at the top) and the first lines of the log say which version you have.
+
+**Is there no Update-MKW100.cmd in your folder?** Then you have 1.1.0 or older. Open PowerShell in the `mkw100` folder once and run these two, then double-click **Install-MKW100.cmd**:
 
 ```powershell
 git pull
 git submodule update --init
 ```
 
-Then double-click **Install-MKW100.cmd** again. It remembers your WiiCompiled folder and keeps your settings and saves. Close the game first.
+**Coming from the racers-10k branch?** It is finished, and `git pull` there brings nothing new any more. Everything in it is now in the main version. Open PowerShell in that `mkw100` folder once and run:
+
+```powershell
+git fetch origin
+git switch main
+```
+
+Then double-click **Update-MKW100.cmd**. Settings and saves stay.
+
+## Your own Mii
+
+Double-click **My-Mii.cmd**, choose your Mii and click **Use this Mii**. It lists the Miis Dolphin has on this PC, and opens Wii Mii files (`.mii`, `.miigx`, `.mae`, `.rsd`, `RFL_DB.dat`). Then choose it in the game: licence settings, Change Mii. Dolphin's and WheelWizard's files are only read. Miis from a 3DS, Wii U or Switch don't work.
 
 ## If something goes wrong
 

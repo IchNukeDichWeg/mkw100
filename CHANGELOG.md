@@ -15,6 +15,9 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - **Races of 13 to 511 racers need less work too**: moving floors such as escalators and conveyor belts no longer hold all karts up, a late picture no longer waits for the clock, and models, sounds and effects wait less for memory. (By IchNukeDichWeg)
 - **What it leaves out is up to you**: effects and shadows of far racers, the sounds of far karts, names above the racers, and from how many racers on every second picture is drawn. (F10, Screen and sound)
 - **Long races on disk**: F6 keeps a race from Start-Race.cmd in a file, and Continue-Race.cmd goes on with it, also after a crash. It can save by itself every few minutes. Windows only, and only with the version of the game that saved it. (F10, Recording, "Long races on disk"; off by default)
+- **Update-MKW100.cmd** shows what is new, asks, copies your settings and saves, and then downloads and builds the new version. **Previous-Version.cmd** brings back the one you had.
+- **My-Mii.cmd** puts your own Mii into the game, from Dolphin or a Wii Mii file.
+- **Pick-GeckoCodes.cmd** shows the Gecko codes with a box to tick for each.
 - **Plain digits for your place**, in the same spot as the usual numbers. (F10, Screen and sound; off by default)
 - **Lap KO in the normal game**: after every lap the last racers go out, until one is left. You choose how many go each lap, or leave it to the game; the race gets the laps to match. Offline Grand Prix and VS, 2 to 10,240 racers, also in split screen. (F10, Chaos, "Lap KO"; off by default. Retro Rewind keeps its own.)
 - **"Team against team"**, such as 1000 Marios against 1000 Luigis, is one switch now. (F10, Racers, Teams)

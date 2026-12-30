@@ -385,7 +385,7 @@ try {
     # exe files differ): git's ids of the folders that make the exe, so a docs-only commit keeps it.
     # A checkout with changes there (line endings aside) gets no id: netplay then compares the exe.
     $sourceId = ''
-    # The version shown in the log and F10: the number in VERSION.txt (a plain VERSION would be found as the C++ header <version>), and what git knows of the checkout.
+    # The version shown in the log and F10, and kept beside the staged game (play\version.txt): the number in VERSION.txt (a plain VERSION would be found as the C++ header <version>), and what git knows of the checkout.
     $versionName = [IO.File]::ReadAllText((Join-Path $Repo 'VERSION.txt')).Trim()
     if ($versionName -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION.txt must hold a number like 1.2.3, not '$versionName'." }
     $codePaths = @('Build-MKW100.ps1','aurora-main','patches','projects','runtime','translator')
@@ -423,6 +423,7 @@ try {
     $sha = (Get-FileHash -LiteralPath $builtExe -Algorithm SHA256).Hash.ToLowerInvariant()
     @('BUILD_SUCCESS',('Executable: '+$builtExe),('SHA256: '+$sha),'Build cache is retained for all future changes') |
         Set-Content -LiteralPath $BuildMarker -Encoding UTF8
+    [IO.File]::WriteAllText((Join-Path $NativeBuild 'version.txt'), $versionName)
     Record ('BUILD SUCCESS. New executable SHA256 ' + $sha)
     PackageBuildEvidence
     # The installer reads the exit code. Without this it would get the one left by the git check above,

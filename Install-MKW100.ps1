@@ -39,6 +39,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Repo = $PSScriptRoot
+# Keeping the version that was there before, and version.txt (also used by Update-MKW100.ps1).
+. (Join-Path $Repo 'scripts\mkw100\stage-files.ps1')
 # Per-checkout choices (gitignored), so a double-click after git pull rebuilds the same products.
 $OptionsFile = Join-Path $Repo 'install-options.json'
 $saved = $null
@@ -193,6 +195,11 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
     if (!$StageName) { $StageName = $ExeName }
     Assert-NotRunning $Stage $StageName
     New-Item -ItemType Directory -Force $Stage | Out-Null
+    # The version that is there now goes to <Stage>\previous (Previous-Version.cmd brings it back).
+    # version.txt is missing while files are being replaced, so a half-done install shows.
+    Save-PreviousVersion $Stage $StageName (Join-Path $native $ExeName)
+    $versionFile = Join-Path $Stage 'version.txt'
+    if (Test-Path -LiteralPath $versionFile) { Remove-Item -LiteralPath $versionFile -Force }
     # The install's Base DLLs (MSVC runtime and friends), then the DLLs this build linked against.
     Get-ChildItem -LiteralPath (Join-Path $InstallRoot 'Base') -Filter '*.dll' -File | Copy-Item -Destination $Stage -Force
     Get-ChildItem -LiteralPath $native -Filter '*.dll' -File | Copy-Item -Destination $Stage -Force
@@ -221,6 +228,8 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
         Get-ChildItem -LiteralPath $assets -File | Copy-Item -Destination $dest -Force
     }
     Set-Content -LiteralPath (Join-Path $Stage 'portable.txt') -Value ''
+    $builtVersion = Join-Path $native 'version.txt'
+    if (Test-Path -LiteralPath $builtVersion) { Copy-Item -LiteralPath $builtVersion -Destination $versionFile -Force }
 }
 
 function TomlPath([string]$Path) { return $Path.Replace('\', '/').Replace('"', '\"') }
@@ -352,4 +361,5 @@ $launchers = if ($RetroRewind -and $ItemFeverItems) { 'Play-MKW100.cmd or Play-R
              elseif ($ItemFever) { 'Play-MKW100.cmd or Play-ItemFever.cmd' }
              elseif ($SplitScreen8) { 'Play-MKW100.cmd or Play-SplitScreen8.cmd' }
              elseif ($GeckoCodes) { 'Play-MKW100.cmd or Play-GeckoCodes.cmd' } else { 'Play-MKW100.cmd' }
-Write-Host "Installed. Run $launchers. Settings and saves are kept on updates."
+Write-Host "Installed. Run $launchers. Settings and saves are kept on updates (Update-MKW100.cmd). Your own Mii: My-Mii.cmd."
+Get-RetiredNotes $Repo | ForEach-Object { Write-Host $_ }

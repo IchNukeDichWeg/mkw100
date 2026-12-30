@@ -247,7 +247,6 @@ enabled = false
 players = $Players
 unlock_all = true
 instant_boxes = true
-render_30fps = true
 "@
     # UTF-8 without a BOM (Windows PowerShell's Set-Content -Encoding UTF8 would add one).
     [IO.File]::WriteAllText($config, $text, (New-Object Text.UTF8Encoding $false))

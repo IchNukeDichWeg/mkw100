@@ -152,8 +152,8 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | Advanced | Race frame interpolation | `[video] frame_interpolation_fps` | Graphics | at once |
 | Advanced | MetalFX spatial upscaling | `[video] metalfx_spatial_upscaling` | Graphics | at once; Mac only |
 | Advanced | Skip things whose shaders are not ready | `[video] skip_unready_pipelines` | Graphics | at once |
-| Advanced | Draw at 30 FPS when a big race slows down | `[local_vs] adaptive_30fps` | Local VS | at once |
-| Advanced | Always draw races at 30 FPS | `[local_vs] render_30fps` | Local VS | next race |
+| Advanced | Every second picture when a race slows down | `[local_vs] adaptive_30fps` | Local VS | at once |
+| Advanced | Always every second picture, from how many racers | `[local_vs] half_pictures_from`, 0 never | Local VS | next race |
 | Advanced | Graphics memory | `[local_vs] graphics_memory` | Local VS | next start |
 | Advanced | Mix the sound on a thread of its own | `[audio] mix_worker` | Audio | at once |
 | Advanced | My Stuff folder | `[local_vs] my_stuff` | Local VS | next start |
@@ -349,8 +349,8 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Screen and sound | Race frame interpolation | `120` | Off: 60 again; 180 works on a fast display |
 | Screen and sound | MetalFX spatial upscaling | `true` | Mac only; not there elsewhere |
 | Screen and sound | Skip things whose shaders are not ready | `false` | on: no stutter with new effects |
-| Screen and sound | Draw at 30 FPS when a big race slows down | `false` | a race of 500 that slows down draws at 30 |
-| Screen and sound | Always draw races at 30 FPS | `true` | off: 60 from the next race |
+| Screen and sound | Every second picture when a race slows down | `false` | a race of 500 that slows down draws at 30 |
+| Screen and sound | Always every second picture | `300` | a race of 300 draws every second picture, one of 255 all of them |
 | Screen and sound | Graphics memory | `"save"` | Full from the next start (memory in the Task Manager) |
 | Screen and sound | Mix the sound on a thread of its own | `false` | no gap in the sound while switching |
 | Screen and sound | My Stuff folder | `false` | on, a course file in the folder: it is there after a new start; the help bar counts it |

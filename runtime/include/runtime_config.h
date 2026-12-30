@@ -40,7 +40,7 @@ struct RuntimeUserConfig {
     std::optional<std::string> localVsGraphicsMemory;    // "auto", "save" or "full" (LocalVs::PlanStart)
     std::optional<bool> localVsUnlocks;
     std::optional<bool> localVsDiversity;
-    std::optional<bool> localVsThirtyFps;
+    std::optional<uint32_t> localVsHalfPicturesFrom;     // racers from which every second picture is drawn, 0 never (render_30fps until 1.1.0: no longer read)
     std::optional<bool> localVsAdaptiveFps;
     std::optional<bool> localVsSeveralCores;
     std::optional<bool> localVsInstantBoxes;
@@ -545,7 +545,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.localVsGraphicsMemory = FindConfigValue<std::string>(document, "local_vs", "graphics_memory");
     config.localVsUnlocks = FindConfigValue<bool>(document, "local_vs", "unlock_all");
     config.localVsDiversity = FindConfigValue<bool>(document, "local_vs", "diverse_roster");
-    config.localVsThirtyFps = FindConfigValue<bool>(document, "local_vs", "render_30fps");
+    config.localVsHalfPicturesFrom = FindConfigUint(document, "local_vs", "half_pictures_from");
     config.localVsAdaptiveFps = FindConfigValue<bool>(document, "local_vs", "adaptive_30fps");
     config.localVsSeveralCores = FindConfigValue<bool>(document, "local_vs", "several_cores");
     config.localVsInstantBoxes = FindConfigValue<bool>(document, "local_vs", "instant_boxes");

@@ -7,6 +7,9 @@ namespace LocalVs {
 void Initialize();
 bool LargeField();
 bool SimulationOnlyTick();
+// From this many racers on only every second picture is drawn, the race itself the same (F10, Screen and sound, Advanced;
+// [local_vs] half_pictures_from, 0 never). The default is here only.
+inline constexpr int kHalfPicturesFrom = 512;
 void BindSettings();  // for the F10 menu (settings_menu.h): these, and those of the files that only have a few
 void DrawHud();
 void TestItems(CpuContext* ctx, uint32_t raceinfo);

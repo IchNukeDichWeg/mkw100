@@ -27,6 +27,7 @@
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_product.h"
+#include "race_recorder.h"
 #include "runtime_log.h"
 #include "save_state.h"
 #include "settings_menu.h"
@@ -59,8 +60,8 @@ namespace local_vs_detail {
 std::atomic<int> desiredCount{100};
 std::atomic<bool> unlocks{true};
 std::atomic<bool> diversity{true};
-std::atomic<bool> thirtyFps{true};
-std::atomic<bool> adaptiveFps{false};
+std::atomic<int> halfPicturesFrom{LocalVs::kHalfPicturesFrom};
+std::atomic<bool> adaptiveFps{true};
 std::atomic<bool> instantBoxes{true};
 std::atomic<int> laps{0};      // [local_vs] laps; 0: the game's count
 // [local_vs] start_position: your place on the grid of a series' first race. 0: last (the game's
@@ -213,8 +214,8 @@ void Initialize() {
     if (local_vs_detail::desiredCount > 0xFF) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
     local_vs_detail::unlocks = c.localVsUnlocks.value_or(true);
     local_vs_detail::diversity = c.localVsDiversity.value_or(true);
-    local_vs_detail::thirtyFps = c.localVsThirtyFps.value_or(true);
-    local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(false);
+    local_vs_detail::halfPicturesFrom = std::clamp(int(c.localVsHalfPicturesFrom.value_or(kHalfPicturesFrom)), 0, int(PlayerSlots::kMaxPlayers));
+    local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(true);
     KartWorkers::SetAllowed(c.localVsSeveralCores.value_or(true));
     local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
     local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
@@ -751,7 +752,11 @@ void BindSettings() {
     bind("warnings", WordSetting(itemWarnings, "warnings", warningKeys, uint32_t(Warnings::Nearest)));
     bind("place_sound", SwitchSetting(placeSound, "place_sound", true));
     bind("adaptive_30fps", SwitchSetting(adaptiveFps, "adaptive_30fps", true));
-    bind("render_30fps", SwitchSetting(thirtyFps, "render_30fps", false));
+    // The right end, a step past the most racers there are, is never (0 in the file).
+    static constexpr int kNever = int(PlayerSlots::kMaxPlayers) + 1;
+    bind("half_pictures_from", {.get = [] { const int from = halfPicturesFrom.load(); return from == 0 ? kNever : std::max(from, 13); },
+                                .set = [](int to) { halfPicturesFrom = to >= kNever ? 0 : to; SaveSetting("half_pictures_from", std::to_string(halfPicturesFrom.load())); },
+                                .normal = kHalfPicturesFrom, .low = 13, .high = kNever});
     bind("graphics_memory", {.get = [] { return GraphicsMemory(); },
                              .set = [](int to) {
                                  static constexpr std::array<const char*, 3> kModes{{"auto", "save", "full"}};
@@ -2040,7 +2045,8 @@ uint32_t g_framerateScene = 0;    // GameScene::SetFramerate's `this` for the ru
 bool g_framerateHalf = false;     // as last set
 bool g_framerateAdapting = false; // AdaptiveFramerate's own call
 bool g_framerateForced = false;   // LocalVs::ForceHalfRate holds half rate
-MKW_SAVE_STATE(g_framerateScene, g_framerateHalf, g_framerateAdapting, g_framerateForced);
+bool g_framerateFixed = false;    // this race has enough racers for [local_vs] half_pictures_from
+MKW_SAVE_STATE(g_framerateScene, g_framerateHalf, g_framerateAdapting, g_framerateForced, g_framerateFixed);
 
 void SetSceneHalfRate(CpuContext* ctx, bool half) {
     const CpuContext saved = *ctx;
@@ -2065,8 +2071,11 @@ extern "C" void LocalVs_Framerate_8051af84(CpuContext* ctx) {
     if (g_framerateAdapting) { MKW_GUEST_NEXT(8051AF84)(ctx); return; }
     const bool scripted = BootRace::Scripted();
     const bool test30 = scripted && std::getenv("MKW100_TEST_30FPS") != nullptr;
-    const bool half = local_vs_detail::thirtyFps.load() && (!scripted || LocalVs::LargeField());
-    if (local_vs_detail::ExpandedOffline() && (test30 || half)) {
+    const int from = local_vs_detail::halfPicturesFrom.load();
+    // Not while the race is recorded: a video takes its time and should have every picture.
+    const bool half = from != 0 && local_vs_detail::RaceCount() >= uint32_t(from) && !RaceRecorder::Enabled();
+    g_framerateFixed = local_vs_detail::ExpandedOffline() && (test30 || half);
+    if (g_framerateFixed) {
         ctx->gpr[4] = 1;
         RT_LOGF("local-vs", "alternate-frame rendering enabled\n");
     }
@@ -2082,7 +2091,7 @@ uint64_t GameThreadCpuNanos();  // thread_cpu_time.cpp
 // (GameScene::SetFramerate(scene, 1): one simulation-only frame, then a simulated and rendered one;
 // the simulation itself is unchanged). It goes back to 60 once the game has been busy (not waiting in
 // game thread's CPU time) under 45% of the time for three seconds: full rate then needs at most twice that.
-// Off with the fixed 30 FPS option, and in headless test races unless MKW100_TEST_ADAPTIVE is set.
+// Off in races that half_pictures_from halves anyway, and in headless test races unless MKW100_TEST_ADAPTIVE is set.
 void LocalVs::AdaptiveFramerate(CpuContext* ctx) {
     using namespace local_vs_detail;
     using Clock = std::chrono::steady_clock;
@@ -2091,7 +2100,7 @@ void LocalVs::AdaptiveFramerate(CpuContext* ctx) {
     static uint64_t cpuStart = 0;
     static const bool test = std::getenv("MKW100_TEST_ADAPTIVE") != nullptr;
     if (g_framerateForced) return;
-    if (!adaptiveFps.load() || (BootRace::Scripted() ? !test : thirtyFps.load()) || RaceCount() <= 12 ||
+    if (!adaptiveFps.load() || (BootRace::Scripted() && !test) || g_framerateFixed || RaceCount() <= 12 ||
         g_framerateScene == 0)
         return;
     const auto now = Clock::now();

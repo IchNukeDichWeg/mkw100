@@ -64,6 +64,8 @@ constexpr uint32_t kSteerEvery = 10;           // race frames between two looks 
 constexpr float kSoon = 25.0f;                 // frames ahead
 constexpr float kFast = 40.0f;                 // units a frame; slower ones do not fall by driving
 constexpr uint32_t kMostSteers = 60;           // looks a frame
+constexpr float kSamePlace = 500.0f;           // stuck again so close to the last time, and so soon (frames; it gives up every 8
+constexpr uint32_t kSameTry = 900;             // seconds): trying again did not help
 
 struct Point {
     StartGrid::Place at;
@@ -80,6 +82,9 @@ std::vector<uint32_t> g_steerFrame;
 float g_lap = 0;
 uint32_t g_raceinfo = 0, g_looked = 0, g_behindWall = 0, g_given = 0;
 MKW_SAVE_STATE(g_points, g_racers, g_lap, g_raceinfo, g_looked, g_behindWall, g_given, g_steerFrom, g_steerFrame);
+struct Stuck { StartGrid::Place at{}; uint32_t frame = 0; };
+std::optional<Stuck> g_ownStuck;  // where and when your racer last tried again to get free (CpuWay_StuckGoesBack)
+MKW_SAVE_STATE(g_ownStuck);
 
 bool Ram(uint32_t a) { return Memory::IsObjectRam(a); }
 float Flat(const StartGrid::Place& a, const StartGrid::Place& b) { return std::hypot(a.x - b.x, a.z - b.z); }
@@ -375,6 +380,7 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     static const bool off = [] { const char* t = std::getenv("MKW100_TEST_CPU_WAY"); return t && t[0] == '0'; }();
     static const bool none = [] { const char* t = std::getenv("MKW100_TEST_CPU_WAY"); return t && t[0] == 'n'; }();
     static const bool counts = std::getenv("MKW100_TEST_DRIVERS") != nullptr;
+    if (Memory::Read32(raceinfo + 0x28) != 2) cw::g_ownStuck.reset();  // from an earlier race
     const bool careful = LocalVs::CarefulCpus() && !Netplay::Active();
     if ((!WideBytes::Enabled() || none) && !careful && !counts) return;
     if (Memory::Read32(raceinfo + 0x28) != 2) { cw::g_raceinfo = 0; return; }
@@ -468,7 +474,8 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
 // free for 10 (AI vtable 0x808CB678; 0x807456C0 is how that step of its driver begins, at +0x90 of the driver; +0x64 is the one that tries to get
 // free, +4 the step to go to next). For the player's own racer with the computer driving (--race-cpu, "Driver: computer") it looks like a
 // fault: it stands on the road and is taken away (the user, 29.12.2026, Bowser's Castle with 5,000 racers). It tries to get free again
-// instead, as often as it takes. MKW100_TEST_STUCK_BACK=1 leaves it to the game, to compare.
+// instead. Stuck once more in the same place, it goes back like the others: on DK's Jungle Parkway with 255 racers it stood at one wall
+// from frame 1680 to the end of the race and tried 11 times (30.12.2026). MKW100_TEST_STUCK_BACK=1 leaves it to the game, to compare.
 extern "C" void CpuWay_StuckGoesBack_807456c0(CpuContext* ctx) {
     namespace cw = cpu_way;
     static const bool game = std::getenv("MKW100_TEST_STUCK_BACK") != nullptr;
@@ -478,6 +485,19 @@ extern "C" void CpuWay_StuckGoesBack_807456c0(CpuContext* ctx) {
         const uint32_t kart = cw::Ram(karts) ? Memory::Read32(karts) : 0;
         const uint32_t owner = Memory::Read32(driver + 0xBC), link = cw::Ram(owner) ? Memory::Read32(owner) : 0;
         if (cw::Ram(kart) && cw::Ram(link) && Memory::Read32(link) == Memory::Read32(kart)) {
+            const uint32_t raceinfo = Memory::Read32(0x809BD730), frame = cw::Ram(raceinfo) ? Memory::Read32(raceinfo + 0x20) : 0;
+            const uint32_t ai = Memory::Read32(cw::kAiManager), holder = cw::Ram(ai) ? Memory::Read32(ai + 0x88) : 0;
+            const cw::Kart own = cw::Ram(holder) ? cw::KartOf(karts, holder, 0) : cw::Kart{};
+            const StartGrid::Place at = own.state != 0 ? cw::PlaceOf(own) : StartGrid::Place{};
+            const bool again = own.state != 0 && cw::g_ownStuck && frame - cw::g_ownStuck->frame <= cw::kSameTry &&
+                               cw::Flat(cw::g_ownStuck->at, at) < cw::kSamePlace;
+            cw::g_ownStuck.reset();
+            if (again) {
+                RT_LOGF("drivers", "your racer is stuck in the same place again: it goes back\n");
+                MKW_GUEST_NEXT(807456C0)(ctx);
+                return;
+            }
+            cw::g_ownStuck = cw::Stuck{at, frame};
             for (const uint32_t counter : {0xE4u, 0xE8u, 0xECu, 0xF0u, 0xF4u, 0xF8u}) Memory::Write32(driver + counter, 0);
             Memory::Write32(driver + 4, driver + 0x64);
             RT_LOGF("drivers", "your racer is stuck: it tries again to get free, not sent back\n");

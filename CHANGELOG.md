@@ -32,6 +32,7 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - Results list: the D-pad scrolls with Retro Rewind and similar packs too, and keeps scrolling while held.
 - Installing no longer stops when a security notice is published for one of the build tools.
 - Mac: the packaged app lacked files that the game needs to start.
+- Gecko codes: a code with a damaged or missing line is left out completely, with a message that names the line.
 - "The computer drives for me" (F9) dodges POW Blocks now, as the game's own computer racers do.
 - In big races, racers who start inside an item box could get lightning right at GO. Now the game's 30 seconds without it count for them too.
 - Computer racers of one chosen character with "Any vehicle" get all 12 vehicles of their weight, not only the standard kart and the standard bike.

@@ -686,7 +686,7 @@ friend room's page) until the race was over. Now it watches the race:
   live-m (frame 6720), join-cover-b (2040, before it caught up or switched racers) and joinlate-b
   (2400); other watch runs agreed at every check. Only the watcher's view of that race (and its
   results) are wrong; its next race starts from the host's Start and agreed every time.
-  19.12.2026: desyncs came on hazard courses (0x19 GBA Bowser Castle 3, 0x1B GCN Mario Circuit),
+  19.12.2026: desyncs came on hazard courses (0x19 SNES Ghost Valley 2, 0x1B N64 Sherbet Land),
   not on 0x09. course-1b (f3 with `MKW100_NETPLAY_TEST_COURSE=0x1B`, trace every 10 frames, joined
   at 255, caught up at 2577): the first difference was at frame 1940 and in one CPU only (racer 8,
   lap 1 at (-24366, 26234)), which slowed sharply in the racers' games as if hit, and drove on at

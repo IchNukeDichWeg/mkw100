@@ -176,9 +176,9 @@ void EffectsAhead_Begin(CpuContext* ctx) {
 }
 
 // For a kart that is not left out.
-void EffectsAhead_PlayerUpdate(CpuContext* ctx) {
+void EffectsAhead_PlayerUpdate(CpuContext* ctx, void (*original)(CpuContext*)) {
     if (!g_effectsAheadOn || g_effectsAheadPlace >= g_effectsAheadRun.size() || g_effectsAheadRun.back() >= kEffectsAheadMost) {
-        MKW_GUEST_NEXT(80693D84)(ctx);
+        original(ctx);
         return;
     }
     const uint32_t player = ctx->gpr[3];
@@ -191,7 +191,7 @@ void EffectsAhead_PlayerUpdate(CpuContext* ctx) {
         const EffectsAheadKart& next = g_effectsAheadKarts[g_effectsAheadRun[ahead]];
         for (uint32_t i = half; i < next.count; i += 2) __builtin_prefetch(next.lines[i]);
     }
-    MKW_GUEST_NEXT(80693D84)(ctx);  // first: now everything looked at below is at hand
+    original(ctx);  // first: now everything looked at below is at hand
     if (place >= g_effectsAheadKarts.size()) g_effectsAheadKarts.resize(place + 1);
     EffectsAheadKart& kart = g_effectsAheadKarts[place];
     if (kart.player == player && (place + g_effectsAheadStep) % kEffectsAheadAgain != 0) return;

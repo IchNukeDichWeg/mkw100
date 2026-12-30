@@ -463,7 +463,7 @@ extern "C" void ScnMgr_SwitchScnRoot_805635e4(CpuContext* ctx) {
     if (!FastRaceScene(mgr)) {
         // A race's last step may have left its list of shared models. During a race other scenes come here too: leave it to them.
         if (!LocalVs::LargeField()) KartBatch::EndFrame();
-        ModelUpdate_SwitchScnRoot(ctx);
+        ModelUpdate_SwitchScnRoot(ctx, MKW_GUEST_NEXT(805635E4));
         return;
     }
     Audio_HLE_PollDeferred();
@@ -494,7 +494,7 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
         (Memory::Read8(0x802A40E9) && Memory::Read8(0x802A40E8)) ||
         MemoryInline::FlatRead32(0x808B4BF0) != 1 || int32_t(MemoryInline::FlatRead32(0x809C186C)) <= 0) {
         if (!LocalVs::LargeField()) KartBatch::EndFrame();
-        ModelLists_UpdateScnRoot(ctx);
+        ModelLists_UpdateScnRoot(ctx, MKW_GUEST_NEXT(80562888));
         return;
     }
     Audio_HLE_PollDeferred();

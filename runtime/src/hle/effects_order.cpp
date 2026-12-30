@@ -246,7 +246,7 @@ extern "C" void EffectsOrder_PlayerUpdate_80693d84(CpuContext* ctx) {
         if (trace) TraceThunderEffects(holder);
         return;
     }
-    EffectsAhead_PlayerUpdate(ctx);
+    EffectsAhead_PlayerUpdate(ctx, MKW_GUEST_NEXT(80693D84));
     if (trace) TraceThunderEffects(holder);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80693D84, EffectsOrder_PlayerUpdate_80693d84, "EffectsOrder_PlayerUpdate_80693d84");

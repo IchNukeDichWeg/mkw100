@@ -72,25 +72,25 @@ uint32_t g_modelUpdateStep = 0;
 }  // namespace
 
 // ScnMgr::SwitchScnRoot(this), once per step: from scene_groups.cpp, which switches the largest races' models itself
-void ModelUpdate_SwitchScnRoot(CpuContext* ctx) {
+void ModelUpdate_SwitchScnRoot(CpuContext* ctx, void (*next)(CpuContext*)) {
     static const bool old = std::getenv("MKW100_TEST_OLD_LOOPS") != nullptr;
     ++g_modelUpdateStep;
     g_modelUpdatePlace = 0;
     g_modelUpdateOn = !old;
-    MKW_GUEST_NEXT(805635E4)(ctx);
+    next(ctx);
     g_modelUpdateOn = false;
 }
 
 // ModelDirector::Update(this, which of its two scenes), from gx/gx_models.cpp
-void ModelUpdate_Update(CpuContext* ctx) {
-    if (!g_modelUpdateOn || g_modelUpdatePlace >= kModelUpdateMost) { MKW_GUEST_NEXT(8055D23C)(ctx); return; }
+void ModelUpdate_Update(CpuContext* ctx, void (*original)(CpuContext*)) {
+    if (!g_modelUpdateOn || g_modelUpdatePlace >= kModelUpdateMost) { original(ctx); return; }
     const uint32_t model = ctx->gpr[3];
     const size_t place = g_modelUpdatePlace++;
     if (place + kModelUpdatePlaces < g_modelUpdateAhead.size()) {
         const ModelUpdateAhead& next = g_modelUpdateAhead[place + kModelUpdatePlaces];
         for (uint32_t i = 0; i < next.count; ++i) __builtin_prefetch(next.lines[i]);
     }
-    MKW_GUEST_NEXT(8055D23C)(ctx);  // first: now everything looked at below is at hand
+    original(ctx);  // first: now everything looked at below is at hand
     if (place >= g_modelUpdateAhead.size()) g_modelUpdateAhead.resize(place + 1);
     ModelUpdateAhead& own = g_modelUpdateAhead[place];
     if (own.model == model && (uint32_t(place) + g_modelUpdateStep) % kModelUpdateAgain != 0) return;

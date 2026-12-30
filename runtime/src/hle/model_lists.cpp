@@ -151,7 +151,7 @@ void ModelList_VerifyLeft(CpuContext* ctx, uint32_t function, uint32_t model, ui
 }  // namespace
 
 // ScnMgr::UpdateScnRoot(this), from scene_groups.cpp
-void ModelLists_UpdateScnRoot(CpuContext* ctx) {
+void ModelLists_UpdateScnRoot(CpuContext* ctx, void (*next)(CpuContext*)) {
     static const bool old = std::getenv("MKW100_TEST_OLD_LOOPS") != nullptr;
     static const bool verify = std::getenv("MKW100_TEST_VERIFY_LOOPS") != nullptr;
     const uint32_t mgr = ctx->gpr[3];
@@ -159,7 +159,7 @@ void ModelLists_UpdateScnRoot(CpuContext* ctx) {
                                 ModelList_Changed(MKW_GADDR(8055D448)) || ModelList_Changed(MKW_GADDR(8055D554));
     static const uint32_t screensAt = ModelList_ScreensAddress();
     const uint32_t screens = screensAt != 0 ? Memory::Read32(screensAt) : ~0u;
-    if (old || changed || screens > 16) { MKW_GUEST_NEXT(80562888)(ctx); return; }
+    if (old || changed || screens > 16) { next(ctx); return; }
 
     const uint32_t system = MKW_GADDR(802A4080), director = MKW_GADDR(809C1868);
     // 30 FPS rendering, the step that is not drawn (RKSystem +0x68, +0x69)

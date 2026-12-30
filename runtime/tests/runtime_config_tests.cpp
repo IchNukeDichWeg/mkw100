@@ -278,6 +278,14 @@ int main() {
         if (!Require(!RuntimeConfigFile::CarryOverText(*text), "settings were carried over twice")) return 1;
         const auto again = RuntimeConfigFile::UpdateSettingText(*text, "local_vs", "scoring", "\"classic_spread\"");
         if (!Require(again && !RuntimeConfigFile::CarryOverText(*again), "an old value picked again did not stay")) return 1;
+        changed.clear();
+        const auto pictures = RuntimeConfigFile::CarryOverText("[local_vs]\ndefaults_seen = 1\nscoring = \"classic_spread\"\n"
+                                                               "half_pictures_from = 512\nadaptive_30fps = true\n", &changed);
+        if (!Require(pictures && changed == std::vector<std::string>{"local_vs.half_pictures_from", "local_vs.adaptive_30fps"},
+                     "a file from 1.2.0-beta1 did not follow the new picture defaults")) return 1;
+        changed.clear();
+        if (!Require(RuntimeConfigFile::CarryOverText("[local_vs]\ndefaults_seen = 1\nhalf_pictures_from = 300\nadaptive_30fps = false\n", &changed) &&
+                         changed.empty(), "a chosen picture setting did not stay")) return 1;
         if (!Require(RuntimeConfigFile::CarryOverText("").has_value(), "a file without settings got no mark")) return 1;
         if (!Require(!RuntimeConfigFile::CarryOverText("[local_vs\n"), "a broken file was not left alone")) return 1;
     }

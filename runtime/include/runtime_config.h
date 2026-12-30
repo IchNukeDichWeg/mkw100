@@ -929,12 +929,14 @@ inline std::string FormatString(std::string_view value) {
 // this file has been through; whoever picks the old value again after that keeps it.
 // Changed a default? Add a row with the next number and the OLD default.
 struct ChangedDefault { int number; std::string_view section, key, was; };
-inline constexpr std::array<ChangedDefault, 5> kChangedDefaults = {{
+inline constexpr std::array<ChangedDefault, 7> kChangedDefaults = {{
     {1, "local_vs", "scoring", "classic_spread"},  // now "steps"
     {1, "local_vs", "crowd", "through"},           // now "solid"
     {1, "local_vs", "item_distribution", "even"},  // now "generous"
     {1, "local_vs", "several_cores", "false"},     // now true
     {1, "chaos", "all_land", "0"},                 // now -1: on past 12 racers, offline
+    {2, "local_vs", "half_pictures_from", "512"},  // now 0: never
+    {2, "local_vs", "adaptive_30fps", "true"},     // now false
 }};
 
 // The file's text after that, or nullopt when there is nothing to change or it does not parse. `changed` gets the names.

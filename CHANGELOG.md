@@ -18,6 +18,8 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - **Fixed: your vehicle was missing in the course menu** between two races of a VS with 256 racers and more.
 - **Fixed: minimap icons beside the road** in races of 256 racers and more, when racers were hit. Hit icons also spin at their normal speed again, and drawing them takes less work.
 - **Knocked out, you hear the race on**: the music no longer stops, and a new leader no longer brings the place jingle in its lowest pitch.
+- **Every picture is drawn again**: both settings that leave out every second one are off by default. They stay in F10. If you never changed them, they switch off by themselves.
+- **The sound no longer stays late after a hitch**: what had piled up is played a little faster until it is gone.
 - **With the minimap off**, its icons cost nothing any more in races of 256 racers and more.
 - **F10 says plainly when a change needs a restart of the game**, in yellow: next to the racer count, at the setting, and at the bottom of the menu for as long as one is waiting.
 - **"Effects of far racers" is gone** from F10: leaving them out made races no faster. Every racer's dust and sparks are drawn again.
@@ -40,7 +42,7 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - **"OUT!" instead of "FINISH!"** on your screen when you are knocked out. A real finish still says "FINISH!".
 
 ### Changed
-- **30 pictures a second** only in races of 512 racers and more, no longer in all races past 12. The race itself stays at full speed. (F10, Screen and sound, Advanced, "Always every second picture")
+- **Every picture is drawn**, in races of any size. A big race can run slower than normal for it; 30 pictures a second, with the race closer to full speed, is a choice now, always or only when a race slows down. (F10, Screen and sound, Advanced, "Always every second picture" and "Every second picture when a race slows down"; both off by default)
 - **Names above the racers** are off in races of 256 racers and more, and only the 12 karts nearest to you, yours included, are heard there. (F10, Screen and sound)
 - **A new F10 menu**: eight groups instead of a bar with long lists, the racer count first and biggest, one short line for each setting, and its explanation and FPS cost at the bottom when you point at it. The technical ones are under "Advanced". It shows what you changed, can reset a group, and has a search. It works with mouse, keyboard and gamepad. Your settings stay as they are; `docs/mkw100/f10-menu.md` says where each one is now.
 - **Lightning, POW Blocks, Bloopers and blue shells** come out of your item boxes at the game's normal rate again past 12 racers. Computer racers still get them far less often. Offline.

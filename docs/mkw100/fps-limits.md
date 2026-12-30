@@ -94,7 +94,7 @@ It does not move, because these have a number of their own:
 
 | What | From | Setting |
 |---|---|---|
-| Every second picture | 512 | `[local_vs] half_pictures_from` |
+| Every second picture | never (512 in 1.2.0-beta1) | `[local_vs] half_pictures_from` |
 | Shadows of far racers not drawn | 512 | `[video] far_looks_from` |
 | Karts pass through each other in crowds, and past 1,100 units (3,000 without the shortcuts) | 600 | `kCrowdRacers`; everybody is solid below it |
 

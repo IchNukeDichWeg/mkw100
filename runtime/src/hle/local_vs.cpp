@@ -224,7 +224,7 @@ void Initialize() {
     local_vs_detail::unlocks = c.localVsUnlocks.value_or(true);
     local_vs_detail::diversity = c.localVsDiversity.value_or(true);
     local_vs_detail::halfPicturesFrom = std::clamp(int(c.localVsHalfPicturesFrom.value_or(kHalfPicturesFrom)), 0, int(PlayerSlots::kMaxPlayers));
-    local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(true);
+    local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(false);
     local_vs_detail::simplePlace = c.localVsSimplePlace.value_or(false);
     local_vs_detail::bigRaceNames = c.localVsBigRaceNames.value_or(false);
     KartWorkers::SetAllowed(c.localVsSeveralCores.value_or(true));
@@ -775,12 +775,12 @@ void BindSettings() {
     bind("results_scroll", SwitchSetting(resultsScroll, "results_scroll", false));
     bind("warnings", WordSetting(itemWarnings, "warnings", warningKeys, uint32_t(Warnings::Nearest)));
     bind("place_sound", SwitchSetting(placeSound, "place_sound", true));
-    bind("adaptive_30fps", SwitchSetting(adaptiveFps, "adaptive_30fps", true));
+    bind("adaptive_30fps", SwitchSetting(adaptiveFps, "adaptive_30fps", false));
     // The right end, a step past the most racers there are, is never (0 in the file).
     static constexpr int kNever = int(PlayerSlots::kMaxPlayers) + 1;
     bind("half_pictures_from", {.get = [] { const int from = halfPicturesFrom.load(); return from == 0 ? kNever : std::max(from, 13); },
                                 .set = [](int to) { halfPicturesFrom = to >= kNever ? 0 : to; SaveSetting("half_pictures_from", std::to_string(halfPicturesFrom.load())); },
-                                .normal = kHalfPicturesFrom, .low = 13, .high = kNever});
+                                .normal = kHalfPicturesFrom == 0 ? kNever : kHalfPicturesFrom, .low = 13, .high = kNever});
     bind("graphics_memory", {.get = [] { return GraphicsMemory(); },
                              .set = [](int to) {
                                  static constexpr std::array<const char*, 3> kModes{{"auto", "save", "full"}};
@@ -2077,7 +2077,8 @@ bool g_framerateHalf = false;     // as last set
 bool g_framerateAdapting = false; // AdaptiveFramerate's own call
 bool g_framerateForced = false;   // LocalVs::ForceHalfRate holds half rate
 bool g_framerateFixed = false;    // this race has enough racers for [local_vs] half_pictures_from
-MKW_SAVE_STATE(g_framerateScene, g_framerateHalf, g_framerateAdapting, g_framerateForced, g_framerateFixed);
+bool g_framerateSlow = false;     // half rate because this race got slow (AdaptiveFramerate)
+MKW_SAVE_STATE(g_framerateScene, g_framerateHalf, g_framerateAdapting, g_framerateForced, g_framerateFixed, g_framerateSlow);
 
 void SetSceneHalfRate(CpuContext* ctx, bool half) {
     const CpuContext saved = *ctx;
@@ -2112,6 +2113,7 @@ extern "C" void LocalVs_Framerate_8051af84(CpuContext* ctx) {
     }
     g_framerateScene = ctx->gpr[3];
     g_framerateHalf = ctx->gpr[4] != 0;
+    g_framerateSlow = false;
     MKW_GUEST_NEXT(8051AF84)(ctx);
 }
 
@@ -2131,6 +2133,11 @@ void LocalVs::AdaptiveFramerate(CpuContext* ctx) {
     static uint64_t cpuStart = 0;
     static const bool test = std::getenv("MKW100_TEST_ADAPTIVE") != nullptr;
     if (g_framerateForced) return;
+    if (g_framerateSlow && !adaptiveFps.load()) {  // switched off in the race
+        g_framerateSlow = false;
+        if (g_framerateHalf && g_framerateScene != 0) SetSceneHalfRate(ctx, false);
+        RT_LOGF("local-vs", "adaptive frame skip: switched off, back to 60\n");
+    }
     if (!adaptiveFps.load() || (BootRace::Scripted() && !test) || g_framerateFixed || RaceCount() <= 12 ||
         g_framerateScene == 0)
         return;
@@ -2163,6 +2170,7 @@ void LocalVs::AdaptiveFramerate(CpuContext* ctx) {
     RT_LOGF("local-vs", "adaptive frame skip: %s (%.1f frames/s, busy %.0f%%)\n",
             half ? "30 FPS rendering" : "back to 60", rate, busy * 100.0);
     SetSceneHalfRate(ctx, half);
+    g_framerateSlow = half;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8051AF84, LocalVs_Framerate_8051af84, "LocalVs_Framerate_8051af84");
 

@@ -418,6 +418,13 @@ public sealed class DiscExtractionTests : IDisposable
         var stage = Directory.CreateDirectory(Path.Combine(_root, ".extract-stage-99999999")).FullName;
         var tool = Path.Combine(_root, "nodtool");
         File.Copy("/bin/sleep", tool);
+        if (OperatingSystem.IsMacOS())
+        {
+            // macOS ends a copy of its own programs at once, unless the copy has a signature of its own.
+            using var sign = Process.Start(new ProcessStartInfo("/usr/bin/codesign", ["-f", "-s", "-", tool]) { UseShellExecute = false })!;
+            await sign.WaitForExitAsync();
+            Assert.Equal(0, sign.ExitCode);
+        }
         using var writer = Process.Start(new ProcessStartInfo(tool, "30") { UseShellExecute = false })!;
         try
         {

@@ -525,6 +525,12 @@ uint32_t BaseSkins::HeadPicture(CpuContext* ctx, uint32_t racer) {
     return picture;
 }
 
+uint32_t BaseSkins::HeadGroups() { return g_everyone ? uint32_t(g_dealt.size()) : 0; }
+uint32_t BaseSkins::HeadGroup(uint32_t racer) {
+    const Dealt* dealt = DealtTo(racer);
+    return dealt != nullptr ? uint32_t(dealt - g_dealt.data()) + 1 : 0;
+}
+
 std::filesystem::path BaseSkins::VoiceFolder() {
     if (!g_everyone && g_own.empty()) return {};
     const fs::path character = SourceFolder(BootSource());

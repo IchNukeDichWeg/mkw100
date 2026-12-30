@@ -35,7 +35,9 @@
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "kart_workers.h"
+#include "hle_stubs.h"
 #include "light_pool.h"
+#include "local_vs.h"
 #include "memory.h"
 #include "mod_build.h"
 #include "netplay.h"
@@ -93,7 +95,8 @@ int KartLoops_Threads() {
         const char* v = std::getenv("MKW100_TEST_KART_THREADS");
         return AccessTrace::kEnabled ? 1 : v == nullptr ? 0 : std::clamp(std::atoi(v), 1, 16);
     }();
-    static const int own = std::clamp(int(std::thread::hardware_concurrency()) / 2 - 1, 1, 6);
+    static const int available = int(std::thread::hardware_concurrency()) / 2 - 1;
+    const int own = std::clamp(available, 1, LocalVs::LargeField() ? 11 : 6);
     return forced != 0 ? forced : g_kartAllowed.load() ? own : 1;
 }
 // MKW100_TEST_KART_TRACE_PLAN=1 in the recorder build: the loops as a helper thread runs them, but on this one, in order; recorded
@@ -239,7 +242,7 @@ struct KartLoops_Shared {
     uint32_t hostFp;
 };
 KartLoops_Shared g_kartLoop;
-struct KartLoops_Helper {
+struct alignas(64) KartLoops_Helper {
     CpuContext ctx;
     std::optional<CpuContextScope> scope;
 };
@@ -274,35 +277,14 @@ struct KartLoops_Routes {
 };
 KartLoops_Routes g_kartRoutes;
 constexpr uint32_t KartLoops_AiMgr = 0x809C2BE8;       // AI::Manager*: racers +0x14, controllers +0x24, humans' +0x54, route +0x88
-uint32_t KartLoops_AiController(uint32_t ai, uint32_t field, uint32_t i) { return Memory::Read32(ai + MKW100_IndexScaled(4 * i, 1, 4) + field); }
-KartLoops_Route KartLoops_ReadRoute(uint32_t controller) {
-    const uint32_t point = Memory::Read32(controller + 0x14);
-    return {uint8_t(Memory::Read8(point + 0xA)), uint8_t(Memory::Read8(controller + 0x20)), Memory::ReadFloat32(point + 0x28)};
+uint32_t KartLoops_AiController(uint32_t ai, uint32_t field, uint32_t i) {
+    const uint32_t base = i < ArrayOverflow::kInlineSlots ? ai + 4 * i : ArrayOverflow::Window(ArrayOverflow::kClasses[0], i);
+    return MemoryInline::FlatRead32(base + field);
 }
-
-// False: the list is not one entry per racer in the racers' order.
-bool KartLoops_NoteRoutes(uint32_t count) {
-    KartLoops_Routes& r = g_kartRoutes;
-    r.holder = 0;
-    const uint32_t ai = Memory::Read32(KartLoops_AiMgr);
-    if (!Memory::IsObjectRam(ai)) return false;
-    const uint32_t holder = Memory::Read32(ai + 0x88);
-    if (!Memory::IsObjectRam(holder) || Memory::Read32(holder + 0x34) != count) return false;
-    r.controllers.resize(count);
-    r.before.resize(count);
-    r.after.resize(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        const uint32_t kartAi = KartLoops_AiController(ai, 0x24, i);
-        const uint32_t route = Memory::Read32(holder + MKW100_IndexScaled(4 * i, 3, 4) + 4);
-        if (!Memory::IsObjectRam(kartAi) || !Memory::IsObjectRam(route)) return false;
-        const uint32_t player = Memory::Read32(kartAi + 0x10);
-        const uint32_t driving = Memory::IsObjectRam(player) ? Memory::Read32(player + 0x144) : 0;
-        if (!Memory::IsObjectRam(driving) || Memory::Read32(driving + 0x3C) != route) return false;
-        r.controllers[i] = route;
-        r.before[i] = KartLoops_ReadRoute(route);
-    }
-    r.holder = holder;
-    return true;
+KartLoops_Route KartLoops_ReadRoute(uint32_t controller) {
+    using namespace MemoryInline;
+    const uint32_t point = FlatRead32(controller + 0x14);
+    return {FlatRead8(point + 0xA), FlatRead8(controller + 0x20), std::bit_cast<float>(FlatRead32(point + 0x28))};
 }
 
 // 0x8073C394(r3 holder, r4 the asking kart's route point) -> f1: how far from the road's middle to drive, a place nobody else at the
@@ -375,9 +357,10 @@ std::vector<uint32_t> g_kartStates;                                    // Kart s
 constexpr uint32_t kOwnStandIn = 0x5800;                               // a kart with nothing but that word: player, pointers, state
 thread_local bool t_kartDecides = false;
 void KartLoops_NoteStates(uint32_t players, uint32_t count) {
+    using MemoryInline::FlatRead32;
     g_kartStates.resize(count);
     for (uint32_t i = 0; i < count; ++i) {
-        g_kartStates[i] = Memory::Read32(Memory::Read32(Memory::Read32(Memory::Read32(players + 4 * i)) + 4) + 0xC);
+        g_kartStates[i] = FlatRead32(FlatRead32(FlatRead32(FlatRead32(players + 4 * i)) + 4) + 0xC);
     }
 }
 // Chaos option "bullets": more than one racer in a Bullet Bill. While there are fewer than that, the roulette finds nobody in one.
@@ -415,7 +398,7 @@ bool KartLoops_StandIn(CpuContext* ctx) {
 bool g_kartRecord = false;  // KartLoops_CheckPlan: this loop is recorded
 void KartLoops_Kart(void*, int thread, uint32_t kart) {
     CpuContext* ctx = thread == 0 ? g_kartGameCtx : &g_kartHelpers[thread].ctx;
-    ctx->gpr[3] = Memory::Read32(g_kartLoop.players + 4 * kart);
+    ctx->gpr[3] = MemoryInline::FlatRead32(g_kartLoop.players + 4 * kart);
     ctx->lr = g_kartLoop.returnAddress;
     if (g_kartRecord) AccessTrace::KartBegin(int(kart));
     g_kartLoop.call(ctx);
@@ -429,55 +412,74 @@ void KartLoops_AddPair(KartLoops_Pairs& pairs, uint32_t a, uint32_t b, uint32_t 
 }
 
 // The karts CPU drivers look at wherever they are, in the first loop only. fences: human drivers, whom every CPU looks at.
-void KartLoops_DriverPairs(uint32_t players, uint32_t count, KartLoops_Pairs& pairs, std::vector<uint32_t>& fences) {
-    const uint32_t ai = Memory::Read32(KartLoops_AiMgr);
+void KartLoops_DriverPairs(const std::vector<uint32_t>& status, uint32_t count, KartLoops_Pairs& pairs, std::vector<uint32_t>& fences) {
+    using MemoryInline::FlatRead32;
+    KartLoops_Routes& routes = g_kartRoutes;
+    routes.holder = 0;
+    const uint32_t ai = FlatRead32(KartLoops_AiMgr);
     if (!Memory::IsObjectRam(ai)) return;
-    const uint32_t all = Memory::Read32(ai + 0x14);
-    const auto racer = [](uint32_t link) { return WideBytes::Read(Memory::Read32(Memory::Read32(link)) + 0x10); };
-    const uint32_t humans = Memory::Read8(Memory::Read32(0x809BD728) + 0x26);  // Racedata: local players
+    const uint32_t all = FlatRead32(ai + 0x14);
+    // read routes in the same pass as rivals. parallel driving requires one route per racer in order.
+    const uint32_t holder = FlatRead32(ai + 0x88);
+    bool note = KartLoops_Parallel(0) && Memory::IsObjectRam(holder) && FlatRead32(holder + 0x34) == count;
+    if (note) {
+        routes.controllers.resize(count);
+        routes.before.resize(count);
+        routes.after.resize(count);
+    }
+    const auto racer = [](uint32_t link) { return WideBytes::Read(FlatRead32(FlatRead32(link)) + 0x10); };
+    const uint32_t humans = Memory::Read8(FlatRead32(0x809BD728) + 0x26);  // Racedata: local players
     for (uint32_t i = 0; i < humans; ++i) {
         const uint32_t human = KartLoops_AiController(ai, 0x54, i);
         if (human != 0 && racer(human) < count) fences.push_back(racer(human));
     }
-    if (humans == 0) for (uint32_t i = 0; i < 12; ++i) KartLoops_AddPair(pairs, Memory::Read32(ai + 0x98), i, count);  // 0x80729944
+    if (humans == 0) for (uint32_t i = 0; i < 12; ++i) KartLoops_AddPair(pairs, FlatRead32(ai + 0x98), i, count);  // 0x80729944
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t controller = KartLoops_AiController(ai, 0x24, i);
-        const uint32_t player = controller != 0 ? Memory::Read32(controller + 0x10) : 0;
-        if (!Memory::IsObjectRam(player)) continue;
+        const uint32_t player = Memory::IsObjectRam(controller) ? FlatRead32(controller + 0x10) : 0;
+        if (!Memory::IsObjectRam(player)) {
+            note = false;
+            continue;
+        }
+        const uint32_t driving = FlatRead32(player + 0x144);
+        if (note) {
+            const uint32_t base = i < ArrayOverflow::kInlineSlots ? holder + 4 * i : ArrayOverflow::Window(ArrayOverflow::kClasses[2], i);
+            const uint32_t route = FlatRead32(base + 4);
+            note = Memory::IsObjectRam(route) && Memory::IsObjectRam(driving) && FlatRead32(driving + 0x3C) == route;
+            if (note) {
+                routes.controllers[i] = route;
+                routes.before[i] = KartLoops_ReadRoute(route);
+            }
+        }
         const auto nextTwo = [&](uint32_t at) {
             for (const uint32_t other : {at, all != 0 ? (at + 1) % all : at}) KartLoops_AddPair(pairs, i, other, count);
         };
         // The kinds of AI::Player differ in what they have there; these two name an object whose first field is the controller.
         const auto of = [&](uint32_t object, uint32_t field) {
-            const uint32_t owner = Memory::IsObjectRam(object) ? Memory::Read32(object + field) : 0;
-            return Memory::IsObjectRam(owner) && Memory::Read32(owner) == controller;
+            const uint32_t owner = Memory::IsObjectRam(object) ? FlatRead32(object + field) : 0;
+            return Memory::IsObjectRam(owner) && FlatRead32(owner) == controller;
         };
-        const uint32_t character = Memory::Read32(player + 0x158);
+        const uint32_t character = FlatRead32(player + 0x158);
         if (of(character, 0x1F0)) {  // AI::Character: a rival to look at
-            if (const uint32_t rival = Memory::Read32(character + 0x1F8); rival != 0) KartLoops_AddPair(pairs, i, racer(rival), count);
-            nextTwo(Memory::Read32(character + 0x204));
+            if (const uint32_t rival = FlatRead32(character + 0x1F8); rival != 0) KartLoops_AddPair(pairs, i, racer(rival), count);
+            nextTwo(FlatRead32(character + 0x204));
         }
-        const uint32_t status = Memory::Read32(Memory::Read32(Memory::Read32(Memory::Read32(players + 4 * i)) + 4) + 0xC);
-        const uint32_t driving = Memory::Read32(player + 0x144);
-        if ((status & 0x20008000) != 0 && Memory::IsObjectRam(driving)) {  // with a star or as a mega: karts to run into (0x80726E78)
-            const uint32_t aim = Memory::Read32(driving + 0x48);
-            if (of(aim, 0x114)) nextTwo(Memory::Read32(aim + 0x154));
+        if ((status[i] & 0x20008000) != 0 && Memory::IsObjectRam(driving)) {  // with a star or as a mega: karts to run into (0x80726E78)
+            const uint32_t aim = FlatRead32(driving + 0x48);
+            if (of(aim, 0x114)) nextTwo(FlatRead32(aim + 0x154));
         }
     }
+    if (note) routes.holder = holder;
 }
 
+struct KartLoops_Inputs {
+    std::vector<uint32_t> units, status, inked;
+};
+
 // Karts that share a light change its darkness in turn while one of them has ink on it (Kart::Movement::UpdateCharacterInk).
-void KartLoops_InkPairs(uint32_t players, uint32_t count, KartLoops_Pairs& pairs) {
-    static std::vector<uint32_t> inked;                       // lights
+void KartLoops_InkPairs(uint32_t players, uint32_t count, std::vector<uint32_t>& inked, KartLoops_Pairs& pairs) {
     static std::vector<std::pair<uint32_t, uint32_t>> owners;  // light, kart
-    inked.clear();
     const auto pointersOf = [&](uint32_t i) { return Memory::Read32(Memory::Read32(players + 4 * i)); };
-    for (uint32_t i = 0; i < count; ++i) {
-        const uint32_t p = pointersOf(i);
-        if ((Memory::Read32(Memory::Read32(p + 4) + 0xC) & 0x10000000) != 0 || Memory::Read8(Memory::Read32(p + 0x28) + 0x190) != 0) {
-            inked.push_back(Memory::Read32(p + 0x44));
-        }
-    }
     if (inked.empty()) return;
     std::sort(inked.begin(), inked.end());
     owners.clear();
@@ -504,29 +506,36 @@ void KartLoops_Neighbours(KartLoops_Pairs& pairs, uint32_t count) {
     }
 }
 
-void KartLoops_FillPlan(KartWorkers::Plan& plan, KartLoops_Pairs& pairs, uint32_t count) {
-    std::sort(pairs.begin(), pairs.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second < b.second : a.first < b.first; });
-    pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
-    plan.first.assign(count + 1, 0);
+void KartLoops_FillPlan(KartWorkers::Plan& plan, const KartLoops_Pairs& pairs, uint32_t count) {
+    // bucket by waiting kart, then compact duplicate dependencies within each bucket.
+    plan.first.assign(count + 2, 0);
+    for (const auto& pair : pairs) ++plan.first[pair.second + 2];
+    for (uint32_t i = 0; i < count; ++i) plan.first[i + 2] += plan.first[i + 1];
     plan.waits.resize(pairs.size());
-    for (size_t p = 0; p < pairs.size(); ++p) {
-        ++plan.first[pairs[p].second + 1];
-        plan.waits[p] = pairs[p].first;
+    for (const auto& [a, b] : pairs) plan.waits[plan.first[b + 1]++] = a;
+    plan.first.pop_back();
+    static std::vector<uint32_t> seen;
+    seen.assign(count, count);
+    uint32_t out = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t begin = std::exchange(plan.first[i], out);
+        for (uint32_t p = begin; p < plan.first[i + 1]; ++p) {
+            const uint32_t other = plan.waits[p];
+            if (std::exchange(seen[other], i) != i) plan.waits[out++] = other;
+        }
     }
-    for (uint32_t i = 0; i < count; ++i) plan.first[i + 1] += plan.first[i];
+    plan.first[count] = out;
+    plan.waits.resize(out);
     std::sort(plan.fences.begin(), plan.fences.end());
     plan.fences.erase(std::unique(plan.fences.begin(), plan.fences.end()), plan.fences.end());
 }
 
 // Who waits for whom this frame, per loop. The boxes the search uses do not change in either.
 struct KartLoops_Plans { KartWorkers::Plan drive, physics; };
-KartLoops_Plans& KartLoops_MakePlans(uint32_t players, uint32_t count) {
+KartLoops_Plans& KartLoops_MakePlans(uint32_t players, uint32_t count, KartLoops_Inputs& inputs) {
     static KartLoops_Plans plans;
-    static std::vector<uint32_t> units;
     static KartLoops_Pairs pairs;
-    units.assign(count, 0);
-    for (uint32_t i = 0; i < count; ++i) units[i] = Memory::Read32(Memory::Read32(Memory::Read32(players + 4 * i)) + 0x4C);
-    EntityManager_KartPairs(units, pairs);
+    EntityManager_KartPairs(inputs.units, pairs);
     KartLoops_Neighbours(pairs, count);
     plans.physics.fences.clear();
     KartLoops_FillPlan(plans.physics, pairs, count);
@@ -536,8 +545,8 @@ KartLoops_Plans& KartLoops_MakePlans(uint32_t players, uint32_t count) {
         const uint32_t looks = uint32_t(std::countl_zero(Memory::Read32(info + 0x38)));  // compared with the whole id (wtrunc site)
         if (looks < count) plans.drive.fences.push_back(looks);
     }
-    KartLoops_DriverPairs(players, count, pairs, plans.drive.fences);
-    KartLoops_InkPairs(players, count, pairs);
+    KartLoops_DriverPairs(inputs.status, count, pairs, plans.drive.fences);
+    KartLoops_InkPairs(players, count, inputs.inked, pairs);
     KartLoops_FillPlan(plans.drive, pairs, count);
     return plans;
 }
@@ -684,7 +693,8 @@ bool KartLoops_Update(CpuContext* ctx) {
     }();
     if (static uint32_t frames = 0; switchEvery != 0 && ++frames % switchEvery == 0) KartWorkers::SetAllowed(!KartWorkers::Allowed());
     const uint32_t mgr = ctx->gpr[3];
-    const bool parallel = KartLoops_MayShare(WideBytes::Read(mgr + KartLoops_Count));
+    const uint32_t count = WideBytes::Read(mgr + KartLoops_Count);
+    const bool parallel = KartLoops_MayShare(count);
     if (static int told = 0; parallel && told != KartLoops_Threads()) {
         told = KartLoops_Threads();
         RT_LOGF("kart-loops", "karts run on %d threads\n", told);
@@ -700,20 +710,35 @@ bool KartLoops_Update(CpuContext* ctx) {
     ctx->gpr[1] = callerSp - KartLoops_FrameSize;
 
     const uint32_t players = Memory::Read32(mgr + KartLoops_Players);
-    for (uint32_t i = 0; i < WideBytes::Read(mgr + KartLoops_Count); ++i) {
-        const uint32_t pointers = Memory::Read32(Memory::Read32(players + 4 * i));  // Kart::Link accessor
-        Memory::Write16(Memory::Read32(pointers + 4) + 0x84, 0);
-        const uint32_t collision = Memory::Read32(pointers + 0x30);
-        for (uint32_t o = 0x30; o <= 0x44; o += 4) Memory::Write32(collision + o, 0);  // six floats, 0.0
+    static KartLoops_Inputs inputs;
+    if (parallel) {
+        inputs.units.resize(count);
+        inputs.status.resize(count);
+        inputs.inked.clear();
+    }
+    using MemoryInline::FlatRead32;
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t pointers = FlatRead32(FlatRead32(players + 4 * i));  // Kart::Link accessor
+        const uint32_t state = FlatRead32(pointers + 4);
+        MemoryInline::FlatWrite16(state + 0x84, 0);
+        // collect plan inputs while the kart and state are already in cache.
+        if (parallel) {
+            inputs.units[i] = FlatRead32(pointers + 0x4C);
+            inputs.status[i] = FlatRead32(state + 0xC);
+            if ((inputs.status[i] & 0x10000000) != 0 || MemoryInline::FlatRead8(FlatRead32(pointers + 0x28) + 0x190) != 0) {
+                inputs.inked.push_back(FlatRead32(pointers + 0x44));
+            }
+        }
+        const uint32_t collision = FlatRead32(pointers + 0x30);
+        for (uint32_t o = 0x30; o <= 0x44; o += 4) MemoryInline::FlatWrite32(collision + o, 0);  // six floats, 0.0
     }
 
-    const uint32_t count = WideBytes::Read(mgr + KartLoops_Count);
     // Through the dispatch, so that a native wrapper at either address runs (knockout.cpp skips karts that are out).
     const auto sub = [](CpuContext* c) { InvokeIndirectCpu(MKW_GADDR(8058EEB4), c); };
     const auto update2 = [](CpuContext* c) { InvokeIndirectCpu(MKW_GADDR(8058EEBC), c); };
     const auto from = std::chrono::steady_clock::now();
-    const KartLoops_Plans* plans = parallel ? &KartLoops_MakePlans(players, count) : nullptr;
-    const bool drive = plans != nullptr && KartLoops_Parallel(0) && KartLoops_NoteRoutes(count);
+    const KartLoops_Plans* plans = parallel ? &KartLoops_MakePlans(players, count, inputs) : nullptr;
+    const bool drive = plans != nullptr && g_kartRoutes.holder != 0;
     if (static bool told = false; plans != nullptr && KartLoops_Parallel(0) && !drive && !told) {
         told = true;
         RT_LOGF("kart-loops", "the drivers' route list is not one entry per racer: driving stays on one thread\n");
@@ -725,6 +750,7 @@ bool KartLoops_Update(CpuContext* ctx) {
     if (plans != nullptr && KartLoops_Parallel(1)) KartLoops_RunParallel(ctx, mgr, plans->physics, 0x805900B0u, update2, 1, record);
     else KartLoops_ForEach(ctx, mgr, record, 1, 0x805900B0u, update2);
     KartSums_Note(1, players, count);
+    if (count >= 512 && LocalVs::LargeField()) Audio_HLE_PollDeferred();
     ScnGroups_Check();
     if (plans != nullptr) KartLoops_Report(*plans, count, planSeconds);
 

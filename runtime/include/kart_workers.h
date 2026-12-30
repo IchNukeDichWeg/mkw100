@@ -2,13 +2,14 @@
 
 // mkw100: karts of one update loop on several threads, with the result of the game's order.
 //
-// Karts are handed out in the game's order. A kart starts once every lower-numbered kart it can touch is done (the plan's `waits`),
+// in large races a worker may take a ready kart ahead of a blocked one.
+// a kart starts once every lower-numbered kart it can touch is done (the plan's `waits`),
 // so it finds exactly what it finds when they run one after another: karts it can touch below it updated, the ones above it not yet,
 // because those wait for it in turn. Karts out of each other's reach run at the same time.
 //  - A "fence" kart runs alone: all below it are done, all above it start after it (it looks at every kart).
 //  - WaitForEarlier: the running kart goes on once all below it are done, for the few things all karts share whose order matters
 //    (random numbers, sounds, effects). Two karts are never past it at the same time as long as both call it first.
-// No deadlock is possible: a kart only ever waits for lower numbers, and the lowest one running waits for nobody.
+// a kart only waits for lower numbers. the first unfinished kart is always ready or running.
 
 #include <cstdint>
 #include <vector>

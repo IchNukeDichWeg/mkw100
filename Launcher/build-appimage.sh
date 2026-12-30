@@ -118,15 +118,16 @@ chmod +x "$appdir/usr/bin/wiicompiled-setup"
 echo "Publishing the translator (self-contained $dotnet_rid)..."
 translator_publish_tmp="$workspace/Launcher/artifacts/appimage-build/publish-translator"
 rm -rf "$translator_publish_tmp"
+# ReadyToRun skips most of each build step's JIT warm-up; the AppImage itself is compressed.
 dotnet publish "$workspace/translator/src/Translator.Cli" -c Release -r "$dotnet_rid" \
-    --self-contained -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true \
+    --self-contained -p:PublishSingleFile=true -p:PublishReadyToRun=true \
     -o "$translator_publish_tmp"
 cp "$translator_publish_tmp/Translator.Cli" "$appdir/usr/bin/translator-cli"
 chmod +x "$appdir/usr/bin/translator-cli"
 
 # Resolved via the shared WiiCompiled.Setup.Common.Cli helper (also used by Build-Installer.ps1 on
 # Windows) rather than a second curl/version-pin copy here: it downloads and caches the same way
-# NodToolProvider.cs always does (Launcher/artifacts/nodtool), so there is exactly one place that
+# NodToolProvider.cs always does (Launcher/artifacts/nodtool-<version>), so there is exactly one place that
 # knows the nodtool version/URL/platform-asset mapping.
 echo "Resolving nodtool..."
 nodtool_path=$(dotnet run --project "$workspace/Launcher/WiiCompiled.Setup.Common.Cli" -c Release -- \
@@ -234,6 +235,14 @@ else
     date -u +%s > "$appdir/workspace/.bundle-version"
 fi
 
+# Content hashes and sizes of the bundled workspace (never mtimes), so AppRun's mkw_sync_tree only
+# compares cache files that may have changed. Written last, once the snapshot is final.
+# shellcheck source=build-cache.sh
+source "$script_dir/build-cache.sh"
+echo "Writing the workspace sync manifest..."
+mkw_write_sync_manifest "$appdir/workspace" ||
+    { echo "build-appimage.sh: the workspace sync manifest could not be written" >&2; exit 1; }
+
 echo "Writing AppRun..."
 cat > "$appdir/AppRun" <<'APPRUN'
 #!/bin/bash
@@ -288,33 +297,7 @@ Categories=Game;
 Terminal=true
 DESKTOP
 
-# No WiiCompiled logo/icon asset exists anywhere in this repo yet. appimagetool refuses to package
-# without one, so this is a minimal solid-color placeholder - a one-line swap for real branding
-# later (just replace this generated file with a real wiicompiled-setup.png before packaging).
-python3 - "$appdir/wiicompiled-setup.png" <<'PY'
-import struct
-import sys
-import zlib
-
-path = sys.argv[1]
-
-
-def chunk(tag: bytes, data: bytes) -> bytes:
-    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
-
-
-width = height = 256
-row = b"\x00" + bytes([0x3A, 0x5F, 0x8F, 0xFF]) * width  # filter byte + opaque blue-grey pixels
-raw = row * height
-ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
-idat = zlib.compress(raw, 9)
-
-with open(path, "wb") as handle:
-    handle.write(b"\x89PNG\r\n\x1a\n")
-    handle.write(chunk(b"IHDR", ihdr))
-    handle.write(chunk(b"IDAT", idat))
-    handle.write(chunk(b"IEND", b""))
-PY
+cp "$workspace/runtime/resources/WiiCompiled.png" "$appdir/wiicompiled-setup.png"
 
 echo "Resolving appimagetool..."
 appimagetool="$appimagetool_override"
@@ -329,6 +312,15 @@ if [[ -z "$appimagetool" ]]; then
             -o "$appimagetool"
         chmod +x "$appimagetool"
     fi
+fi
+
+# The setup's product-currency check identifies this exact toolkit (installer, translator,
+# toolchain, native prebuilt package and workspace snapshot) by this manifest. It must cover the
+# final AppDir, so it is written after everything else is staged. Without it the setup simply
+# always rebuilds, so a third-party file name it cannot represent only costs that fast path.
+echo "Writing the toolkit manifest..."
+if ! mkw_write_sync_manifest "$appdir" .mkw-toolkit-manifest; then
+    echo "build-appimage.sh: warning: the toolkit manifest could not be written; installs will always rebuild" >&2
 fi
 
 mkdir -p "$output_dir"

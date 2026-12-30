@@ -2,6 +2,7 @@
 #include "local_vs.h"
 #include "netplay_panel.h"
 #include "hle/mod_build.h"
+#include "settings_scale.h"
 #include "gx_worker.h"
 #include "audio_backend.h"
 #include "aurora_events.h"
@@ -11,12 +12,15 @@
 #include "input_bindings.h"
 #include "motion_trick.h"
 #include "game_graphics_options.h"
+#include "hle_stubs.h"
 #include "music_attenuation.h"
 #include "race_recorder.h"
 #include "hle/chaos.h"
 #include "hle/knockout.h"
 #include "hle/race_display.h"
 #include "hle/race_studio.h"
+#include "perf_stats.h"
+#include "pacing_warning.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "save_state.h"
@@ -48,6 +52,7 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 #define WIN32_LEAN_AND_MEAN
@@ -111,16 +116,9 @@ bool g_audioMuted = RuntimeConfigFile::AudioMuted(false);
 int32_t g_muteHotkey = RuntimeConfigFile::MuteHotkey(SDL_SCANCODE_BACKSLASH);
 bool g_audioMixWorker = RuntimeConfigFile::AudioMixWorkerEnabled(true);
 bool g_attenuateMusicWhenMediaPlays = RuntimeConfigFile::AttenuateMusicWhenMediaPlays(false);
-int g_frameInterpolationMode = [] {
-    switch (RuntimeConfigFile::FrameInterpolationFps(0)) {
-    case 120:
-        return 1;
-    case 180:
-        return 2;
-    default:
-        return 0;
-    }
-}();
+// Pictures per second: 0 for the game's own 60, 1 for as many as the display shows, or a number of one's own.
+uint32_t g_frameRate = RuntimeConfigFile::FrameInterpolationFps(0);
+uint32_t g_picturesAhead = RuntimeConfigFile::FrameInterpolationAhead(0);
 int g_displayMode = [] {
     const std::string mode = RuntimeConfigFile::DisplayMode("windowed");
     if (mode == "borderless") {
@@ -137,6 +135,11 @@ bool g_disableCopyFilter = RuntimeConfigFile::DisableCopyFilter(true);
 bool g_showFps = RuntimeConfigFile::ShowFps(true);
 bool g_lowDetailCpus = RuntimeConfigFile::LowDetailCpus(true);
 bool g_lowDetailCourse = RuntimeConfigFile::LowDetailCourse(false);
+// The debug overlay is a hidden option: only `[video] debug_options = true` shows it, and without
+// that it stays off even if debug_overlay was saved as true earlier.
+const bool g_debugOptions = RuntimeConfigFile::DebugOptions(false);
+bool g_debugOverlay = g_debugOptions && RuntimeConfigFile::DebugOverlay(false);
+bool g_lateTickStart = RuntimeConfigFile::LateTickStart(false);
 bool g_forceAspect = RuntimeConfigFile::ForceAspectEnabled();
 bool g_widescreen = RuntimeConfigFile::WidescreenEnabled(true);
 #if defined(__APPLE__)
@@ -185,27 +188,16 @@ constexpr std::array<ResolutionItem, 8> kResolutions = {{
     {"3x", 3.0f}, {"4x", 4.0f}, {"6x", 6.0f}, {"8x", 8.0f},
 }};
 
-constexpr std::array<uint32_t, 3> kFrameInterpolationTargetFps{0, 120, 180};
+constexpr std::array<uint32_t, 13> kFrameRates{0, AURORA_INTERPOLATION_DISPLAY_RATE, 75, 90, 100, 120, 144, 165, 180, 200,
+                                               240, 300, 360};
 
-bool IsHighResolutionScale(float scale) {
-    return std::fabs(scale - 6.0f) < 0.001f || std::fabs(scale - 8.0f) < 0.001f;
-}
-
-bool IsHighFrameRateMode() {
-    return kFrameInterpolationTargetFps[static_cast<size_t>(g_frameInterpolationMode)] > 60;
-}
+constexpr ImVec4 kWarnColor{1.0f, 0.75f, 0.25f, 1.0f};
 
 void SetResolutionScale(float scale) {
     GX_SYNC_INLINE();
     g_resolutionScale = scale;
     VISetFrameBufferScale(scale);
     RuntimeConfigFile::SetResolutionMultiplier(scale);
-}
-
-void LimitResolutionForFrameRate() {
-    if (IsHighFrameRateMode() && IsHighResolutionScale(g_resolutionScale)) {
-        SetResolutionScale(4.0f);
-    }
 }
 
 using ControllerNames::FindNativeButton;
@@ -423,6 +415,9 @@ bool g_wiiAutoPair = RuntimeConfigFile::WiiAutoPairEnabled();
 bool g_wiiSensorBarAbove = RuntimeConfigFile::WiiSensorBarAbove(false);
 int g_wiiIrSensitivity = RuntimeConfigFile::WiiIrSensitivity(3);
 
+void CenterPrompt() {
+    ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+}
 
 void PushMenuTextWrap() {
     ImGui::PushTextWrapPos(0.0f);
@@ -640,6 +635,7 @@ void DrawRebindPrompt() {
         ImGui::OpenPopup("Rebind input");
         g_rebind.openPopup = false;
     }
+    CenterPrompt();
     if (!ImGui::BeginPopupModal("Rebind input", &g_rebind.active, ImGuiWindowFlags_AlwaysAutoResize)) {
         g_rebind.active = false;
         return;
@@ -1380,13 +1376,12 @@ void SetDisplayMode(int to) {
     if (g_displayMode == to) RuntimeConfigFile::SetDisplayMode(std::string(kDisplayModeConfigNames[static_cast<size_t>(to)]));
 }
 
-void SetFrameInterpolation(int to) {
-    g_frameInterpolationMode = to;
+void SetFrameRate(uint32_t to) {
+    if (to == g_frameRate) return;
+    g_frameRate = to;
     GX_SYNC_INLINE();
-    const uint32_t targetFps = kFrameInterpolationTargetFps[static_cast<size_t>(to)];
-    aurora_set_frame_interpolation_fps(targetFps);
-    RuntimeConfigFile::SetFrameInterpolationFps(targetFps);
-    LimitResolutionForFrameRate();
+    aurora_set_frame_interpolation_fps(to);
+    RuntimeConfigFile::SetFrameInterpolationFps(to);
     if (aurora_get_display_mode() == AURORA_DISPLAY_MODE_EXCLUSIVE) {
         // Re-apply exclusive mode so the display refresh tracks the new target.
         aurora_set_display_mode(AURORA_DISPLAY_MODE_EXCLUSIVE);
@@ -1408,8 +1403,7 @@ std::string MetalFxNote() {
 void BindPicture() {
     using SettingsMenu::Bind;
     Bind("video.resolution_multiplier", {.get = ResolutionChoice, .set = [](int to) { SetResolutionScale(kResolutions[static_cast<size_t>(to)].scale); }, .normal = 1,
-                                         .high = static_cast<int>(kResolutions.size()) - 1,
-                                         .allowed = [](int to) { return !IsHighFrameRateMode() || !IsHighResolutionScale(kResolutions[static_cast<size_t>(to)].scale); }});
+                                         .high = static_cast<int>(kResolutions.size()) - 1});
     Bind("video.display_mode", {.get = [] { return static_cast<int>(aurora_get_display_mode()); }, .set = SetDisplayMode, .high = 2});
     Bind("video.vsync", SwitchValue(g_vsync, false, [](bool on) {
         aurora_enable_vsync(on);
@@ -1447,7 +1441,39 @@ void BindPicture() {
                                     },
                                     .set = [](int to) { FarCpu::SetDrawDistance(to > kMost ? 0 : static_cast<uint32_t>(std::max(to, kLeast))); },
                                     .normal = kNoLimit, .low = kLeast, .high = kNoLimit});
-    Bind("video.frame_interpolation_fps", {.get = [] { return g_frameInterpolationMode; }, .set = SetFrameInterpolation, .high = 2});
+    // One of the player's own, from the configuration file, shows as the listed one below it.
+    Bind("video.frame_interpolation_fps", {.get = [] {
+                                               size_t at = 0;
+                                               for (size_t i = 0; i < kFrameRates.size(); ++i) if (kFrameRates[i] <= g_frameRate) at = i;
+                                               return static_cast<int>(at);
+                                           },
+                                           .set = [](int to) { SetFrameRate(kFrameRates[static_cast<size_t>(to)]); },
+                                           .high = static_cast<int>(kFrameRates.size()) - 1,
+                                           .changed = [] { return g_frameRate != 0; },
+                                           .note = [] {
+                                               AuroraPictureTiming timing{};
+                                               aurora_get_picture_timing(&timing);
+                                               return std::string(g_frameRate != 0 && timing.stride != 1
+                                                                      ? "This computer can't keep up, so there are fewer pictures for now. A lower resolution helps." : "");
+                                           }});
+    static constexpr std::array<uint32_t, 3> kAhead{0, 50, 100};
+    Bind("video.frame_interpolation_ahead", {.get = [] { return g_picturesAhead >= kAhead[2] ? 2 : g_picturesAhead >= kAhead[1] ? 1 : 0; },
+                                             .set = [](int to) {
+                                                 g_picturesAhead = kAhead[static_cast<size_t>(to)];
+                                                 aurora_set_frame_interpolation_ahead(static_cast<float>(g_picturesAhead) / 100.0f);
+                                                 RuntimeConfigFile::SetFrameInterpolationAhead(g_picturesAhead);
+                                             },
+                                             .high = 2});
+    Bind("video.late_tick_start", SwitchValue(g_lateTickStart, false, [](bool on) {
+        VI_HLE_SetLateTickStart(on);
+        RuntimeConfigFile::SetLateTickStart(on);
+    }));
+    MenuValue overlay = SwitchValue(g_debugOverlay, false, [](bool on) {
+        PerfStats::SetOverlayEnabled(on);
+        RuntimeConfigFile::SetDebugOverlay(on);
+    });
+    overlay.shown = [] { return g_debugOptions; };
+    Bind("video.debug_overlay", overlay);
 #if defined(__APPLE__)
     MenuValue metalFx = SwitchValue(g_metalFxSpatialUpscaling, false, [](bool on) {
         aurora_set_metalfx_spatial(on);
@@ -1478,15 +1504,368 @@ void BindControls() {
                                   .draw = [](float) { DrawExpressionSettings(); }});
 }
 
+namespace debug_overlay {
+
+constexpr float kGraphWindowMs = 2000.0f;
+constexpr float kGameFrameMs = 1000.0f / 60.0f;
+constexpr ImVec2 kGraphSize{420.0f, 90.0f};
+constexpr ImU32 kNativeColor = IM_COL32(235, 235, 235, 255);
+constexpr ImU32 kInterpolatedColor = IM_COL32(90, 200, 120, 255);
+constexpr ImU32 kMissedColor = IM_COL32(255, 80, 80, 255);
+constexpr ImU32 kLateColor = IM_COL32(255, 220, 60, 255);
+// A present this far past its scheduled slot is visibly mistimed.
+constexpr float kLatePresentMs = 1.0f;
+constexpr ImU32 kBusyColor = IM_COL32(255, 170, 60, 220);
+constexpr ImU32 kWaitColor = IM_COL32(110, 160, 255, 200);
+constexpr ImVec4 kHeaderColor{0.55f, 0.8f, 1.0f, 1.0f};
+
+struct StepSample {
+    float ms = 0.0f;     // duration, also the plotted height
+    float overlay = -1;  // optional second series (negative: none)
+    ImU32 color = kNativeColor;
+};
+
+// Time-axis step plot: every sample is as wide as it lasted, so a hitch reads as a wide, tall
+// step and graphs sharing kGraphWindowMs line up in time. Newest sample is at the right edge.
+void DrawStepGraph(const char* id, const StepSample* samples, size_t count, float yMaxMs,
+                   std::initializer_list<std::pair<float, const char*>> references, ImU32 overlayColor) {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const ImVec2 end{origin.x + kGraphSize.x, origin.y + kGraphSize.y};
+    ImGui::Dummy(kGraphSize);
+    ImGui::PushID(id);
+    draw->AddRectFilled(origin, end, IM_COL32(0, 0, 0, 110));
+    const auto yOf = [&](float ms) {
+        return end.y - std::clamp(ms / yMaxMs, 0.0f, 1.0f) * kGraphSize.y;
+    };
+    for (const auto& [ms, label] : references) {
+        if (ms <= 0.0f || ms > yMaxMs) {
+            continue;
+        }
+        const float y = yOf(ms);
+        draw->AddLine(ImVec2(origin.x, y), ImVec2(end.x, y), IM_COL32(255, 255, 255, 60));
+        draw->AddText(ImVec2(origin.x + 2.0f, y - ImGui::GetTextLineHeight()), IM_COL32(255, 255, 255, 120), label);
+    }
+    char top[32];
+    std::snprintf(top, sizeof(top), "%.0f ms", yMaxMs);
+    draw->AddText(ImVec2(end.x - ImGui::CalcTextSize(top).x - 2.0f, origin.y), IM_COL32(255, 255, 255, 120), top);
+
+    const float pixelsPerMs = kGraphSize.x / kGraphWindowMs;
+    float right = end.x;
+    float previousY = -1.0f;
+    float previousOverlayY = -1.0f;
+    for (size_t i = count; i-- > 0 && right > origin.x;) {
+        const StepSample& sample = samples[i];
+        const float left = std::max(origin.x, right - sample.ms * pixelsPerMs);
+        const float y = yOf(sample.ms);
+        draw->AddLine(ImVec2(left, y), ImVec2(right, y), sample.color, 1.5f);
+        if (previousY >= 0.0f) {
+            draw->AddLine(ImVec2(right, y), ImVec2(right, previousY), sample.color, 1.0f);
+        }
+        previousY = y;
+        if (sample.overlay >= 0.0f) {
+            const float overlayY = yOf(sample.overlay);
+            draw->AddLine(ImVec2(left, overlayY), ImVec2(right, overlayY), overlayColor, 1.0f);
+            if (previousOverlayY >= 0.0f) {
+                draw->AddLine(ImVec2(right, overlayY), ImVec2(right, previousOverlayY), overlayColor, 1.0f);
+            }
+            previousOverlayY = overlayY;
+        }
+        right = left;
+    }
+    ImGui::PopID();
+}
+
+// Events per second over the time the counted samples actually cover; a long hitch can make that
+// more than the nominal one-second window.
+float PerSecond(size_t count, float coveredMs) {
+    return coveredMs > 0.0f ? static_cast<float>(count) * 1000.0f / coveredMs : 0.0f;
+}
+
+// Y range that keeps the expected frame time in the lower half and still shows spikes.
+float GraphRange(float expectedMs, float worstMs) {
+    float range = std::max(expectedMs * 2.0f, 8.0f);
+    while (range < worstMs && range < 100.0f) {
+        range *= 2.0f;
+    }
+    return range;
+}
+
+struct WindowStats {
+    float fps = 0.0f;
+    float onePercentLowFps = 0.0f;
+    float worstMs = 0.0f;
+    size_t count = 0;
+};
+
+// Stats over the newest samples covering `windowMs`.
+template <typename T, typename F>
+WindowStats ComputeStats(const T* samples, size_t count, float windowMs, F&& durationOf) {
+    WindowStats stats;
+    std::vector<float> durations;
+    float total = 0.0f;
+    for (size_t i = count; i-- > 0 && total < windowMs;) {
+        const float ms = durationOf(samples[i]);
+        if (ms <= 0.0f) {
+            continue;
+        }
+        durations.push_back(ms);
+        total += ms;
+    }
+    if (durations.empty() || total <= 0.0f) {
+        return stats;
+    }
+    stats.count = durations.size();
+    stats.fps = 1000.0f * static_cast<float>(durations.size()) / total;
+    const size_t p99 = std::min(durations.size() - 1, durations.size() * 99 / 100);
+    std::nth_element(durations.begin(), durations.begin() + static_cast<ptrdiff_t>(p99), durations.end());
+    stats.onePercentLowFps = durations[p99] > 0.0f ? 1000.0f / durations[p99] : 0.0f;
+    stats.worstMs = *std::max_element(durations.begin(), durations.end());
+    return stats;
+}
+
+// Interpolation counters are cumulative; the overlay shows them as per-second rates.
+struct InterpolationRates {
+    Clock::time_point sampledAt{};
+    AuroraFrameInterpolationDiagnostics last{};
+    uint64_t lastSkippedSlots = 0;
+    float sealedPerSecond = 0.0f;
+    float lowMatchPercent = 0.0f;
+    float lateFramesPerSecond = 0.0f;
+    float skippedSlotsPerSecond = 0.0f;
+};
+InterpolationRates g_interpolationRates;
+
+std::array<float, PerfStats::kFrameHistorySize> g_matchHistory{};
+size_t g_matchHistoryWrite = 0;
+uint64_t g_matchSampledFrame = UINT64_MAX;
+
+void UpdateInterpolationRates(const AuroraFrameInterpolationDiagnostics& now) {
+    InterpolationRates& rates = g_interpolationRates;
+    const auto time = Clock::now();
+    const uint64_t skipped = aurora_get_skipped_interpolation_slots();
+    if (rates.sampledAt == Clock::time_point{} || now.framesSealed < rates.last.framesSealed) {
+        rates.sampledAt = time;
+        rates.last = now;
+        rates.lastSkippedSlots = skipped;
+        return;
+    }
+    const float seconds = std::chrono::duration<float>(time - rates.sampledAt).count();
+    if (seconds < 1.0f) {
+        return;
+    }
+    const auto delta = [](uint64_t current, uint64_t previous) {
+        return static_cast<float>(current >= previous ? current - previous : 0);
+    };
+    const float sealed = delta(now.framesSealed, rates.last.framesSealed);
+    rates.sealedPerSecond = sealed / seconds;
+    rates.lowMatchPercent = sealed > 0 ? 100.0f * delta(now.framesLowMatch, rates.last.framesLowMatch) / sealed : 0;
+    rates.lateFramesPerSecond = delta(now.framesLate, rates.last.framesLate) / seconds;
+    rates.skippedSlotsPerSecond = delta(skipped, rates.lastSkippedSlots) / seconds;
+    rates.sampledAt = time;
+    rates.last = now;
+    rates.lastSkippedSlots = skipped;
+}
+
+void SectionHeader(const char* text) {
+    ImGui::Spacing();
+    ImGui::TextColored(kHeaderColor, "%s", text);
+}
+
+void Legend(ImU32 color, const char* label) {
+    ImGui::SameLine();
+    ImGui::ColorButton(label, ImGui::ColorConvertU32ToFloat4(color),
+                       ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoBorder,
+                       ImVec2(ImGui::GetTextLineHeight() * 0.6f, ImGui::GetTextLineHeight() * 0.6f));
+    ImGui::SameLine(0.0f, 3.0f);
+    ImGui::TextDisabled("%s", label);
+}
+
+void DrawPresentSection(uint32_t targetFps) {
+    static std::array<AuroraPresentSample, 1024> history{};
+    const uint32_t count = aurora_get_present_history(history.data(), static_cast<uint32_t>(history.size()));
+    const WindowStats stats =
+        ComputeStats(history.data(), count, 1000.0f, [](const AuroraPresentSample& s) { return s.intervalMs; });
+
+    std::vector<StepSample> steps;
+    steps.reserve(count);
+    float interpolatedMs = 0.0f;
+    float totalMs = 0.0f;
+    float waitTotal = 0.0f;
+    float waitWorst = 0.0f;
+    size_t waitCount = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        const auto& sample = history[i];
+        if (sample.intervalMs <= 0.0f) {
+            continue;
+        }
+        steps.push_back({.ms = sample.intervalMs,
+                         .overlay = sample.waitMs,
+                         .color = sample.lateMs > kLatePresentMs ? kLateColor
+                                  : sample.interpolated          ? kInterpolatedColor
+                                                                 : kNativeColor});
+    }
+    float covered = 0.0f;
+    size_t latePresents = 0;
+    for (uint32_t i = count; i-- > 0 && covered < 1000.0f;) {
+        const auto& sample = history[i];
+        covered += sample.intervalMs;
+        totalMs += sample.intervalMs;
+        if (sample.interpolated) {
+            interpolatedMs += sample.intervalMs;
+        }
+        waitTotal += sample.waitMs;
+        waitWorst = std::max(waitWorst, sample.waitMs);
+        latePresents += sample.lateMs > kLatePresentMs ? 1 : 0;
+        ++waitCount;
+    }
+
+    SectionHeader("Presented frames (every frame sent to the display)");
+    if (stats.count == 0) {
+        ImGui::TextDisabled("No presents yet");
+        return;
+    }
+    ImGui::Text("%.1f fps   1%% low %.1f   worst %.2f ms", stats.fps, stats.onePercentLowFps, stats.worstMs);
+    ImGui::Text("interpolated %.0f%% of screen time   present wait avg %.2f / max %.2f ms",
+                totalMs > 0 ? 100.0f * interpolatedMs / totalMs : 0.0f,
+                waitCount ? waitTotal / static_cast<float>(waitCount) : 0.0f, waitWorst);
+    if (latePresents > 0) {
+        ImGui::TextColored(kWarnColor, "late presents %.1f/s: handed over more than %.0f ms too late",
+                           PerSecond(latePresents, covered), kLatePresentMs);
+    }
+    const float expectedMs = targetFps != 0 ? 1000.0f / static_cast<float>(targetFps) : kGameFrameMs;
+    char targetLabel[32];
+    std::snprintf(targetLabel, sizeof(targetLabel), "%u fps", targetFps != 0 ? targetFps : 60u);
+    DrawStepGraph("presents", steps.data(), steps.size(), GraphRange(expectedMs, stats.worstMs),
+                  {{expectedMs, targetLabel}, {kGameFrameMs, "60 fps"}}, kWaitColor);
+    ImGui::TextDisabled("Legend:");
+    Legend(kNativeColor, "native");
+    Legend(kInterpolatedColor, "interpolated");
+    Legend(kLateColor, "late");
+    Legend(kWaitColor, "present wait");
+}
+
+void DrawGameFrameSection() {
+    std::array<PerfStats::FrameSample, PerfStats::kFrameHistorySize> history{};
+    const size_t count = PerfStats::CopyFrameHistory(history.data(), history.size());
+    SectionHeader("Game frames (60 Hz simulation + GX)");
+    if (count == 0) {
+        ImGui::TextDisabled("Collecting...");
+        return;
+    }
+    const WindowStats stats = ComputeStats(history.data(), count, 1000.0f,
+                                           [](const PerfStats::FrameSample& s) { return s.intervalMs; });
+    std::vector<StepSample> steps;
+    steps.reserve(count);
+    for (size_t i = 0; i < count; ++i) {
+        steps.push_back({.ms = history[i].intervalMs,
+                         .overlay = history[i].busyMs,
+                         .color = history[i].missedRetrace ? kMissedColor : kNativeColor});
+    }
+    float busyTotal = 0.0f;
+    float busyWorst = 0.0f;
+    size_t busyCount = 0;
+    size_t missed = 0;
+    float covered = 0.0f;
+    for (size_t i = count; i-- > 0 && covered < 1000.0f;) {
+        covered += history[i].intervalMs;
+        busyTotal += history[i].busyMs;
+        busyWorst = std::max(busyWorst, history[i].busyMs);
+        missed += history[i].missedRetrace ? 1 : 0;
+        ++busyCount;
+    }
+    const float busyAverage = busyCount ? busyTotal / static_cast<float>(busyCount) : 0.0f;
+    ImGui::Text("%.1f fps   1%% low %.1f   worst %.2f ms", stats.fps, stats.onePercentLowFps, stats.worstMs);
+    if (missed > 0) {
+        ImGui::TextColored(kWarnColor, "missed vblank %.1f/s", PerSecond(missed, covered));
+    }
+    ImGui::Text("game thread busy avg %.2f / max %.2f ms (budget %.2f ms, %.0f%% used)", busyAverage, busyWorst,
+                kGameFrameMs, 100.0f * busyAverage / kGameFrameMs);
+    DrawStepGraph("game", steps.data(), steps.size(), GraphRange(kGameFrameMs, stats.worstMs),
+                  {{kGameFrameMs, "16.7 ms"}}, kBusyColor);
+    ImGui::TextDisabled("Legend:");
+    Legend(kNativeColor, "frame time");
+    Legend(kMissedColor, "missed vblank");
+    Legend(kBusyColor, "game thread busy");
+}
+
+void DrawInterpolationSection(uint32_t targetFps) {
+    SectionHeader("framerate");
+    AuroraFrameInterpolationDiagnostics diagnostics{};
+    aurora_get_frame_interpolation_diagnostics(&diagnostics);
+    UpdateInterpolationRates(diagnostics);
+    if (targetFps == 0 || diagnostics.targetFps == 0) {
+        ImGui::TextDisabled("default");
+        return;
+    }
+    const float matchPercent =
+        diagnostics.matchable ? 100.0f * static_cast<float>(diagnostics.matches) / diagnostics.matchable : 100.0f;
+    if (g_matchSampledFrame != g_presentedFrame) {
+        g_matchSampledFrame = g_presentedFrame;
+        g_matchHistory[g_matchHistoryWrite] = matchPercent;
+        g_matchHistoryWrite = (g_matchHistoryWrite + 1) % g_matchHistory.size();
+    }
+    const auto& rates = g_interpolationRates;
+    AuroraPictureTiming timing{};
+    aurora_get_picture_timing(&timing);
+    ImGui::Text("%u pictures/s   shown %.1f ms after a step (preparing %.1f, graphics card %.1f)", targetFps,
+                timing.delayMs, timing.preparationMs, timing.pictureWorkMs);
+    ImGui::Text("draws matched %.0f%% (%u/%u, %u candidates)", matchPercent, diagnostics.matches,
+                diagnostics.matchable, diagnostics.candidates);
+    ImGui::Text("particles %u (new %u)   spinning %u   2D %u   textures, lights, colors %u", diagnostics.particles,
+                diagnostics.newParticles, diagnostics.spinning, diagnostics.flat, diagnostics.changed);
+    ImGui::Text("found by their place %u   carried along %u", diagnostics.placed, diagnostics.carried);
+    // Matched but rejected by the motion gate: these repeat the end pose in every picture, which looks
+    // like duplicated frames while every timing number stays healthy.
+    ImGui::TextColored(diagnostics.frozen > 0 ? kWarnColor : ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                       "frozen transforms %u (moved %u, turned %u, bad %u)   camera-arc %u", diagnostics.frozen,
+                       diagnostics.frozenMoved, diagnostics.frozenTurned,
+                       diagnostics.frozen - std::min(diagnostics.frozen, diagnostics.frozenMoved + diagnostics.frozenTurned),
+                       diagnostics.rotationCompensated);
+    const ImVec4 lowColor = rates.lowMatchPercent > 10.0f ? kWarnColor : ImGui::GetStyleColorVec4(ImGuiCol_Text);
+    ImGui::TextColored(lowColor, "low-match frames %.0f%%", rates.lowMatchPercent);
+    const bool dropping = rates.skippedSlotsPerSecond > 0.5f || rates.lateFramesPerSecond > 0.5f;
+    ImGui::TextColored(dropping ? kWarnColor : ImGui::GetStyleColorVec4(ImGuiCol_Text),
+                       "pictures dropped %.0f/s   late frames %.0f/s", rates.skippedSlotsPerSecond,
+                       rates.lateFramesPerSecond);
+    // Unmatched draws render their end-frame pose in every picture: low match means parts of the
+    // scene move at 60 Hz even though presents run at the target rate.
+    std::array<float, PerfStats::kFrameHistorySize> ordered{};
+    for (size_t i = 0; i < ordered.size(); ++i) {
+        ordered[i] = g_matchHistory[(g_matchHistoryWrite + i) % g_matchHistory.size()];
+    }
+    ImGui::PlotLines("##match", ordered.data(), static_cast<int>(ordered.size()), 0, "draws matched % (per game frame)",
+                     0.0f, 100.0f, ImVec2(kGraphSize.x, 45.0f));
+}
+
+void DrawRendererSection(double refreshRate, bool vsync) {
+    SectionHeader("Renderer");
+    const AuroraStats* stats = aurora_get_stats();
+    ImGui::Text("%s   display %.0f Hz   VSync %s", GraphicsApiDisplayName(), refreshRate, vsync ? "on" : "off");
+    if (stats != nullptr) {
+        ImGui::Text("%u draws (%u merged)   %u pipelines   %u compiling", stats->drawCallCount,
+                    stats->mergedDrawCallCount, stats->createdPipelines, stats->queuedPipelines);
+        ImGui::Text("upload/frame: vtx %.1f KB  idx %.1f KB  uni %.1f KB  tex %.1f KB", stats->lastVertSize / 1024.0f,
+                    stats->lastIndexSize / 1024.0f, stats->lastUniformSize / 1024.0f,
+                    stats->lastTextureUploadSize / 1024.0f);
+    }
+}
+
+} // namespace debug_overlay
+
 void DrawFpsOverlay() {
     AuroraPresentTiming presentTiming{};
     aurora_get_present_timing(&presentTiming);
-    const uint32_t targetFps = kFrameInterpolationTargetFps[static_cast<size_t>(g_frameInterpolationMode)];
+    const uint32_t targetFps = aurora_get_interpolated_picture_rate();
     const double refreshRate = aurora_get_display_refresh_rate();
-    const bool interpolationInactive = targetFps > 60 && !aurora_display_shows_interpolation();
-    const bool unevenPacing =
-        !g_vsync && !interpolationInactive && refreshRate > 0.0 && targetFps > refreshRate + 1.0;
-    if (!g_showFps && !unevenPacing && !interpolationInactive) {
+    const bool interpolationInactive =
+        g_frameRate > AURORA_INTERPOLATION_DISPLAY_RATE && !aurora_display_shows_interpolation();
+    static PacingWarning warning;
+    const bool unevenPacing = !StartupScreenVisible() &&
+        warning.Visible(targetFps, refreshRate, g_vsync, interpolationInactive, Clock::now());
+    PerfStats::SetOverlayEnabled(g_debugOverlay);
+    const bool showFps = g_showFps || g_debugOverlay;
+    if (!showFps && !unevenPacing && !interpolationInactive) {
         return;
     }
 
@@ -1502,15 +1881,15 @@ void DrawFpsOverlay() {
                                          ImGuiWindowFlags_NoNav |
                                          ImGuiWindowFlags_NoSavedSettings;
     if (ImGui::Begin("FPS Overlay", nullptr, kFlags)) {
-        if (g_showFps && presentTiming.sampleCount == 0) {
+        if (showFps && presentTiming.sampleCount == 0) {
             ImGui::TextUnformatted("FPS: --");
-        } else if (g_showFps) {
+        } else if (showFps) {
             // Present timing includes the additional frames produced by
             // interpolation, so this remains the actual displayed FPS.
             ImGui::Text("FPS: %.1f", presentTiming.framesPerSecond);
-            // Replay-unsafe frames hold the presented cadence with duplicated
-            // slots, so the counter alone reads 180 while the motion on screen
-            // is 60 Hz. Surface the divergence instead of hiding it.
+            // Presents that repeat the image before them count here as well, so that
+            // the counter alone could read 180 while the motion on screen is 60 Hz.
+            // Surface the divergence instead of hiding it.
             if (presentTiming.effectiveFramesPerSecond <
                 presentTiming.framesPerSecond * 0.95) {
                 ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f), "Motion: %.1f",
@@ -1519,7 +1898,7 @@ void DrawFpsOverlay() {
         }
         if (interpolationInactive) {
             ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.25f, 1.0f),
-                               "%u FPS interpolation has no effect on a %.0f Hz display.", targetFps,
+                               "%u FPS interpolation has no effect on a %.0f Hz display.", g_frameRate,
                                refreshRate);
         }
         if (unevenPacing) {
@@ -1527,6 +1906,14 @@ void DrawFpsOverlay() {
                                "%u FPS interpolation on a %.0f Hz display without VSync is not smooth.\n"
                                "Enable VSync for smooth motion.",
                                targetFps, refreshRate);
+        }
+        if (g_debugOverlay) {
+            ImGui::SetWindowFontScale(0.9f);
+            debug_overlay::DrawPresentSection(targetFps);
+            debug_overlay::DrawGameFrameSection();
+            debug_overlay::DrawInterpolationSection(targetFps);
+            debug_overlay::DrawRendererSection(refreshRate, g_vsync);
+            ImGui::SetWindowFontScale(1.0f);
         }
     }
     ImGui::End();
@@ -1646,6 +2033,7 @@ void DrawExitPrompt() {
     const SettingsMenu::Look look;
     const ImVec2 wide(ImGui::GetFontSize() * 8.0f, 0.0f);
     if (g_exitPromptOpen && !ImGui::IsPopupOpen(kTitle)) ImGui::OpenPopup(kTitle);
+    CenterPrompt();
     if (!ImGui::BeginPopupModal(kTitle, &g_exitPromptOpen, ImGuiWindowFlags_AlwaysAutoResize)) return;
     ImGui::TextUnformatted("Quit the game?");
     if (ImGui::Button("Exit", wide)) ExitForAuroraWindowClose();
@@ -1661,6 +2049,7 @@ void DrawRestartPrompt() {
     const SettingsMenu::Look look;
     const ImVec2 wide(ImGui::GetFontSize() * 9.0f, 0.0f);
     if (g_restartPromptOpen && !ImGui::IsPopupOpen(kTitle)) ImGui::OpenPopup(kTitle);
+    CenterPrompt();
     if (!ImGui::BeginPopupModal(kTitle, &g_restartPromptOpen, ImGuiWindowFlags_AlwaysAutoResize)) return;
     ImGui::TextUnformatted(g_wiiRemotesEnabled ? "Wii Remotes will be used after you restart the game."
                                                : "Wii Remotes will stop being used after you restart the game.");
@@ -1798,13 +2187,14 @@ void InitializeRuntimeSettings() noexcept {
 #if defined(__APPLE__)
     aurora_set_metalfx_spatial(g_metalFxSpatialUpscaling);
 #endif
-    const uint32_t targetFps = kFrameInterpolationTargetFps[static_cast<size_t>(g_frameInterpolationMode)];
-    LimitResolutionForFrameRate();
-    aurora_set_frame_interpolation_fps(targetFps);
+    aurora_set_pane_handover(true);
+    aurora_set_frame_interpolation_fps(g_frameRate);
+    aurora_set_frame_interpolation_ahead(static_cast<float>(g_picturesAhead) / 100.0f);
     aurora_set_display_mode(static_cast<AuroraDisplayMode>(g_displayMode));
     g_displayMode = static_cast<int>(aurora_get_display_mode());
     aurora_set_disable_copy_filter(g_disableCopyFilter);
     aurora_set_skip_unready_pipelines(g_skipUnreadyPipelines);
+    VI_HLE_SetLateTickStart(g_lateTickStart);
     g_strapInputAccepted.store(false, std::memory_order_relaxed);
     g_startupDismissFrame.store(UINT64_MAX, std::memory_order_relaxed);
     g_bootShadersReady.store(false, std::memory_order_relaxed);

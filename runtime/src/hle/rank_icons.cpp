@@ -18,6 +18,7 @@
 // data outside them (a fixed runtime span gave "GXLoadTexObj rejected data-out-of-range").
 
 #include "rank_icons.h"
+#include "local_vs.h"
 #include "rank_compose.h"
 #include "save_state.h"
 #include "hle/race_display.h"
@@ -503,7 +504,7 @@ static Counter ShowIcon(CpuContext* ctx, uint32_t control, uint32_t place, uint3
         Expect(place, racers, showRacers);  // a hit can drop the player past 12th at any time
         return Shown(counter, Counter::Picture);
     }
-    if (place > kLastPlace) return Shown(counter, Counter::NoPicture);
+    if (place > kLastPlace || LocalVs::LargeField()) return Shown(counter, Counter::NoPicture);
     // Thousands of racers take a second a frame, and the place is another one each time: the counter would never get to a picture
     // that is ready. So a slow race waits for it, at most half a frame's time.
     const bool slow = frame >= std::chrono::milliseconds(60) && frame < std::chrono::seconds(10);

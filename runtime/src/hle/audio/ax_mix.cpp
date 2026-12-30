@@ -8,6 +8,7 @@
 #include "ax_mix_kernels.h"
 #include "isa/big_endian.h"
 #include "memory.h"
+#include "local_vs.h"
 #include "ppc_runtime.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
@@ -124,7 +125,7 @@ public:
 
     void JoinMix() {
         if (m_mixThread.joinable()) {
-            PerfStats::WaitScope wait;
+            PerfStats::WaitScope wait{PerfStats::WaitSite::AudioJoin};
             std::unique_lock<std::mutex> lock(m_mixMutex);
             m_mixIdle.wait(lock, [this] { return !m_mixPending && !m_mixBusy; });
         }
@@ -384,6 +385,7 @@ private:
             }
         }
 
+        m_largeRace = LocalVs::LargeField();
         m_mixLayout = layout;
         m_mixCmdListSize = m_cmdListSize;
         if (deferred) {
@@ -1276,9 +1278,17 @@ private:
                                 m_bus[kBusAuxCL].data(), kAxSamplesPerFrame);
         }
         std::array<int16_t, kAxSamplesPerFrame * 2> pcm{};
+        // soften peaks when a crowd triggers many effects on one tick.
+        const auto output = [this](int64_t sample) -> int16_t {
+            constexpr int64_t knee = 24576, headroom = 32767 - knee;
+            if (!m_largeRace || std::abs(sample) <= knee) return ClampS16(sample);
+            const int64_t excess = std::abs(sample) - knee;
+            const int64_t limited = knee + headroom * excess / (headroom + excess);
+            return int16_t(sample < 0 ? -limited : limited);
+        };
         for (uint32_t i = 0; i < kAxSamplesPerFrame; ++i) {
-            const int16_t left = ClampS16((static_cast<int64_t>(m_bus[kBusMainL][i]) * ramp[i]) >> 15);
-            const int16_t right = ClampS16((static_cast<int64_t>(m_bus[kBusMainR][i]) * ramp[i]) >> 15);
+            const int16_t left = output((static_cast<int64_t>(m_bus[kBusMainL][i]) * ramp[i]) >> 15);
+            const int16_t right = output((static_cast<int64_t>(m_bus[kBusMainR][i]) * ramp[i]) >> 15);
             // OUTPUT is destructive on the DSP: the main buses are left holding the ramped,
             // clamped result (not the wide accumulator) so any mixing after it sees that value.
             m_bus[kBusMainL][i] = left;
@@ -1473,6 +1483,7 @@ private:
     bool m_mixStop = false;
     bool m_mixPending = false;
     bool m_mixBusy = false;
+    bool m_largeRace = false;
     bool m_mixWorkerEnabled = false;
     AXCommandLayout m_mixLayout = AXCommandLayout::New;
     uint32_t m_mixCmdListSize = 0;

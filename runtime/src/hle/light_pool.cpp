@@ -30,13 +30,18 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
+#include "kart_batch.h"
+#include "kart_view.h"
 #include "light_pool.h"
 #include "memory.h"
 #include "runtime_log.h"
 #include "save_state.h"
 
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cstdint>
+#include <cstdlib>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -181,10 +186,143 @@ LightPool::Drawing::Drawing(uint32_t object, uint32_t task) : before(t_drawLight
 }
 LightPool::Drawing::~Drawing() { t_drawLight = before; }
 
+namespace KartView {
+namespace {
+
+using Matrix = std::array<float, 12>;
+
+Matrix ReadMatrix(uint32_t address) {
+    Matrix matrix;
+    for (uint32_t i = 0; i < 12; ++i)
+        matrix[i] = std::bit_cast<float>(MemoryInline::FlatRead32(address + i * 4));
+    return matrix;
+}
+
+void WriteMatrix(uint32_t address, const Matrix& matrix) {
+    for (uint32_t i = 0; i < 12; ++i)
+        MemoryInline::FlatWrite32(address + i * 4, std::bit_cast<uint32_t>(matrix[i]));
+}
+
+Matrix Compose(const Matrix& camera, const Matrix& world) {
+    Matrix view;
+    for (uint32_t row = 0; row < 12; row += 4) {
+        for (uint32_t c = 0; c < 4; ++c)
+            view[row + c] = camera[row] * world[c] + camera[row + 1] * world[c + 4] +
+                            camera[row + 2] * world[c + 8];
+        view[row + 3] += camera[row + 3];
+    }
+    return view;
+}
+
+Matrix InverseTranspose(const Matrix& m) {
+    Matrix result{};
+    for (uint32_t r = 0; r < 12; r += 4) {
+        const uint32_t a = (r + 4) % 12, b = (r + 8) % 12;
+        result[r] = m[a + 1] * m[b + 2] - m[a + 2] * m[b + 1];
+        result[r + 1] = m[a + 2] * m[b] - m[a] * m[b + 2];
+        result[r + 2] = m[a] * m[b + 1] - m[a + 1] * m[b];
+    }
+    const float det = m[0] * result[0] + m[1] * result[1] + m[2] * result[2];
+    if (det == 0.f) return m;
+    const float scale = 1.f / det;
+    for (auto& f : result) f *= scale;
+    return result;
+}
+
+} // namespace
+
+// scnmdlsimple calc_posture for a single static root with no skinning
+bool World(uint32_t object, uint32_t parent, bool simple) {
+    using namespace MemoryInline;
+    static const bool stock = std::getenv("MKW100_TEST_KEEP_WORLD") != nullptr;
+    if (stock || FlatRead16(object + 0x102) != 1 || FlatRead32(object + 0x124) ||
+        FlatRead32(object + 0x128) || FlatRead32(object + 0x11C) || FlatRead32(object + 0x10C) ||
+        (!simple && (FlatRead32(object + 0x13C) & 3) == 1) ||
+        (FlatRead32(object + 0xD4) && (FlatRead16(object + 0xDA) & 1))) return false;
+
+    const uint32_t flags = FlatRead32(object + 0xCC), res = FlatRead32(object + 0xE8);
+    if ((flags & 0x10000000) || !KartBatch::CpuResource(res) ||
+        FlatRead32(FlatRead32(object) + 0x30) != 0x8006DF70) return false;
+    const uint32_t tree = FlatRead32(object + 0x108);
+    const uint32_t world = FlatRead32(object + 0xEC), attributes = FlatRead32(object + 0xF0);
+    if (!tree || !world || !attributes || FlatRead32(res + 0x4C + FlatRead32(res + 0x70)) != 1) return false;
+    const bool root = FlatRead8(tree) == 2;
+    if (root) {
+        // node zero, parent matrix zero, end. require identity scale, rotation and translation.
+        if (FlatRead32(tree) != 0x02000000 || FlatRead16(tree + 4) != 1 || FlatRead32(res + 0x54) == 1) return false;
+        const uint32_t nodes = res + FlatRead32(res + 0x14);
+        if (nodes == res || !FlatRead32(nodes + 0x24)) return false;
+        const uint32_t node = nodes + FlatRead32(nodes + 0x24);
+        if (FlatRead32(node + 0x10) || (FlatRead32(node + 0x14) & 0x2E) != 0xE || FlatRead32(node + 0x18)) return false;
+    } else if (FlatRead8(tree) != 1) {
+        return false;
+    }
+    Matrix matrix = ReadMatrix(parent);
+    if (!(flags & 0x80000000)) matrix = Compose(matrix, ReadMatrix(object + 0xC));
+    const float x = std::bit_cast<float>(FlatRead32(object + 0xDC));
+    const float y = std::bit_cast<float>(FlatRead32(object + 0xE0));
+    const float z = std::bit_cast<float>(FlatRead32(object + 0xE4));
+    for (uint32_t row = 0; row < 12; row += 4) {
+        matrix[row] *= x;
+        matrix[row + 1] *= y;
+        matrix[row + 2] *= z;
+    }
+    uint32_t attr = x != y || y != z ? 0u : (x == 1.f ? 0xF0000000u : 0x30000000u);
+    if (root) attr |= 0x50000000;
+    if (flags & 0x100) attr |= 0x08000000;
+    WriteMatrix(object + 0x3C, matrix);
+    WriteMatrix(world, matrix);
+    FlatWrite32(attributes, attr);
+    FlatWrite32(object + 0x104, FlatRead32(object + 0x104) & ~1u);
+    return true;
+}
+
+// scnmdlsimple calc_view (0x80071160, also inlined in 0x800714b0)
+bool Calculate(uint32_t object, uint32_t camera) {
+    using namespace MemoryInline;
+    static const bool stock = std::getenv("MKW100_TEST_KEEP_VIEW") != nullptr;
+    if (stock || !camera || !KartBatch::CpuResource(FlatRead32(object + 0xE8)) ||
+        (FlatRead32(object + 0xD4) && (FlatRead16(object + 0xDA) & 4))) return false;
+
+    const uint32_t slots = FlatRead8(object + 0x100), count = FlatRead16(object + 0x102);
+    const uint32_t world = FlatRead32(object + 0xEC), attributes = FlatRead32(object + 0xF0);
+    const uint32_t position = FlatRead32(object + 0xF4), normal = FlatRead32(object + 0xF8);
+    const uint32_t texture = FlatRead32(object + 0xFC);
+    if (!slots || !count || !world || !attributes || !position) return false;
+    // a billboard changes its children's transforms too. leave the whole palette to the guest.
+    for (uint32_t i = 0; i < count; ++i)
+        if (FlatRead32(attributes + i * 4) & 0xFF) return false;
+
+    const uint32_t slot = (FlatRead8(object + 0x101) + 1u) % slots;
+    FlatWrite8(object + 0x101, static_cast<uint8_t>(slot));
+    const Matrix view = ReadMatrix(camera);
+    WriteMatrix(object + 0x6C, Compose(view, ReadMatrix(object + 0x3C)));
+    const uint32_t offset34 = slot * ((count * 48 + 31) & ~31u);
+    const uint32_t offset33 = slot * ((count * 36 + 31) & ~31u);
+    for (uint32_t i = 0; i < count; ++i) {
+        Matrix matrix = Compose(view, ReadMatrix(world + i * 48));
+        WriteMatrix(position + offset34 + i * 48, matrix);
+        if (!normal) continue;
+        if (!(FlatRead32(attributes + i * 4) & 0x20000000)) matrix = InverseTranspose(matrix);
+        const uint32_t dst = normal + offset33 + i * 36;
+        for (uint32_t row = 0; row < 3; ++row)
+            for (uint32_t c = 0; c < 3; ++c)
+                FlatWrite32(dst + row * 12 + c * 4, std::bit_cast<uint32_t>(matrix[row * 4 + c]));
+        if (texture) {
+            matrix[3] = matrix[7] = matrix[11] = 0.f;
+            WriteMatrix(texture + offset34 + i * 48, matrix);
+        }
+    }
+    return true;
+}
+} // namespace KartView
+
 // nw4r::g3d::ScnMdlSimple::G3dProc(this, task, param, info). ScnMdl's (0x80074770) has its wrapper in race_heap.cpp.
 extern "C" void LightPool_SimpleG3dProc_800714b0(CpuContext* ctx) {
+    const auto next = MKW_GUEST_NEXT(800714B0);
+    if (KartBatch::Draw(ctx, true, next)) return;
     const LightPool::Drawing drawing(ctx->gpr[3], ctx->gpr[4]);
-    MKW_GUEST_NEXT(800714B0)(ctx);
+    next(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x800714B0, LightPool_SimpleG3dProc_800714b0, "LightPool_SimpleG3dProc_800714b0");
 

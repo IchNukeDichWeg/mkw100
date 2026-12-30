@@ -1,5 +1,5 @@
 diff --git a/cmake/aurora_gx.cmake b/cmake/aurora_gx.cmake
-index 8e58167..73fb845 100644
+index a71e2f3..8ef4612 100644
 --- a/cmake/aurora_gx.cmake
 +++ b/cmake/aurora_gx.cmake
 @@ -5,6 +5,7 @@ else()
@@ -10,74 +10,6 @@ index 8e58167..73fb845 100644
          ${CMAKE_CURRENT_LIST_DIR}/../lib/gfx/clear.cpp
          ${CMAKE_CURRENT_LIST_DIR}/../lib/gfx/depth_peek.cpp
          ${CMAKE_CURRENT_LIST_DIR}/../lib/gfx/color_peek.cpp
-diff --git a/include/aurora/gfx.h b/include/aurora/gfx.h
-index 45a369d..6f3d5bc 100644
---- a/include/aurora/gfx.h
-+++ b/include/aurora/gfx.h
-@@ -50,6 +50,27 @@ float aurora_get_frame_buffer_use();
- float aurora_get_fps();
- void aurora_get_present_timing(AuroraPresentTiming* timing);
- 
-+// mkw100: the functions that our patches add are there (runtime/include/aurora_extras.h).
-+#define AURORA_MKW100 1
-+// mkw100: race recording (lib/gfx/capture.cpp). The finished picture of a frame, without the overlay, in memory:
-+// NV12, BT.709 with the video range (16 to 235).
-+typedef struct {
-+  const uint8_t* data; // height rows of luma, then height / 2 rows of chroma pairs; NULL if it could not be copied
-+  uint32_t stride;     // bytes from one row to the next, in both
-+  uint32_t width;      // even, and the same for a whole series
-+  uint32_t height;
-+  uint64_t stamp;      // as given to aurora_capture_frame
-+} AuroraCapturedFrame;
-+// Called once for every captured frame, in order, on the render thread. Taking long in it holds the game back.
-+typedef void (*AuroraCaptureCallback)(const AuroraCapturedFrame* frame, void* user);
-+// Starts a series: pictures as large as the game's picture is drawn or shown at the first one, whichever is more,
-+// at most maxWidth x maxHeight.
-+void aurora_begin_capture(AuroraCaptureCallback callback, void* user, uint32_t maxWidth, uint32_t maxHeight);
-+// The next frame that ends is captured.
-+void aurora_capture_frame(uint64_t stamp);
-+// Any thread: keeps the callbacks coming while no more frames are drawn.
-+void aurora_poll_captures();
-+
- // Interpolation health: the per-frame fields describe the last frame, the counters accumulate
- // since it was configured.
- typedef struct {
-diff --git a/lib/aurora.cpp b/lib/aurora.cpp
-index 7801e67..bc7d05b 100644
---- a/lib/aurora.cpp
-+++ b/lib/aurora.cpp
-@@ -9,6 +9,7 @@
- #include <dolphin/gx.h>
- #include <aurora/texture.hpp>
- #include "gfx/frame.hpp"
-+#include "gfx/capture.hpp"
- #include "gfx/depth_peek.hpp"
- #include "gfx/recording.hpp"
- #include "gfx/render_worker.hpp"
-@@ -529,8 +530,9 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
-   const bool black = video::is_black();
-   const float brightness = video::brightness();
-   const bool metalfxEnabled = g_metalfxRequested.load();
-+  const auto captureRequest = gfx::capture::take_request();
-   gfx::end_frame([black, brightness, metalfxEnabled, rmlBindGroup = std::move(rmlBindGroup), rmlOverlay, viewport, presentSource,
--                  displayCopy = std::move(displayCopy), schedule,
-+                  displayCopy = std::move(displayCopy), schedule, captureRequest,
-                   imguiDrawData = std::move(imguiDrawData)](
-                      wgpu::CommandEncoder& encoder, std::vector<gfx::AfterSubmitCallback> afterSubmitCallbacks,
-                      const gfx::InterpolationReplay& replay) {
-@@ -751,8 +753,12 @@ void end_frame_gx(imgui::DrawData imguiDrawData) noexcept {
-       gfx::presentation::wait_until(deadline(slot));
-       present(slotEncoder, false, true);
-     }
-+    if (captureRequest) {
-+      gfx::capture::encode(encoder, *captureRequest, presentSource, viewport, black);
-+    }
-     gfx::presentation::wait_until(deadline(slots));
-     present(encoder, true, admit(deadline(slots)));
-+    gfx::capture::after_submit();
- 
-     for (auto& callback : afterSubmitCallbacks) {
-       if (callback) {
 diff --git a/lib/gfx/capture.cpp b/lib/gfx/capture.cpp
 new file mode 100644
 index 0000000..5cdeba4
@@ -544,23 +476,3 @@ index 0000000..8532b3f
 +
 +void shutdown() noexcept;
 +} // namespace aurora::gfx::capture
-diff --git a/lib/gfx/frame.cpp b/lib/gfx/frame.cpp
-index e3b644e..b8ad13f 100644
---- a/lib/gfx/frame.cpp
-+++ b/lib/gfx/frame.cpp
-@@ -5,6 +5,7 @@
- 
- #include "pipeline_cache.hpp"
- #include "readback/readback.hpp"
-+#include "capture.hpp"
- #include "depth_peek.hpp"
- #include "color_peek.hpp"
- #include "recording.hpp"
-@@ -625,6 +626,7 @@ void shutdown() {
- 
-   shutdown_pipeline_cache();
-   color_peek::shutdown();
-+  capture::shutdown();
-   depth_peek::shutdown();
-   readback::shutdown();
-   tex_copy_conv::shutdown();

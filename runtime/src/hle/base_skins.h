@@ -42,6 +42,9 @@ std::filesystem::path VoiceFolder();
 std::string VoiceOf(uint32_t racer);
 
 uint32_t HeadPicture(CpuContext* ctx, uint32_t racer);
+// Which of the dealt heads the racer's is, from 1 to HeadGroups(); 0: the game's own (child_draw_order.cpp draws equal ones together).
+uint32_t HeadGroup(uint32_t racer);
+uint32_t HeadGroups();
 void OnNewScene();
 
 // With :all, the racer wears a skin with the light driver model (kart_lod.cpp).

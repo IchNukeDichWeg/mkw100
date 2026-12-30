@@ -5,6 +5,7 @@
 #include "audio_backend.h"
 #include "ax_dsp.h"
 #include "music_attenuation.h"
+#include "local_vs.h"
 #include "race_recorder.h"
 #include "runtime_log.h"
 #include "save_state.h"
@@ -19,6 +20,8 @@
 #include <mutex>
 #include <tuple>
 #include <vector>
+
+thread_local bool g_deferredAxMix = false;
 
 namespace {
 constexpr uint32_t kDefaultSampleRate = 32000u;
@@ -578,6 +581,14 @@ void Audio_HLE_PollDeferred()
     CpuContext* cpu = interrupt.get();
 
     OS_HLE_BeginDeferredGuestCallbacks();
+    struct RestoreMix {
+        bool previous = g_deferredAxMix;
+        ~RestoreMix() { g_deferredAxMix = previous; }
+    } restore;
+    if (LocalVs::LargeField()) {
+        std::lock_guard<std::mutex> lock(g_ai.mutex);
+        g_deferredAxMix = g_ai.callback == MKW_GADDR(80126898);
+    }
     try {
         Audio_HLE_Tick(cpu, static_cast<uint32_t>(ConsumeAudioPollDeltaMicros()));
     } catch (...) {

@@ -41,6 +41,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -269,6 +270,116 @@ void RaceOracle::Reset() {
     g_seriesWait = false;
 }
 
+namespace {
+// every racer asks for the same course length during the race update
+struct CourseLength {
+    uint32_t checkpoints = 0;
+    double distance = 0;
+};
+struct RaceUpdate {
+    CourseLength length;
+    uint32_t karts = 0;
+    uint32_t playerCount = 0;
+    uint32_t checkpoints = 0;
+    uint32_t checkpointCount = 0;
+    bool checkDirection = false;
+
+    void PrepareSectors() {
+        const uint32_t course = Memory::Read32(0x809BD6E8);
+        const uint32_t manager = Memory::Read32(0x809C18F8);
+        if (!course || !manager) return;
+        const uint32_t paths = Memory::Read32(course + 0x1C);
+        const uint32_t points = Memory::Read32(course + 0x20);
+        const uint32_t stage = Memory::Read32(course + 0x3C);
+        if (!paths || !Memory::Read16(paths + 4) || !points || !stage || !Memory::Read16(stage + 4)) return;
+        const uint32_t stageInfo = Memory::Read32(Memory::Read32(stage));
+        checkDirection = Memory::Read8(Memory::Read32(stageInfo)) != 0;
+        checkpoints = Memory::Read32(points);
+        checkpointCount = Memory::Read16(points + 4);
+        playerCount = PlayerCount();
+        karts = Memory::Read32(manager + 0x20);
+    }
+};
+thread_local RaceUpdate* currentUpdate = nullptr;
+
+// most karts stay in the same sector. leave transitions, forks and respawns to the game.
+bool UpdateInSector(const RaceUpdate& frame, uint32_t player) {
+    const uint32_t id = WideBytes::Read(player + 8);
+    if (!id || id >= frame.playerCount) return false;
+    const uint32_t flags = Memory::Read32(player + kPlayerStateFlags);
+    const uint32_t index = Memory::Read16(player + 0xA);
+    const float factor = Memory::ReadFloat32(player + 0x14);
+    if ((flags & 3) != 1 || index >= frame.checkpointCount || !(factor >= 0)) return false;
+    const uint32_t cp = Memory::Read32(frame.checkpoints + 4 * index);
+    if (!cp || Memory::Read16(cp + 4) != 1) return false;
+    const uint32_t next = Memory::Read32(cp + 0x38);
+    if (!next) return false;
+
+    const uint32_t kart = Memory::Read32(frame.karts + 4 * id);
+    if (!kart) return false;
+    const uint32_t pointers = Memory::Read32(kart);
+    const uint32_t state = Memory::Read32(pointers + 4);
+    if (Memory::Read32(state + 4) & 0x10) return false;
+    const uint32_t body = Memory::Read32(pointers + 8);
+    const uint32_t holder = Memory::Read32(body + 0x90);
+    const uint32_t physics = Memory::Read32(holder + 4);
+    const float x = Memory::ReadFloat32(physics + 0x68);
+    const float z = Memory::ReadFloat32(physics + 0x70);
+
+    // the two side tests and distance ratio from 80510d7c, before any search scratch is needed
+    const uint32_t start = Memory::Read32(cp);
+    const uint32_t end = Memory::Read32(next);
+    const float dx = x - Memory::ReadFloat32(start + 8);
+    const float dz = z - Memory::ReadFloat32(start + 0xC);
+    const float nx = x - Memory::ReadFloat32(end);
+    const float nz = z - Memory::ReadFloat32(end + 4);
+    if (Memory::ReadFloat32(cp + 0x3C) * nz < Memory::ReadFloat32(cp + 0x40) * nx ||
+        Memory::ReadFloat32(cp + 0x48) * dx < Memory::ReadFloat32(cp + 0x44) * dz) return false;
+    const float dirX = Memory::ReadFloat32(cp + 0x10);
+    const float dirZ = Memory::ReadFloat32(cp + 0x14);
+    const float from = dirX * dx + dirZ * dz;
+    const float to = Memory::ReadFloat32(next + 0x10) * nx + Memory::ReadFloat32(next + 0x14) * nz;
+    const float ratio = from / (from - to);
+    if (!(ratio > 0 && ratio < 1)) return false;
+
+    if (WideBytes::Read(player + kPlayerPosition) == 1)
+        Memory::Write32(player + 0x30, Memory::Read32(player + 0x30) + 1);
+    Memory::Write32(player + 0x2C, Memory::Read32(player + 0x2C) + 1);
+    const float lap = static_cast<int16_t>(Memory::Read16(player + kPlayerLap));
+    const float progress = std::min(lap + (Memory::ReadFloat32(player + 0x18) + factor * ratio), lap + 0.99999f);
+    Memory::WriteFloat32(player + kPlayerCompletion, progress);
+    if (progress > Memory::ReadFloat32(player + 0x10)) Memory::WriteFloat32(player + 0x10, progress);
+    if (frame.checkDirection) {
+        const float fx = Memory::ReadFloat32(holder + 0xA4);
+        const float fz = Memory::ReadFloat32(holder + 0xC4);
+        if (fx != 0 || fz != 0) {
+            const bool wrongWay = dirX * fx + dirZ * fz <= -0.5f * std::sqrt(fx * fx + fz * fz);
+            const uint32_t updated = wrongWay ? flags | 4u : flags & ~4u;
+            if (updated != flags) Memory::Write32(player + kPlayerStateFlags, updated);
+        }
+    }
+    return true;
+}
+}
+
+extern "C" void RaceinfoPlayer_Update_80535304(CpuContext* ctx) {
+    if (currentUpdate && currentUpdate->karts && UpdateInSector(*currentUpdate, ctx->gpr[3])) return;
+    MKW_GUEST_NEXT(80535304)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80535304, RaceinfoPlayer_Update_80535304, "RaceinfoPlayer_Update_80535304");
+
+extern "C" void CourseLength_80512370(CpuContext* ctx) {
+    auto* cache = currentUpdate ? &currentUpdate->length : nullptr;
+    const uint32_t checkpoints = ctx->gpr[3];
+    if (cache && checkpoints && cache->checkpoints == checkpoints) {
+        ctx->fpr[1].d = cache->distance;
+        return;
+    }
+    MKW_GUEST_NEXT(80512370)(ctx);
+    if (cache) *cache = {checkpoints, ctx->fpr[1].d};
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80512370, CourseLength_80512370, "CourseLength_80512370");
+
 // Raceinfo::Update
 extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     const uint32_t raceinfo = ctx->gpr[3];
@@ -280,7 +391,15 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
         std::fflush(stdout);
         RuntimeFlushAndExit(EXIT_SUCCESS);
     }
+    static const bool fastSectors = std::getenv("MKW100_TEST_PLAIN_RACEINFO") == nullptr;
+    RaceUpdate frame;
+    const bool large = LocalVs::LargeField();
+    if (large) Audio_HLE_PollDeferred();
+    currentUpdate = large ? &frame : nullptr;
+    if (currentUpdate && fastSectors && Memory::Read32(raceinfo + kRaceinfoStage) == kStageRace)
+        frame.PrepareSectors();
     MKW_GUEST_NEXT(805331B4)(ctx);
+    currentUpdate = nullptr;
     // Tests: MKW100_TEST_HEARTBEAT=<n> logs the race stage and frame every n updates (to stderr,
     // flushed), so a stuck headless race shows where it stopped.
     static const uint32_t heartbeat = [] {
@@ -452,10 +571,20 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     }
     ++g_framesSeen;
     SaveState::TestFrame(g_framesSeen, g_trajectory);  // tests (MKW100_TEST_SAVE_STATE)
-    if (performanceFrames != 0 && g_framesSeen == 120) TestProfiler_Start();  // past the race start
+    static std::chrono::steady_clock::time_point sampleStart;
+    if (performanceFrames != 0 && g_framesSeen == 120) {
+        TestProfiler_Start();
+        sampleStart = std::chrono::steady_clock::now();
+    }
     if (performanceFrames != 0 && g_framesSeen == performanceFrames) {
+        const auto end = std::chrono::steady_clock::now();
+        const double seconds = std::chrono::duration<double>(end - performanceStart).count();
+        const auto nanos = [](auto time) {
+            return static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(time.time_since_epoch()).count());
+        };
+        std::printf("[race-perf] racers=%u sampled_ticks=%u start_ns=%lld end_ns=%lld\n",
+                    playerCount, g_framesSeen - 120, nanos(sampleStart), nanos(end));
         TestProfiler_Dump();
-        const double seconds=std::chrono::duration<double>(std::chrono::steady_clock::now()-performanceStart).count();
         std::printf("[race-perf] frames=%u seconds=%.3f simulation_hz=%.2f trajectory=%016llx\n",
             g_framesSeen,seconds,g_framesSeen/seconds,static_cast<unsigned long long>(g_trajectory));
         RuntimeFlushAndExit(0);

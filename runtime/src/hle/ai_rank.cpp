@@ -17,6 +17,7 @@
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "memory.h"
+#include "local_vs.h"
 
 #include <array>
 #include <cstdint>
@@ -58,6 +59,16 @@ bool Bucket(uint32_t count, Element element, Ranked& byRank) {
 }
 
 } // namespace
+
+// the ai uses these standings for pace targets. raceinfo still ranks every kart each tick.
+extern "C" void AIRankManager_Update_80741660(CpuContext* ctx) {
+    if (LocalVs::LargeField()) {
+        const uint32_t info = Memory::Read32(0x809BD730);
+        if (info && Memory::Read32(info + 0x28) == 2 && (Memory::Read32(info + 0x20) & 3)) return;
+    }
+    MKW_GUEST_NEXT(80741660)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80741660, AIRankManager_Update_80741660, "AIRankManager_Update_80741660");
 
 extern "C" void AIRankManager_RerankCpus_80742584(CpuContext* ctx) {
     const uint32_t self = ctx->gpr[3];

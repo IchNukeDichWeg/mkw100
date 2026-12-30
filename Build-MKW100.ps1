@@ -137,7 +137,7 @@ function SyncPatchedAurora([string]$Shared, [string]$Private, [object[]]$Patches
 }
 # aurora at the commit this MKW100 is made for (the aurora-main submodule's), for a checkout without the
 # submodule (a zip download) whose WiiCompiled install has a newer aurora the patches don't fit.
-$AuroraCommit = '5ba1388584fa9dc78f16208c7a9ae10802e14b1c'
+$AuroraCommit = 'd07b6c45a512601c0aab5712a08e4abbff10d8fb'
 function GetPinnedAurora([string]$Pinned) {
     $git = Get-Command git.exe -ErrorAction SilentlyContinue
     if (-not $git) { throw 'git.exe is needed to download aurora' }

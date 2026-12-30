@@ -3,6 +3,7 @@
 #include "runtime_log.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -228,6 +229,32 @@ bool AudioBackend::PushWiiAiSamplesBE16(const uint8_t* data, size_t bytes) {
 
     const int lenBytes = static_cast<int>(frameCount * 2 * sizeof(int16_t));
     FollowPaceLocked();
+    static const bool audit = std::getenv("MKW100_TEST_AUDIO_AUDIT") != nullptr;
+    if (audit) {
+        using Clock = std::chrono::steady_clock;
+        static auto start = Clock::now(), last = start;
+        static int blocks = 0, dry = 0, silent = 0, clipped = 0;
+        static double gap = 0;
+        const auto now = Clock::now();
+        gap = std::max(gap, std::chrono::duration<double, std::milli>(now - last).count());
+        last = now;
+        const int queued = SDL_GetAudioStreamQueued(m_stream);
+        dry += queued == 0;
+        bool quiet = true;
+        for (size_t i = 0; i < frameCount * 2; ++i) {
+            quiet &= m_convertBuffer[i] == 0;
+            clipped += std::abs(int(m_convertBuffer[i])) >= 32767;
+        }
+        silent += quiet;
+        ++blocks;
+        if (now - start >= std::chrono::seconds(1)) {
+            RT_LOGF("audio-audit", "%d blocks, %d dry, %d silent, %d clipped, %.2f ms max gap, %d queued bytes\n",
+                    blocks, dry, silent, clipped, gap, queued);
+            blocks = dry = silent = clipped = 0;
+            gap = 0;
+            start = now;
+        }
+    }
     if (!QueueHasCapacityLocked(lenBytes)) {
         return true;
     }

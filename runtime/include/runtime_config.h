@@ -93,6 +93,8 @@ struct RuntimeUserConfig {
     std::optional<bool> netplayThisPcOnly;
     std::optional<bool> netplayWatching;  // the host's room shows its races to newcomers
     std::optional<uint32_t> netplayGpRaces;  // races per friend room GP, as host (1..32; default 4)
+    // Some settings are read during static initialization, before dialogs are available.
+    std::string loadError;
     std::optional<bool> widescreen;
     std::optional<bool> forceAspect;
     bool legacyForceAspect = false;
@@ -104,12 +106,11 @@ struct RuntimeUserConfig {
     std::optional<std::string> graphicsApi;
     std::optional<std::string> displayMode;
     std::optional<uint32_t> frameInterpolationFps;
+    std::optional<uint32_t> frameInterpolationAhead;
     std::optional<bool> metalFxSpatialUpscaling;
     std::optional<bool> skipUnreadyPipelines;
     std::optional<bool> vsync;
     std::optional<bool> gxWorker;
-    std::optional<bool> gxFollowLayout;
-    std::optional<bool> gxAsyncCopyTex;
     std::optional<bool> disableCopyFilter;
     std::optional<bool> textureReplacements;
     std::optional<bool> textureDumps;
@@ -119,6 +120,10 @@ struct RuntimeUserConfig {
     std::optional<bool> lowDetailCpus;
     std::optional<uint32_t> farCpuDistance;
     std::optional<bool> lowDetailCourse;
+    std::optional<bool> debugOverlay;
+    // Unlocks the Advanced debug options in the settings overlay; hand-edited only.
+    std::optional<bool> debugOptions;
+    std::optional<bool> lateTickStart;
     std::optional<uint32_t> disabledPostProcessingPaths;
     std::optional<float> audioVolume;
     std::optional<float> audioMusicVolume;
@@ -240,10 +245,14 @@ inline bool IsSupportedDisplayMode(std::string_view value) {
     return std::find(values.begin(), values.end(), value) != values.end();
 }
 
-// 240 was offered by an early build and is no longer supported; a saved 240 is
-// migrated to 180 at the parse site.
+// 0 keeps the native rate and 1 follows the display.
 inline bool IsSupportedFrameInterpolationFps(uint32_t value) {
-    return value == 0 || value == 120 || value == 180;
+    return value <= 1 || (value > 60 && value <= 1000);
+}
+
+// How far ahead of the game the pictures between its steps are, in hundredths of a step.
+inline bool IsSupportedFrameInterpolationAhead(uint32_t value) {
+    return value <= 100;
 }
 
 inline std::optional<std::filesystem::path> ExecutableDirectory() {
@@ -360,12 +369,13 @@ inline void EnsureConfigFile() {
               "force_aspect = false\n"
               "resolution_multiplier = 1.0\n"
               "frame_interpolation_fps = 0\n"
+              "frame_interpolation_ahead = 0\n"
               "display_mode = \"windowed\"\n"
               "graphics_api = \"auto\"\n"
               "skip_unready_pipelines = true\n"
               "vsync = false\n"
               "# Runs GX command processing on its own thread. Read once, at startup.\n"
-              "gx_worker = false\n"
+              "gx_worker = true\n"
               "disable_copy_filter = true\n"
               "show_fps = true\n"
               "# Dolphin-style custom textures. When enabled, the renderer indexes\n"
@@ -635,19 +645,19 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
         value && IsSupportedDisplayMode(*value)) {
         config.displayMode = *value;
     }
-    if (auto value = FindConfigUint(document, "video", "frame_interpolation_fps")) {
-        const uint32_t migrated = *value == 240u ? 180u : *value;
-        if (IsSupportedFrameInterpolationFps(migrated)) {
-            config.frameInterpolationFps = migrated;
-        }
+    if (auto value = FindConfigUint(document, "video", "frame_interpolation_fps");
+        value && IsSupportedFrameInterpolationFps(*value)) {
+        config.frameInterpolationFps = *value;
+    }
+    if (auto value = FindConfigUint(document, "video", "frame_interpolation_ahead");
+        value && IsSupportedFrameInterpolationAhead(*value)) {
+        config.frameInterpolationAhead = *value;
     }
     config.metalFxSpatialUpscaling =
         FindConfigValue<bool>(document, "video", "metalfx_spatial_upscaling");
     config.skipUnreadyPipelines = FindConfigValue<bool>(document, "video", "skip_unready_pipelines");
     config.vsync = FindConfigValue<bool>(document, "video", "vsync");
     config.gxWorker = FindConfigValue<bool>(document, "video", "gx_worker");
-    config.gxFollowLayout = FindConfigValue<bool>(document, "video", "gx_follow_layout");
-    config.gxAsyncCopyTex = FindConfigValue<bool>(document, "video", "gx_async_copy_tex");
     config.disableCopyFilter = FindConfigValue<bool>(document, "video", "disable_copy_filter");
     config.showFps = FindConfigValue<bool>(document, "video", "show_fps");
     config.recordRaces = FindConfigValue<bool>(document, "video", "record_races");
@@ -655,6 +665,9 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.lowDetailCpus = FindConfigValue<bool>(document, "video", "low_detail_cpus");
     config.farCpuDistance = FindConfigUint(document, "video", "far_cpu_distance");
     config.lowDetailCourse = FindConfigValue<bool>(document, "video", "low_detail_course");
+    config.debugOverlay = FindConfigValue<bool>(document, "video", "debug_overlay");
+    config.debugOptions = FindConfigValue<bool>(document, "video", "debug_options");
+    config.lateTickStart = FindConfigValue<bool>(document, "video", "late_tick_start");
     config.textureReplacements = FindConfigValue<bool>(document, "video", "texture_replacements");
     config.textureDumps = FindConfigValue<bool>(document, "video", "texture_dumps");
     if (auto value = FindConfigUint(document, "video", "disabled_post_processing_paths");
@@ -713,12 +726,50 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
 }
 
 inline RuntimeUserConfig ParseConfig(std::istream& input, std::string sourceName = "Config.toml") {
+    auto invalid = [&](std::string reason, std::optional<toml::source_location> location = {}) {
+        RuntimeUserConfig config;
+        std::ostringstream details;
+        details << "Edit " << sourceName;
+        if (location) {
+            details << " at line " << location->first_line_number() << ", column " << location->first_column_number();
+        }
+        details << ".\n\n" << reason
+                << "\n\nFor Windows paths, use forward slashes (\"D:/Games/DATA\") or double each "
+                   "backslash (\"D:\\\\Games\\\\DATA\").";
+        config.loadError = details.str();
+        return config;
+    };
     try {
-        return ParseConfigDocument(toml::parse(input, std::move(sourceName)));
+        const auto document = toml::parse(input, sourceName);
+        if (document.contains("paths")) {
+            const auto& paths = document.at("paths");
+            if (!paths.is_table()) {
+                return invalid("Expected a [paths] table.", paths.location());
+            }
+            for (const auto* key : {"dvd_root", "nand_root", "retro_rewind_root"}) {
+                if (!paths.contains(key)) continue;
+                const auto& value = paths.at(key);
+                if (!value.is_string()) {
+                    return invalid(std::string(key) + " must be a quoted path.", value.location());
+                }
+#if defined(_WIN32)
+                const auto& path = value.as_string();
+                if (std::any_of(path.begin(), path.end(), [](unsigned char c) { return c < 0x20; })) {
+                    return invalid(std::string(key) + " contains a control character.", value.location());
+                }
+#endif
+            }
+        }
+        return ParseConfigDocument(document);
+    } catch (const toml::syntax_error& error) {
+        if (!error.errors().empty()) {
+            const auto& first = error.errors().front();
+            if (first.locations().empty()) return invalid(first.title());
+            return invalid(first.title(), first.locations().front().first);
+        }
+        return invalid("Invalid TOML syntax.");
     } catch (const std::exception& exception) {
-        std::cerr << "[runtime-config] Invalid TOML; using built-in defaults: "
-                  << exception.what() << std::endl;
-        return {};
+        return invalid(exception.what());
     }
 }
 
@@ -959,6 +1010,14 @@ inline bool SetFrameInterpolationFps(uint32_t value) {
     return WriteSetting("video", "frame_interpolation_fps", std::to_string(value));
 }
 
+inline bool SetFrameInterpolationAhead(uint32_t value) {
+    if (!IsSupportedFrameInterpolationAhead(value)) {
+        return false;
+    }
+    Mutable().frameInterpolationAhead = value;
+    return WriteSetting("video", "frame_interpolation_ahead", std::to_string(value));
+}
+
 inline bool SetMetalFxSpatialUpscaling(bool value) {
     Mutable().metalFxSpatialUpscaling = value;
     return WriteSetting("video", "metalfx_spatial_upscaling", value ? "true" : "false");
@@ -970,6 +1029,14 @@ inline bool SetDisplayMode(std::string value) {
     }
     Mutable().displayMode = value;
     return WriteSetting("video", "display_mode", FormatString(value));
+}
+
+inline bool SetGraphicsApi(std::string value) {
+    if (!IsSupportedGraphicsApi(value)) {
+        return false;
+    }
+    Mutable().graphicsApi = value;
+    return WriteSetting("video", "graphics_api", FormatString(value));
 }
 
 inline bool SetSkipUnreadyPipelines(bool value) {
@@ -1015,6 +1082,16 @@ inline bool SetLowDetailCourse(bool value) {
 inline bool SetFarCpuDistance(uint32_t value) {
     Mutable().farCpuDistance = value;
     return WriteSetting("video", "far_cpu_distance", std::to_string(value));
+}
+
+inline bool SetDebugOverlay(bool value) {
+    Mutable().debugOverlay = value;
+    return WriteSetting("video", "debug_overlay", value ? "true" : "false");
+}
+
+inline bool SetLateTickStart(bool value) {
+    Mutable().lateTickStart = value;
+    return WriteSetting("video", "late_tick_start", value ? "true" : "false");
 }
 
 inline bool SetDisabledPostProcessingPaths(uint32_t value) {
@@ -1275,18 +1352,6 @@ inline bool GxWorkerEnabled(bool fallback = false) {
     return Get().gxWorker.value_or(fallback);
 }
 
-// mkw100: [video] gx_follow_layout: the game thread follows display lists' vertex layout loads
-// instead of waiting for the GX worker on the next GXGetVtxDesc (gx_dl.cpp). Default on.
-inline bool GxFollowLayout(bool fallback = true) {
-    return Get().gxFollowLayout.value_or(fallback);
-}
-
-// mkw100: [video] gx_async_copy_tex: GXCopyTex runs on the GX worker without the game thread
-// waiting for it (gx_copy.cpp). Default off.
-inline bool GxAsyncCopyTex(bool fallback = false) {
-    return Get().gxAsyncCopyTex.value_or(fallback);
-}
-
 // Whether background music should duck automatically for other media playback.
 inline bool AttenuateMusicWhenMediaPlays(bool fallback = false) {
     return Get().attenuateMusicWhenMediaPlays.value_or(fallback);
@@ -1361,9 +1426,13 @@ inline bool SetWiiRumbleEnabled(bool value) {
     return WriteSetting("controller", "wii_rumble", value ? "true" : "false");
 }
 
-// Target frame rate for frame interpolation, or 0 to disable it.
+// Pictures per second for frame interpolation, 0 to disable it (see IsSupportedFrameInterpolationFps).
 inline uint32_t FrameInterpolationFps(uint32_t fallback = 0) {
     return Get().frameInterpolationFps.value_or(fallback);
+}
+
+inline uint32_t FrameInterpolationAhead(uint32_t fallback = 0) {
+    return Get().frameInterpolationAhead.value_or(fallback);
 }
 
 // Whether to skip draws whose graphics pipeline has not finished compiling yet.
@@ -1406,6 +1475,21 @@ inline bool LowDetailCpus(bool fallback = true) {
 // mkw100: past 12 racers the course loads its split-screen model (hle/kart_lod.cpp).
 inline bool LowDetailCourse(bool fallback = false) {
     return Get().lowDetailCourse.value_or(fallback);
+}
+
+inline bool DebugOverlay(bool fallback = false) {
+    return Get().debugOverlay.value_or(fallback);
+}
+
+// `[video] debug_options = true` unlocks the Advanced debug options (the debug overlay). Without it
+// they stay hidden and off, even if debug_overlay is still saved as true.
+inline bool DebugOptions(bool fallback = false) {
+    return Get().debugOptions.value_or(fallback);
+}
+
+// Start each game tick shortly before the retrace it waits for, so the controller is read later.
+inline bool LateTickStart(bool fallback = false) {
+    return Get().lateTickStart.value_or(fallback);
 }
 
 inline bool TextureReplacements(bool fallback = false) {
@@ -1509,6 +1593,9 @@ inline void LogLoadedConfig() {
             if (config.frameInterpolationFps) {
                 std::cout << " frame_interpolation_fps=" << *config.frameInterpolationFps;
             }
+            if (config.frameInterpolationAhead) {
+                std::cout << " frame_interpolation_ahead=" << *config.frameInterpolationAhead;
+            }
             if (config.skipUnreadyPipelines) {
                 std::cout << " skip_unready_pipelines=" << (*config.skipUnreadyPipelines ? "true" : "false");
             }
@@ -1520,6 +1607,12 @@ inline void LogLoadedConfig() {
             }
             if (config.showFps) {
                 std::cout << " show_fps=" << (*config.showFps ? "true" : "false");
+            }
+            if (config.debugOverlay) {
+                std::cout << " debug_overlay=" << (*config.debugOverlay ? "true" : "false");
+            }
+            if (config.debugOptions) {
+                std::cout << " debug_options=" << (*config.debugOptions ? "true" : "false");
             }
             if (config.textureReplacements) {
                 std::cout << " texture_replacements=" << (*config.textureReplacements ? "true" : "false");

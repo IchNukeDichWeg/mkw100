@@ -16,7 +16,7 @@
 //
 // The same far distance also keeps the renderer's frame buffers from filling up, always on: they do not
 // hold a view of every racer on every course (Ghost Valley 2 filled three quarters of them at 4096
-// racers), and draws that no longer fit are left out (patches/aurora/0006), whatever they are. So once a
+// racers), and draws that no longer fit are left out, whatever they are. So once a
 // frame nearly filled one, only the nearest CPU karts are drawn until there is room again.
 //
 // [video] far_cpu_distance (F10, Screen and sound, "Draw distance of computer racers"): drawing only; 0 no limit, the draw
@@ -26,6 +26,7 @@
 
 #include "abi_bridge.h"
 #include "far_cpu.h"
+#include "local_vs.h"
 #include "guest_function_imports.h"
 #include "hle/knockout.h"
 #include "hle/tv_sound.h"
@@ -38,6 +39,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -58,9 +60,10 @@ constexpr uint32_t FarCpu_KartManager = 0x809C18F8;   // Kart::Manager*: Kart::P
 constexpr uint32_t FarCpu_PlayerClip = 0x6C;          // Kart::Player: ClipInfo*
 constexpr uint32_t FarCpu_ClipFar = 0x8;              // ClipInfo: squared far distance
 constexpr uint32_t FarCpu_ClipDistance = 0xC;         // ClipInfo: squared camera distance, screen 0
-constexpr uint32_t FarCpu_ActorLink = 0xDC;           // Audio::KartActor: Kart::Link (accessor at +0)
+constexpr uint32_t FarCpu_ActorLink = 0xDC;           // kart actor -> Kart::Link*
 constexpr uint32_t FarCpu_Racers = PlayerSlots::kMaxPlayers;
 constexpr uint32_t FarCpu_KeepSound = 12;
+constexpr uint32_t FarCpu_KeepOpponents = FarCpu_KeepSound - 1;
 
 bool FarCpu_InRam(uint32_t a) { return Memory::IsObjectRam(a); }
 
@@ -90,6 +93,7 @@ std::atomic<uint32_t>& FarCpu_Units() {
     return units;
 }
 
+bool g_farCpuLimitSound = false;
 bool g_farCpuSoundOn[FarCpu_Racers];   // this frame: whether the racer's KartActor runs
 uint32_t g_farCpuFrame = 0;
 
@@ -100,7 +104,7 @@ constexpr uint32_t FarCpu_DrawnLeast = 100;
 
 uint32_t g_farCpuDrawn = FarCpu_Racers;   // how many of the nearest CPU karts are drawn
 std::vector<float> g_farCpuOwnFar;        // each racer's own far distance, while a limit is on
-MKW_SAVE_STATE(g_farCpuSoundOn, g_farCpuFrame, g_farCpuDrawn, g_farCpuOwnFar);
+MKW_SAVE_STATE(g_farCpuLimitSound, g_farCpuSoundOn, g_farCpuFrame, g_farCpuDrawn, g_farCpuOwnFar);
 
 // Once a frame: whether fewer karts than the race's are drawn.
 bool FarCpu_DrawLimit(uint32_t count) {
@@ -136,12 +140,12 @@ bool FarCpu_DrawLimit(uint32_t count) {
 // Every CPU kart's far distance: the setting's (units, 0 for none), that of the g_farCpuDrawn nearest
 // (limited), or its own back. d2: squared camera distances, negative for no CPU kart; sorted: the CPU
 // karts' ones, in any order.
-void FarCpu_ApplyDrawLimit(uint32_t players, uint32_t count, const float* d2, float* sorted, uint32_t cpus, uint32_t units, bool limited) {
+void FarCpu_ApplyDrawLimit(uint32_t players, uint32_t count, const float* d2, float* sorted, uint32_t cpus, uint32_t units, uint32_t drawn) {
     constexpr float kNoLimit = std::numeric_limits<float>::max();
     float limit = units ? float(units) * float(units) : kNoLimit;
-    if (limited && cpus > g_farCpuDrawn) {
-        std::nth_element(sorted, sorted + g_farCpuDrawn - 1, sorted + cpus);
-        limit = std::min(limit, sorted[g_farCpuDrawn - 1]);
+    if (cpus > drawn) {
+        std::nth_element(sorted, sorted + drawn - 1, sorted + cpus);
+        limit = std::min(limit, sorted[drawn - 1]);
     }
     g_farCpuOwnFar.resize(count, -1.0f);
     for (uint32_t i = 0; i < count; ++i) {
@@ -174,10 +178,17 @@ extern "C" void FarCpu_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
     FarPairs_Frame(ctx, mgr);
     const bool race = FarCpu_InRam(mgr) && FarCpu_InRam(rd) && WideBytes::Read(rd + FarCpu_RacerCount) > 12;
     const uint32_t count = race ? std::min<uint32_t>(WideBytes::Read(mgr + 0x24), FarCpu_Racers) : 0;
-    const bool fewer = FarCpu_DrawLimit(count);
-    const uint32_t units = c.draw ? FarCpu_Units().load() : 0;
+    const bool large = count >= 512 && LocalVs::LargeField();
+    g_farCpuLimitSound = large || c.sound;
+    if (static bool logged = false; large && !logged) {
+        logged = true;
+        RT_LOGF("far-cpu", "large field: all racer models, nearest %u CPU kart sounds\n", FarCpu_KeepOpponents);
+    }
+    const bool fewer = FarCpu_DrawLimit(count) && !large;
+    const uint32_t drawn = large ? count : g_farCpuDrawn;
+    const uint32_t units = c.draw && !large ? FarCpu_Units().load() : 0;
     const bool limits = units > 0 || fewer || !g_farCpuOwnFar.empty();
-    if (race && (limits || c.sound || c.log)) {
+    if (race && (limits || g_farCpuLimitSound || c.log)) {
         const uint32_t players = Memory::Read32(mgr + 0x20);
         float d2[FarCpu_Racers];
         uint32_t cpus = 0;
@@ -191,11 +202,19 @@ extern "C" void FarCpu_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
             d2[i] = Memory::ReadFloat32(clip + FarCpu_ClipDistance);
             sorted[cpus++] = d2[i];
         }
-        if (limits) FarCpu_ApplyDrawLimit(players, count, d2, sorted, cpus, units, fewer);
-        if (c.sound && cpus > FarCpu_KeepSound) {
-            std::nth_element(sorted, sorted + FarCpu_KeepSound - 1, sorted + cpus);
-            const float limit = sorted[FarCpu_KeepSound - 1];
-            for (uint32_t i = 0; i < count; ++i) g_farCpuSoundOn[i] = d2[i] < 0 || d2[i] <= limit;
+        if (limits) FarCpu_ApplyDrawLimit(players, count, d2, sorted, cpus, units, drawn);
+        // reserve a slot for the local kart and bound ties before the camera starts moving.
+        const uint32_t keep = large ? FarCpu_KeepOpponents : FarCpu_KeepSound;
+        if (g_farCpuLimitSound && cpus > keep) {
+            std::nth_element(sorted, sorted + keep - 1, sorted + cpus);
+            const float limit = sorted[keep - 1];
+            uint32_t ties = 0;
+            for (uint32_t i = 0; i < keep; ++i) ties += sorted[i] == limit;
+            for (uint32_t i = 0; i < count; ++i) {
+                const bool tied = d2[i] == limit && ties;
+                if (tied) --ties;
+                g_farCpuSoundOn[i] = d2[i] < 0 || d2[i] < limit || tied;
+            }
         }
         if (c.log && cpus > 0 && ++g_farCpuFrame % 600 == 0) {
             std::sort(sorted, sorted + cpus);
@@ -210,18 +229,80 @@ extern "C" void FarCpu_KartManagerUpdate_8058ffe8(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8058FFE8, FarCpu_KartManagerUpdate_8058ffe8, "FarCpu_KartManagerUpdate_8058ffe8");
 
-// Audio::KartActor::Update (this): the racer is Link -> the kart's pointers -> settings +0x10.
-extern "C" void FarCpu_KartActorUpdate_807076d0(CpuContext* ctx) {
-    if (Knockout::GoneKart(Memory::Read32(ctx->gpr[3] + FarCpu_ActorLink))) return;
-    if (FarCpu_Settings().sound) {
-        const uint32_t accessor = Memory::Read32(ctx->gpr[3] + FarCpu_ActorLink);
-        const uint32_t pointers = FarCpu_InRam(accessor) ? Memory::Read32(accessor) : 0;
-        const uint32_t settings = FarCpu_InRam(pointers) ? Memory::Read32(pointers) : 0;
-        if (FarCpu_InRam(settings)) {
-            const uint32_t racer = WideBytes::Read(settings + 0x10);
-            if (racer < FarCpu_Racers && !g_farCpuSoundOn[racer]) return;
+namespace {
+
+bool FarCpu_MutedCharacter(uint32_t actor) {
+    const uint32_t racer = WideBytes::Read(actor + 0x6EC);
+    return racer < FarCpu_Racers && !g_farCpuSoundOn[racer];
+}
+
+// the actor stores a link pointer, then 80590a5c follows two more pointers.
+bool FarCpu_MutedLink(uint32_t link) {
+    const uint32_t accessor = FarCpu_InRam(link) ? MemoryInline::FlatRead32(link) : 0;
+    const uint32_t player = FarCpu_InRam(accessor) ? MemoryInline::FlatRead32(accessor) : 0;
+    if (!FarCpu_InRam(player)) return false;
+    const uint32_t racer = WideBytes::Read(player + 0x10);
+    return racer < FarCpu_Racers && !g_farCpuSoundOn[racer];
+}
+
+// item update (807042d0) only forwards the item's position to the 3d actor.
+bool FarCpu_UpdateItemSound(uint32_t actor) {
+    using namespace MemoryInline;
+    static const uint32_t setPosition = MKW_GADDR(807042E8);
+    if (FlatRead32(FlatRead32(actor) + 0x30) != setPosition) return false;
+    const uint32_t pos = FlatRead32(actor + 0x90) + 0x44;
+    const bool reset = FlatRead8(actor + 0x7C) != 0;
+    for (uint32_t i = 0; i < 12; i += 4) {
+        const uint32_t value = FlatRead32(pos + i);
+        if (!reset) {
+            const float delta = std::bit_cast<float>(value) - std::bit_cast<float>(FlatRead32(actor + 0x64 + i));
+            FlatWriteFloat32Native(actor + 0x70 + i, delta);
         }
+        FlatWrite32(actor + 0x64 + i, value);
     }
+    if (reset) FlatWrite8(actor + 0x7C, 0);
+    return true;
+}
+
+} // namespace
+
+bool FarCpu_MutedKart(uint32_t actor) {
+    return g_farCpuLimitSound && LocalVs::LargeField() && FarCpu_MutedLink(Memory::Read32(actor + FarCpu_ActorLink));
+}
+
+// walk the live list in guest order. the update thunks adjust this by -0x94
+// for kart and character actors, -0x8c for items.
+void FarCpu_UpdateSoundActors(CpuContext* ctx, uint32_t list, bool scenery, std::vector<uint32_t>& sources) {
+    using MemoryInline::FlatRead32;
+    const CpuContext saved = *ctx;
+    const uint32_t next = Memory::Read16(list + 0xA) + 4;
+    const uint32_t kart = MKW_GADDR(8070CA74), character = MKW_GADDR(80866D2C), item = MKW_GADDR(8070711C);
+    for (uint32_t obj = FlatRead32(list); obj; obj = FlatRead32(obj + next)) {
+        const uint32_t update = FlatRead32(FlatRead32(obj) + 0x10);
+        if (g_farCpuLimitSound &&
+            ((update == kart && FarCpu_MutedLink(FlatRead32(obj - 0x94 + FarCpu_ActorLink))) ||
+             (update == character && FarCpu_MutedCharacter(obj - 0x94)))) {
+            // linkedraceactor::toggle(true) also blocks sounds started outside update.
+            if (!MemoryInline::FlatRead8(obj + 0x1D)) MemoryInline::FlatWrite8(obj + 0x1D, 1);
+            continue;
+        }
+        if ((FlatRead32(obj + 0xC) <= 2) == scenery) sources.push_back(obj);
+        if (update == item && FarCpu_UpdateItemSound(obj - 0x8C)) continue;
+        ctx->gpr[3] = obj;
+        InvokeIndirectCpu(update, ctx);
+    }
+    *ctx = saved;
+}
+
+extern "C" void FarCpu_CharacterActorUpdate_80864000(CpuContext* ctx) {
+    if (g_farCpuLimitSound && LocalVs::LargeField() && FarCpu_MutedCharacter(ctx->gpr[3])) return;
+    MKW_GUEST_NEXT(80864000)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80864000, FarCpu_CharacterActorUpdate_80864000, "FarCpu_CharacterActorUpdate_80864000");
+
+extern "C" void FarCpu_KartActorUpdate_807076d0(CpuContext* ctx) {
+    const uint32_t link = Memory::Read32(ctx->gpr[3] + FarCpu_ActorLink);
+    if (Knockout::GoneKart(link) || (g_farCpuLimitSound && FarCpu_MutedLink(link))) return;
     TvSound::BeforeKart(ctx);
     MKW_GUEST_NEXT(807076D0)(ctx);
 }

@@ -40,6 +40,7 @@
 #include "runtime_log.h"
 #include "save_state.h"
 #include "kart_workers.h"
+#include "local_vs.h"
 
 #include <algorithm>
 #include <array>
@@ -80,6 +81,13 @@ constexpr uint32_t kItemOwner = 0x6C;  // Item::Obj: u8 racer, kept wide past 25
 constexpr uint32_t kFlagIntangible = 0x200, kFlagActive = 0x400;
 constexpr uint32_t kFlagRecalc = 0x100, kFlagRecalcOnce = 0x800;
 constexpr uint32_t kIteratorFlags[4] = {0x1, 0x2, 0xC, 0x10};  // kart, item, object, drivable
+
+// flame pole feet cache their own triangle lists, shared by karts testing that pole.
+constexpr uint32_t kFlamePole = 0x808C1098;
+bool g_parallelFloors = false;
+std::vector<uint32_t> g_poles;
+struct alignas(64) PoleCopies { uint32_t ready; };
+std::array<PoleCopies, KartWorkers::kMaxThreads> g_poleCopies;
 
 struct HighPoint { float z; int lowPoint; int minLowPoint; };
 struct LowPoint { float z; int highPoint; int unitId; };
@@ -510,7 +518,7 @@ void EntityManager_OwnResults(int thread, bool on) {
 // object whose box, as Update left it, overlaps the searching kart's, so these are all the pairs that can touch:
 //  - two karts with overlapping boxes, unless both pass through others (FarPairs_Units);
 //  - karts whose boxes overlap the same item or course object: each waits for its predecessor there, which is enough, as that one
-//    waits for its own. Not at drivable course parts: whoever finds one waits for all karts before it (GetNextObjectKCL below);
+//    waits for its own. drivable parts with shared state are handled separately below;
 //  - a kart whose box overlaps an item's and the kart that item belongs to.
 // A pair (a, b) means b waits for a, a < b.
 void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std::pair<uint32_t, uint32_t>>& pairs) {
@@ -520,7 +528,15 @@ void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std
     static std::vector<std::pair<uint32_t, uint32_t>> touch;  // object box, kart
     pairs.clear(); boxes.clear(); touch.clear();
     Manager& m = g_mgr;
+    g_parallelFloors = false;
     if (m.guest == 0) return;
+    static const bool parallelFloors = [] {
+        const char* v = std::getenv("MKW100_TEST_PARALLEL_FLOORS");
+        return !v || std::atoi(v) != 0;
+    }();
+    g_parallelFloors = parallelFloors && units.size() >= 512 && LocalVs::LargeField();
+    g_poles.clear();
+    for (auto& copies : g_poleCopies) copies.ready = 0;
     kartOf.assign(kMaxUnits, -1);
     for (size_t k = 0; k < units.size(); ++k) if (units[k] != 0) kartOf[size_t(UnitId(units[k]))] = int32_t(k);
     for (int i = 0; i < m.count; ++i) {
@@ -528,6 +544,10 @@ void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std
         const uint32_t unit = Unit(l.unitId);
         const int32_t kart = kartOf[size_t(l.unitId)];
         const uint32_t flag = R32(unit + kUFlag);
+        if (g_parallelFloors && (flag & 0x10) && g_poles.size() < 16) {
+            const uint32_t obj = R32(unit + kUData);
+            if (obj && R32(obj) == kFlamePole && R32(obj + 0xAC) && R32(R32(obj + 0xAC))) g_poles.push_back(obj);
+        }
         if (kart < 0 && (flag & 0xF) == 0) continue;  // the two bounds, drivable course parts
         boxes.push_back({RF(unit + kUXMin), RF(unit + kUXMax), l.z, m.high[l.highPoint].z, kart, FarPairs_Units(uint32_t(l.unitId)) != nullptr,
                          kart < 0 && (flag & kIteratorFlags[1]) != 0 ? R32(unit + kUData) : 0});
@@ -648,10 +668,128 @@ REGISTER_NATIVE_WRAPPER_AS(0x80785E5C, EntityManager_GetNext_80785e5c, "EntityMa
 extern "C" void EntityManager_GetNext_80785ec4(CpuContext* ctx) {
     if (!Ours(ctx->gpr[3])) { MKW_GUEST_NEXT(80785EC4)(ctx); return; }
     ctx->gpr[3] = GetNext(3);
-    // Such a course part keeps notes from one collision question to the next, and karts can move it.
-    if (ctx->gpr[3] != 0) KartWorkers::WaitForEarlier();
+    if (!ctx->gpr[3] || KartWorkers::CurrentThread() < 0) return;
+    if (g_parallelFloors) {
+        const uint32_t obj = ctx->gpr[3], vt = R32(obj);
+        // twisting roads and wave floors read their mesh and write only the kart's collision scratch.
+        if (vt == 0x808D62F8 || vt == 0x808C1A20 || vt == 0x808C1B48 || vt == 0x808C1C70 || vt == 0x808C1D98) return;
+        if (vt == kFlamePole && std::find(g_poles.begin(), g_poles.end(), obj) != g_poles.end()) return;
+    }
+    KartWorkers::WaitForEarlier();
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80785EC4, EntityManager_GetNext_80785ec4, "EntityManager_GetNext_80785ec4");
+
+namespace {
+// kart_loops.cpp reserves 128 kib per worker. its last scratch word is +0x582c.
+// use +0x6000..+0xb3ff, leaving over 80 kib for the downward-growing stack.
+uint32_t PoleForWorker(uint32_t obj, int thread) {
+    const auto it = std::find(g_poles.begin(), g_poles.end(), obj);
+    if (it == g_poles.end()) return obj;
+    const uint32_t slot = uint32_t(it - g_poles.begin());
+    const uint32_t copy = 0xF0006000 + uint32_t(thread) * 0x20000 + slot * 0x540;
+    uint32_t& ready = g_poleCopies[thread].ready;
+    if (ready & (1u << slot)) return copy;
+    const uint32_t controller = R32(obj + 0xAC), kcl = R32(controller);
+    constexpr uint32_t size = 0x2A4;
+    const uint32_t localController = copy + 0x200, localKcl = copy + 0x280;
+    auto clone = [](uint32_t to, uint32_t from, uint32_t bytes) {
+        std::memcpy(Memory::GetPointer(to, bytes), Memory::GetPointer(from, bytes), bytes);
+    };
+    clone(copy, obj, 0x1CC);
+    clone(localController, controller, 0x74);
+    clone(localKcl, kcl, size);
+    W32(copy + 0xAC, localController);
+    W32(localController, localKcl);
+    for (const uint32_t offset : {0x68u, 0x28Cu, 0x290u}) {
+        const uint32_t inside = R32(localKcl + offset) - kcl;
+        if (inside < size) W32(localKcl + offset, localKcl + inside);
+    }
+    ready |= 1u << slot;
+    return copy;
+}
+
+void PoleCollision(CpuContext* ctx, GuestFunctions::Entry call, bool storesFloor = false) {
+    const int thread = KartWorkers::CurrentThread();
+    if (thread < 0 || !g_parallelFloors || g_poles.empty()) return call(ctx);
+    const uint32_t obj = ctx->gpr[3], copy = PoleForWorker(obj, thread);
+    if (obj == copy) return call(ctx);
+    // only the two full sphere push methods compare and persist the floor pointer.
+    const uint32_t info = storesFloor && ctx->gpr[7] ? R32(ctx->gpr[7] + 0x58) : 0;
+    if (info && R32(info + 4) == obj) W32(info + 4, copy);
+    ctx->gpr[3] = copy;
+    call(ctx);
+    if (info && R32(info + 4) == copy) W32(info + 4, obj);
+}
+} // namespace
+
+extern "C" void PoleCollision_806810f8(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(806810F8));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806810F8, PoleCollision_806810f8, "PoleCollision_806810f8");
+extern "C" void PoleCollision_806811b0(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(806811B0));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806811B0, PoleCollision_806811b0, "PoleCollision_806811b0");
+extern "C" void PoleCollision_80681268(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80681268));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80681268, PoleCollision_80681268, "PoleCollision_80681268");
+extern "C" void PoleCollision_80681320(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80681320));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80681320, PoleCollision_80681320, "PoleCollision_80681320");
+extern "C" void PoleCollision_80680df4(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80680DF4));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80680DF4, PoleCollision_80680df4, "PoleCollision_80680df4");
+extern "C" void PoleCollision_80680ef0(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80680EF0));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80680EF0, PoleCollision_80680ef0, "PoleCollision_80680ef0");
+extern "C" void PoleCollision_80680fec(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80680FEC));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80680FEC, PoleCollision_80680fec, "PoleCollision_80680fec");
+extern "C" void PoleCollision_806810e8(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(806810E8), true);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806810E8, PoleCollision_806810e8, "PoleCollision_806810e8");
+extern "C" void PoleCollision_806807e8(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(806807E8));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806807E8, PoleCollision_806807e8, "PoleCollision_806807e8");
+extern "C" void PoleCollision_80680b14(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80680B14));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80680B14, PoleCollision_80680b14, "PoleCollision_80680b14");
+extern "C" void PoleCollision_80680bcc(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80680BCC));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80680BCC, PoleCollision_80680bcc, "PoleCollision_80680bcc");
+extern "C" void PoleCollision_80680c84(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80680C84));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80680C84, PoleCollision_80680c84, "PoleCollision_80680c84");
+extern "C" void PoleCollision_80680d3c(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80680D3C));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80680D3C, PoleCollision_80680d3c, "PoleCollision_80680d3c");
+extern "C" void PoleCollision_806807f0(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(806807F0));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806807F0, PoleCollision_806807f0, "PoleCollision_806807f0");
+extern "C" void PoleCollision_806808fc(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(806808FC));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x806808FC, PoleCollision_806808fc, "PoleCollision_806808fc");
+extern "C" void PoleCollision_80680a08(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80680A08));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80680A08, PoleCollision_80680a08, "PoleCollision_80680a08");
+extern "C" void PoleCollision_80680b04(CpuContext* ctx) {
+    PoleCollision(ctx, MKW_GUEST_NEXT(80680B04), true);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80680B04, PoleCollision_80680b04, "PoleCollision_80680b04");
 
 // UpdateIndexes: the iterators from the start again.
 extern "C" void EntityManager_UpdateIndexes_80785f2c(CpuContext* ctx) {

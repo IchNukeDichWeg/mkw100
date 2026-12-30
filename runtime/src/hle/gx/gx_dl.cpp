@@ -1,42 +1,24 @@
 #include "gx_internal.h"
 #include "gx_stream_common.h"
 #include "gx_cp_decode.h"
+#include "gx_vtx_shadow.h"
 #include "gx_dl_cache.h"
-#include "runtime_config.h"
-#include "runtime_log.h"
 #include "isa/big_endian.h"
 
-#include <algorithm>
-#include <array>
-#include <atomic>
 #include <cstdlib>
-#include <cstring>
 #include <new>
-#include <utility>
-#include <vector>
+#include <optional>
 
-// mkw100: the game thread's display-list layout cache checks a list against an XXH3 digest too.
-#include <xxhash.h>
-#include <cstdio>
-#include <string>
-#include <unordered_map>
-
-bool GameVtxShadow(GXAttrType*& desc, VtxAttrFmt (*&fmts)[26]);  // gx_vertex.cpp
-
-// [video] gx_follow_layout; MKW100_TEST_GX_FOLLOW=0 / 1 overrides it.
-bool GxFollowLayoutLoads() {
-    static const bool on = [] {
-        if (const char* v = std::getenv("MKW100_TEST_GX_FOLLOW")) return v[0] != '0';
-        return RuntimeConfigFile::GxFollowLayout(true);
-    }();
-    return on;
-}
+static_assert(GxVtxShadow::kMaxWorkerCachedListBytes == GxDisplayListScanCache::kMaxSourceBytes,
+              "the vertex-table copy compares the lists this cache skips by write generation only");
 
 namespace aurora::gx::fifo {
 bool in_display_list();
 bool submit_raw_draw(GXPrimitive prim, GXVtxFmt fmt, const uint8_t* vertices, uint16_t vtxCount,
                      uint32_t vertexBytes);
 }
+extern "C" bool AuroraDisplayListNeedsPromptPublish(const void* data, uint32_t size);
+extern "C" void AuroraHintDisplayListPromptPublish(const void* data, uint32_t size, bool promptPublish);
 
 namespace {
 
@@ -498,17 +480,21 @@ struct DlScanCacheEntry {
     bool flattenOk = false;
 };
 
+// The fields a probe validates come first, next to the cache key, so a probe reads one cache line
+// of the record.
 struct DlScanCacheRecord {
-    DlScanCacheEntry result{};
     uint32_t listAddr = 0;
     uint32_t nbytes = 0;
     uint64_t layoutHash = 0;
-    // Answer of DisplayListMayContainDraw for these bytes
-    bool mayContainDraw = false;
     uint64_t contentDigest = 0;
     uint64_t writeGeneration = GxGuestWrite::kUntracked;
-    std::vector<DlCpWrite> cpWrites{};
+    // Answer of DisplayListMayContainDraw for these bytes
+    bool mayContainDraw = false;
     bool streamIsSource = false;
+    // Whether Aurora must publish stream at once (AuroraDisplayListNeedsPromptPublish)
+    bool promptPublish = false;
+    DlScanCacheEntry result{};
+    std::vector<DlCpWrite> cpWrites{};
     std::vector<uint8_t> stream{};
 };
 
@@ -518,23 +504,8 @@ static uint64_t HashScanLayoutState() {
     if (!g_hleGxState.vtxLayoutHashDirty) {
         return g_hleGxState.vtxLayoutHash;
     }
-    uint64_t hash = 1469598103934665603ull;
-    auto mix = [&hash](uint32_t value) {
-        hash ^= static_cast<uint64_t>(value);
-        hash *= 1099511628211ull;
-    };
-    for (int attr = 0; attr < 26; ++attr) {
-        mix(static_cast<uint32_t>(g_hleGxState.vtxDesc[attr]));
-    }
-    for (int fmt = 0; fmt < 8; ++fmt) {
-        for (int attr = 0; attr < 26; ++attr) {
-            const auto& f = g_hleGxState.vtxAttrFmt[fmt][attr];
-            mix(static_cast<uint32_t>(f.cnt));
-            mix(static_cast<uint32_t>(f.type));
-            mix(static_cast<uint32_t>(f.frac));
-        }
-    }
-    g_hleGxState.vtxLayoutHash = hash;
+    g_hleGxState.vtxLayoutHash =
+        GxDisplayListScanCache::HashVtxLayout(g_hleGxState.vtxDesc, g_hleGxState.vtxAttrFmt);
     g_hleGxState.vtxLayoutHashDirty = false;
     return g_hleGxState.vtxLayoutHash;
 }
@@ -548,7 +519,7 @@ static void StoreDlScanCache(uint32_t listAddr, uint32_t nbytes, uint64_t layout
                              uint64_t contentDigest, uint64_t writeGeneration,
                              bool mayContainDraw, const DlScanCacheEntry& entry,
                              std::vector<DlCpWrite>&& cpWrites, const uint8_t* stream,
-                             uint32_t streamBytes, bool streamIsSource) try {
+                             uint32_t streamBytes, bool streamIsSource, bool promptPublish) try {
     auto& s_cache = DlScanCache();
     const uint64_t key = GxDisplayListScanCache::MakeIdentityKey(listAddr, nbytes, layoutHash);
     DlScanCacheRecord record{};
@@ -562,6 +533,7 @@ static void StoreDlScanCache(uint32_t listAddr, uint32_t nbytes, uint64_t layout
     record.writeGeneration = writeGeneration;
     record.cpWrites = std::move(cpWrites);
     record.streamIsSource = streamIsSource;
+    record.promptPublish = promptPublish;
     if (streamBytes != 0) {
         record.stream.assign(stream, stream + streamBytes);
     }
@@ -926,124 +898,6 @@ static bool ScanDisplayListMaxIndices(const uint8_t* data, uint32_t nbytes,
     return WalkDisplayList(data, nbytes, visitor, 0);
 }
 
-// Follows a display list's vertex layout loads (CP VCD / VAT writes) in the game thread's copy of
-// the vertex state, so GXGetVtxDesc / GXGetVtxAttrFmt after the list need not wait for the GX
-// worker. Draws are stepped over with the vertex size the copy gives. Anything the walk cannot
-// follow (unknown command, overrun, nested list it cannot read) fails it; the caller then marks the
-// copy unknown as before.
-struct DlGameLayoutVisitor {
-    static constexpr int kMaxDepth = 4;
-    static constexpr bool kHandlesDraw = true;
-    GXAttrType* desc;
-    VtxAttrFmt (*fmts)[26];
-    std::vector<std::pair<uint8_t, uint32_t>>* writes = nullptr;  // the layout loads, in order
-    bool* nested = nullptr;                                        // set when the list calls another
-
-    bool OnNop(uint8_t) { return true; }
-    bool OnBpReg(const uint8_t*, uint32_t) { return true; }
-    bool OnXfReg(const uint8_t*, uint32_t) { return true; }
-    bool OnIndexedXf(const uint8_t*, uint8_t, uint32_t) { return true; }
-    bool OnInvalidateVertexCache(uint8_t) { return true; }
-    bool OnUnknownCommand(uint8_t) { return false; }
-    bool OnCpReg(const uint8_t*, uint8_t reg, uint32_t value) {
-        if (GxCpDecode::ApplyCpLayoutWriteInto(desc, fmts, reg, value) && writes) writes->emplace_back(reg, value);
-        return true;
-    }
-    bool OnCallDisplayList(uint32_t addr, uint32_t size, int depth) {
-        if (addr == 0 || size == 0) return true;
-        if (nested) *nested = true;
-        const uint8_t* bytes = static_cast<const uint8_t*>(GuestToHostPtr(addr, size));
-        if (bytes == nullptr) return false;
-        DlGameLayoutVisitor child{desc, fmts, writes, nested};
-        return WalkDisplayList(bytes, size, child, depth + 1);
-    }
-    uint32_t DrawVertexSize(GXVtxFmt vtxfmt) { return GxCpDecode::LayoutVertexSize(desc, fmts[vtxfmt]); }
-    bool OnDraw(const uint8_t*, uint8_t, GXVtxFmt, uint16_t, const uint8_t*, uint32_t&) { return true; }
-};
-
-
-// The walk's result per list (address and size): a list seen before only replays its layout loads.
-// It is trusted while no guest write notification landed on its memory since (GxGuestWrite, the
-// contract the worker's display list scan cache uses), else checked against an XXH3 digest of the
-// bytes. Walking every list cost about 8% of the game thread at 128 racers (some 4,900 lists a
-// frame), hashing every one still 6%. Lists that call other lists are walked every time.
-// A direct-mapped table (a cache: a collision only costs a walk), the loads stored inline.
-struct GameDlLayoutEntry {
-    uint64_t key = 0;  // address << 32 | size, 0 when empty
-    uint64_t digest = 0;
-    uint64_t generation = GxGuestWrite::kUntracked;
-    uint8_t count = 0;       // layout loads stored
-    bool followable = false;
-    bool cacheable = false;  // no nested list, at most kMaxWrites loads
-    static constexpr uint32_t kMaxWrites = 12;
-    uint8_t regs[kMaxWrites] = {};
-    uint32_t values[kMaxWrites] = {};
-};
-constexpr uint32_t kGameDlLayoutBits = 15;
-GameDlLayoutEntry* GameDlLayoutTable() {
-    static GameDlLayoutEntry* table = new GameDlLayoutEntry[size_t(1) << kGameDlLayoutBits];  // game thread only
-    return table;
-}
-
-// Game thread only; false when the copy is unknown already or the list could not be followed.
-static bool GameVtxApplyDisplayList(uint32_t addr, const uint8_t* data, uint32_t nbytes) {
-    GXAttrType* desc = nullptr;
-    VtxAttrFmt (*fmts)[26] = nullptr;
-    if (!GameVtxShadow(desc, fmts)) return ++GxWorker::g_vtxFollow[2], false;
-    const uint64_t key = (uint64_t(addr) << 32) | nbytes;
-    GameDlLayoutEntry& e = GameDlLayoutTable()[((addr >> 5) * 0x9E3779B1u + nbytes) >> (32 - kGameDlLayoutBits)];
-    const uint64_t generation = GxGuestWrite::GenerationForRange(addr, nbytes);
-    if (e.key == key && e.cacheable) {
-        bool same = GxGuestWrite::CanSkipDigest(e.generation, generation);
-        if (!same) {
-            same = XXH3_64bits(data, nbytes) == e.digest;
-            e.generation = generation;
-        }
-        if (same) {
-            if (!e.followable) return ++GxWorker::g_vtxFollow[1], false;
-            for (uint32_t k = 0; k < e.count; ++k) GxCpDecode::ApplyCpLayoutWriteInto(desc, fmts, e.regs[k], e.values[k]);
-            ++GxWorker::g_vtxFollow[0];
-            return true;
-        }
-    }
-    static thread_local std::vector<std::pair<uint8_t, uint32_t>> writes;
-    writes.clear();
-    bool nested = false;
-    GXAttrType descCopy[26];
-    VtxAttrFmt fmtCopy[8][26];
-    std::memcpy(descCopy, desc, sizeof descCopy);
-    std::memcpy(fmtCopy, fmts, sizeof fmtCopy);
-    DlGameLayoutVisitor visitor{descCopy, fmtCopy, &writes, &nested};
-    const bool followable = WalkDisplayList(data, nbytes, visitor, 0);
-    e.key = key;
-    e.followable = followable;
-    e.cacheable = !nested && writes.size() <= GameDlLayoutEntry::kMaxWrites;
-    e.digest = XXH3_64bits(data, nbytes);
-    e.generation = generation;
-    e.count = e.cacheable ? uint8_t(writes.size()) : 0;
-    for (uint32_t k = 0; k < e.count; ++k) {
-        e.regs[k] = writes[k].first;
-        e.values[k] = writes[k].second;
-    }
-    if (!followable) return ++GxWorker::g_vtxFollow[1], false;
-    ++GxWorker::g_vtxFollow[0];
-    std::memcpy(desc, descCopy, sizeof descCopy);
-    std::memcpy(fmts, fmtCopy, sizeof fmtCopy);
-    return true;
-}
-
-// A display list called from the FIFO stream (command 0x40, as nw4r writes it for shapes): the
-// game thread's FIFO parser (gx_vertex.cpp) follows its layout loads the same way. False when the
-// copy has to be marked unknown.
-} // namespace
-bool GameVtxFollowDisplayListAt(uint32_t addr, uint32_t size) {
-    if (addr == 0 || size == 0) return true;
-    const auto* bytes = static_cast<const uint8_t*>(GuestToHostPtr(addr, size));
-    if (bytes == nullptr) return false;
-    return GameVtxApplyDisplayList(addr, bytes, size);
-}
-namespace {
-
 // Inlines nested lists into one flat command stream aurora can consume directly.
 // `outVerbatim` stays true only while every consumed command is appended
 // unchanged, i.e. the flattened stream is a byte-for-byte copy of the source
@@ -1360,199 +1214,40 @@ extern "C" void GxNotifyDisplayListMemoryWrite(uint32_t addr, uint32_t size) {
     GxGuestWrite::NotifyWrite(addr, size);
 }
 
-// MKW100_TRACE_WINDMILL=1 (tests, Moo Moo Meadows): with 504 racers the windmill's sails showed other models' textures now and
-// then (28.12.2026). Logs each draw of the sails' shape (windmill.brres, polygon0, known by its first bytes) that is new in some
-// way or not drawn with their own texture kazari_01 (256x512, CMPR): the texture the game's G3DState believes is loaded, the one
-// really bound when the draw runs, the model matrix (two windmills or two angles show here) and the calling functions.
-namespace {
-constexpr uint8_t kSailShape[] = {0x98, 0x00, 0x05, 0x0B, 0x00, 0x06, 0x0C, 0x00, 0x03, 0x01, 0x00, 0x01, 0x02, 0x00, 0x02};
-constexpr uint32_t kG3dTexObjs = 0x802B80C0;  // G3DState's copy of the 8 loaded GXTexObjs, then a byte of valid bits
-
-struct SailDraw {
-    uint32_t number, matrices, g3dImage, g3dValid;
-    std::array<uint32_t, 8> callers;
-    std::array<float, 12> matrix;
-};
-
-} // namespace
-
-// On the game thread for a direct call; from gx_fifo.cpp on the GX worker for a list called through the FIFO, which has no callers
-// to show and may read the guest's values a little late.
-void TraceSailDraw(uint32_t listAddr, uint32_t nbytes) {
-    static const bool on = std::getenv("MKW100_TRACE_WINDMILL") != nullptr;
-    if (!on || nbytes < sizeof(kSailShape)) return;
-    const void* list = GuestToHostPtr(listAddr, nbytes);
-    if (list == nullptr || std::memcmp(list, kSailShape, sizeof(kSailShape)) != 0) return;
-    static std::atomic<uint32_t> draws{0};
-    SailDraw draw{};
-    draw.number = ++draws;
-    draw.g3dImage = 0x80000000u | ((Memory::Read32(kG3dTexObjs + 12) & 0x00FFFFFFu) << 5);
-    draw.g3dValid = Memory::Read8(kG3dTexObjs + 256) & 1u;
-    uint32_t stride = 0;
-    if (ApiVtxArray(GX_POS_MTX_ARRAY, draw.matrices, stride) && Memory::Contains(draw.matrices, 48)) {
-        for (uint32_t i = 0; i < 12; ++i) {
-            const uint32_t bits = Memory::Read32(draw.matrices + 4 * i);
-            std::memcpy(&draw.matrix[i], &bits, sizeof(bits));
-        }
-    }
-    if (const CpuContext* cpu = GxWorker::OnWorker() ? nullptr : TryGetCpuContext()) {
-        draw.callers[0] = cpu->lr;
-        uint32_t sp = cpu->gpr[1];
-        for (size_t i = 1; i < draw.callers.size(); ++i) {
-            if (!Memory::Contains(sp, 8)) break;
-            sp = Memory::Read32(sp);
-            if (!Memory::Contains(sp, 8)) break;
-            draw.callers[i] = Memory::Read32(sp + 4);
-        }
-    }
-    GxWorker::Run([draw] {
-        const auto& bound = g_boundTexMaps[0];  // what the draw uses: this runs right before it
-        const bool own = bound.width == 256 && bound.height == 512 && bound.format == 14;
-        static std::vector<std::pair<uint32_t, uint32_t>> seen;  // matrix buffer, one of the callers
-        const std::pair<uint32_t, uint32_t> kind{draw.matrices, draw.callers[3]};
-        const bool isNew = seen.size() < 64 && std::find(seen.begin(), seen.end(), kind) == seen.end();
-        if (isNew) seen.push_back(kind);
-        static uint32_t wrong = 0, lines = 0;
-        wrong += !own;
-        if (own && !isNew && draw.number > 60 && draw.number % 600 != 0) return;
-        if (lines >= 4000) return;
-        ++lines;
-        const auto& m = draw.matrix;
-        const auto& c = draw.callers;
-        RT_LOGF("windmill",
-                "draw %u: %s, bound %08X %ux%u format %u, G3DState %08X valid %u; matrix buffer %08X: %.3f %.3f %.3f %.0f / "
-                "%.3f %.3f %.3f %.0f / %.3f %.3f %.3f %.0f; from %08X %08X %08X %08X %08X %08X %08X %08X; %u wrong so far\n",
-                draw.number, own ? "own texture" : "OTHER TEXTURE", bound.dataAddr, uint32_t(bound.width), uint32_t(bound.height),
-                bound.format, draw.g3dImage, draw.g3dValid, draw.matrices, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8],
-                m[9], m[10], m[11], c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7], wrong);
-    });
-}
-
-// MKW100_TRACE_MODELS=<file>,<first race frame>,<every>,<how many> (tests): every shape drawn in these race frames, one line each, to
-// find models drawn twice (28.12.2026: at 504 racers the windmill, the start banner and trees seemed to have a second, still copy):
-// race frame, model (its MDL0's name), display list, matrix buffer, a hash of its first bones, bone 0, the bound texture, callers.
-// scripts/mkw100/model_draws.py sorts them.
-namespace {
-struct ModelTrace {
-    std::FILE* file = nullptr;
-    uint32_t first = 0, every = 1, frames = 0;
-};
-ModelTrace& Models() {
-    static ModelTrace trace = [] {
-        ModelTrace t;
-        const char* v = std::getenv("MKW100_TRACE_MODELS");
-        if (v == nullptr) return t;
-        const std::string all = v;
-        const size_t comma = all.find(',');
-        if (comma == std::string::npos || std::sscanf(all.c_str() + comma, ",%u,%u,%u", &t.first, &t.every, &t.frames) != 3 || t.every == 0) {
-            RT_LOGF("models", "MKW100_TRACE_MODELS is not <file>,<first>,<every>,<how many>\n");
-            return t;
-        }
-        t.file = std::fopen(all.substr(0, comma).c_str(), "w");
-        if (t.file == nullptr) RT_LOGF("models", "MKW100_TRACE_MODELS: cannot write the file\n");
-        return t;
-    }();
-    return trace;
-}
-
-// The model a display list lies in: the nearest MDL0 before it that reaches past it.
-std::string ModelName(uint32_t listAddr) {
-    constexpr uint32_t kFurthest = 8u << 20;
-    for (uint32_t at = listAddr & ~3u, back = 0; back < kFurthest; at -= 4, back += 4) {
-        if (!Memory::Contains(at, 0x4C)) break;
-        if (Memory::Read32(at) != 0x4D444C30u || Memory::Read32(at + 4) <= listAddr - at) continue;  // "MDL0"
-        const uint32_t text = at + Memory::Read32(at + (Memory::Read32(at + 8) >= 10 ? 0x48 : 0x3C));
-        std::string name;
-        for (uint32_t c = 0; c < 48 && Memory::Contains(text + c, 1); ++c) {
-            const uint8_t letter = Memory::Read8(text + c);
-            if (letter <= 32 || letter > 126) break;
-            name.push_back(char(letter));
-        }
-        return name.empty() ? "(no name)" : name;
-    }
-    return "(no model)";
-}
-
-struct ModelDraw {
-    uint32_t frame, list, matrices, hash;
-    std::array<uint32_t, 6> callers;
-    std::array<float, 12> matrix;
-    const std::string* name;
-};
-} // namespace
-
-// As TraceSailDraw: from gx_fifo.cpp (fromFifo) for a list called through the FIFO, on the GX worker and without callers.
-void TraceModelDraw(uint32_t listAddr, bool fromFifo) {
-    const ModelTrace& trace = Models();
-    if (trace.file == nullptr || GxWorker::OnWorker() != fromFifo) return;
-    const uint32_t info = Memory::Read32(0x809BD730);  // Raceinfo: the race's frame +0x20
-    if (!Memory::IsObjectRam(info)) return;
-    const uint32_t frame = Memory::Read32(info + 0x20);
-    if (frame < trace.first || (frame - trace.first) % trace.every != 0 || (frame - trace.first) / trace.every >= trace.frames) return;
-    static thread_local std::unordered_map<uint32_t, std::string> names;  // an element stays where it is
-    auto known = names.find(listAddr);
-    if (known == names.end()) known = names.emplace(listAddr, ModelName(listAddr)).first;
-    ModelDraw draw{};
-    draw.frame = frame;
-    draw.list = listAddr;
-    draw.name = &known->second;
-    uint32_t stride = 0;
-    if (ApiVtxArray(GX_POS_MTX_ARRAY, draw.matrices, stride) && Memory::Contains(draw.matrices, 48)) {
-        for (uint32_t i = 0; i < 12; ++i) {
-            const uint32_t bits = Memory::Read32(draw.matrices + 4 * i);
-            std::memcpy(&draw.matrix[i], &bits, sizeof(bits));
-        }
-        draw.hash = 2166136261u;
-        for (uint32_t i = 0; i < 48 && Memory::Contains(draw.matrices + 4 * i, 4); ++i) draw.hash = (draw.hash ^ Memory::Read32(draw.matrices + 4 * i)) * 16777619u;
-    }
-    if (const CpuContext* cpu = fromFifo ? nullptr : TryGetCpuContext()) {
-        draw.callers[0] = cpu->lr;
-        uint32_t sp = cpu->gpr[1];
-        for (size_t i = 1; i < draw.callers.size(); ++i) {
-            if (!Memory::Contains(sp, 8)) break;
-            sp = Memory::Read32(sp);
-            if (!Memory::Contains(sp, 8)) break;
-            draw.callers[i] = Memory::Read32(sp + 4);
-        }
-    }
-    GxWorker::Run([draw, file = trace.file] {
-        const auto& bound = g_boundTexMaps[0];
-        const auto& m = draw.matrix;
-        std::fprintf(file, "%u %s %08X %08X %08X %.3f,%.3f,%.3f,%.1f,%.3f,%.3f,%.3f,%.1f,%.3f,%.3f,%.3f,%.1f %08X:%ux%u:%u", draw.frame, draw.name->c_str(),
-                     draw.list, draw.matrices, draw.hash, m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9], m[10], m[11], bound.dataAddr,
-                     uint32_t(bound.width), uint32_t(bound.height), bound.format);
-        for (const uint32_t c : draw.callers) std::fprintf(file, " %08X", c);
-        std::fputc('\n', file);
-        static uint32_t last = 0;
-        if (draw.frame != last) std::fflush(file);
-        last = draw.frame;
-    });
-}
-
-extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes) {
+// trackShadow is false when the FIFO parser makes the call, since the shadow already tracked the
+// CALL_DL command in the FIFO bytes.
+static void CallDisplayList(uint32_t listAddr, uint32_t nbytes, bool trackShadow) {
     if (nbytes == 0 || listAddr == 0) return;
-    if (!GxWorker::OnWorker()) TraceModelDraw(listAddr, false);
-    if (!GxWorker::OnWorker()) TraceSailDraw(listAddr, nbytes);
-    // Only a descriptor load in the list changes the descriptor; unreadable lists count as one.
-    // With [video] gx_follow_layout (default on) the game thread follows the load instead
-    // (GameVtxApplyDisplayList), unless it cannot.
-    if (const auto* bytes = static_cast<const uint8_t*>(GuestToHostPtr(listAddr, nbytes));
-        bytes == nullptr || (GxFollowLayoutLoads() ? !GxWorker::OnWorker() && !GameVtxApplyDisplayList(listAddr, bytes, nbytes)
-                                                   : GxWorker::ScanForVcdLoad(bytes, nbytes))) {
-        GxWorker::MarkVtxDescUnknown(2);
-    }
+    const auto trackListCall = [&] {
+        if (trackShadow && GxVtxShadow::OnGameThread() && GxVtxShadow::g_tracker.Valid()) {
+            GxVtxShadow::g_tracker.CallGuestDisplayList(listAddr, nbytes);
+        }
+    };
     // List bytes and the arrays it indexes are GPU-side reads, so they are read when the worker runs.
     if (GxWorker::ShouldDefer()) {
+        // The frame wait can run guest code that queues its own GX state first; track the list after
+        // it so the copy applies changes in the worker's order.
         EnsureAuroraFrameActive();
+        trackListCall();
         GxWorker::Submit([=] { GX__CallDisplayList_80172f64(listAddr, nbytes); });
         return;
     }
     try {
         const auto* guestList = static_cast<const uint8_t*>(GuestToHostPtr(listAddr, nbytes));
-        if (!guestList) return;
+        if (!guestList) {
+            trackListCall();
+            return;
+        }
 
-        // Frame waits can dispatch guest code before the worker-side snapshot is taken.
+        // Frame waits can dispatch guest code before the worker-side snapshot is taken; track the list
+        // after them, like the deferred path. A FIFO call was already walked from the FIFO bytes, so
+        // the shadow is dropped instead if that wait could have run guest code after the walk.
+        const bool frameWasActive = g_auroraFrameActive.load(std::memory_order_acquire);
         EnsureAuroraFrameActive();
+        trackListCall();
+        if (!trackShadow && !frameWasActive && GxVtxShadow::OnGameThread()) {
+            GxVtxShadow::g_tracker.Invalidate();
+        }
         GxDisplayListScanCache::DisplayListBytes bytes{guestList, nbytes};
         const bool allowScanCache = bytes.CanCache();
         const uint64_t scanLayoutHash = allowScanCache ? HashScanLayoutState() : 0;
@@ -1586,15 +1281,25 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
         bool dlHasArrayStateWrites = false;
         bool dlHasCpWrites = false;
 
-        HleGxVertexStateSnapshot stateBeforeScan;
-        bool haveStateBeforeScan = false;
+        // Most calls hit a cached list without CP writes and never take a snapshot, so it is only
+        // built when captured: default-constructing one writes a few KB of format defaults.
+        std::optional<HleGxVertexStateSnapshot> stateBeforeScan;
 
         bool scanOk = false;
         bool needsFlatten = false;
         bool flattenOk = false;
         const uint8_t* auroraStream = nullptr;
         uint32_t auroraStreamBytes = 0;
+        // Aurora's prompt-publish answer for the stream it is handed, once the cache knows it.
+        std::optional<bool> promptPublish;
+        const auto callAuroraList = [&promptPublish](const uint8_t* data, uint32_t size) {
+            if (promptPublish) {
+                AuroraHintDisplayListPromptPublish(data, size, *promptPublish);
+            }
+            GXCallDisplayList(data, size);
+        };
         if (cached != nullptr) {
+            promptPublish = cached->promptPublish;
             const auto& entry = cached->result;
             scanOk = entry.scanOk;
             maxIdx = entry.maxIdx;
@@ -1614,7 +1319,6 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
             // lands g_hleGxState exactly where the uncached path would have left it.
             if (dlHasCpWrites) {
                 stateBeforeScan = CaptureGxVertexStateForCpWrites(cached->cpWrites);
-                haveStateBeforeScan = true;
             }
             for (const auto& write : cached->cpWrites) {
                 ApplyCpRegWrite(write.reg, write.value);
@@ -1629,7 +1333,6 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
             // The scan discovers the list's CP writes as it walks, so this path
             // cannot narrow the snapshot the way the cached one does.
             stateBeforeScan = CaptureGxVertexState();
-            haveStateBeforeScan = true;
             scanOk = ScanDisplayListMaxIndices(list, nbytes, maxIdx, sawIdx, maxXfIdx, maxXfBytes, sawXfIdx,
                                                &dlVtxFmt, &dlVtxFmtMixed, &dlHasNestedDl,
                                                &dlHasArrayStateWrites, &dlHasCpWrites, &cpWrites);
@@ -1637,7 +1340,7 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
             bool flattenVerbatim = true;
             auto& flattened = FlattenDisplayListScratch();
             if (needsFlatten) {
-                RestoreGxVertexState(stateBeforeScan);
+                RestoreGxVertexState(*stateBeforeScan);
                 flattened.clear();
                 flattenOk = FlattenDisplayListForAurora(list, nbytes, flattened, dlHasArrayStateWrites,
                                                         &flattenVerbatim);
@@ -1670,11 +1373,14 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
                 entry.needsFlatten = needsFlatten;
                 entry.flattenOk = flattenOk;
                 const bool storeFlattened = needsFlatten && flattenOk && !flattenVerbatim;
+                const uint8_t* stream = storeFlattened ? flattened.data() : list;
+                const uint32_t streamBytes = storeFlattened ? static_cast<uint32_t>(flattened.size()) : nbytes;
+                // The stream stored is the one handed to Aurora below, so its answer serves both.
+                promptPublish = AuroraDisplayListNeedsPromptPublish(stream, streamBytes);
 
                 StoreDlScanCache(listAddr, nbytes, scanLayoutHash, bytes.Digest(),
-                                 writeGeneration, mayContainDraw, entry, std::move(cpWrites),
-                                 storeFlattened ? flattened.data() : list,
-                                 storeFlattened ? static_cast<uint32_t>(flattened.size()) : nbytes, !storeFlattened);
+                                 writeGeneration, mayContainDraw, entry, std::move(cpWrites), stream,
+                                 streamBytes, !storeFlattened, *promptPublish);
             }
         }
 
@@ -1691,7 +1397,7 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
             }
             if (flattenApplyOk) {
                 GXMarkFrameWork();
-                GXCallDisplayList(auroraStream, auroraStreamBytes);
+                callAuroraList(auroraStream, auroraStreamBytes);
                 // No flip back to GX_DIRECT here
                 SyncAppliedVtxStateFromHleReal();
                 return;
@@ -1710,7 +1416,7 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
             }
             if (applyOk) {
                 GXMarkFrameWork();
-                GXCallDisplayList(cached ? cached->stream.data() : bytes.Data(), nbytes);
+                callAuroraList(cached ? cached->stream.data() : bytes.Data(), nbytes);
 
                 SyncAppliedVtxStateFromHleReal();
                 return;
@@ -1718,8 +1424,8 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
 
         }
 
-        if (haveStateBeforeScan) {
-            RestoreGxVertexState(stateBeforeScan);
+        if (stateBeforeScan) {
+            RestoreGxVertexState(*stateBeforeScan);
         }
         if (!GxWorker::OnWorker() && !g_auroraFrameActive.load(std::memory_order_acquire)) {
             EnsureAuroraFrameForFifo();
@@ -1732,6 +1438,12 @@ extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes)
         InvalidateAppliedAuroraState();
     } catch (...) {}
 }
+
+extern "C" void GX__CallDisplayList_80172f64(uint32_t listAddr, uint32_t nbytes) {
+    CallDisplayList(listAddr, nbytes, true);
+}
+
+void GxCallDisplayListFromFifo(uint32_t listAddr, uint32_t nbytes) { CallDisplayList(listAddr, nbytes, false); }
 
 PPC_NATIVE_OVERRIDE_VOID(80172F64, GX__CallDisplayList_80172f64, (uint32_t listAddr, uint32_t nbytes), (listAddr, nbytes));
 

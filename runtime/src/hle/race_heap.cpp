@@ -58,6 +58,8 @@
 #include "hle/mii_racers.h"
 #include "guest_function_imports.h"
 #include "heap_free_index.h"
+#include "hle/kart_batch.h"
+#include "hle/kart_view.h"
 #include "hle/light_pool.h"
 #include "hle/mod_build.h"
 #include "guest_abi/wide_bytes.h"
@@ -1065,12 +1067,14 @@ REGISTER_NATIVE_WRAPPER_AS(0x80050570, RaceHeap_TevColorCopyTo_80050570, "RaceHe
 // nw4r::g3d::ScnMdl::G3dProc(this, task, param, info) (0x80074770): with page traps on
 // (MKW100_HEAP_TRAP), the model being processed is named in a trap report.
 extern "C" void RaceHeap_ScnMdlG3dProc_80074770(CpuContext* ctx) {
+    // skip the translated prologue when this model has the requested task disabled
+    const uint32_t task = ctx->gpr[4];
+    if (gFastRaceSceneTasks && task - 1 < 8 && (Memory::Read32(ctx->gpr[3] + 0xCC) & (1u << (task - 1)))) return;
     static const bool trapping = std::getenv("MKW100_HEAP_TRAP") != nullptr;
-    const LightPool::Drawing drawing(ctx->gpr[3], ctx->gpr[4]);
-    if (!trapping) {
-        MKW_GUEST_NEXT(80074770)(ctx);
-        return;
-    }
+    const auto next = MKW_GUEST_NEXT(80074770);
+    if (!trapping && KartBatch::Draw(ctx, false, next)) return;
+    const LightPool::Drawing drawing(ctx->gpr[3], task);
+    if (!trapping) return next(ctx);
     WriteWatch::SetContext(ctx->gpr[3]);
     MKW_GUEST_NEXT(80074770)(ctx);
     WriteWatch::SetContext(0);

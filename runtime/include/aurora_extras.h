@@ -5,8 +5,16 @@
 #include <aurora/aurora.h>
 #include <aurora/gfx.h>
 
-#ifndef AURORA_MKW100
 #include <cstdint>
+
+#ifdef AURORA_MKW100
+inline constexpr bool kRacerInstancing = true;
+extern "C" bool aurora_racer_cached(uint32_t epoch, uint32_t key);
+extern "C" void aurora_racer_model(uint32_t action, uint32_t key, const float* view);
+#else
+inline constexpr bool kRacerInstancing = false;
+inline bool aurora_racer_cached(uint32_t, uint32_t) { return false; }
+inline void aurora_racer_model(uint32_t, uint32_t, const float*) {}
 
 inline void aurora_set_frame_buffers(uint64_t, uint64_t, uint64_t, uint64_t, uint32_t) {}
 inline float aurora_get_frame_buffer_use() { return 0.0f; }

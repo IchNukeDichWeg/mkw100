@@ -59,8 +59,8 @@ namespace local_vs_detail {
 std::atomic<int> desiredCount{100};
 std::atomic<bool> unlocks{true};
 std::atomic<bool> diversity{true};
-std::atomic<bool> thirtyFps{false};
-std::atomic<bool> adaptiveFps{true};
+std::atomic<bool> thirtyFps{true};
+std::atomic<bool> adaptiveFps{false};
 std::atomic<bool> instantBoxes{true};
 std::atomic<int> laps{0};      // [local_vs] laps; 0: the game's count
 // [local_vs] start_position: your place on the grid of a series' first race. 0: last (the game's
@@ -194,14 +194,27 @@ bool ExpandedOffline() {
 }
 
 namespace LocalVs {
+bool SimulationOnlyTick() {
+    const uint32_t system = Memory::Read32(0x80385FC8);
+    return system && Memory::Read16(system + 0x68) == 0x0101;
+}
+
+bool LargeField() {
+    if (!WideBytes::Enabled() || Netplay::Active() || ModBuild::Current() != ModBuild::Kind::None) return false;
+    const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
+    if (!rd || WideBytes::Read(rd + 0x24) < 512 || Memory::Read8(rd + 0x26) > 1) return false;
+    const uint32_t type = Memory::Read32(rd + 0xB74);
+    return Memory::Read32(rd + 0xB70) <= 1 && (type == 0 || type == 5);
+}
+
 void Initialize() {
     const auto& c = RuntimeConfigFile::Get();
     local_vs_detail::desiredCount = std::clamp(int(c.localVsPlayers.value_or(100)), 1, int(PlayerSlots::kMaxPlayers));
     if (local_vs_detail::desiredCount > 0xFF) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
     local_vs_detail::unlocks = c.localVsUnlocks.value_or(true);
     local_vs_detail::diversity = c.localVsDiversity.value_or(true);
-    local_vs_detail::thirtyFps = c.localVsThirtyFps.value_or(false);
-    local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(true);
+    local_vs_detail::thirtyFps = c.localVsThirtyFps.value_or(true);
+    local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(false);
     KartWorkers::SetAllowed(c.localVsSeveralCores.value_or(true));
     local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
     local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
@@ -375,8 +388,7 @@ uint32_t PlanStart(uint32_t bootPlayers) {
 FrameBuffers StartFrameBuffers() {
     // The renderer's own sizes hold 2048 racers (44, 27 and 64 of 64 vertex, 32 index and 96 storage
     // MiB). 4096 filled 65, 39 and 95 MiB and 64 of uniforms on Luigi Circuit; past that in proportion with
-    // a quarter to spare. Ghost Valley 2 fills them (80, 48, 125 and 76 at 4096): far_cpu.cpp then draws
-    // fewer karts, and patches/aurora/0006 leaves out what does not fit.
+    // a quarter to spare. ghost valley 2 fills them (80, 48, 125 and 76 at 4096).
     const uint64_t k = startRacers / kStartStep, mib = 1u << 20;
     FrameBuffers b{0, 0, 0, 0, SaveGraphicsMemory() ? 2u : 5u};
     if (k == 0) b = {48 * mib, 96 * mib, 24 * mib, 48 * mib, b.staging};  // up to 255 racers; every staging buffer holds all four
@@ -840,11 +852,8 @@ void DrawHud() {
     const ImU32 fill = rank <= 3 ? IM_COL32(255, 205, 40, 255)
         : IM_COL32(int(230 - 190*f), int(240 - 150*f), 255, 255);
     const ImU32 outline = IM_COL32(15, 15, 30, 235);
-    char total[8];
-    std::snprintf(total, sizeof total, "%u", count);
-    const float width = big * 0.72f * float(rank >= 10000 ? 5 : rank >= 1000 ? 4 : rank >= 100 ? 3 : rank >= 10 ? 2 : 1) +
-                        small * 0.72f * float(std::strlen(total) + 1);
-    ImVec2 at(vp->Pos.x + vp->Size.x * 0.96f - width, vp->Pos.y + vp->Size.y * 0.80f);
+    const float top = !speedometer.load() ? 0.80f : ::HudSpeedometerNative() ? 0.755f : 0.70f;
+    const ImVec2 at(vp->Pos.x + vp->Size.x * 0.04f, vp->Pos.y + vp->Size.y * top);
     const float end = DrawSegmentNumber(list, at, big, rank, fill, outline);
     // "/N" in small digits on the baseline.
     const ImVec2 slash0(end + small*0.25f, at.y + big), slash1(end + small*0.65f, at.y + big - small);
@@ -856,7 +865,7 @@ void DrawHud() {
     if (rate) {
         char speed[32];
         std::snprintf(speed, sizeof speed, "Game speed %u%%", rate*100/60);
-        list->AddText(ImVec2(vp->Pos.x + vp->Size.x*0.96f - ImGui::CalcTextSize(speed).x, at.y + big + small*0.3f), IM_COL32(235,235,235,200), speed);
+        list->AddText(ImVec2(vp->Pos.x + vp->Size.x*0.96f - ImGui::CalcTextSize(speed).x, vp->Pos.y + vp->Size.y*0.95f), IM_COL32(235,235,235,200), speed);
     }
 }
 
@@ -2025,7 +2034,7 @@ extern "C" void LocalVs_Lightning_80580438(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x80580438, LocalVs_Lightning_80580438, "LocalVs_Lightning_80580438");
 
 // RKSystem's existing half-rate path alternates a simulation-only iteration
-// with a rendered iteration. Menus and the deterministic CPU oracle stay default.
+// with a rendered iteration. menus keep their own cadence.
 namespace {
 uint32_t g_framerateScene = 0;    // GameScene::SetFramerate's `this` for the running race
 bool g_framerateHalf = false;     // as last set
@@ -2054,9 +2063,11 @@ void LocalVs::ForceHalfRate(CpuContext* ctx, bool on) {
 
 extern "C" void LocalVs_Framerate_8051af84(CpuContext* ctx) {
     if (g_framerateAdapting) { MKW_GUEST_NEXT(8051AF84)(ctx); return; }
-    const bool test30=BootRace::Scripted() && std::getenv("MKW100_TEST_30FPS")!=nullptr;
-    if (local_vs_detail::ExpandedOffline() && (test30 || (!BootRace::Scripted() && local_vs_detail::thirtyFps.load()))) {
-        ctx->gpr[4]=1;
+    const bool scripted = BootRace::Scripted();
+    const bool test30 = scripted && std::getenv("MKW100_TEST_30FPS") != nullptr;
+    const bool half = local_vs_detail::thirtyFps.load() && (!scripted || LocalVs::LargeField());
+    if (local_vs_detail::ExpandedOffline() && (test30 || half)) {
+        ctx->gpr[4] = 1;
         RT_LOGF("local-vs", "alternate-frame rendering enabled\n");
     }
     g_framerateScene = ctx->gpr[3];
@@ -2066,7 +2077,7 @@ extern "C" void LocalVs_Framerate_8051af84(CpuContext* ctx) {
 
 uint64_t GameThreadCpuNanos();  // thread_cpu_time.cpp
 
-// Adaptive frame skip (F10 / [local_vs] adaptive_30fps, on by default) in races of more than 12: once
+// Adaptive frame skip (F10 / [local_vs] adaptive_30fps) in races of more than 12: once
 // the race has run under 56 frames a second for two seconds, the game's own half-rate path takes over
 // (GameScene::SetFramerate(scene, 1): one simulation-only frame, then a simulated and rendered one;
 // the simulation itself is unchanged). It goes back to 60 once the game has been busy (not waiting in

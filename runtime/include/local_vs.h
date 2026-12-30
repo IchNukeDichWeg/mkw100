@@ -5,6 +5,8 @@
 struct CpuContext;
 namespace LocalVs {
 void Initialize();
+bool LargeField();
+bool SimulationOnlyTick();
 void BindSettings();  // for the F10 menu (settings_menu.h): these, and those of the files that only have a few
 void DrawHud();
 void TestItems(CpuContext* ctx, uint32_t raceinfo);

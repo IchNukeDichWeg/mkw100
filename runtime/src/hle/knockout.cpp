@@ -22,7 +22,9 @@
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "hle/chaos.h"
+#include "hle/custom_messages.h"
 #include "hle/race_moments.h"
+#include "hle/race_studio.h"
 #include "kart_workers.h"
 #include "local_vs.h"
 #include "memory.h"
@@ -62,12 +64,14 @@ constexpr uint32_t kKnockoutPatience = 300;         // race frames to vanish in;
 constexpr float kKnockoutSpot = 300.0f;
 constexpr uint32_t kKnockoutStillEvery = 10;       // race frames between two looks at a racer
 constexpr uint32_t kKnockoutStillWarning = 5;      // seconds of countdown for a player
+constexpr uint32_t kKnockoutPlayersOutWait = 300;  // race frames from the last player's "OUT!" to the end of the race (knockout_players)
 
 struct KnockoutLeaving { uint32_t racer, since; bool shrinks; };
 struct KnockoutRace {
     uint32_t raceinfo = 0, frame = 0, next = 0;
     uint32_t order = 0;  // how many went out
     uint32_t bannerUntil = 0;
+    uint32_t endsAt = 0;  // no player is left: the race frame it ends at (knockout_players), 0: somebody is
     bool over = false;
     std::vector<KnockoutLeaving> leaving;
 };
@@ -354,7 +358,35 @@ void KnockoutStruck(CpuContext* ctx, uint32_t raceinfo, uint32_t racers, uint32_
     LocalVs::FinishRace(ctx, ms);
 }
 
+// The option knockout_players: once every player on this screen is out the race ends, a few seconds later so that they see they are. The
+// others get the places they have then, all ahead of those who are out. Never while the computer drives for the player: nobody is
+// playing then, and LocalPlayers is 0 in a --race-cpu race.
+bool KnockoutPlayersOut(CpuContext* ctx, uint32_t raceinfo, uint32_t frame) {
+    const uint32_t players = Chaos::Value(Chaos::kKnockoutPlayers) != 0 && !RaceStudio::ComputerDrives() ? std::min<uint32_t>(LocalVs::LocalPlayers(), 4) : 0;
+    bool out = players != 0 && !g_knockout.over;
+    for (uint32_t id = 0; out && id < players; ++id) out = g_knockoutOrder[id] != 0;
+    if (!out) {
+        g_knockout.endsAt = 0;
+        return false;
+    }
+    if (g_knockout.endsAt == 0) {
+        g_knockout.endsAt = frame + kKnockoutPlayersOutWait;
+        RT_LOGF("knockout", "race frame %u: no player is left, the race ends at %u\n", frame, g_knockout.endsAt);
+    }
+    if (frame < g_knockout.endsAt) return false;
+    g_knockout.over = true;
+    RT_LOGF("knockout", "race frame %u: the race ends, no player is left\n", frame);
+    RaceMoments::Add("No player is left: the race is over");
+    LocalVs::FinishRace(ctx, KnockoutClock(raceinfo));
+    return true;
+}
+
 void KnockoutTexts(uint32_t frame) {
+    if (g_knockout.endsAt > frame) {
+        VideoCaption::Text text;
+        text.line = (KnockoutLocals() < 2 ? "You are out.  Race ends in " : "All players are out.  Race ends in ") + std::to_string((g_knockout.endsAt - frame + 59) / 60);
+        return KnockoutShow(text);
+    }
     for (uint32_t id = 0; g_knockoutLeft >= 2 && id < KnockoutLocals(); ++id) {
         if (g_knockoutWarn[id] == 0 || g_knockoutOrder[id] != 0) continue;
         VideoCaption::Text text;
@@ -412,6 +444,7 @@ void Knockout::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
         g_knockout.next += every;
         KnockoutRound(ctx, raceinfo, racers, frame);
     }
+    if (KnockoutPlayersOut(ctx, raceinfo, frame)) return;
     ++g_knockoutShown;
     if (frame % 15 != 0 && g_knockoutLeft != 0) {
         KnockoutTexts(frame);
@@ -535,3 +568,31 @@ extern "C" void Knockout_Kart2_8058eebc(CpuContext* ctx) {
     MKW_GUEST_NEXT(8058EEBC)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8058EEBC, Knockout_Kart2_8058eebc, "Knockout_Kart2_8058eebc");
+
+// "OUT!" instead of "FINISH!" on the part of the screen whose player was knocked out. Pages::RaceHUD::BeforeControlUpdate shows it: two
+// countdown controls of 0x198 bytes a player at +0x58, the first of them gets message 1205 ("FINISH!") by LayoutUIControl::SetMessage.
+// Its font has only the letters of the game's own words: O, U, T and ! are among them.
+namespace {
+constexpr uint32_t kKnockoutFinishBmg = 1205, kKnockoutOutSlot = 32, kKnockoutSetsFinish = 0x80857290;
+constexpr uint32_t kKnockoutHudCounts = 0x58, kKnockoutHudCountsBytes = 2 * 0x198;
+uint32_t g_knockoutHud = 0;  // the RaceHUD being updated
+}
+
+extern "C" void Knockout_RaceHud_80856cec(CpuContext* ctx) {
+    g_knockoutHud = ctx->gpr[3];
+    MKW_GUEST_NEXT(80856CEC)(ctx);
+    g_knockoutHud = 0;
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80856CEC, Knockout_RaceHud_80856cec, "Knockout_RaceHud_80856cec");
+
+extern "C" void Knockout_FinishMessage_8063ddb4(CpuContext* ctx) {
+    if (g_knockoutHud != 0 && ctx->gpr[4] == kKnockoutFinishBmg && ctx->lr == kKnockoutSetsFinish && Knockout::Any()) {
+        const uint32_t player = (ctx->gpr[3] - Memory::Read32(g_knockoutHud + kKnockoutHudCounts)) / kKnockoutHudCountsBytes;
+        if (player < KnockoutLocals() && Knockout::Out(player)) {
+            ctx->gpr[4] = CustomMessages::LabelBmg(kKnockoutOutSlot, "OUT!", kKnockoutFinishBmg);
+            RT_LOGF("knockout", "race frame %u: player %u sees OUT!\n", g_knockout.frame, player + 1);
+        }
+    }
+    MKW_GUEST_NEXT(8063DDB4)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8063DDB4, Knockout_FinishMessage_8063ddb4, "Knockout_FinishMessage_8063ddb4");

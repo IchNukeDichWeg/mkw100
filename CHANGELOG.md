@@ -10,6 +10,8 @@ Numbers: the middle one goes up with new features, the last one with fixes only.
 - **Waiting times of lightning, blue shells, POW Blocks and Bloopers**: how many seconds the item boxes give none after GO, and again after one was used. The game's own times are the default. (F10, Local VS, "Item waiting times"; `--item-waits=`)
 - **Elimination without blue shells**: with "Whoever is hit is out", blue shells can hit without knocking anybody out. (F10, Chaos; off by default)
 - **Elimination: standing still** for 10 seconds puts you out too, with a countdown. (F10, Chaos; on by default, 0 seconds switches it off)
+- **Elimination: the race can end when all players are out**, a few seconds after the last one; the computer racers get the places they have then. In split screen it waits for all of you. (F10, Chaos; off by default)
+- **"OUT!" instead of "FINISH!"** on your screen when you are knocked out. A real finish still says "FINISH!".
 
 ### Fixed
 - "The computer drives for me" (F9) dodges POW Blocks now, as the game's own computer racers do.

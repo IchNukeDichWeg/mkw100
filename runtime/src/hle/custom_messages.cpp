@@ -48,7 +48,7 @@ static_assert(kPlaceText + (PlayerSlots::kMaxPlayers - 13 + 1) * 16 <= ArrayOver
 static_assert(kPlaceIndexBase + kLastPlace < kTeamIndexBase);
 static_assert(kTeamText + kTeamMessages * kTeamTextBytes <= ArrayOverflow::kMenuText + 0x1A40);
 // 0-11 teams; 12-19 team screen; 20 racers value; 21-22 Mirror (200cc); 23-24 Impossible; 25-26 Very Hard;
-// 27-30 the 200cc GP texts (vs_racers_option.cpp).
+// 27-30 the 200cc GP texts (vs_racers_option.cpp); 31 the online racers row (netplay_wfc.cpp); 32 "OUT!" (knockout.cpp).
 constexpr uint32_t kTeamLabelText = ArrayOverflow::kMenuText + 0x3000;  // free up to the speedometer (+0x4000)
 constexpr uint32_t kTeamLabelSlots = 40;
 static_assert(kTeamLabelText + kTeamLabelSlots * kTeamLabelBytes <= ArrayOverflow::kMenuText + 0x4000);

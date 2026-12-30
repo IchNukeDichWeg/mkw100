@@ -93,7 +93,7 @@ In an offline race, while the panel is open or after a start from the window:
 | B | looks back, and ahead again with the next press; held down: looks back until you let go |
 | N | looks back now and then: 2.5 seconds of every 12 |
 | V | the camera: behind you, behind the leader, the biggest crowd, TV |
-| C | a simple driver drives for you, or stops (in a race you started as the driver; it is no match for the game's own) |
+| C | a simple driver drives for you, or stops (in a race you started as the driver; it is no match for the game's own). It dodges POW Blocks |
 
 The panel has the other items too, "Use it at once" (off: the item waits in your slot), and "Karts bump into each other". They use the game's own item
 code: a Bullet Bill waits until the road is under you, nothing is given while you fall. A race with this help is not a clean result.

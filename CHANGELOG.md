@@ -12,6 +12,7 @@ Numbers: the middle one goes up with new features, the last one with fixes only.
 - **Elimination: standing still** for 10 seconds puts you out too, with a countdown. (F10, Chaos; on by default, 0 seconds switches it off)
 
 ### Fixed
+- "The computer drives for me" (F9) dodges POW Blocks now, as the game's own computer racers do.
 - In big races, racers who start inside an item box could get lightning right at GO. Now the game's 30 seconds without it count for them too.
 - Computer racers of one chosen character with "Any vehicle" get all 12 vehicles of their weight, not only the standard kart and the standard bike.
 - The sound when your place changes no longer jumps to a much higher note at exactly 255th place.

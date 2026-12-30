@@ -363,6 +363,15 @@ thread's time to 6.0%. Going through the list natively but without asking early 
 `MKW100_TEST_OLD_LOOPS=1` keeps the game's walks, `MKW100_TEST_VERIFY_LOOPS=1` lets the game do each one again and
 compares.
 
+### Shadow lists (`scene_groups.cpp`)
+
+The shadows are two linked lists of models, walked for every picture. In a big race the walk already remembered the order of the last
+one, to ask memory early for the models ahead, but both lists wrote into the same memory of it, so each found the other's order and
+the early questions were for nothing. Now each list has its own, and the distance data of a model is asked for early too. Mac, M5 Pro,
+8 kart threads, no window, Luigi Circuit, PRs 56 to 60 included: 49.8 to 52.5 steps a second with 2,500 racers (three pairs of runs,
++5%), 24.8 to 26.1 with 5,000 (two pairs). With 1,000 both are at the limit of 60. Which shadows are drawn, and in which order, stays
+the same.
+
 ### Tried and dropped
 
 | Idea | At 1024 | Why it is not in |

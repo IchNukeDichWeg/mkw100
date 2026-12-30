@@ -62,7 +62,8 @@ controller (`28348200`) work with your normal controller. A code's notes often g
 | Hooks at a place only known while the game runs | no, for the same reason |
 | Changes inside a function MKW100 replaces with its own, or console code only those used (the GameCube controller driver) | no: the change would do nothing |
 
-A code is taken whole or left out whole, never in part. If two codes change the same place in different
+A code is taken whole or left out whole, never in part. A line that is cut off or has a wrong digit leaves
+its whole code out too, with the line number in the message. If two codes change the same place in different
 ways, the first one in your list is kept and the other is left out; the message names both.
 
 ### How many public codes that is

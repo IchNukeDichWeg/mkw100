@@ -116,6 +116,21 @@ def code_line(text: str):
     return None
 
 
+def broken_line(text: str, number: int):
+    """Why this is a damaged code line (cut off, a wrong digit), or None for a name or a note."""
+    if code_line(text):
+        return None
+    parts = text.split()
+    all_hex = all(re.match(r"^[0-9A-Fa-f]+$", p) for p in parts)
+    # "Facade" and "20 000" are no code lines: that takes a part with a digit, about as long as a code word.
+    half = all_hex and any(len(p) >= 6 and re.search(r"\d", p) for p in parts)
+    typo = len(parts) == 2 and any(HEX8.match(p) for p in parts) and all(
+        6 <= len(p) <= 10 and re.search(r"\d", p) and re.match(r"^[0-9A-Za-z?]+$", p) for p in parts)
+    if half or typo:
+        return f'line {number} ("{text[:40]}") looks like a code line that is cut off or damaged'
+    return None
+
+
 def check_game_id(ident: str, where: str) -> None:
     if ident.upper()[:4] != GAME_ID[:4]:
         raise CodeError(f"{where} is for {ident}, not for the PAL game ({GAME_ID}); codes of another "
@@ -161,7 +176,10 @@ def parse_dollar(lines, source, enabled=None) -> list[Code]:
         elif parsed := code_line(text):
             add_line(codes[-1], parsed, number)
         elif codes[-1].lines and codes[-1].problem is None:
-            codes[-1].problem = f'line {number} ("{text[:40]}") is neither a code line nor a note (notes start with *)'
+            codes[-1].problem = broken_line(text, number) or (
+                f'line {number} ("{text[:40]}") is neither a code line nor a note (notes start with *)')
+        elif codes[-1].problem is None:
+            codes[-1].problem = broken_line(text, number)  # before the first good line: a description, or damage
     if enabled is not None:
         codes = [c for c in codes if c.name in enabled]
     return [c for c in codes if c.lines or c.problem]
@@ -193,13 +211,19 @@ def parse_blocks(lines, source) -> list[Code]:
         parsed = [(number, text, code_line(text)) for number, text in block]
         first = next((i for i, p in enumerate(parsed) if p[2]), None)
         block.clear()
-        if first is None:
+        damage = next(filter(None, (broken_line(text, number) for number, text, _ in parsed[:first])), None)
+        if first is None and damage is None:
             return
-        name = parsed[0][1].lstrip("*") if first > 0 else f"code at line {parsed[0][0]}"
-        code = Code(name, source)
+        named = parsed[0][2] is None and broken_line(parsed[0][1], parsed[0][0]) is None
+        code = Code(parsed[0][1].lstrip("*") if named else f"code at line {parsed[0][0]}", source, problem=damage)
+        if first is None:
+            codes.append(code)
+            return
         ended = False
         for number, text, line in parsed[first:]:
             if line is None:
+                if not ended:  # right after the code lines; further down, notes may name an address
+                    code.problem = code.problem or broken_line(text, number)
                 ended = True
             elif ended:
                 # Often "to turn it off use these lines instead": joining them would be wrong.

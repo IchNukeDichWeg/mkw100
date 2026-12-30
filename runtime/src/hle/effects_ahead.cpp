@@ -15,6 +15,7 @@
 //
 // Tests: MKW100_TEST_OLD_LOOPS=1 leaves all of it out. MKW100_TEST_VERIFY_LOOPS=1 lets the game's thread work out the values at their own
 // place as well and compares. At 1024 racers on an M5 Pro the first part alone saved 10 to 13% of the karts' part.
+// The second brings 2 to 3% more steps a second with 1,000 racers (Coconut Mall 37.7 -> 38.6, Luigi Circuit 39.4 -> 40.5).
 
 #include "abi_bridge.h"
 #include "guest_flat_memory.h"

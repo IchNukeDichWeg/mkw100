@@ -130,7 +130,7 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `bullets` | 0 to 5000 | 0 | Bullet Bills at once: item boxes give them until so many racers are in one. 0 is the game's own rule, none while anybody is in one |
 | `everyone` | 0 to 3 | 0 | everybody starts with a star, a mega or a Bullet Bill |
 | `everyone_first` | 0 to 120 s | 0 | the first time this many seconds after GO |
-| `everyone_again` | 0 to 120 s | 0 | and again after so many seconds |
+| `everyone_again` | 0 to 120 s | 0 | and again after so many seconds. With Bullet Bills, a racer who is jammed for 4 seconds goes back with Lakitu |
 | `everyone_who` | 0 to 3 | 0 | who gets it: 0 everybody, 1 the light characters, 2 the medium ones, 3 the heavy ones |
 | `items_every` | 0 to 600 s | 0 | an item for everybody every so many seconds, as from an item box: the roulette spins, with the odds of your place. Nothing for those who still hold one. A big field gets them within one second |
 | `item_rain` | 0 to 60 a second | 0 | items fall round you, or round the racer on camera (not with `--race-same-in-every-view`), from under the ceiling where there is one. Eleven kinds; megas, Golden Mushrooms, Bullet Bills and blue shells are gone once they touch the road, and the first three do nothing to a kart that touches them in the air. `all_land` changes that, and is on by default with more than 12 racers |

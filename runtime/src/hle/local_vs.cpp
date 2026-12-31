@@ -1498,12 +1498,13 @@ constexpr uint32_t kRollWait = 180, kRollTop = 300;
 uint32_t rollFrames = 0, rollTopFrames = 0;
 double rollRows = 0;
 bool rollDone = false;
+bool teamsSeen = false;          // a recording of a team race: the page with the teams' averages was up long enough
 bool rollDown = false;           // the own place is at the top already: down to the last one instead
 // Pulsar packs: the pad whose D-pad moves the list, and for how many more of its updates (HideListDpad).
 uint32_t listPad = 0, listPadUpdates = 0;
 std::array<uint32_t, 12> rowPlayer{};  // racer shown in each row, for the team tint re-applied each frame
 MKW_SAVE_STATE(page, standingsPage, offset, count, keptSince, heldSince, lastFrame, heldRows, expired, rollFrames, rollTopFrames, rollRows,
-               rollDone, rollDown, listPad, listPadUpdates, rowPlayer);
+               rollDone, teamsSeen, rollDown, listPad, listPadUpdates, rowPlayer);
 
 // Names or finish times on the page after a VS race, for any number of racers and with the game's own 12 rows too: L or R (minus on a
 // Wii Remote or Nunchuk) switches, and the choice stays for the next races. Grand Prix always shows times. Retro Rewind has the same
@@ -1650,6 +1651,12 @@ void ResetScroll() {
     rollRows = 0;
 }
 
+// The after-race page has scrolled through. The teams' averages are on the next page, above the first place: a recording goes on to it by itself.
+void RollEnds() {
+    rollDone = true;
+    if (Teams::Active() && RaceRecorder::Recording()) expired = true;
+}
+
 // The rows to go up this frame (less than 0: down); the after-race page only.
 int RollRows(Clock::time_point now) {
     if (rollDone || standingsPage || Netplay::Active() || !local_vs_detail::resultsScroll.load()) return 0;
@@ -1659,7 +1666,7 @@ int RollRows(Clock::time_point now) {
         const uint32_t last = count - kRows;
         if (offset >= last) {
             if (++rollTopFrames >= kRollWait) {
-                rollDone = true;
+                RollEnds();
                 RT_LOGF("local-vs", "results: at the last place after %u frames\n", rollFrames);
             }
             return 0;
@@ -1671,7 +1678,7 @@ int RollRows(Clock::time_point now) {
     }
     if (offset == 0) {
         if (++rollTopFrames >= kRollTop) {
-            rollDone = true;
+            RollEnds();
             RT_LOGF("local-vs", "results: at the winner after %u frames\n", rollFrames);
         }
         return 0;
@@ -1863,6 +1870,10 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
     const auto frameTime = Clock::now();
     const int roll = RollRows(frameTime);
     KeepPageOpen(pg, frameTime);
+    if (standingsPage && !teamsSeen && Teams::Active() && ++rollTopFrames >= kRollTop) {
+        rollDone = teamsSeen = true;
+        RT_LOGF("local-vs", "results: the teams were up for %u frames\n", rollTopFrames);
+    }
     const CpuContext saved = *ctx;
     Call(ctx, saved, 0x805EEE0C, 0);  // ManipulatorManager::GetControllerHolder(0)
     const uint32_t holder = ctx->gpr[3];
@@ -1896,7 +1907,7 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
         heldRows = 0;
     }
     lastFrame = frameTime;
-    if (step != 0) rollDone = true;  // the player scrolls
+    if (step != 0) rollDone = teamsSeen = true;  // the player scrolls
     else step = -roll;
     if (step == 0) return;
     keptSince = frameTime;
@@ -1932,9 +1943,10 @@ void LocalVs::HideListDpad(uint32_t holder) {
 }
 
 void LocalVs::ScrollResultsThisRun() { local_vs_detail::resultsScroll = true; }
-void LocalVs::NewRaceResults() { results_scroll::rollDone = false; }
+void LocalVs::NewRaceResults() { results_scroll::rollDone = results_scroll::teamsSeen = false; }
 bool LocalVs::ResultsStillScroll() {
-    return local_vs_detail::resultsScroll.load() && !results_scroll::rollDone && !Netplay::Active() && local_vs_detail::ExpandedOffline() &&
+    const bool more = !results_scroll::rollDone || (Teams::Active() && !results_scroll::teamsSeen);
+    return local_vs_detail::resultsScroll.load() && more && !Netplay::Active() && local_vs_detail::ExpandedOffline() &&
            local_vs_detail::RaceCount() > results_scroll::kRows;
 }
 

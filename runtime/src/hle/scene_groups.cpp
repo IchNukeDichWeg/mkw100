@@ -30,6 +30,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -190,29 +191,91 @@ bool FastRaceScene(uint32_t mgr) {
     return enabled && Memory::Read32(mgr) == 0x808B70B0 && LocalVs::LargeField();
 }
 
+// One of the scene's linked lists of models as an array. 10,000 racers have 60,000 models, and each address stands in the model before:
+// one core waited for memory at nearly every one. Usually the list is the one of the step before. Then the karts' threads look
+// whether every model still names the next one, which makes the array the list.
+struct Directors {
+    std::vector<uint32_t> models;
+    std::vector<uint8_t> kinds;  // Sort's answer for each
+
+    void Read(CpuContext* ctx, uint32_t list);
+    // Asks `kind` about every model, on the karts' threads where the race has them. It may change nothing but its own model.
+    // On one thread `fetch` asks the memory early for what `kind` will read of the models after models[i]. With several each asks for the
+    // model alone.
+    template <uint8_t (*kind)(uint32_t model), void (*fetch)(const std::vector<uint32_t>& models, size_t i)>
+    void Sort(CpuContext* ctx);
+};
+constexpr uint32_t kDirectorsAtOnce = 32;  // the threads take 16 times as many at once
+Directors* g_directors = nullptr;          // the one the threads work on
+uint32_t g_directorsNext = 0;
+std::atomic<bool> g_directorsSame{false};
+
+void Directors::Read(CpuContext* ctx, uint32_t list) {
+    using namespace MemoryInline;
+    const uint32_t next = Memory::Read16(list + 0xA) + 4, first = Memory::Read32(list), parts = (uint32_t(models.size()) + kDirectorsAtOnce - 1) / kDirectorsAtOnce;
+    g_directors = this, g_directorsNext = next;
+    g_directorsSame.store(!models.empty() && models[0] == first, std::memory_order_relaxed);
+    if (g_directorsSame.load(std::memory_order_relaxed) && KartWorkers::ForEachIndex(ctx, parts, [](CpuContext*, uint32_t part) {
+            const std::vector<uint32_t>& all = g_directors->models;
+            const size_t end = std::min<size_t>(all.size(), size_t(part + 1) * kDirectorsAtOnce);
+            bool same = true;
+            for (size_t i = size_t(part) * kDirectorsAtOnce; i < end; ++i) same &= FlatRead32(all[i] + g_directorsNext) == (i + 1 < all.size() ? all[i + 1] : 0);
+            if (!same) g_directorsSame.store(false, std::memory_order_relaxed);
+        }) && g_directorsSame.load(std::memory_order_relaxed)) return;
+    // Changed, or the race has one thread: along the links, with the old order as a hint of what comes next.
+    size_t i = 0;
+    for (uint32_t model = first; model; model = FlatRead32(model + next), ++i) {
+#if defined(__clang__) || defined(__GNUC__)
+        if (i + 24 < models.size()) {
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + models[i + 24]);
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + models[i + 24] + next);
+        }
+#endif
+        if (i < models.size()) models[i] = model;
+        else models.push_back(model);
+    }
+    models.resize(i);
+}
+
+void FetchGuest(uint32_t address) {
+#if defined(__clang__) || defined(__GNUC__)
+    __builtin_prefetch(MKW_FLAT_GUEST_BASE + address);
+#endif
+}
+void FetchDirector(const std::vector<uint32_t>& models, size_t i) {
+    if (i + 12 >= models.size()) return;
+    FetchGuest(models[i + 12]);
+    FetchGuest(models[i + 12] + 0x44);
+}
+
+template <uint8_t (*kind)(uint32_t), void (*fetch)(const std::vector<uint32_t>&, size_t)>
+void Directors::Sort(CpuContext* ctx) {
+    kinds.resize(models.size());
+    g_directors = this;
+    if (KartWorkers::ForEachIndex(ctx, (uint32_t(models.size()) + kDirectorsAtOnce - 1) / kDirectorsAtOnce, [](CpuContext*, uint32_t part) {
+            Directors& all = *g_directors;
+            const size_t end = std::min<size_t>(all.models.size(), size_t(part + 1) * kDirectorsAtOnce);
+            for (size_t i = size_t(part) * kDirectorsAtOnce; i < end; ++i) {
+                FetchDirector(all.models, i);
+                all.kinds[i] = kind(all.models[i]);
+            }
+        })) return;
+    for (size_t i = 0; i < models.size(); ++i) {
+        fetch(models, i);
+        kinds[i] = kind(models[i]);
+    }
+}
+
 template <typename F>
 void ForEachDirector(uint32_t list, F visit) {
     const uint32_t next = Memory::Read16(list + 0xA) + 4;
-    // prefetch from the previous order, but always follow the current links
-    static thread_local std::vector<uint32_t> previous;
-    size_t i = 0;
-    for (uint32_t model = Memory::Read32(list); model; model = MemoryInline::FlatRead32(model + next)) {
-#if defined(__clang__) || defined(__GNUC__)
-        if (i + 24 < previous.size()) {
-            const uint32_t ahead = previous[i + 24];
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead);
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead + next);
-        }
-#endif
-        if (i < previous.size()) previous[i] = model;
-        else previous.push_back(model);
-        ++i;
-        visit(model);
-    }
-    previous.resize(i);
+    for (uint32_t model = Memory::Read32(list); model; model = MemoryInline::FlatRead32(model + next)) visit(model);
 }
 
 // match draw_distance.cpp: only the alternate low-poly copy is hidden
+bool DirectorDistanceChanges(uint32_t model, uint32_t flags) {
+    return (MemoryInline::FlatRead16(MemoryInline::FlatRead32(model + 0x48) + 4) & 1) != ((flags & 0x200) != 0);
+}
 void UpdateDirectorDistance(uint32_t model, uint32_t flags) {
     const uint32_t lod = MemoryInline::FlatRead32(model + 0x48);
     const bool hidden = (flags & 0x200) != 0;
@@ -221,7 +284,7 @@ void UpdateDirectorDistance(uint32_t model, uint32_t flags) {
 }
 
 // 0x8055d554 reapplies the view, opaque and translucent options to both buffers
-bool CameraZeroUnchanged(uint32_t model) {
+uint8_t CameraZeroUnchanged(uint32_t model) {
     const uint32_t flags = MemoryInline::FlatRead32(model + 4);
     const uint16_t state = MemoryInline::FlatRead16(model + 8);
     if ((flags & 0x04200000) != 0x04200000 || (state & 0x8000)) return false;
@@ -236,14 +299,7 @@ bool CameraZeroUnchanged(uint32_t model) {
     return true;
 }
 
-void FetchGuest(uint32_t address) {
-#if defined(__clang__) || defined(__GNUC__)
-    __builtin_prefetch(MKW_FLAT_GUEST_BASE + address);
-#endif
-}
-
-// Asks early for what CameraZeroUnchanged reads of the models after models[i], one pointer further the nearer their turn is. With 10,000
-// racers there are 30,000 of them and nearly all are unchanged: 4.2 -> 1.0 ms a step.
+// One pointer further the nearer a model's turn is. With 10,000 racers 30,000 models are asked: 4.2 -> 1.0 ms a step on one thread.
 void FetchCameraZero(const std::vector<uint32_t>& models, size_t i) {
     using namespace MemoryInline;
     if (i + 24 < models.size()) {
@@ -318,7 +374,8 @@ struct RacerVisibility {
 
 // moving an already attached animation between the two copies only changes
 // its parent and the matching slot. let the game resolve new bindings.
-bool SwitchAnimations(ScnCallFrame& frame, uint32_t model, uint32_t idx) {
+// Without a frame it leaves a model whose animations have to be worked out as it is.
+bool SwitchAnimations(ScnCallFrame* frame, uint32_t model, uint32_t idx) {
     using namespace MemoryInline;
     static const bool stock = std::getenv("MKW100_TEST_KEEP_SWITCH") != nullptr;
     if (stock) return false;
@@ -348,6 +405,10 @@ bool SwitchAnimations(ScnCallFrame& frame, uint32_t model, uint32_t idx) {
         if (slot == 5 || slots[slot] || FlatRead32(target + 0x124 + 4 * slot)) return false;
         slots[slot] = anim;
     }
+    // only blends, pending transitions and sound actors require anm mgr::calc
+    const bool calculate = FlatRead32(manager + 0x10) ||
+        (FlatRead32(active) && (FlatRead32(manager + 0x30) || int32_t(FlatRead32(manager + 0x34)) >= 0));
+    if (calculate && !frame) return false;
     FlatWrite32(model + 0x10, copy);
     FlatWrite32(manager + 0x20, target);
     for (uint32_t i = 0; i < 5; ++i) {
@@ -356,21 +417,25 @@ bool SwitchAnimations(ScnCallFrame& frame, uint32_t model, uint32_t idx) {
         FlatWrite32(target + 0x124 + 4 * i, slots[i]);
         FlatWrite32(slots[i] + 4, target);
     }
-    // only blends, pending transitions and sound actors require anm mgr::calc
-    if (FlatRead32(manager + 0x10) ||
-        (FlatRead32(active) && (FlatRead32(manager + 0x30) || int32_t(FlatRead32(manager + 0x34)) >= 0))) {
-        for (uint32_t tick = 0; tick < FlatRead8(0x808B4C00); ++tick)
-            frame.Call(0x805578D8, 0x8055D2C4, manager);
-    }
+    if (calculate)
+        for (uint32_t tick = 0; tick < FlatRead8(0x808B4C00); ++tick) frame->Call(0x805578D8, 0x8055D2C4, manager);
     return true;
 }
 
-// A shadow list as the last picture found it. The next model's address is only known once this one is there, so DrawShadows tells
-// the processor early what comes next: only a hint, a wrong one costs time. Each of the two lists has its own: with one for both,
-// each list found the other's order in it.
-struct ShadowAhead { uint32_t model, clip; };
-std::array<std::vector<ShadowAhead>, 2> g_shadowsAhead;
-constexpr size_t kShadowsAhead = 24;
+uint32_t g_shadowScreen = 0;
+float g_shadowLimit = 0.0f;
+uint8_t ShadowShows(uint32_t model) {
+    using namespace MemoryInline;
+    if ((FlatRead32(model + 4) & 0x04200000) != 0x04200000 || (FlatRead16(model + 8) & (1u << g_shadowScreen))) return false;
+    const uint32_t clip = FlatRead32(model + 0x44);
+    // only the shadow pass uses a distance limit
+    return !clip || !((Memory::Read8(clip + 0x20 + g_shadowScreen) & 1) || (g_shadowLimit > 0.0f && Memory::ReadFloat32(clip + 0xC + 4 * g_shadowScreen) > g_shadowLimit));
+}
+
+void FetchShadow(const std::vector<uint32_t>& models, size_t i) {
+    FetchDirector(models, i);
+    if (i + 6 < models.size()) FetchGuest(MemoryInline::FlatRead32(models[i + 6] + 0x44) + 0xC);
+}
 
 // limit: squared distance beyond which a racer has no shadow, 0 none ([video] far_shadows_distance).
 void DrawShadows(CpuContext* ctx, uint32_t listOffset, uint32_t base, float limit) {
@@ -379,33 +444,20 @@ void DrawShadows(CpuContext* ctx, uint32_t listOffset, uint32_t base, float limi
     const uint32_t mgr = ctx->gpr[3];
     const uint32_t camera = FlatRead32(FlatRead32(0x809C1848) + 0x10);
     const uint32_t screen = FlatRead32(camera + 0x68);
-    const uint32_t list = mgr + listOffset, next = Memory::Read16(list + 0xA) + 4;
-    std::vector<ShadowAhead>& order = g_shadowsAhead[listOffset == 0x14 ? 0 : 1];
-    size_t place = 0;
-    for (uint32_t model = Memory::Read32(list); model; model = FlatRead32(model + next), ++place) {
-#if defined(__clang__) || defined(__GNUC__)
-        if (place + kShadowsAhead < order.size()) {
-            const ShadowAhead& ahead = order[place + kShadowsAhead];
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.model);
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.model + 0x44);
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.model + next);
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead.clip + 0xC);
-        }
-#endif
-        const uint32_t clip = FlatRead32(model + 0x44);
-        if (place < order.size()) order[place] = {model, clip};
-        else order.push_back({model, clip});
-        const uint32_t flags = FlatRead32(model + 4);
-        if ((flags & 0x04200000) != 0x04200000 || (FlatRead16(model + 8) & (1u << screen))) continue;
-        // only the shadow pass uses a distance limit
-        if (clip && ((Memory::Read8(clip + 0x20 + screen) & 1) || (limit > 0.0f && Memory::ReadFloat32(clip + 0xC + 4 * screen) > limit))) continue;
-        if (flags & 8) {
+    static std::array<Directors, 2> lists;
+    Directors& all = lists[listOffset == 0x14 ? 0 : 1];
+    g_shadowScreen = screen, g_shadowLimit = limit;
+    all.Read(ctx, mgr + listOffset);
+    all.Sort<ShadowShows, FetchShadow>(ctx);
+    for (size_t i = 0; i < all.models.size(); ++i) {
+        if (!all.kinds[i]) continue;
+        const uint32_t model = all.models[i];
+        if (FlatRead32(model + 4) & 8) {
             frame.Call(0x8055CD10, base + 0x48, model, screen);
             if (!ctx->gpr[3]) continue;
         }
         frame.Call(0x8055F2AC, base + 0xA4, model, FlatRead32(mgr + 0x44));
     }
-    order.resize(place);
 }
 
 // What a stage of the scene does for one model of a group (nw4r::g3d::ScnMdlSimple, ScnMdl or ScnMdl1Mat1Shp: a shadow) only
@@ -594,6 +646,46 @@ extern "C" void ShadowModels_Draw2_805b8f40(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805B8F40, ShadowModels_Draw2_805b8f40, "ShadowModels_Draw2_805b8f40");
 
+namespace {
+Directors g_raceDirectors;  // of the race's scene
+
+uint32_t g_switchTo = 0;
+bool g_switchInterpolate = false;
+// 1: left to the game's thread.
+uint8_t SwitchDirector(uint32_t model) {
+    using namespace MemoryInline;
+    // keep both buffers in step even when a hidden model's animation is paused
+    if ((!g_switchInterpolate && !FlatRead32(model + 0x28)) || (FlatRead32(model + 4) & 0x01000000) || (FlatRead16(model + 8) & 0x8000)) {
+        FlatWrite32(model + 0x10, FlatRead32(model + 0x14 + g_switchTo * 4));
+        return 0;
+    }
+    return g_switchInterpolate || !SwitchAnimations(nullptr, model, g_switchTo);
+}
+
+enum : uint8_t { kDirectorDone, kDirectorVisible, kDirectorChanges };
+bool DirectorHidden(uint32_t model, uint32_t clip, uint32_t flags) {
+    using namespace MemoryInline;
+    return (FlatRead32(clip + 0x20) & 0x01010101) == 0x01010101 || ((flags & 0x320) && (FlatRead16(FlatRead32(model + 0x48) + 4) & 15) == 15);
+}
+// What the update has to do for a model; most are as they were a step ago. Asked for all of them before the first is changed: each has
+// its distance object (+0x48) for itself, allocated in ModelDirector's constructor (0x8055B298). Several can share the one at +0x44, which
+// is only read here.
+uint8_t DirectorKind(uint32_t model) {
+    using namespace MemoryInline;
+    const uint32_t clip = FlatRead32(model + 0x10) ? FlatRead32(model + 0x44) : 0;
+    if (!clip) return kDirectorDone;
+    const uint32_t flags = FlatRead32(model + 4);
+    const uint16_t state = FlatRead16(model + 8);
+    if ((flags & 0x320) && DirectorDistanceChanges(model, flags)) return kDirectorChanges;
+    if ((flags & 0x04200000) == 0x04200000) {
+        const bool hidden = DirectorHidden(model, clip, flags);
+        if (hidden != bool(state & 0x8000)) return kDirectorChanges;
+        if (!hidden) return kDirectorVisible;
+    }
+    return state & 0x4000 ? kDirectorDone : kDirectorChanges;
+}
+}  // namespace
+
 extern "C" void ScnMgr_SwitchScnRoot_805635e4(CpuContext* ctx) {
     const uint32_t mgr = ctx->gpr[3];
     if (!FastRaceScene(mgr)) {
@@ -611,16 +703,16 @@ extern "C" void ScnMgr_SwitchScnRoot_805635e4(CpuContext* ctx) {
     Memory::Write32(mgr + 0x24, root);
     const uint32_t renderer = MemoryInline::FlatRead32(mgr + 0x30);
     frame.Call(MemoryInline::FlatRead32(MemoryInline::FlatRead32(renderer + 0xB4) + 0x18), 0x80563630, renderer, root);
-    const bool interpolate = aurora_get_frame_interpolation_fps() != 0;
-    ForEachDirector(mgr + 0x58, [&](uint32_t model) {
-        // keep both buffers in step even when a hidden model's animation is paused
-        if ((!interpolate && !MemoryInline::FlatRead32(model + 0x28)) || (MemoryInline::FlatRead32(model + 4) & 0x01000000) ||
-            (MemoryInline::FlatRead16(model + 8) & 0x8000)) {
-            MemoryInline::FlatWrite32(model + 0x10, MemoryInline::FlatRead32(model + 0x14 + idx * 4));
-        } else if (interpolate || !SwitchAnimations(frame, model, idx)) {
-            frame.Call(0x8055D23C, 0x80563644, model, idx);
-        }
-    });
+    g_switchTo = idx;
+    g_switchInterpolate = aurora_get_frame_interpolation_fps() != 0;
+    Directors& all = g_raceDirectors;
+    all.Read(ctx, mgr + 0x58);
+    all.Sort<SwitchDirector, FetchDirector>(ctx);
+    for (size_t i = 0; i < all.models.size(); ++i) {
+        if (!all.kinds[i]) continue;
+        const uint32_t model = all.models[i];
+        if (g_switchInterpolate || !SwitchAnimations(&frame, model, idx)) frame.Call(0x8055D23C, 0x80563644, model, idx);
+    }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805635E4, ScnMgr_SwitchScnRoot_805635e4, "ScnMgr_SwitchScnRoot_805635e4");
 
@@ -641,27 +733,29 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     ScnCallFrame frame(ctx, 0x20);
     RacerVisibility racers;
     // collect the directors that still need the camera pass after the world update
-    std::vector<uint32_t> visible;
-    ForEachDirector(mgr + 0x58, [&](uint32_t model) {
-        if (!MemoryInline::FlatRead32(model + 0x10)) return;
-        const uint32_t clip = MemoryInline::FlatRead32(model + 0x44);
-        if (!clip) return;
-        const uint32_t flags = MemoryInline::FlatRead32(model + 4);
+    static Directors seen;
+    std::vector<uint32_t>& visible = seen.models;
+    visible.clear();
+    Directors& all = g_raceDirectors;
+    all.Read(ctx, mgr + 0x58);
+    all.Sort<DirectorKind, FetchDirector>(ctx);
+    for (size_t i = 0; i < all.models.size(); ++i) {
+        const uint32_t model = all.models[i];
+        if (all.kinds[i] == kDirectorVisible) visible.push_back(model);
+        if (all.kinds[i] != kDirectorChanges) continue;
+        const uint32_t clip = MemoryInline::FlatRead32(model + 0x44), flags = MemoryInline::FlatRead32(model + 4);
         if (flags & 0x320) UpdateDirectorDistance(model, flags);
-        const bool active = (flags & 0x04200000) == 0x04200000;
-        if (active) {
-            const bool hidden = (MemoryInline::FlatRead32(clip + 0x20) & 0x01010101) == 0x01010101 ||
-                ((flags & 0x320) && (MemoryInline::FlatRead16(MemoryInline::FlatRead32(model + 0x48) + 4) & 15) == 15);
-            if (hidden != bool(MemoryInline::FlatRead16(model + 8) & 0x8000))
-                frame.Call(0x8055D448, 0x80562994, model);
+        if ((flags & 0x04200000) == 0x04200000) {
+            const bool hidden = DirectorHidden(model, clip, flags);
+            if (hidden != bool(MemoryInline::FlatRead16(model + 8) & 0x8000)) frame.Call(0x8055D448, 0x80562994, model);
             if (!hidden) {
                 visible.push_back(model);
-                return;
+                continue;
             }
         }
         const uint16_t state = MemoryInline::FlatRead16(model + 8);
         if (!(state & 0x4000)) Memory::Write16(model + 8, state | 0x4000);
-    });
+    }
     static bool logged = false;
     if (!logged && !visible.empty()) {
         RT_LOGF("scene", "large race scene active, %u directors need camera updates\n", unsigned(visible.size()));
@@ -679,13 +773,9 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     const uint32_t camera = MemoryInline::FlatRead32(MemoryInline::FlatRead32(0x809C1870));
     frame.Call(MemoryInline::FlatRead32(MemoryInline::FlatRead32(mgr) + 0x3C), 0x80562A54, mgr, camera);
     const uint32_t screen = MemoryInline::FlatRead32(camera + 0x68);
-    for (size_t i = 0; i < visible.size(); ++i) {
-        if (screen == 0) {
-            FetchCameraZero(visible, i);
-            if (CameraZeroUnchanged(visible[i])) continue;
-        }
-        frame.Call(0x8055D554, 0x80562A80, visible[i], screen);
-    }
+    if (screen == 0) seen.Sort<CameraZeroUnchanged, FetchCameraZero>(ctx);  // nearly all are
+    for (size_t i = 0; i < visible.size(); ++i)
+        if (screen != 0 || !seen.kinds[i]) frame.Call(0x8055D554, 0x80562A80, visible[i], screen);
     ForEachDirector(mgr + 0x64, [&](uint32_t model) { frame.Call(0x8055CC0C, 0x80562AAC, model, screen); });
     frame.Call(0x8023CE28, 0x80562ACC, renderer);
     if (Memory::Read8(mgr + 0x88)) {

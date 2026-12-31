@@ -101,10 +101,12 @@ bool KartPosition(uint32_t racer, float& x, float& y, float& z) {
 }
 
 // Kart::State +4, bit 18: a wheel or the body on a floor.
-bool OnGround(uint32_t racer) {
+uint32_t KartState(uint32_t racer) {
     const uint32_t state = Memory::Read32(Memory::Read32(Memory::Read32(Memory::Read32(Memory::Read32(kKartManager) + 0x20) + 4 * racer)) + 4);
-    return Ram(state) && (Memory::Read32(state + 4) & 0x40000) != 0;
+    return Ram(state) ? state : 0;
 }
+bool StateOnGround(uint32_t state) { return state != 0 && (Memory::Read32(state + 4) & 0x40000) != 0; }
+bool OnGround(uint32_t racer) { return StateOnGround(KartState(racer)); }
 
 struct Route {
     std::vector<float> x, y, z;
@@ -281,8 +283,15 @@ bool g_done = false;
 std::vector<std::array<float, 3>> g_last, g_first;
 std::vector<std::array<float, 4>> g_road;  // where each racer last was on the ground, and the frame
 std::vector<uint32_t> g_jumped;  // frame of the racer's last respawn, 0 for none
+// Each racer's Kart::Physics and Kart::State, the same for the whole race. They lie behind five pointers and four, and with 10,000
+// racers following them twice took 3.3 ms a step, for a check that only writes to the log.
+struct KartAt {
+    uint32_t physics, state;
+    MKW_SAVE_STATE_FIELDS(physics, state)
+};
+std::vector<KartAt> g_karts;
 bool g_placesLogged = false;
-MKW_SAVE_STATE(g_raceinfo, g_lastFrame, g_count, g_logged, g_done, g_last, g_first, g_road, g_jumped, g_placesLogged);
+MKW_SAVE_STATE(g_raceinfo, g_lastFrame, g_count, g_logged, g_done, g_last, g_first, g_road, g_jumped, g_karts, g_placesLogged);
 
 // MKW100_TEST_START_WATCH="x y z radius": every racer on that stretch of road, every 4 frames.
 bool Watched(float x, float y, float z) {
@@ -459,9 +468,12 @@ void RaceFrame(uint32_t raceinfo) {
         sc::g_jumped.assign(racers, 0);
         sc::g_first.assign(racers, {0, 0, 0});
         sc::g_road.assign(racers, {0, 0, 0, 0});
+        sc::g_karts.assign(racers, {0, 0});
         for (uint32_t r = 0; r < racers; ++r) {
             float x, y, z;
-            if (sr::KartPosition(r, x, y, z)) sc::g_last[r] = sc::g_first[r] = {x, y, z};
+            if (!sr::KartPosition(r, x, y, z)) continue;
+            sc::g_last[r] = sc::g_first[r] = {x, y, z};
+            sc::g_karts[r] = {sr::KartPhysics(r), sr::KartState(r)};
         }
     }
     sc::g_lastFrame = frame;
@@ -484,8 +496,15 @@ void RaceFrame(uint32_t raceinfo) {
     }
     if (frame <= 460) sc::Trace(racers, stage, frame);
     for (uint32_t r = 0; r < racers; ++r) {
-        float x, y, z;
-        if (!sr::KartPosition(r, x, y, z)) continue;
+#if defined(__clang__) || defined(__GNUC__)
+        if (r + 12 < racers) {
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + sc::g_karts[r + 12].physics + 0x68);
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + sc::g_karts[r + 12].state + 4);
+        }
+#endif
+        const uint32_t physics = sc::g_karts[r].physics;
+        if (physics == 0) continue;
+        const float x = Memory::ReadFloat32(physics + 0x68), y = Memory::ReadFloat32(physics + 0x6C), z = Memory::ReadFloat32(physics + 0x70);
         auto& last = sc::g_last[r];
         const float dx = x - last[0], dy = y - last[1], dz = z - last[2];
         if ((!sc::g_jumped[r] || (sc::kEveryFall && frame > sc::g_jumped[r] + 60)) && std::sqrt(dx * dx + dy * dy + dz * dz) > sc::kJump) {
@@ -500,7 +519,7 @@ void RaceFrame(uint32_t raceinfo) {
                         first[0], first[1], first[2], road[3], road[0], road[1], road[2], StartGrid::ClearAhead(StartGrid::SlotOf(sr::Ram(player) ? WideBytes::Read(player + 0xE1) : 0, racers)));
             }
         }
-        if ((!sc::g_jumped[r] || (sc::kEveryFall && frame > sc::g_jumped[r] + 60)) && sr::OnGround(r)) sc::g_road[r] = {x, y, z, float(frame)};
+        if ((!sc::g_jumped[r] || (sc::kEveryFall && frame > sc::g_jumped[r] + 60)) && sr::StateOnGround(sc::g_karts[r].state)) sc::g_road[r] = {x, y, z, float(frame)};
         if (sc::Watched(x, y, z) && frame % 4 == 0) {
             const uint32_t state = Memory::Read32(Memory::Read32(Memory::Read32(Memory::Read32(Memory::Read32(sr::kKartManager) + 0x20) + 4 * r)) + 4);
             const auto tracker = sr::g_watched.find(r);

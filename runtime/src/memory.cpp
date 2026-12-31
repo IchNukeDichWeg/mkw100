@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cctype>
 #include <chrono>
 #include <cstdlib>
@@ -754,7 +755,23 @@ namespace {
 }
 } // namespace
 
+namespace {
+// The last MiB of a mapped area is not in the fast table, so that nothing reads past its end, and the game's race information lies in
+// MEM1's: each racer's is read several times a step. Such a read ends here: in the area, and with no deferred read on its page.
+template <typename T>
+bool ReadInsideArea(uint32_t addr, T& value) {
+    const uint32_t page = addr >> MemoryInline::kPageShift, offset = addr & MemoryInline::kPageMask;
+    const auto& entry = MemoryInline::g_pageTable[page];
+    if (!entry.base || uint64_t(offset) + sizeof(T) > entry.limit ||
+        __atomic_load_n(&MemoryInline::g_deferredReadCoveredPages[page], __ATOMIC_ACQUIRE) != 0) return false;
+    std::memcpy(&value, entry.base + offset, sizeof(T));
+    if constexpr (sizeof(T) > 1) value = MemoryInline::MaybeByteSwap(value);
+    return true;
+}
+} // namespace
+
 uint8_t MemoryInline::Read8Slow(uint32_t addr) {
+    if (uint8_t value; ReadInsideArea(addr, value)) return value;
     if (IsMmioAddress(addr)) {
         ThrowMmioReadBlocked(addr, sizeof(uint8_t));
     }
@@ -763,6 +780,7 @@ uint8_t MemoryInline::Read8Slow(uint32_t addr) {
 }
 
 uint16_t MemoryInline::Read16Slow(uint32_t addr) {
+    if (uint16_t value; ReadInsideArea(addr, value)) return value;
     if (IsMmioAddress(addr)) {
         ThrowMmioReadBlocked(addr, sizeof(uint16_t));
     }
@@ -771,6 +789,7 @@ uint16_t MemoryInline::Read16Slow(uint32_t addr) {
 }
 
 uint32_t MemoryInline::Read32Slow(uint32_t addr) {
+    if (uint32_t value; ReadInsideArea(addr, value)) return value;
     if (IsMmioAddress(addr)) {
         if (uint32_t value = 0; HollywoodGpio_Read32(addr, value)) {
             return value;
@@ -783,6 +802,7 @@ uint32_t MemoryInline::Read32Slow(uint32_t addr) {
 }
 
 uint64_t MemoryInline::Read64Slow(uint32_t addr) {
+    if (uint64_t value; ReadInsideArea(addr, value)) return value;
     if (IsMmioAddress(addr)) {
         ThrowMmioReadBlocked(addr, sizeof(uint64_t));
     }
@@ -791,6 +811,7 @@ uint64_t MemoryInline::Read64Slow(uint32_t addr) {
 }
 
 float MemoryInline::ReadFloat32Slow(uint32_t addr) {
+    if (uint32_t bits; ReadInsideArea(addr, bits)) return std::bit_cast<float>(bits);
     if (IsMmioAddress(addr)) {
         ThrowMmioReadBlocked(addr, sizeof(float));
     }

@@ -465,8 +465,17 @@ bool RaceVideoFile::State::CopyTo(const std::vector<Piece>& pieces, const std::f
     std::filesystem::path plain = to;
     plain += kUnfinished;
     const bool copied = Copy(pieces, plain);
-    if (copied && ::MoveFileExW(plain.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
-    if (copied) Fail("replacing the file", HRESULT_FROM_WIN32(::GetLastError()));
+    if (copied) {
+        // A player or a virus scanner may have the recorded file open just now.
+        DWORD problem = 0;
+        for (int tries = 0; tries < 20; ++tries) {
+            if (::MoveFileExW(plain.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING)) return true;
+            problem = ::GetLastError();
+            if (problem != ERROR_SHARING_VIOLATION && problem != ERROR_ACCESS_DENIED) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        }
+        Fail("replacing the file", HRESULT_FROM_WIN32(problem));
+    }
     std::error_code ignored;
     std::filesystem::remove(plain, ignored);
     return false;

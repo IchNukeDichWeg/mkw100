@@ -24,7 +24,8 @@ Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay
 - **Fixed: the licence showed a "?" for cups that you can already play.** Star, Special, Leaf and Lightning Cup, and 200cc, now show there with the trophies you won, also the ones from before. It happened with "All characters, vehicles and cups available" (F10, on by default); your save stays as it is.
 - **Fixed: the place counter stopped at 12th** in Retro Rewind's battle without teams.
 - **Fixed: in big races the points in the results took ages to count up**, over a minute with 1,000 racers. It takes at most a second and a quarter now, as with 12.
-- **Fixed: recording two races in a row** could leave the first race's video in the format it was written in, instead of an ordinary MP4.
+- **Fixed: recording two races in a row** could leave the first race's video in the format it was written in, instead of an ordinary MP4. The same happened when another program had the video open just then.
+- **Fixed: continuing the same saved race a second time replaced the finished video of the first time.** The second one gets a name of its own now, "... (whole race) (2).mp4".
 - **Fixed: after a new install, the first race from Start-Race.cmd or Continue-Race.cmd was already going on** behind the black "Compiling shaders" screen, for more than a minute. It waits until the screen is gone now, and so does the title.
 - **Start places come out the same on Windows and Mac** in the biggest races too. (By IchNukeDichWeg)
 - **Faster on Macs with Apple silicon**: a race step takes about a quarter less time, measured on an M5 Pro with 255, 1,000 and 2,500 racers. (By IchNukeDichWeg)

@@ -9,8 +9,10 @@
 // racers, racer 70's first checkpoint went into the pointer of a function that Retro Rewind calls every race frame, and the game
 // stopped at GO ("Missing indirect jump target 0x81863032", issue 71).
 //
-// Racers from 12 on have their list here. Of the rest they need only the last section, whose checkpoint makes their lap the race's last:
-// signs, sounds and music belong to the local players, and those are always among the first 12. Racers 0 to 11 stay with Retro Rewind.
+// Racers from 12 on have their list here. Of the rest they need only the last section, whose checkpoint makes their lap the race's last.
+// Signs, sounds and music belong to the players at this screen, who are among the first 12, except in an online room of more than 12
+// people: there one's own racer can be a later one, and for that one the last section is passed on to Retro Rewind's sound code. Racers
+// 0 to 11 stay with Retro Rewind.
 
 #include "abi_bridge.h"
 #include "guest_abi/dispatch.h"
@@ -30,6 +32,7 @@ constexpr uint32_t kSectRacedata = 0x809BD728, kSectRaceinfo = 0x809BD730;
 constexpr uint32_t kSectCourseMap = 0x809BD6E8;             // +0x20: the checkpoints: objects**, u16 count +4, the file's section +8
 constexpr uint32_t kSectUpdateCheckPoint = 0x80534DF8;      // RaceinfoPlayer::UpdateCheckPoint, the game's or another hook's
 constexpr uint32_t kSectLaps = 0xB8D;                       // the race's laps in Racedata
+constexpr uint32_t kSectSounds = 0x809C27F8;                // Audio::RaceMgr, +0x3F: the racer whose race is heard
 constexpr uint32_t kSectOwnRacers = 12, kSectRacers = 256;  // a pack's races end at 255 racers
 
 // Bits for 256 checkpoints a racer, as Retro Rewind has them.
@@ -82,7 +85,12 @@ extern "C" void RrSections_CheckPoint_818afa94(CpuContext* ctx) {
         g_sectTold = true;
         RT_LOGF("rr-sections", "a track of one lap with sections: racers from 12 on have their own list of checkpoints (first: racer %u)\n", racer);
     }
-    if ((Memory::Read8(section + 0x8 + 20 * count + checkpoint) & 2) != 0 && !online) {
+    if ((Memory::Read8(section + 0x8 + 20 * count + checkpoint) & 2) == 0) return;
+    // u8 0x818B0F1C, which Retro Rewind's sound code (0x81855BE4) looks at and clears: the jingle and the music of the last section. Its
+    // other flags would have it write the sign's list, which ends at racer 11.
+    if (const uint32_t sounds = Memory::Read32(kSectSounds); sounds != 0 && Memory::Read8(sounds + 0x3F) == racer)
+        Memory::Write8(RrVersions::Map(0x818AFA98), 2);
+    if (!online) {
         const uint8_t laps = Memory::Read8(Memory::Read32(kSectRacedata) + kSectLaps);
         Memory::Write16(player + 0x24, laps);
         Memory::Write8(player + 0x26, laps);

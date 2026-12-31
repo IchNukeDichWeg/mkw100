@@ -24,6 +24,7 @@
 
 #include "start_route.h"
 #include "start_grid.h"
+#include "battle_grid.h"
 #include "save_state.h"
 
 #include "abi_bridge.h"
@@ -277,24 +278,27 @@ bool Watched(float x, float y, float z) {
     return at[3] > 0 && std::hypot(x - at[0], z - at[2]) < at[3] && std::fabs(y - at[1]) < at[3];
 }
 
-// Past 255 racers, once per race as the countdown starts: every racer's place against the one it starts
-// in. Racers side by side swap a few places; more than that and the game sees them elsewhere on
-// the lap than the grid put them (the last 260 of 10240 were 1st to 260th, race_laps.cpp).
+// Past 12 racers, once per race as the countdown starts: every racer's place against the one it starts
+// in. The grid gives its places out in the counter's order (start_grid.cpp), so only a kart that rolled a little on its slot
+// is a place or two off; more than that and the game sees them elsewhere on the lap than the grid put them (the last 260 of
+// 10240 were 1st to 260th, race_laps.cpp).
 void LogPlaces(uint32_t raceinfo, uint32_t racedata, uint32_t racers) {
     const uint32_t players = Memory::Read32(raceinfo + 0xC);
-    uint32_t misplaced = 0, most = 0, mostRacer = 0, crossed = 0, ownStart = 0, ownPlace = 0;
+    uint32_t any = 0, few = 0, misplaced = 0, most = 0, mostRacer = 0, crossed = 0, ownStart = 0, ownPlace = 0;
     for (uint32_t r = 0; r < racers; ++r) {
         const uint32_t player = Memory::Read32(players + 4 * r);
         const uint32_t start = WideBytes::Read(PlayerSlots::PlayerAddress(racedata, racedata + 0x20, r) + 0xE1);
         const uint32_t set = StartGrid::PlaceOf(start, racers), place = WideBytes::Read(player + 0x20);
         const uint32_t off = place > set ? place - set : set - place;
+        any += off > 0;
+        few += off > 5;
         misplaced += off > 50;
         if (off > most) { most = off; mostRacer = r; }
         crossed += int16_t(Memory::Read16(player + 0x24)) > 0;
         if (r == 0) { ownStart = set; ownPlace = place; }
     }
-    RT_LOGF("start-check", "places at the countdown: %u racers, racer 0 starts %u and is %u; %u racers are more than 50 places off their start, at most %u (racer %u), %u count as over the line\n",
-            racers, ownStart, ownPlace, misplaced, most, mostRacer, crossed);
+    RT_LOGF("start-check", "places at the countdown: %u racers, racer 0 starts %u and is %u; %u racers are more than 50 places off their start, at most %u (racer %u), %u count as over the line; %u are off at all, %u by more than 5\n",
+            racers, ownStart, ownPlace, misplaced, most, mostRacer, crossed, any, few);
 }
 
 // MKW100_START_TRACE=<racers, by comma>: their positions every 10 updates from the pan over the grid to frame 460.
@@ -381,19 +385,18 @@ void LogMoved(uint32_t racedata, uint32_t racers) {
 // with it, +0x21) is the first one outward from the start line whose quad holds the kart from above. The road grid of a big
 // field goes round the lap, and on 17 of the 32 courses parts of the road pass over others (a quarter of the lap on
 // Maple Treeway and GCN DK Mountain): a racer there could get the other road's checkpoint, and with it a place far from its
-// own (33 of 512 on Rainbow Road, up to 240 places, 23.12.2026). Past 255 racers it is the one of the grid row.
+// own (33 of 512 on Rainbow Road, up to 240 places, 23.12.2026). On the road grid it is the one of the kart's own slot.
 extern "C" void StartCheck_RacerSetup_80534194(CpuContext* ctx) {
     namespace sr = start_route;
     const uint32_t player = ctx->gpr[3];
     MKW_GUEST_NEXT(80534194)(ctx);
     start_check::g_waiting = false;  // a new race scene: BeforeGo notes the karts' places anew
-    if (!WideBytes::Enabled()) return;
     const uint32_t racedata = Memory::Read32(sr::kRacedata), kmp = Memory::Read32(sr::kKmpManager);
     if (!sr::Ram(racedata) || !sr::Ram(kmp)) return;
     const uint32_t racers = WideBytes::Read(racedata + 0x24), racer = WideBytes::Read(player + 8);
     const uint32_t checkpoints = Memory::Read32(kmp + 0x20);
     float x, y, z;
-    if (racer >= racers || !sr::Ram(checkpoints) || !sr::KartPosition(racer, x, y, z)) return;
+    if (racers <= 12 || racer >= racers || BattleGrid::IsBattle(racedata) || !sr::Ram(checkpoints) || !sr::KartPosition(racer, x, y, z)) return;
     const uint32_t start = WideBytes::Read(PlayerSlots::PlayerAddress(racedata, racedata + 0x20, racer) + 0xE1);
     const uint32_t checkpoint = StartGrid::CheckpointAt(StartGrid::SlotOf(start, racers), x, z);
     if (checkpoint >= Memory::Read16(checkpoints + 4) || checkpoint == Memory::Read16(player + 0xA)) return;
@@ -425,9 +428,9 @@ void RaceFrame(uint32_t raceinfo) {
         sc::LogMoved(racedata, racers);
     }
     if (stage == 0) { sc::g_placesLogged = false; return; }
-    if (racers > 0xFF && !sc::g_placesLogged) {
+    if (!sc::g_placesLogged) {
         sc::g_placesLogged = true;
-        sc::LogPlaces(raceinfo, racedata, racers);
+        if (!BattleGrid::IsBattle(racedata)) sc::LogPlaces(raceinfo, racedata, racers);
     }
     if (stage < 2) return;
     if (sc::g_raceinfo != raceinfo || frame < sc::g_lastFrame) {

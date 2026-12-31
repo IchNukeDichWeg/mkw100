@@ -460,7 +460,8 @@ units of floor to spare on both sides for 4500 units.
 **The checkpoint of a row.** The game looks for a racer's first checkpoint outward from the start line, from
 above. On 17 of the 32 courses parts of the road pass over each other (26% of the lap on Maple Treeway, 24% on GCN DK
 Mountain, 9% on Rainbow Road), and a racer there could get the other road's checkpoint and a place far from its own. The
-grid follows the checkpoints back from row to row now and gives each racer its row's (`StartCheck_RacerSetup_80534194`).
+grid follows the checkpoints back from row to row now and gives each racer its row's (`StartCheck_RacerSetup_80534194`; since 1.2.1
+that of its own slot, from 13 racers on).
 It also uses the checkpoints' real links: the records' own "next" is missing where paths split, which made quads
 across the course and left holes in the grid.
 
@@ -542,6 +543,23 @@ racers give the same as before the change, and with `[local_vs] crowd_through` o
 memory while loading (build x25: "out of memory: size=124" with the arenas full, on courses 03, 04, 0a, 0b, 0c, 0e, 0f, 10, 13, 14 and 15). The splash models
 (5.56 KB a racer, 54 MB together, on courses with water, lava or quicksand) were a large part that hardly anybody misses: past 4096 racers only the
 first 4096 have them (`EffectPlayer_FewerSplashes_8059092c`, `effect_groups.cpp`). Now all 32 load, in 30 to 54 s, with 4.6 GB at most for the whole game. Checked up to the race scene's first update (`MKW100_TEST_LOAD_ONLY`), not raced.
+
+**Every road, and the counter's order (31.12.2026, for 1.2.1).** Where the road splits behind the start line the rows stood on one branch
+only. Past 255 racers the other roads get rows too, all that need no item (`BuildRoadGrid`, `RoadRows`): the grid's own way first, then each
+other road from where it joins, as far back as the own way goes, but not within 400 units of a place that is there already, as many a path of
+the route is only another lane of the same road. The field is that much shorter. Not in a field that its own road holds in 3500 units, and
+not up to 255 racers: there a CPU drives straight for the route's first point, whatever road it stands on (`GuidedStart`). Read from the track
+files, 11 of the 32 courses have a second road within the field of 1,000 racers and 20 within that of 2,500. Wario's Gold Mine has one 1,100
+units behind the line, Grumble Volcano 15,200.
+
+All places are then given out by the game's own lap progress, which the place counter goes by (`Checkpoints::Progress`, in the game's single
+precision): every depth of checkpoint groups has the same share of the lap, every checkpoint of a group the same share of that, however long
+they are, and in a checkpoint it is how far a kart is between its line and the next one's. Until 1.2.0 the places went by row and lane, and
+neighbours in a row, or rows in a bend, are often the other way round for the game: at the countdown 192 of 1,000 racers on GCN DK Mountain
+were more than 50 places off, at most 241. This order counts from 13 racers on.
+
+`[start-check] places at the countdown` says how many are off at all, by more than 5 and by more than 50 places. To compare:
+`MKW100_TEST_GRID_ONE_ROAD` (no other roads) and `MKW100_TEST_GRID_ROW_ORDER` (places by row and lane); both together lay the grid of 1.2.0.
 
 Test switches: `MKW100_TEST_START_STRAIGHT` (no first goals), `MKW100_TEST_START_COLUMNS` (the start as before: the game's
 offsets, no first goals), `MKW100_TEST_GRID_SQUEEZE`, `MKW100_TEST_START_SLIDE`, `MKW100_START_TRACE=<racers>` (their

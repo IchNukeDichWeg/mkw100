@@ -6,6 +6,10 @@ Numbers: the middle one goes up with new features, the last one with fixes and s
 
 ## 1.2.1 (not released yet)
 
+Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay as in the original game.
+
+- **The start grid uses every road where the track splits.** On Wario's Gold Mine, Grumble Volcano and others everybody lined up on one road, and the other one was empty. Now there are racers on both, so the grid is shorter. From 256 racers on; shortcuts that need an item stay empty.
+- **You start in the place that the counter shows.** Start places and place counter go by the same rule now: nearest to the line is 1st. Until now the counter could show another place than the one you started in, most of all in bends. (More than 12 racers)
 - **A Golden Mushroom on the road is one long boost when your hands are full**: four seconds, until you are hit, instead of a short one. With an empty item slot you still get to keep it. (Only with F10, Items, "Every item can lie on the road")
 - **Battles of more than 12 racers: everybody has a start place of their own.** An arena has six start points for each team, so with 160 racers up to 14 karts stood on one, pushed each other apart during the countdown, and some fell over the edge. Teams still start on their own sides.
 - **Fixed: the place counter stopped at 12th** in Retro Rewind's battle without teams.

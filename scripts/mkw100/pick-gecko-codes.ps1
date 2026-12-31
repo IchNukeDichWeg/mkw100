@@ -13,8 +13,9 @@ $Repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $Picked = Join-Path $Repo 'GeckoCodes\picked\my-codes.txt'
 # The player's own names, and which text list names which .gct. Not a code list: the installer doesn't read it.
 $NamesFile = Join-Path $Repo 'GeckoCodes\picked\names.json'
-$python = Get-Command python.exe -ErrorAction SilentlyContinue
-if (!$python) { Write-Host 'Python is needed for Gecko codes. Install it (winget install Python.Python.3.13), open a new window and try again.'; exit 1 }
+. (Join-Path $PSScriptRoot 'stage-files.ps1')   # Find-Python
+$python = Find-Python
+if (!$python) { Write-Host "Python is needed for Gecko codes. $PythonHelp"; exit 1 }
 
 # With the player's own game files a code can be compared with the game; without them it is still checked.
 $gameArgs = @('--map', (Join-Path $Repo 'projects\mkwii\MAP.txt'), '--natives', (Join-Path $Repo 'runtime\src'),
@@ -36,7 +37,7 @@ function Invoke-Picker([string[]]$Arguments) {
     $saved = $ErrorActionPreference
     $ErrorActionPreference = 'Continue'
     try {
-        $script:pickerText = (& $python.Source -I (Join-Path $PSScriptRoot 'gecko_pick.py') @Arguments 2>&1 | Out-String).Trim()
+        $script:pickerText = (& $python -I (Join-Path $PSScriptRoot 'gecko_pick.py') @Arguments 2>&1 | Out-String).Trim()
         return $LASTEXITCODE
     } finally { $ErrorActionPreference = $saved }
 }

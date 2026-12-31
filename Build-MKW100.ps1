@@ -243,18 +243,18 @@ try {
         if ($SplitScreen8) {
             $discUi = Join-Path $InstallRoot 'GameAssets\DATA\files\Scene\UI'
             Require (Join-Path $discUi 'MenuMulti.szs') 'disc menu archive (the WiiCompiled install''s GameAssets)'
-            $python = Get-Command python.exe -ErrorAction SilentlyContinue
-            if (-not $python) { throw 'python.exe is needed on PATH to stage MKWii 8P Splitscreen (scripts/mkw100/ss8_stage_pack.py).' }
-            & $python.Source -I (Join-Path $Repo 'scripts\mkw100\ss8_stage_pack.py') --release ([IO.Path]::GetFullPath($SplitScreen8)) `
+            $python = Find-Python
+            if (-not $python) { throw "Python is needed for MKWii 8P Splitscreen (scripts/mkw100/ss8_stage_pack.py). $PythonHelp" }
+            & $python -I (Join-Path $Repo 'scripts\mkw100\ss8_stage_pack.py') --release ([IO.Path]::GetFullPath($SplitScreen8)) `
                 --disc-ui $discUi --out $ModPack | ForEach-Object { Record $_ }
             if ($LASTEXITCODE -ne 0) { throw 'ss8_stage_pack.py failed' }
             $retroPul = [IO.Path]::GetFullPath($stagedPul)
         } elseif ($GeckoCodes) {
             Require $GeckoCodes 'Gecko code list (a .txt, .ini or .gct file, or a folder of them)'
-            $python = Get-Command python.exe -ErrorAction SilentlyContinue
-            if (-not $python) { throw 'python.exe is needed on PATH to convert Gecko codes (scripts/mkw100/gecko_to_kamek.py).' }
+            $python = Find-Python
+            if (-not $python) { throw "Python is needed for Gecko codes (scripts/mkw100/gecko_to_kamek.py). $PythonHelp" }
             $sites = Join-Path $Repo 'projects\mkwii\mkw100'
-            & $python.Source -I (Join-Path $Repo 'scripts\mkw100\gecko_to_kamek.py') --codes ([IO.Path]::GetFullPath($GeckoCodes)) `
+            & $python -I (Join-Path $Repo 'scripts\mkw100\gecko_to_kamek.py') --codes ([IO.Path]::GetFullPath($GeckoCodes)) `
                 --dol $dol --rel $rel --map (Join-Path $Repo 'projects\mkwii\MAP.txt') --natives (Join-Path $Repo 'runtime\src') `
                 --sites (Join-Path $sites 'array-sites.txt') --sites (Join-Path $sites 'player-slot-sites.txt') `
                 --out $stagedPul --report (Join-Path $Logs 'gecko_codes.json') |
@@ -278,18 +278,13 @@ try {
             if ([IO.Path]::GetFullPath((Join-Path $ifStaged 'Code.pul')) -ne $ifPul) { Copy-Item -LiteralPath $ifPul -Destination (Join-Path $ifStaged 'Code.pul') -Force }
             $combinedDir = Join-Path $Repo 'PulsarPacks\combined\rr-item-fever'
             New-Item -ItemType Directory -Path $combinedDir -Force | Out-Null
-            $python = Get-Command python.exe -ErrorAction SilentlyContinue
-            if (-not $python) { throw 'python.exe is needed for -ItemFeverItems (scripts/mkw100/combine_pul.py).' }
-            # keep-func/own-func entries need the game's function ranges, from an earlier build's manifest.
+            $python = Find-Python
+            if (-not $python) { throw "Python is needed for Item Fever's items in Retro Rewind (scripts/mkw100/combine_pul.py). $PythonHelp" }
+            # Only whether these two versions fit; the module is made before the translation, see below.
             $combineArgs = @('-I', (Join-Path $Repo 'scripts\mkw100\combine_pul.py'), '--rr', $stagedPul, '--if', $ifPul,
-                '--plan', (Join-Path $Repo 'projects\mkwii\mkw100\rr-item-fever.txt'), '--out', (Join-Path $combinedDir 'Code.pul'))
-            $prevManifest = Join-Path $Repo 'build\base\mkwii_base_manifest.json'
-            if (Test-Path -LiteralPath $prevManifest) { $combineArgs += @('--manifest', $prevManifest) }
-            $combineOut = & $python.Source @combineArgs
-            if ($LASTEXITCODE -ne 0) { throw 'combine_pul.py failed' }
-            foreach ($line in $combineOut) { Record ('combine_pul: ' + $line) }
-            $ModProfile = 'rr-item-fever'; $ModName = 'Retro Rewind + Item Fever items'; $ModOut = 'build\mods\rr_item_fever_full_cpp'
-            $retroPul = Join-Path $combinedDir 'Code.pul'
+                '--plan', (Join-Path $Repo 'projects\mkwii\mkw100\rr-item-fever.txt'))
+            & $python @combineArgs --check | ForEach-Object { Record $_ }
+            if ($LASTEXITCODE -ne 0) { throw 'These versions of Retro Rewind and Item Fever cannot be combined; the reason is above.' }
         }
         $pulSha = (Get-FileHash -LiteralPath $retroPul -Algorithm SHA256).Hash.ToLowerInvariant()
         Record ($ModName + ' Code.pul staged, SHA256 ' + $pulSha)
@@ -303,6 +298,10 @@ try {
             Write-Warning ($ModName + ' Code.pul is not a build MKW100 was measured on (' +
                 (($knownPul[$ModProfile] | ForEach-Object { $_.Substring(0, 8) }) -join '..., ') +
                 '...). Its racer fixes past 12 are switched off at run time, and translate-mod may stop on its array sites.')
+        }
+        if ($ItemFeverItems) {
+            $ModProfile = 'rr-item-fever'; $ModName = 'Retro Rewind + Item Fever items'; $ModOut = 'build\mods\rr_item_fever_full_cpp'
+            $retroPul = Join-Path $combinedDir 'Code.pul'
         }
     }
     Record ('Incremental fork cache: ' + $NativeBuild)
@@ -360,12 +359,26 @@ try {
     $generated = Join-Path $Repo 'generated'
     New-Item -ItemType Directory -Path $generated,$baseMan -Force | Out-Null
     $threads = [Math]::Max(1,[Math]::Min(16,$Jobs))
-    InvokeTool $dotnet.Source @('--roll-forward','Major',$translatorDll,'translate-recursive','0x800060A4','--project',$project,
+    $translateArgs = @('--roll-forward','Major',$translatorDll,'translate-recursive','0x800060A4','--project',$project,
         '--outdir',$functions,'--output-metadata',$metadata,'--production-source-bundle',
         (Join-Path $generated 'base_translation_sources.bin'),'--no-function-files','--prune-stale',
-        '--threads',"$threads") '02_translate'
-    InvokeTool $dotnet.Source @('--roll-forward','Major',$translatorDll,'emit-base-manifest','--project',$project,'--out',$baseMan,
-        '--functions-dir',$functions,'--translation-output-metadata',$metadata,'--region','P') '03_manifest'
+        '--threads',"$threads")
+    $manifestArgs = @('--roll-forward','Major',$translatorDll,'emit-base-manifest','--project',$project,'--out',$baseMan,
+        '--functions-dir',$functions,'--translation-output-metadata',$metadata,'--region','P')
+    if ($ItemFeverItems) {
+        # The translation must know the combined module, and combining needs the game's functions from a translation's
+        # manifest. Any earlier build has one; the first build of a new folder translates the game once more for it.
+        $manifest = Join-Path $baseMan 'mkwii_base_manifest.json'
+        if (!(Test-Path -LiteralPath $manifest)) {
+            InvokeTool $dotnet.Source $translateArgs '02a_translate_first'
+            InvokeTool $dotnet.Source $manifestArgs '03a_manifest_first'
+        }
+        & $python @combineArgs --out $retroPul --manifest $manifest | ForEach-Object { Record ('combine_pul: ' + $_) }
+        if ($LASTEXITCODE -ne 0) { throw 'combine_pul.py failed' }
+        Record ($ModName + ' Code.pul made, SHA256 ' + (Get-FileHash -LiteralPath $retroPul -Algorithm SHA256).Hash.ToLowerInvariant())
+    }
+    InvokeTool $dotnet.Source $translateArgs '02_translate'
+    InvokeTool $dotnet.Source $manifestArgs '03_manifest'
     if ($ModPack) {
         $retroOut = Join-Path $Repo $ModOut
         New-Item -ItemType Directory -Path $retroOut -Force | Out-Null

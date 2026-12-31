@@ -33,6 +33,31 @@ function Get-RunningGames([string[]]$Stages) {
     })
 }
 
+# A Python that runs, or nothing. Windows 11 comes with a python.exe on PATH that only opens the Microsoft Store,
+# and python.org's installer leaves the py launcher even where its own folder is not on PATH.
+$PythonHelp = 'Install Python from python.org with "Add python.exe to PATH" ticked (or run: winget install Python.Python.3.13), close this window and start again.'
+function Find-Python {
+    $preference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    # The Store's py.exe would otherwise download a Python by itself when it is only asked for one.
+    $automatic = $env:PYTHON_MANAGER_AUTOMATIC_INSTALL
+    $env:PYTHON_MANAGER_AUTOMATIC_INSTALL = 'false'
+    try {
+        foreach ($name in @('python.exe', 'py.exe')) {
+            foreach ($tool in @(Get-Command $name -CommandType Application -All -ErrorAction SilentlyContinue)) {
+                try {
+                    $path = @(& $tool.Source -I -c "import sys; print(sys.executable if sys.version_info >= (3, 8) else '')" 2>$null) | Select-Object -Last 1
+                    if ($LASTEXITCODE -eq 0 -and $path -and (Test-Path -LiteralPath $path)) { return [string]$path }
+                } catch { }
+            }
+        }
+    } finally {
+        $ErrorActionPreference = $preference
+        $env:PYTHON_MANAGER_AUTOMATIC_INSTALL = $automatic
+    }
+    return $null
+}
+
 $VersionFolders = @('rank_icons', 'mkw100_assets', 'wii_bootstrap')
 
 function Get-VersionFiles([string]$Folder) {

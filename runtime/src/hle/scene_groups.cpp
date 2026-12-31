@@ -220,7 +220,7 @@ void UpdateDirectorDistance(uint32_t model, uint32_t flags) {
     if ((mask & 1) != hidden) Memory::Write16(lod + 4, mask ^ 1);
 }
 
-// 0x8055d554 reapplies gather, opaque and translucent options to both buffers
+// 0x8055d554 reapplies the view, opaque and translucent options to both buffers
 bool CameraZeroUnchanged(uint32_t model) {
     const uint32_t flags = MemoryInline::FlatRead32(model + 4);
     const uint16_t state = MemoryInline::FlatRead16(model + 8);
@@ -228,11 +228,38 @@ bool CameraZeroUnchanged(uint32_t model) {
     const bool hidden = (Memory::Read8(MemoryInline::FlatRead32(model + 0x44) + 0x20) & 1) ||
         ((flags & 0x320) && (MemoryInline::FlatRead16(MemoryInline::FlatRead32(model + 0x48) + 4) & 1));
     if ((state & 0x4001) != (hidden ? 0x4001 : 0)) return false;
+    constexpr uint32_t options = 0x68;  // the bits of the options 5 to 7, for models (0x8055CD68) and shadows (0x805B8AA0)
     for (uint32_t slot = 0x14; slot <= 0x18; slot += 4) {
         const uint32_t object = MemoryInline::FlatRead32(MemoryInline::FlatRead32(model + slot));
-        if ((MemoryInline::FlatRead32(object + 0xCC) & 0x70) != (hidden ? 0x70 : 0)) return false;
+        if ((MemoryInline::FlatRead32(object + 0xCC) & options) != (hidden ? options : 0)) return false;
     }
     return true;
+}
+
+void FetchGuest(uint32_t address) {
+#if defined(__clang__) || defined(__GNUC__)
+    __builtin_prefetch(MKW_FLAT_GUEST_BASE + address);
+#endif
+}
+
+// Asks early for what CameraZeroUnchanged reads of the models after models[i], one pointer further the nearer their turn is. With 10,000
+// racers there are 30,000 of them and nearly all are unchanged: 4.2 -> 1.0 ms a step.
+void FetchCameraZero(const std::vector<uint32_t>& models, size_t i) {
+    using namespace MemoryInline;
+    if (i + 24 < models.size()) {
+        FetchGuest(models[i + 24]);
+        FetchGuest(models[i + 24] + 0x44);
+    }
+    if (i + 16 < models.size()) {
+        const uint32_t next = models[i + 16];
+        for (const uint32_t at : {0x14u, 0x18u}) FetchGuest(FlatRead32(next + at));
+        FetchGuest(FlatRead32(next + 0x44) + 0x20);
+        FetchGuest(FlatRead32(next + 0x48) + 4);
+    }
+    if (i + 8 < models.size()) {
+        const uint32_t next = models[i + 8];
+        for (const uint32_t at : {0x14u, 0x18u}) FetchGuest(FlatRead32(FlatRead32(next + at)) + 0xCC);
+    }
 }
 
 struct ScnCallFrame {
@@ -652,9 +679,12 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     const uint32_t camera = MemoryInline::FlatRead32(MemoryInline::FlatRead32(0x809C1870));
     frame.Call(MemoryInline::FlatRead32(MemoryInline::FlatRead32(mgr) + 0x3C), 0x80562A54, mgr, camera);
     const uint32_t screen = MemoryInline::FlatRead32(camera + 0x68);
-    for (const uint32_t model : visible) {
-        if (screen == 0 && CameraZeroUnchanged(model)) continue;
-        frame.Call(0x8055D554, 0x80562A80, model, screen);
+    for (size_t i = 0; i < visible.size(); ++i) {
+        if (screen == 0) {
+            FetchCameraZero(visible, i);
+            if (CameraZeroUnchanged(visible[i])) continue;
+        }
+        frame.Call(0x8055D554, 0x80562A80, visible[i], screen);
     }
     ForEachDirector(mgr + 0x64, [&](uint32_t model) { frame.Call(0x8055CC0C, 0x80562AAC, model, screen); });
     frame.Call(0x8023CE28, 0x80562ACC, renderer);

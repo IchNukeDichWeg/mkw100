@@ -30,6 +30,7 @@ param(
 # Standalone, isolated Windows fork build. Never calls LocalBuild.ps1, never
 # modifies original Install\Base or the older R13/R23 build cache.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'scripts\mkw100\stage-files.ps1')   # Wait-FolderFree, Rename-StageFolder
 Set-StrictMode -Version Latest
 if (@($RetroRewind, $ItemFever, $SplitScreen8, $GeckoCodes | Where-Object { $_ }).Count -gt 1) { throw 'Pass only one of -RetroRewind, -ItemFever, -SplitScreen8, -GeckoCodes.' }
 if ($ItemFeverItems -and -not $RetroRewind) { throw '-ItemFeverItems goes with -RetroRewind.' }
@@ -149,9 +150,11 @@ function GetPinnedAurora([string]$Pinned) {
     if ($LASTEXITCODE -eq 0) { & $git.Source -C $temp fetch --quiet --depth 1 https://github.com/patchzyy/aurora-wiicompiled.git $AuroraCommit }
     if ($LASTEXITCODE -eq 0) { & $git.Source -C $temp -c advice.detachedHead=false checkout --quiet FETCH_HEAD }
     if ($LASTEXITCODE -ne 0) { throw 'Could not download the aurora graphics library from GitHub. Check the internet connection, then run Install-MKW100.cmd again.' }
-    Remove-Item -LiteralPath (Join-Path $temp '.git') -Recurse -Force
-    if (Test-Path -LiteralPath $Pinned) { Remove-Item -LiteralPath $Pinned -Recurse -Force }
-    Move-Item -LiteralPath $temp -Destination $Pinned
+    # A virus scanner may still be looking at the new files.
+    foreach ($folder in @((Join-Path $temp '.git'), $Pinned)) {
+        Wait-FolderFree { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop } }
+    }
+    Rename-StageFolder $temp (Split-Path -Leaf $Pinned)
 }
 # The install's SDL source must be the version aurora is made for: aurora patches it during configure and
 # stops with "SDL3 patch ... does not apply" on another one. WiiCompiled 0.2.x shipped an older SDL.

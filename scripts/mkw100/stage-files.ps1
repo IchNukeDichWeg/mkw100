@@ -48,10 +48,10 @@ function Copy-Version([string]$From, [string]$To) {
         if ($file.Extension -eq '.exe') {
             foreach ($name in $VersionFolders) {
                 $folder = Join-Path $From $name
-                if (Test-Path -LiteralPath $folder) { Copy-Item -LiteralPath $folder -Destination $To -Recurse -Force }
+                Wait-FolderFree { if (Test-Path -LiteralPath $folder) { Copy-Item -LiteralPath $folder -Destination $To -Recurse -Force -ErrorAction Stop } }
             }
         }
-        Copy-Item -LiteralPath $file.FullName -Destination $To -Force
+        Wait-FolderFree { Copy-Item -LiteralPath $file.FullName -Destination $To -Force -ErrorAction Stop }
     }
 }
 
@@ -112,7 +112,7 @@ function Switch-Version([string]$Stage) {
     Copy-Version $Stage (Join-Path $Stage 'previous.new')
     # A version.txt or exe the earlier version does not have must not stay behind.
     foreach ($file in Get-VersionFiles $Stage) {
-        if ($file.Extension -ne '.dll') { Remove-Item -LiteralPath $file.FullName -Force }
+        if ($file.Extension -ne '.dll') { Wait-FolderFree { if (Test-Path -LiteralPath $file.FullName) { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop } } }
     }
     Copy-Version $previous $Stage
     Remove-StageFolder $Stage 'previous.old'

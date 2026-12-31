@@ -199,11 +199,12 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
     # version.txt is missing while files are being replaced, so a half-done install shows.
     Save-PreviousVersion $Stage $StageName (Join-Path $native $ExeName)
     $versionFile = Join-Path $Stage 'version.txt'
-    if (Test-Path -LiteralPath $versionFile) { Remove-Item -LiteralPath $versionFile -Force }
+    # A virus scanner may be looking at the new game, or still at the old one: every step here waits for it.
+    Wait-FolderFree { if (Test-Path -LiteralPath $versionFile) { Remove-Item -LiteralPath $versionFile -Force -ErrorAction Stop } }
     # The install's Base DLLs (MSVC runtime and friends), then the DLLs this build linked against.
-    Get-ChildItem -LiteralPath (Join-Path $InstallRoot 'Base') -Filter '*.dll' -File | Copy-Item -Destination $Stage -Force
-    Get-ChildItem -LiteralPath $native -Filter '*.dll' -File | Copy-Item -Destination $Stage -Force
-    Copy-Item -LiteralPath (Join-Path $native $ExeName) -Destination (Join-Path $Stage $StageName) -Force
+    Wait-FolderFree { Get-ChildItem -LiteralPath (Join-Path $InstallRoot 'Base') -Filter '*.dll' -File | Copy-Item -Destination $Stage -Force -ErrorAction Stop }
+    Wait-FolderFree { Get-ChildItem -LiteralPath $native -Filter '*.dll' -File | Copy-Item -Destination $Stage -Force -ErrorAction Stop }
+    Wait-FolderFree { Copy-Item -LiteralPath (Join-Path $native $ExeName) -Destination (Join-Path $Stage $StageName) -Force -ErrorAction Stop }
     if ($StageName -ne $ExeName) {
         # An earlier install named it after the build target; drop that copy so only the current one is left.
         $old = Join-Path $Stage $ExeName

@@ -214,6 +214,17 @@ $held = [IO.File]::Open((Join-Path $busy 'c.partial\in\x.bin'), 'Open', 'ReadWri
 $said = ''
 try { Rename-StageFolder (Join-Path $busy 'c.partial') 'c' } catch { $said = $_.Exception.Message } finally { $held.Dispose() }
 Check ($said -match 'Another program is using' -and !(Test-Path (Join-Path $busy 'c')) -and (Test-Path (Join-Path $busy 'c.partial\in\x.bin'))) 'folder nobody may read: says so, no half copy'
+# The game itself, held for a moment while it is copied.
+Put (Join-Path $busy 'from\WiiCompiled.exe') 'new'
+Put (Join-Path $busy 'to\WiiCompiled.exe') 'old'
+$FolderWaitSeconds = 10
+$held = Hold (Join-Path $busy 'to\WiiCompiled.exe')
+$free = [PowerShell]::Create().AddScript('param($h) Start-Sleep -Milliseconds 1000; $h.Dispose()').AddArgument($held)
+$wait = $free.BeginInvoke()
+Copy-Version (Join-Path $busy 'from') (Join-Path $busy 'to')
+$free.EndInvoke($wait) | Out-Null
+Check ([IO.File]::ReadAllText((Join-Path $busy 'to\WiiCompiled.exe')) -eq 'new') 'old game in use for a moment: replaced'
+$FolderWaitSeconds = 1
 # A leftover in use, as after the error in beta1, must not stop the next backup.
 $stage = Join-Path $busy 'play'
 Put (Join-Path $stage 'UserData\Config.toml') 'config'

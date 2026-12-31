@@ -16,6 +16,7 @@ Races of more than 12 racers can end differently than in 1.1.0. Races of 12 stay
 - **Races of up to 255 racers, the most you can have online, now start exactly the same on Windows and Mac.** Larger ones can still differ. (With IchNukeDichWeg)
 - **Fixed: the same race could end differently** on several processor cores on tracks with moving floors, such as Rainbow Road, when a racer came back from a fall. (Found and fixed by IchNukeDichWeg)
 - **Fixed: races of 256 racers and more on Bowser's Castle could end differently each time**, because of the flame poles. (Found and fixed by IchNukeDichWeg)
+- **Fixed: races of 256 racers and more could crash**, more often once the first racers had finished. 1.2.0-beta1 has this fault, 1.1.0 does not.
 - **Your racer with the computer driving goes back to the road** when it is stuck twice in the same place. (By IchNukeDichWeg)
 - **Fixed: vehicles were missing in the menus** after a race of 256 racers and more: yours in the course menu, and some in the vehicle menu.
 - **Fixed: minimap icons beside the road** in races of 256 racers and more, when racers were hit. Hit icons also spin at their normal speed again, and drawing them takes less work.

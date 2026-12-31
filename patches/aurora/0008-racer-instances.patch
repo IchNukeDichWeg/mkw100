@@ -1,3 +1,16 @@
+diff --git a/lib/gfx/frame_packet.hpp b/lib/gfx/frame_packet.hpp
+--- a/lib/gfx/frame_packet.hpp
++++ b/lib/gfx/frame_packet.hpp
+@@ -254,6 +254,9 @@ struct FramePacket {
+   std::shared_ptr<void> stagingToken;
+   wgpu::CommandEncoder encoder;
+   std::vector<AfterSubmitCallback> afterSubmitCallbacks;
++  // Racer meshes this frame draws, kept until it is submitted. Only the recording thread adds to this list: the one above belongs
++  // to the render worker, which adds to it while the frame is still being recorded.
++  std::vector<std::shared_ptr<void>> heldMeshes;
+   uint64_t frameId = 0;
+   uint32_t frameIndex = 0;
+   AuroraStats stats{};
 diff --git a/lib/gfx/recording.cpp b/lib/gfx/recording.cpp
 index e676d76..297935a 100644
 --- a/lib/gfx/recording.cpp
@@ -111,7 +124,7 @@ index e676d76..297935a 100644
 +  auto& snapshot = *it->second;
 +  mesh.inverse = snapshot.inverse;
 +  auto& frame = g_recorder.frame();
-+  frame.afterSubmitCallbacks.emplace_back([hold = it->second] {});
++  frame.heldMeshes.push_back(it->second);
 +  auto projection = gx::g_gxState.proj;
 +  if constexpr (gx::UseReversedZ) projection.m2 = projection.m2 * Vec4{-1.f, -1.f, -1.f, -1.f};
 +  else projection.m2 = projection.m2 + projection.m3;

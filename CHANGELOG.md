@@ -21,6 +21,7 @@ Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay
 - **Fixed: Coin Runners could crash or never end with more than 12 racers.** It always has 12 now, and a sentence on the screen says so. Your racer count stays for all other modes. In a friend room of more than 12 people the round is a Balloon Battle instead.
 - **Fixed: foreign pictures on the sails of the windmill on Moo Moo Meadows.** The start banner and the trees there, and the trees on Mario Circuit, were drawn twice as well. It happened only with "Low-detail course" switched on (F10, off by default). In older versions, switching that setting off helps.
 - **Fixed: the place counter stopped at 12th** in Retro Rewind's battle without teams.
+- **Fixed: recording two races in a row** could leave the first race's video in the format it was written in, instead of an ordinary MP4.
 - **Fixed: after a new install, the first race from Start-Race.cmd or Continue-Race.cmd was already going on** behind the black "Compiling shaders" screen, for more than a minute. It waits until the screen is gone now, and so does the title.
 - **Start places come out the same on Windows and Mac** in the biggest races too. (By IchNukeDichWeg)
 - **Faster on Macs with Apple silicon**: a race step takes about a quarter less time, measured on an M5 Pro with 255, 1,000 and 2,500 racers. (By IchNukeDichWeg)

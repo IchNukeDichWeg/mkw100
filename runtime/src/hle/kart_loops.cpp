@@ -765,9 +765,8 @@ bool KartWorkers::ForEachIndex(CpuContext* ctx, uint32_t count, void (*function)
 bool KartWorkers::SharesWalks() {
     static const uint32_t from = [] {
         const char* v = std::getenv("MKW100_TEST_SHARE_WALKS");
-        return v != nullptr ? uint32_t(std::max(std::atoi(v), 0)) : 0u;
+        return v != nullptr ? uint32_t(std::max(std::atoi(v), 0)) : 2048u;
     }();
-    if (from == 0) return true;
     const uint32_t race = Memory::Read32(0x809BD728);
     return race != 0 && WideBytes::Read(race + 0x24) >= from;
 }

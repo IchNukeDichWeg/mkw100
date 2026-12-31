@@ -742,6 +742,7 @@ extern "C" void RaceOracle_SetNextSection_80635a3c(CpuContext* ctx) {
     SaveState::RaceLeft();
     RaceDisplay::RaceLeft();
     ExitOnceRecorded();
+    ctx->gpr[4] = BootRace::AfterNotice(ctx, ctx->gpr[4]);  // a first start with --race: the page that makes the save file, then the race
     // Netplay: the online buttons open the in-game room's panel; after a race of the room, back to it.
     if (const uint32_t routed = Netplay::RouteSection(ctx->gpr[4]); routed != ctx->gpr[4]) {
         if (routed == Netplay::kRouteHold) return;

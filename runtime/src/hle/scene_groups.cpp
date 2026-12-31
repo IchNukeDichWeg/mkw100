@@ -189,7 +189,7 @@ bool FastRaceScene(uint32_t mgr) {
         const char* value = std::getenv("MKW100_TEST_FAST_SCENE");
         return !value || std::strcmp(value, "0") != 0;
     }();
-    return enabled && Memory::Read32(mgr) == 0x808B70B0 && LocalVs::LargeField();
+    return enabled && Memory::Read32(mgr) == 0x808B70B0 && LocalVs::DrawsTogether();
 }
 
 // The game makes one more scene group (ScnGroupEx, two with the second screen buffer) for every model file that two or more
@@ -703,19 +703,19 @@ REGISTER_NATIVE_WRAPPER_AS(0x8006E6F0, ScnGroup_DefG3dProc_8006e6f0, "ScnGroup_D
 
 // The same groups from the draw list, and from a group with few children (which the game's own loop goes through).
 extern "C" void ScnGroupEx_G3dProc_80076250(CpuContext* ctx) {
-    if (LocalVs::LargeField() && NothingInSharedGroup(ctx->gpr[3], ctx->gpr[4])) return;
+    if (LocalVs::DrawsTogether() && NothingInSharedGroup(ctx->gpr[3], ctx->gpr[4])) return;
     MKW_GUEST_NEXT(80076250)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80076250, ScnGroupEx_G3dProc_80076250, "ScnGroupEx_G3dProc_80076250");
 
 extern "C" void ShadowModels_Draw_805b8e70(CpuContext* ctx) {
-    if (const float limit = FarCpu::ShadowsLimit(); limit > 0.0f || LocalVs::LargeField()) DrawShadows(ctx, 0x14, 0x805B8E70, limit);
+    if (const float limit = FarCpu::ShadowsLimit(); limit > 0.0f || LocalVs::DrawsTogether()) DrawShadows(ctx, 0x14, 0x805B8E70, limit);
     else MKW_GUEST_NEXT(805B8E70)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805B8E70, ShadowModels_Draw_805b8e70, "ShadowModels_Draw_805b8e70");
 
 extern "C" void ShadowModels_Draw2_805b8f40(CpuContext* ctx) {
-    if (const float limit = FarCpu::ShadowsLimit(); limit > 0.0f || LocalVs::LargeField()) DrawShadows(ctx, 0x2C, 0x805B8F40, limit);
+    if (const float limit = FarCpu::ShadowsLimit(); limit > 0.0f || LocalVs::DrawsTogether()) DrawShadows(ctx, 0x2C, 0x805B8F40, limit);
     else MKW_GUEST_NEXT(805B8F40)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805B8F40, ShadowModels_Draw2_805b8f40, "ShadowModels_Draw2_805b8f40");
@@ -764,7 +764,7 @@ extern "C" void ScnMgr_SwitchScnRoot_805635e4(CpuContext* ctx) {
     const uint32_t mgr = ctx->gpr[3];
     if (!FastRaceScene(mgr)) {
         // A race's last step may have left its list of shared models. During a race other scenes come here too: leave it to them.
-        if (!LocalVs::LargeField()) KartBatch::EndFrame();
+        if (!LocalVs::DrawsTogether()) KartBatch::EndFrame();
         ModelUpdate_SwitchScnRoot(ctx, MKW_GUEST_NEXT(805635E4));
         return;
     }
@@ -795,7 +795,7 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     const bool undrawn = Memory::Read8(0x802A40E9) && Memory::Read8(0x802A40E8);
     if (!FastRaceScene(mgr) || (MemoryInline::FlatRead16(mgr + 0x40) & 6) || undrawn ||
         MemoryInline::FlatRead32(0x808B4BF0) != 1 || int32_t(MemoryInline::FlatRead32(0x809C186C)) <= 0) {
-        if (!LocalVs::LargeField()) KartBatch::EndFrame();
+        if (!LocalVs::DrawsTogether()) KartBatch::EndFrame();
         // With pictures at 30 a second every other step has none and comes here, for the animations.
         const bool before = gFastRaceSceneTasks;
         gFastRaceSceneTasks = undrawn && FastRaceScene(mgr);

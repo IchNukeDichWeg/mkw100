@@ -24,7 +24,8 @@
 // 1) broke heap headers and vtables of other objects, and race 2 of a 1024-racer Grand Prix crashed
 // (r1k-gp1024h, r1k-gp1024n).
 //
-// Up to 255 racers nothing changes. ArchiveFile::Load has one native wrapper, in
+// Since 1.2.1 already from LocalVs::DrawTogetherFrom() racers on: karts can only be drawn together from a shared archive.
+// In smaller races nothing changes. ArchiveFile::Load has one native wrapper, in
 // hud_speedometer.cpp, which calls KartShare_ArchiveFileLoad first.
 //
 // A loaded archive is not only read. G3D binds a model's textures in place, the same way for every
@@ -49,6 +50,7 @@
 #include "kart_batch.h"
 #include "kart_workers.h"
 #include "light_pool.h"
+#include "local_vs.h"
 #include "memory.h"
 #include "places_ahead.h"
 #include "runtime_log.h"
@@ -658,7 +660,9 @@ extern "C" void KartShare_SetModelColours_8056be20(CpuContext* ctx) {
     // Karts may run on several threads (kart_loops.cpp). In the game's order, and before g_lock: this stores colours, which sends the GX
     // worker a command, and its ring takes commands from one thread at a time.
     KartWorkers::WaitForEarlier();
-    if (WideBytes::Enabled()) {
+    // Archives are listed here only in races that share them.
+    const bool shares = WideBytes::Enabled() || [] { std::lock_guard<std::mutex> lock(g_lock); return !g_users.empty(); }();
+    if (shares) {
         const bool paint = Memory::Read32(ctx->gpr[3] + kPaintColour) != kNoPaint;
         uint32_t models[std::size(kDirectorModels)] = {};
         std::lock_guard<std::mutex> lock(g_lock);
@@ -692,7 +696,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8056BE20, KartShare_SetModelColours_8056be20, "Kart
 bool KartShare_ArchiveFileLoad(CpuContext* ctx) {
     const uint32_t file = ctx->gpr[3];
     const uint32_t heap = ctx->gpr[5];
-    if (!WideBytes::Enabled() || Memory::Read32(file + kFileState) != kStateCleared) return false;
+    if (Memory::Read32(file + kFileState) != kStateCleared || !LocalVs::SharesKarts()) return false;
     std::pair<std::string, uint32_t> key{GuestPath(ctx->gpr[4]), heap};
     if (!KartPath(key.first)) return false;
     {

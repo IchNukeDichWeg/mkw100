@@ -207,16 +207,23 @@ bool SimulationOnlyTick() {
     return system && Memory::Read16(system + 0x68) == 0x0101;
 }
 
-bool LargeField() {
-    if (!WideBytes::Enabled() || Netplay::Active() || ModBuild::Current() != ModBuild::Kind::None) return false;
-    // Racedata keeps the last race's count and mode in the menus after it. Raceinfo is there only while a race is: without this the
-    // vehicle in the course menu before the next race of a VS was drawn as one of the racers, and was missing.
-    if (!Memory::Read32(MKW_GADDR(809BD730))) return false;
+// The race set up in Racedata: offline, of the normal game, one player, VS or Grand Prix, `from` racers or more.
+static bool FieldFrom(uint32_t from) {
+    if (Netplay::Active() || ModBuild::Current() != ModBuild::Kind::None) return false;
     const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728));
-    if (!rd || WideBytes::Read(rd + 0x24) < LargeFieldFrom() || Memory::Read8(rd + 0x26) > 1) return false;
+    if (!rd || WideBytes::Read(rd + 0x24) < from || Memory::Read8(rd + 0x26) > 1) return false;
     const uint32_t type = Memory::Read32(rd + 0xB74);
     return Memory::Read32(rd + 0xB70) <= 1 && (type == 0 || type == 5);
 }
+
+bool LargeField() {
+    if (!WideBytes::Enabled()) return false;
+    // Racedata keeps the last race's count and mode in the menus after it. Raceinfo is there only while a race is: without this the
+    // vehicle in the course menu before the next race of a VS was drawn as one of the racers, and was missing.
+    return Memory::Read32(MKW_GADDR(809BD730)) && FieldFrom(LargeFieldFrom());
+}
+bool DrawsTogether() { return Memory::Read32(MKW_GADDR(809BD730)) && FieldFrom(DrawTogetherFrom()); }
+bool SharesKarts() { return WideBytes::Enabled() || FieldFrom(DrawTogetherFrom()); }
 
 void Initialize() {
     const auto& c = RuntimeConfigFile::Get();

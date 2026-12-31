@@ -22,6 +22,22 @@ inline uint32_t LargeFieldFrom() {
     return from;
 }
 bool LargeField();
+// Of all that, only how the scene and the karts are drawn (scene_groups.cpp), and one copy of a kart archive for everybody with that kart
+// and character (kart_archive_share.cpp), which karts need to be drawn together: already from this many racers on. Nothing of the race
+// changes with it, so a race of up to 255 stays step for step what it was, and racer numbers stay bytes. A smaller race with the whole
+// pack in view was slower than a race of 1,000 before (255 racers, countdown, Ryzen 7 PRO 6850U: 54 against 129 steps a second with all
+// of the large field's shortcuts). Not online, not in a mod's build, not with a second player.
+// Tests: MKW100_TEST_DRAW_TOGETHER=<13 or more>; 256 is as it was.
+inline constexpr uint32_t kDrawTogether = 100;
+inline uint32_t DrawTogetherFrom() {
+    static const uint32_t from = [] {
+        const char* const text = std::getenv("MKW100_TEST_DRAW_TOGETHER");
+        return std::min(LargeFieldFrom(), text != nullptr ? uint32_t(std::max(std::atoi(text), 13)) : kDrawTogether);
+    }();
+    return from;
+}
+bool DrawsTogether();
+bool SharesKarts();  // the same for a race that is still loading: Raceinfo does not have to be there yet
 // Whether a race of so many needs racer numbers past a byte (guest_abi/wide_bytes.h). The shared kart archives, without which karts
 // cannot be drawn together, come with them, so a lower start needs them too.
 inline bool NeedsWideBytes(uint32_t racers) { return racers > 0xFF || (LargeFieldFrom() <= 0xFF && racers >= LargeFieldFrom()); }

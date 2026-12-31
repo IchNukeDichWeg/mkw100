@@ -662,13 +662,11 @@ void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std
         boxes.push_back({RF(unit + kUXMin), RF(unit + kUXMax), l.z, m.high[l.highPoint].z, kart, FarPairs_Units(uint32_t(l.unitId)) != nullptr,
                          kart < 0 && (flag & kIteratorFlags[1]) != 0 ? R32(unit + kUData) : 0});
     }
-    // The search on all threads stops at the first box that begins too far away, so none may begin nowhere: such a box is everywhere.
-    if (units.size() > 20000) {
-        for (Box& b : boxes) {
-            const auto number = [](float f) { return (std::bit_cast<uint32_t>(f) & 0x7F800000) != 0x7F800000; };  // -ffast-math has no isnan
-            if (!number(b.x0) || !number(b.x1)) b.x0 = -1e30f, b.x1 = 1e30f;
-            if (!number(b.z0) || !number(b.z1)) b.z0 = -1e30f, b.z1 = 1e30f;
-        }
+    // Both searches below stop looking at a box where it ends, so none may begin nowhere: such a box is everywhere.
+    for (Box& b : boxes) {
+        const auto number = [](float f) { return (std::bit_cast<uint32_t>(f) & 0x7F800000) != 0x7F800000; };  // -ffast-math has no isnan
+        if (!number(b.x0) || !number(b.x1)) b.x0 = -1e30f, b.x1 = 1e30f;
+        if (!number(b.z0) || !number(b.z1)) b.z0 = -1e30f, b.z1 = 1e30f;
     }
     // In the order they begin, by a number of 8 bytes each: for 10,000 racers a third of the time of sorting the boxes themselves.
     static std::vector<uint64_t> order;

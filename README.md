@@ -151,7 +151,7 @@ More: `docs/mkw100/racers-1024.md`.
 
 For offline races of any size:
 
-- **Start-Race.cmd**: a window to pick the track, character, vehicle, racers, laps, start place and driver, then start the race straight away.
+- **Start-Race.cmd**: a window to pick the track, character, vehicle, racers, laps, start place and driver, then start the race straight away. Start the game once with **Play-MKW100.cmd** before you use it for the first time: a new version first prepares its shaders for a minute or two, and the race would already run behind that screen.
 - **Race controls (F9)**: give yourself items during a race, look back, let the computer drive, or turn bumping off. **V** switches the camera between you, the leader, the biggest crowd and a TV view.
 - **Save states (F5 and F8, Windows and Apple silicon Macs)**: **F5** saves an offline race while it runs, **F8** goes back to that moment, as often as you like. One save at a time, kept in memory until you leave the race, and not while a race is recorded.
 - **Saving to disk (F6, Windows only)**: keeps a race from **Start-Race.cmd** in a file. **Continue-Race.cmd** goes on with it after the game was closed or crashed, with the same version of the game. F10 → Recording can also save long races by itself every few minutes (off by default). More: `docs/mkw100/save-states.md`.

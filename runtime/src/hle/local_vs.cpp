@@ -1547,6 +1547,10 @@ std::vector<local_vs_detail::Entry> StandingsByPlace() {
 }
 
 constexpr uint32_t kFillName = 0x807F52F4, kFillFinishTime = 0x807F595C;  // CtrlRaceResult: each empties the other's text box
+// The rows' point count-up (CtrlRaceResult::OnUpdate), floats: +384 still to count, +388 the
+// step a frame, +392 the shown value x10; +396 (int) the target x10.
+constexpr uint32_t kCountLeft = 384, kCountStep = 388, kCountShown = 392, kCountTarget = 396;
+constexpr float kLongestCount = 75;  // pictures, the +15 of a win against eleven at 0.2 points a picture
 
 // A row of the after-race page: place, score before the race and what it earned, name or time.
 void FillRaceRow(CpuContext* ctx, const CpuContext& saved, uint32_t pg, uint32_t row, bool animate,
@@ -1570,6 +1574,10 @@ void FillRaceRow(CpuContext* ctx, const CpuContext& saved, uint32_t pg, uint32_t
         if (vr) Memory::Write32(rd + 0xB70, kOnlineVs);
         Call(ctx, saved, 0x807F579C, control, after - before, row == 0 ? 1 : 0);  // FillScoreDiff
         if (vr) Memory::Write32(rd + 0xB70, mode);
+        // Past 12 racers a place earns hundreds of points: +866 counted for over a minute. Bigger steps, as the game takes for VR;
+        // whole numbers, or a rounding rest between "done" and "one more step" would keep the page waiting.
+        else if (const float left = Memory::ReadFloat32(control + kCountLeft); left > kLongestCount * Memory::ReadFloat32(control + kCountStep))
+            Memory::WriteFloat32(control + kCountStep, std::ceil(left / kLongestCount));
     }
     SetPaneMessage(ctx, saved, control, kPointsPane, kSignedMessage, e.earned);  // "+N" of this racer
     const bool times = Memory::Read32(rd + 0xB70) == 0 || (showTimes && pg == switchPage);
@@ -1815,12 +1823,10 @@ REGISTER_NATIVE_WRAPPER_AS(0x8085CAE8, LocalVs_TotalRows_8085cae8, "LocalVs_Tota
 
 // Leaderboard::AfterControlUpdate: scroll the page set up above with the local player's input.
 namespace {
-// The rows' point count-up (CtrlRaceResult::OnUpdate), floats: +384 still to count, +388 the
-// step a frame, +392 the shown value x10; +396 (int) the target x10.
-constexpr uint32_t kCountLeft = 384, kCountStep = 388, kCountShown = 392, kCountTarget = 396;
 // Scrolling refills rows with final values, so their counting stops (it ran past them before);
 // A finishes every row's count: one step left, so the game writes the final number next frame.
 void LocalVsFinishCounting(uint32_t pg, bool showFinal) {
+    using namespace results_scroll;
     for (uint32_t row = 0; row < results_scroll::kRows; ++row) {
         const uint32_t c = results_scroll::Control(pg, row);
         // Counting up (points, VR) or down (VR, Worldwide): left and step have the change's sign.

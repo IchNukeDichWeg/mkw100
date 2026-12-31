@@ -12,7 +12,8 @@ Numbers: the middle one goes up with new features, the last one with fixes and s
 - **The window for picking Gecko codes is easier to use.** A `.gct` file holds no names, so its codes showed up as rows like "code at line 185", some of them only half a code. The window now says so, takes the names from the text list of the same codes if you have it, and puts each code together again. Without names you take the file as a whole. New for every list: a search box, "Only codes that work", tick all or none, your own names with a double-click, and the reason next to each code that can't be used. The codes you had ticked stay ticked.
 - **Fixed: Coin Runners could crash or never end with more than 12 racers.** It always has 12 now, and a sentence on the screen says so. Your racer count stays for all other modes. In a friend room of more than 12 people the round is a Balloon Battle instead.
 - **Fixed: foreign pictures on the sails of the windmill on Moo Moo Meadows.** The start banner and the trees there, and the trees on Mario Circuit, were drawn twice as well. It happened only with "Low-detail course" switched on (F10, off by default). In older versions, switching that setting off helps.
-- **Mac and Linux:** the build scripts can be started directly again.
+- **Mac: installing with one command works again**, and INSTALL.md has the steps. The script did not start, and the game it built left out parts of the picture in races of about 255 racers and more. (By IchNukeDichWeg)
+- **Linux:** the same two repairs for its build script. Not tested yet.
 
 ## 1.2.0 (31 December 2026)
 

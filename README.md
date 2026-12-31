@@ -21,7 +21,7 @@ A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races:
 - **Low-detail CPU racers** (F10 → Screen and sound, on by default): in races of more than 12 racers, CPUs use the game's split-screen models, for a higher frame rate. Never online.
 - **Every item can lie on the road** (on with more than 12 racers, offline): whoever is hit also drops a Golden Mushroom, a blue shell, a Bullet Bill and the like, and anybody can pick it up. F10 → Items turns it off, or on for 12 racers too.
 - **Debug item cycler**: a port of _Ro's code. In a race, hold Y and press D-pad left/right to pick an item. It is off by default.
-- **F10** opens the settings, in eight groups with a search (`docs/mkw100/f10-menu.md` lists them all). They are saved to `UserData/Config.toml` in the play folder.
+- **F10** opens the settings, in nine groups with a search (`docs/mkw100/f10-menu.md` lists them all). They are saved to `UserData/Config.toml` in the play folder.
 
 **Online (being tested)**: MKW100's own online play, not Nintendo's or Wiimmfi's servers. One player hosts with **Host-OnlineServer.cmd**, the others start **Play-Online.cmd** with the host's address and use the game's own online pages: Worldwide rooms (24 racers, VR) and friend rooms (friend codes, up to 100 racers, the host picks the count). Every player needs the same version, built from their own game files as above. See `docs/mkw100/netplay-tester.md` (joining) and `docs/mkw100/netplay-server.md` (hosting). The mod versions (Retro Rewind, Item Fever and the others) stay offline.
 
@@ -155,7 +155,7 @@ For offline races of any size:
 - **Race controls (F9)**: give yourself items during a race, look back, let the computer drive, or turn bumping off. **V** switches the camera between you, the leader, the biggest crowd and a TV view.
 - **Save states (F5 and F8, Windows and Apple silicon Macs)**: **F5** saves an offline race while it runs, **F8** goes back to that moment, as often as you like. One save at a time, kept in memory until you leave the race, and not while a race is recorded.
 - **Saving to disk (F6, Windows only)**: keeps a race from **Start-Race.cmd** in a file. **Continue-Race.cmd** goes on with it after the game was closed or crashed, with the same version of the game. F10 → Recording can also save long races by itself every few minutes (off by default). More: `docs/mkw100/save-states.md`.
-- **Chaos options (F10 → Chaos)**: engine class up to 9999cc, kart sizes, gravity, handling, item rain, one item only and more, for VS, Grand Prix and battle. Extreme mixes can break a race.
+- **Chaos options**, for VS, Grand Prix and battle: engine class up to 9999cc, kart sizes, gravity, handling and more (F10 → Chaos), item rain, one item only and lightning every few seconds (F10 → Items), and races where the last, the fallen or the hit go out (F10 → Elimination, not in battle). Extreme mixes can break a race.
 - **Draw distance of computer racers (F10 → Screen and sound → Advanced, off by default)**: leaves far CPU karts undrawn. 20,000 units made 1,024 racers about 8% faster.
 
 More: `docs/mkw100/race-studio.md`.

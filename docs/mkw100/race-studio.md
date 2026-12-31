@@ -106,7 +106,7 @@ A label over the place says whose view it is: "1st place view", "2nd place view"
 leader, over the biggest crowd, in front of the leader, behind you. It does not look out for walls, so a hill or a tunnel can get in the way for a
 moment. Offline and with one player only, from GO to the finish.
 
-## Chaos options (F10, Chaos)
+## Chaos options (F10: Items, Elimination and Chaos)
 
 They count from the next race on, for everybody in it, in Grand Prix, VS and battle; never online and not in time trials. Config.toml keeps them
 in `[chaos]`. With everything at its normal value the game is not touched: the test races give the same results to the bit.
@@ -206,5 +206,5 @@ Lightning: `Item::ObjThunder::ApplyToPlayers` (0x807B7C20), what the item itself
 Item boxes: `extra_boxes.cpp` adds entries to the track's list of objects before the game makes them. The camera: `tv_camera.cpp`. The list of moments: `race_moments.cpp`. The other racers: `rivals.cpp`, dealt in `boot_race.cpp` for a race started here and with the
 series' racers in `local_vs.cpp` for one from the menus.
 
-`MKW100_TEST_STUDIO=<race frame>:<command>,...` works the panel in tests (commands in `race_studio.cpp`). `MKW100_TEST_SHOW=panel` or `=chaos` starts with the
-panel or the F10 menu at Chaos open, for pictures of them.
+`MKW100_TEST_STUDIO=<race frame>:<command>,...` works the panel in tests (commands in `race_studio.cpp`). `MKW100_TEST_SHOW=panel` or `=chaos` (or `=items`, `=elimination`) starts with the
+panel or the F10 menu at that group open, for pictures of them.

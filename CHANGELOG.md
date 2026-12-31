@@ -7,6 +7,7 @@ Numbers: the middle one goes up with new features, the last one with fixes and s
 ## 1.2.1 (not released yet)
 
 - **Fixed: Coin Runners could crash or never end with more than 12 racers.** It always has 12 now, and a sentence on the screen says so. Your racer count stays for all other modes. In a friend room of more than 12 people the round is a Balloon Battle instead.
+- **New: finish times in the results of VS races.** L or R switches the list after a race between names and times, and it stays that way for the next races. On a Wii Remote or Nunchuk it is the minus button. Racers who were still driving when the race ended have an estimated time, as in Grand Prix. (Retro Rewind keeps its own buttons; there your choice now stays for the next race too, except in its KO modes)
 
 ## 1.2.0 (31 December 2026)
 

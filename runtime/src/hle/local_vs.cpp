@@ -1498,6 +1498,17 @@ std::array<uint32_t, 12> rowPlayer{};  // racer shown in each row, for the team 
 MKW_SAVE_STATE(page, standingsPage, offset, count, keptSince, heldSince, lastFrame, heldRows, expired, rollFrames, rollTopFrames, rollRows,
                rollDone, rollDown, listPad, listPadUpdates, rowPlayer);
 
+// Names or finish times on the page after a VS race, for any number of racers and with the game's own 12 rows too: L or R (minus on a
+// Wii Remote or Nunchuk) switches, and the choice stays for the next races. Grand Prix always shows times. Retro Rewind has the same
+// switch with the D-pad as well, but begins with names again on every page: its rows are filled again here, so that the choice stays.
+// Its KO races, where rows say who is out, its online races and every other pack keep the pack's own switch alone.
+bool showTimes = false;
+uint32_t switchPage = 0, switchVtable = 0;  // the page whose rows can switch, 0 when none
+uint32_t switchRows = 0;
+uint32_t switchRefill = 0;                  // frames its rows are still filled again: a pack fills them too, before or after
+constexpr uint32_t kSwitchFrames = 300;     // a page of the game's own stays at least so long after a switch
+MKW_SAVE_STATE(switchPage, switchVtable, switchRows, switchRefill);
+
 uint32_t Control(uint32_t pg, uint32_t row) { return Memory::Read32(Memory::Read32(pg + 0x1A0) + 4 * row); }
 
 void Call(CpuContext* ctx, const CpuContext& saved, uint32_t fn, uint32_t r3, uint32_t r4 = 0, uint32_t r5 = 0,
@@ -1535,6 +1546,8 @@ std::vector<local_vs_detail::Entry> StandingsByPlace() {
     return rows;
 }
 
+constexpr uint32_t kFillName = 0x807F52F4, kFillFinishTime = 0x807F595C;  // CtrlRaceResult: each empties the other's text box
+
 // A row of the after-race page: place, score before the race and what it earned, name or time.
 void FillRaceRow(CpuContext* ctx, const CpuContext& saved, uint32_t pg, uint32_t row, bool animate,
                  const std::vector<local_vs_detail::Entry>& byPlace) {
@@ -1559,7 +1572,8 @@ void FillRaceRow(CpuContext* ctx, const CpuContext& saved, uint32_t pg, uint32_t
         if (vr) Memory::Write32(rd + 0xB70, mode);
     }
     SetPaneMessage(ctx, saved, control, kPointsPane, kSignedMessage, e.earned);  // "+N" of this racer
-    Call(ctx, saved, Memory::Read32(rd + 0xB70) == 0 ? 0x807F595C : 0x807F52F4, control, player);  // time or name
+    const bool times = Memory::Read32(rd + 0xB70) == 0 || (showTimes && pg == switchPage);
+    Call(ctx, saved, times ? kFillFinishTime : kFillName, control, player);
     rowPlayer[row] = player;
     Teams::TintResultRow(ctx, control, player);
     *ctx = saved;
@@ -1680,6 +1694,57 @@ int HeldRows(Clock::time_point now) {
 
 constexpr uint32_t kPadType = 0xC8, kPadClassic = 2;  // ControllerHolder: 0 Wii Remote, 1 Nunchuk, 2 Classic, 3 GameCube
 constexpr uint32_t kPadRaw = 0x2E;                    // its inputStates[0].buttonRaw, this frame's
+constexpr uint32_t kPadRawBefore = 0x46;              // inputStates[1].buttonRaw, the frame before
+
+// The after-race page is being filled: whether its rows can switch.
+void OpenSwitch(uint32_t pg) {
+    const bool vs = Memory::Read32(Memory::Read32(MKW_GADDR(809BD728)) + 0xB70) == 1;
+    const bool ours = !RuntimeProduct::IsRetroRewind() ||
+                      (ModBuild::HasKnownRetroRewindCode() && !Netplay::Active() && !RrKoModes::KoRace());
+    switchPage = vs && ours ? pg : 0;
+    switchVtable = Memory::Read32(pg);
+    switchRows = std::min(local_vs_detail::RaceCount(), kRows);
+    switchRefill = switchPage != 0 && showTimes ? 2 : 0;
+}
+
+// The raw buttons of a controller that switch.
+uint32_t SwitchButtons(uint32_t type) {
+    const bool pack = RuntimeProduct::IsRetroRewind();
+    if (type < kPadClassic) return 0x1000 | (pack ? 0x000F : 0);           // minus
+    if (type == kPadClassic) return 0x2200 | (pack ? 0xC003 : 0);          // L, R
+    return 0x0060 | (pack ? 0x000F : 0);                                   // GameCube, a PC controller or the keyboard: L, R
+}
+
+// Every frame of a leaderboard page.
+void SwitchNamesAndTimes(CpuContext* ctx, uint32_t pg) {
+    if (switchPage == 0 || pg != switchPage || Memory::Read32(pg) != switchVtable) return;
+    const CpuContext saved = *ctx;
+    // Any local player; a pack listens to the first one only.
+    const uint32_t players = RuntimeProduct::IsRetroRewind() ? 1 : std::clamp<uint32_t>(LocalVs::LocalPlayers(), 1, 4);
+    bool pressed = false;
+    for (uint32_t p = 0; p < players; ++p) {
+        Call(ctx, saved, 0x805EEE0C, p);  // ManipulatorManager::GetControllerHolder(p)
+        const uint32_t holder = ctx->gpr[3];
+        if (holder < 0x80000000u) continue;
+        const uint32_t now = Memory::Read16(holder + kPadRaw), before = Memory::Read16(holder + kPadRawBefore);
+        pressed = pressed || (now & ~before & SwitchButtons(Memory::Read32(holder + kPadType))) != 0;
+    }
+    *ctx = saved;
+    if (pressed) {
+        showTimes = !showTimes;
+        switchRefill = 2;
+        keptSince = Clock::now();
+        if (local_vs_detail::RaceCount() <= kRows && !Netplay::MenuRace()) {
+            const uint32_t until = Memory::Read32(pg + kStateFrames) + kSwitchFrames;
+            if (Memory::Read32(pg + kDuration) < until) Memory::Write32(pg + kDuration, until);
+        }
+        RT_LOGF("local-vs", "results: %s\n", showTimes ? "finish times" : "names");
+    }
+    if (switchRefill == 0) return;
+    --switchRefill;
+    for (uint32_t row = 0; row < switchRows; ++row) Call(ctx, saved, showTimes ? kFillFinishTime : kFillName, Control(pg, row), rowPlayer[row]);
+    *ctx = saved;
+}
 
 // The window that shows place `place` (1-based) about mid-screen.
 uint32_t OffsetAround(uint32_t place, uint32_t total) {
@@ -1693,8 +1758,16 @@ uint32_t OffsetAround(uint32_t place, uint32_t total) {
 extern "C" void LocalVs_UpdatePoints_8052e950(CpuContext* ctx);
 extern "C" void LocalVs_UpdateRows_8085c858(CpuContext* ctx) {
     using namespace results_scroll;
-    if (!ExpandedResults()) { MKW_GUEST_NEXT(8085C858)(ctx); return; }
     const uint32_t pg = ctx->gpr[3];
+    if (!ExpandedResults()) {
+        MKW_GUEST_NEXT(8085C858)(ctx);
+        page = 0;  // no list to scroll
+        OpenSwitch(pg);
+        const uint32_t ranking = Memory::Read32(Memory::Read32(MKW_GADDR(809BD730)) + 0x18);  // Raceinfo: the racer in each place, as the game's rows
+        for (uint32_t row = 0; row < switchRows && switchPage != 0; ++row) rowPlayer[row] = WideBytes::Read(ranking + row);
+        return;
+    }
+    OpenSwitch(pg);
     const CpuContext saved = *ctx;
     ctx->gpr[3] = Memory::Read32(MKW_GADDR(809BD728)) + 0xC10;  // menu scenario
     LocalVs_UpdatePoints_8052e950(ctx);
@@ -1714,6 +1787,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8085C858, LocalVs_UpdateRows_8085c858, "LocalVs_Upd
 // GPVSLeaderboardTotal::FillRows: the series standings, by total, around the player.
 extern "C" void LocalVs_TotalRows_8085cae8(CpuContext* ctx) {
     using namespace results_scroll;
+    if (ctx->gpr[3] == switchPage) switchPage = 0;  // no times in the series standings
     if (!ExpandedResults()) { MKW_GUEST_NEXT(8085CAE8)(ctx); return; }
     const uint32_t pg = ctx->gpr[3];
     const auto rows = StandingsByTotal();
@@ -1765,6 +1839,7 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
     using namespace results_scroll;
     const uint32_t pg = ctx->gpr[3];
     MKW_GUEST_NEXT(8085C0C4)(ctx);
+    SwitchNamesAndTimes(ctx, pg);
     if (pg != page || !ExpandedResults()) return;
     if (Teams::Active()) {  // the rows' own animations repaint them every frame
         const CpuContext before = *ctx;

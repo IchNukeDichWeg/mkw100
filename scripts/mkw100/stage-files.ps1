@@ -37,7 +37,7 @@ $VersionFolders = @('rank_icons', 'mkw100_assets', 'wii_bootstrap')
 
 function Get-VersionFiles([string]$Folder) {
     return @(Get-ChildItem -LiteralPath $Folder -File -Force | Where-Object {
-        $_.Extension -in @('.exe', '.dll') -or $_.Name -in @('dsp_coef.bin', 'version.txt') })
+        $_.Extension -in @('.exe', '.dll') -or $_.Name -in @('dsp_coef.bin', 'initial_pipeline_cache.db', 'version.txt') })
 }
 
 function Copy-Version([string]$From, [string]$To) {

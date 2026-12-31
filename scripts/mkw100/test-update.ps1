@@ -49,6 +49,7 @@ $new = Join-Path $PSScriptRoot '..\new.exe'
 New-Item -ItemType Directory -Force $play | Out-Null
 Save-PreviousVersion $play 'WiiCompiled.exe' $new
 Copy-Item $new (Join-Path $play 'WiiCompiled.exe') -Force
+Copy-Item (Join-Path $PSScriptRoot 'game.txt') (Join-Path $play 'initial_pipeline_cache.db') -Force
 [IO.File]::WriteAllText((Join-Path $play 'portable.txt'), '')
 # As Build-MKW100.ps1 names it.
 $number = Join-Path $PSScriptRoot 'VERSION.txt'
@@ -72,6 +73,7 @@ $play = Join-Path $player 'play'
 Put (Join-Path $play 'WiiCompiled.exe') 'zero'
 Put (Join-Path $play 'portable.txt') ''
 Put (Join-Path $play 'old.dll') 'dll'
+Put (Join-Path $play 'initial_pipeline_cache.db') 'zero'
 Put (Join-Path $play 'UserData\Config.toml') "[paths]`nnand_root = `"$($play.Replace('\','/'))/UserData/NAND`"`n"
 Put (Join-Path $play 'UserData\NAND\title\rksys.dat') 'save'
 Put (Join-Path $play 'riivolution\save\rr.dat') 'rrsave'
@@ -122,8 +124,10 @@ Check ($status -eq 0 -and $text -match 'You have the newest version') 'nothing n
 $swap = Join-Path $player 'scripts\mkw100\previous-version.ps1'
 Run $swap @('-Yes')
 Check ($status -eq 0 -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq 'zero' -and !(Test-Path (Join-Path $play 'version.txt'))) 'back to the earlier version'
+Check ([IO.File]::ReadAllText((Join-Path $play 'initial_pipeline_cache.db')) -eq 'zero') 'and its own shader list'
 Run $swap @('-Yes')
 Check ($status -eq 0 -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq 'two' -and (Test-Path (Join-Path $play 'version.txt')) -and [IO.File]::ReadAllText((Join-Path $play 'previous\WiiCompiled.exe')) -eq 'zero') 'and forward again'
+Check ([IO.File]::ReadAllText((Join-Path $play 'initial_pipeline_cache.db')) -eq 'two') 'the shader list goes along'
 
 for ($i = 3; $i -le 6; ++$i) {
     Put (Join-Path $seed 'game.txt') "$i"

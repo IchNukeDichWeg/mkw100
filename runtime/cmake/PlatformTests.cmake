@@ -3,6 +3,12 @@ get_filename_component(MKW_TEST_RUNTIME_DIR "${CMAKE_CURRENT_LIST_DIR}/.." ABSOL
 # Keep these independent from Aurora's BUILD_TESTING option: they validate the
 # project's host-platform contracts, not Aurora's third-party test suite.
 enable_testing()
+# The bundled shader list has to be of the version the code reads; the game skips other entries without a word.
+find_package(Python3 COMPONENTS Interpreter QUIET)
+if(Python3_Interpreter_FOUND)
+    add_test(NAME mkw_pipeline_seed_tests COMMAND "${Python3_EXECUTABLE}"
+        "${MKW_TEST_RUNTIME_DIR}/../scripts/mkw100/test_pipeline_seed.py")
+endif()
 if(MKW_BUILD_PSQ_TESTS)
     add_executable(mkw_psq_helpers_tests
         "${MKW_TEST_RUNTIME_DIR}/tests/psq_helpers_tests.cpp"

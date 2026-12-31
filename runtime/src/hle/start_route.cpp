@@ -49,6 +49,7 @@
 namespace start_route {
 
 constexpr uint32_t kRacedata = 0x809BD728;     // scenario at +0x20: count (wbyte) at +0x24
+constexpr uint32_t kGameMode = 0xB70;          // Racedata: this race's mode
 constexpr uint32_t kKartManager = 0x809C18F8;  // Kart::Manager*: KartPlayer** at +0x20
 constexpr uint32_t kKmpManager = 0x809BD6E8;   // KMP::Manager*: ENPH at +0xC, ENPT at +0x10
 constexpr uint32_t kTrackerPoint = 0x8;        // u8: the ENPT point the CPU drives to
@@ -164,7 +165,11 @@ MKW_SAVE_STATE(g_route, g_chosen);
 extern "C" void StartRoute_SetStart_8073c5f8(CpuContext* ctx) {
     const uint32_t tracker = ctx->gpr[3], racer = ctx->gpr[4];
     MKW_GUEST_NEXT(8073C5F8)(ctx);
-    if (!start_route::Off()) start_route::g_trackers[racer] = tracker;
+    if (start_route::Off()) return;
+    start_route::g_trackers[racer] = tracker;
+    // A new race sets its trackers up: nothing chosen for the last one counts any more. One left before GO never came to
+    // stage 2, and the next one's Raceinfo can be at the same address.
+    start_route::g_setFor = 0;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8073C5F8, StartRoute_SetStart_8073c5f8, "StartRoute_SetStart_8073c5f8");
 
@@ -191,9 +196,14 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     const uint32_t racedata = Memory::Read32(sr::kRacedata);
     if (!sr::Ram(racedata)) return;
     const uint32_t racers = WideBytes::Read(racedata + 0x24);
-    if (racers <= 12 || (racers <= 0xFF && !StartGrid::OnRoad())) return;
-    // The count too: a race left before GO can be followed by a bigger one with its Raceinfo at the same address.
-    if (sr::g_setFor != raceinfo || sr::g_chosen.size() != racers) {
+    if (racers <= 12) return;
+    if (racers <= 0xFF) {
+        // A battle has no road grid, but OnRoad still tells of the last race that had one.
+        const uint32_t mode = Memory::Read32(racedata + sr::kGameMode);
+        const bool battle = mode == 3 || mode == 9 || mode == 10;  // offline, public, private
+        if (battle || !StartGrid::OnRoad()) return;
+    }
+    if (sr::g_setFor != raceinfo) {
         sr::g_route = sr::Route{};
         if (!sr::LoadRoute(sr::g_route)) return;
         sr::g_chosen.assign(racers, 0xFFFF);

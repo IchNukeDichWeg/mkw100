@@ -120,6 +120,41 @@ mkw_translation_identity() {
     } | mkw_sha256
 }
 
+# MKW100 needs changes in aurora: without them its frame buffers are too small for big races, and
+# draws are left out of the picture from about 255 racers on. aurora-main stays as it is; the
+# patches in patches/aurora go into a private copy, as in Build-MKW100.ps1 and
+# scripts/mkw100/build.sh. The copy is made again only when aurora-main or a patch changes.
+# Prints the directory to build aurora from.
+mkw_patched_aurora() {
+    local workspace=$1 private="$1/aurora-mkw100" patch want
+    local stamp="$private/.mkw100-setup-stamp"
+    local patches=("$workspace"/patches/aurora/*.patch)
+    if [[ ! -f "${patches[0]}" ]]; then
+        printf 'patches/aurora is missing in %s\n' "$workspace" >&2
+        return 1
+    fi
+    if [[ ! -f "$workspace/aurora-main/CMakeLists.txt" ]]; then
+        printf 'aurora-main is empty; run git submodule update --init --recursive\n' >&2
+        return 1
+    fi
+    want=$(mkw_digest_tree "$workspace" aurora-main patches/aurora | mkw_sha256) || return 1
+    if [[ "$(cat "$stamp" 2>/dev/null)" != "$want" ]]; then
+        rm -f "$stamp"
+        # By content and without the old file times: a file that a patch no longer touches must look
+        # new to ninja.
+        rsync -rlpc --delete --exclude .git "$workspace/aurora-main/" "$private/" >&2 || return 1
+        # A repository of its own while the patches go in: in a subdirectory of another one, such as
+        # this checkout, git apply skips every file without an error.
+        git init -q "$private" >&2 || return 1
+        for patch in "${patches[@]}"; do
+            git -C "$private" apply --whitespace=nowarn "$patch" >&2 || return 1
+        done
+        rm -rf "$private/.git"
+        printf '%s\n' "$want" > "$stamp" || return 1
+    fi
+    printf '%s\n' "$private"
+}
+
 # Inputs that make compiled objects unsafe to reuse: compiler/CMake/Ninja versions and the
 # from-source dependency pins. Source changes are excluded; Ninja rebuilds exactly what they touch.
 # $1 = workspace, remaining = tools (C compiler, C++ compiler, cmake, ninja).

@@ -2,6 +2,8 @@
 
 These steps are for a Windows PC that already has **WiiCompiled** (the Mario Kart Wii PC port) but nothing from MKW100 yet. MKW100 is built on your own PC from your own game files. Nothing here is downloaded as a finished game.
 
+On a Mac, go to [Installing on a Mac](#installing-on-a-mac).
+
 ## What you need
 
 - About **5 GB** of free disk space.
@@ -139,3 +141,66 @@ The window shows an error and stops. The common ones:
 If you want to start over, delete the `install-options.json` file in the `mkw100` folder. The installer then asks for your WiiCompiled folder again.
 
 Retro Rewind and Item Fever versions are described in `README.md`.
+
+## Installing on a Mac
+
+For Macs with Apple silicon and macOS 14 or newer. You need about 5 GB of free disk space and your own disc image of the PAL version (game ID RMCP01). There is no installer window: you run these commands in **Terminal**.
+
+**1. Tools.** Install Apple's command line tools and, with [Homebrew](https://brew.sh), the rest:
+
+```bash
+xcode-select --install
+brew install git cmake ninja dotnet
+```
+
+**2. MKW100.** Don't forget `--recurse-submodules`:
+
+```bash
+git clone --recurse-submodules https://github.com/vinichenzo279-wq/mkw100
+cd mkw100
+```
+
+**3. nodtool.** It takes the files out of the disc image:
+
+```bash
+curl -fsSL "https://github.com/encounter/nod/releases/download/v2.0.0-alpha.12/nodtool-macos-arm64" -o nodtool
+chmod +x nodtool
+```
+
+**4. Build.** Put the path of your disc image after `--game`:
+
+```bash
+Launcher/local-build-macos.command --output-dir build-macos/Products --game /path/to/RMCP01.iso --nodtool ./nodtool
+```
+
+This makes `build-macos/Products/WiiCompiled.app`. An M5 Pro needs about 2 minutes for it, other Macs need longer.
+
+**5. Tell the game where its files are.** Run this in the `mkw100` folder. It does nothing if you already have settings:
+
+```bash
+CONFIG="$HOME/Library/Application Support/WiiCompiled/Config.toml"
+mkdir -p "$(dirname "$CONFIG")"
+[ -e "$CONFIG" ] || printf '[paths]\ndvd_root = "%s/Assets/DATA"\n' "$PWD" > "$CONFIG"
+```
+
+If you have played WiiCompiled on this Mac: MKW100 uses the same settings and saves, in `~/Library/Application Support/WiiCompiled`. Copy that folder first if you want to keep them as they are.
+
+If the game stops with "No DVD root is configured", open `Config.toml` in that folder. Below the line `[paths]`, add `dvd_root = "..."` with the full path of `mkw100/Assets/DATA`.
+
+**6. Play.**
+
+```bash
+open build-macos/Products/WiiCompiled.app
+```
+
+Create a licence in the game's menus first. The number of racers is in **F10**, Race. The `.cmd` files in this folder are for Windows only.
+
+**Updating:** close the game and run these in the `mkw100` folder. The disc image is not needed again.
+
+```bash
+git pull
+git submodule update --init
+Launcher/local-build-macos.command --output-dir build-macos/Products
+```
+
+Retro Rewind on a Mac and building by hand: `docs/building-macos.md`.

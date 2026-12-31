@@ -219,8 +219,12 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     static const uint32_t skipped = std::getenv("MKW100_TEST_START_SKIP12") ? 12 : 0;
     // MKW100_TEST_START_COLUMNS: the game's offset, to compare.
     static const bool lanes = std::getenv("MKW100_TEST_START_COLUMNS") == nullptr;
-    for (const auto& [racer, tracker] : sr::g_trackers) {
-        if (racer < skipped || racer >= racers) continue;
+    // Init below draws from the race's random numbers, so the order counts. From the last racer to the first: that is how
+    // libc++'s unordered_map gave them (Windows and Mac) when this went through the map itself; another library may not.
+    for (uint32_t racer = racers; racer-- > skipped;) {
+        const auto found = sr::g_trackers.find(racer);
+        if (found == sr::g_trackers.end()) continue;
+        const uint32_t tracker = found->second;
         if (!sr::Ram(tracker) || Memory::Read32(tracker + 0x30) != racer) { ++badTracker; continue; }
         // Chosen again every frame: the karts stand on the grid only once the intro has placed them
         // (on the first frames of the scene every CPU's point ahead was point 0).

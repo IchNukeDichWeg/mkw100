@@ -18,6 +18,8 @@ With `MKW100_TEST_ROAD_GRID=1`, items on, the lists `real` of the test scripts; 
 | 24 | `01df1ad64e7f9a07` / `2c5d83b4003d20fe` | `5975894e70475877` / `8389517d00ed9b76` |
 | 255 | `a7d203cea9b171a6` / `d7b191d57df5e5e1` | `e8f6ef001f8c48bc` / `eeee4ac84a7328e0` |
 
+These are from before the start fix for 13 racers and more ("Smaller fields" below), which changes both rows.
+
 All hashes further down come from the old test grid (karts past the first places all on one spot) unless they say otherwise.
 
 ## Results (headless VS, course 0x08, CPU racers)

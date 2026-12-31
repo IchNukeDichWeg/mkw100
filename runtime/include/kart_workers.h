@@ -54,6 +54,8 @@ void RunAlone(uint32_t count, Work work, Around around, void* user, void (*order
 
 // From inside work: returns once every kart below the running one is done. Outside a parallel loop it returns at once.
 void WaitForEarlier(const char* who = __builtin_FUNCTION());  // who: for the statistics
+// From inside work: whether that kart is done, with all it wrote.
+bool IsDone(uint32_t kart);
 // For something karts share whose order does not matter: one kart at a time has it, from TakeTurn until EndTurn. A kart has one at a
 // time: taking another ends the first. Outside a parallel loop both do nothing. A kart that has to WaitForEarlier meanwhile gives it
 // away until then.

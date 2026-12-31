@@ -260,6 +260,14 @@ extern "C" void ItemObjProperties_ComputeCapacities_80790fb8(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80790FB8, ItemObjProperties_ComputeCapacities_80790fb8, "ItemObjProperties_ComputeCapacities_80790fb8");
 
+// Item::Manager gives a racer a thunder cloud. The karts' loops keep a note of who has one.
+void KartGates_NewCloud();  // kart_gates.cpp
+extern "C" void ItemLimits_ThunderCloud_8079a298(CpuContext* ctx) {
+    KartGates_NewCloud();
+    MKW_GUEST_NEXT(8079A298)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8079A298, ItemLimits_ThunderCloud_8079a298, "ItemLimits_ThunderCloud_8079a298");
+
 namespace {
 // ItemId (not ItemObjId): 7 blue shell, 8 lightning, 12 blooper, 13 POW.
 constexpr bool IsFieldItemId(uint32_t id) { return id == 7 || id == 8 || id == 12 || id == 13; }

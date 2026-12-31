@@ -72,6 +72,7 @@ void EntityManager_OwnResults(int thread, bool on);
 void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std::pair<uint32_t, uint32_t>>& pairs);
 // kart_gates.cpp
 void KartGates_BeginFloors(CpuContext* ctx, uint32_t karts);
+void KartGates_NoteClouds(uint32_t karts);
 void KartGates_EndFloors();
 void KartSums_Note(uint32_t phase, uint32_t players, uint32_t count);  // kart_sums.cpp, tests only
 void ScnGroups_Check();                                                 // scene_groups.cpp, tests only
@@ -300,7 +301,6 @@ bool KartLoops_RoutePlace(CpuContext* ctx) {
     if (KartWorkers::CurrentThread() < 0 || r.holder == 0 || ctx->gpr[3] != r.holder) return false;
     const uint32_t me = KartWorkers::CurrentKart(), own = ctx->gpr[4], count = uint32_t(r.controllers.size());
     if (Memory::Read32(r.controllers[me] + 0x14) != own) return false;
-    KartWorkers::WaitForEarlier();
     constexpr uint32_t kTable = 0x808A27C0;
     const float half = Memory::ReadFloat32(kTable + 0x18), places = Memory::ReadFloat32(kTable + 0xC0);
     const float width = Memory::ReadFloat32(own + 0x24), offset = Memory::ReadFloat32(own + 0x28);
@@ -314,11 +314,25 @@ bool KartLoops_RoutePlace(CpuContext* ctx) {
     };
     const uint8_t point = Memory::Read8(own + 0xA);
     uint32_t taken = 0;
-    const auto look = [&](const KartLoops_Route* routes, uint32_t from, uint32_t to) {
-        for (uint32_t i = from; i < to; ++i) if (routes[i].point == point && routes[i].counts != 0) taken |= 1u << place(routes[i].offset);
+    constexpr uint32_t kAll = 0xFFF;
+    const auto look = [&](const KartLoops_Route& route) {
+        if (route.point == point && route.counts != 0) taken |= 1u << place(route.offset);
+        return taken == kAll;
     };
-    look(r.after.data(), 0, me);
-    look(r.before.data(), me + 1, count);
+    // With all twelve places taken the answer is the kart's own place, whoever else is there. In a large field that is so nearly always,
+    // and the karts after this one, or those before it that are done already, are enough to see it: then nobody waits.
+    const auto later = [&] {
+        for (uint32_t at = me + 1; at < count; ++at) if (look(r.before[at])) return true;
+        return false;
+    };
+    const auto earlier = [&](bool onlyDone) {
+        for (uint32_t at = 0; at < me; ++at) if ((!onlyDone || KartWorkers::IsDone(at)) && look(r.after[at])) return true;
+        return false;
+    };
+    if (!later() && (count < 1000 || !earlier(true))) {
+        KartWorkers::WaitForEarlier();
+        earlier(false);
+    }
     const int32_t mine = place(offset);
     float result = offset;
     if ((taken >> mine & 1) != 0) {
@@ -600,6 +614,7 @@ void KartLoops_RunParallel(CpuContext* ctx, uint32_t mgr, const KartWorkers::Pla
     if (phase == 1) KartLoops_NoteStates(g_kartLoop.players, count);
     g_kartLights.assign(count, {});
     KartGates_BeginFloors(ctx, count);
+    KartGates_NoteClouds(count);
     if (KartLoops_CheckPlan()) {
         g_kartRecord = record;
         AccessTrace::KartPlan(KartLoops_Ordered(plan, count), count);

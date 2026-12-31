@@ -280,8 +280,25 @@ inline bool PpcNeedsNiRecheckInline(float value)
     return (PpcBitCastToU32Inline(value) << 1) - 2u < 0x01000000u;
 }
 
+// The same operands can be evaluated under different host flush modes.
+template <typename T>
+MKW_PPC_FORCE_INLINE T PpcFpModeOperandInline(T value)
+{
+#if defined(__x86_64__)
+    __asm__ __volatile__("" : "+v"(value));
+#elif defined(__aarch64__)
+    __asm__ __volatile__("" : "+w"(value));
+#endif
+    return value;
+}
+
 inline float PpcForceSingleValueInline(double value)
 {
+#if defined(__aarch64__)
+    // FCVT with FZ (set exactly when NI is) flushes what is tiny before it rounds, which is what the check below is for.
+    // No branch waits for the result, so it has a barrier on both sides: it stays between two changes of the mode.
+    return PpcFpModeOperandInline(static_cast<float>(PpcFpModeOperandInline(value)));
+#else
     // Convert first and take the exact pre-round check above only for a +-FLT_MIN or subnormal
     // result. A larger magnitude means |value| was at least 2^-126 (no rounding mode carries a
     // smaller one past FLT_MIN), +-0 is what the flush produces anyway, and NaN/infinity never
@@ -290,6 +307,7 @@ inline float PpcForceSingleValueInline(double value)
     if (PpcNeedsNiRecheckInline(converted)) [[unlikely]]
         return PpcForceSingleValueSlowInline(value);
     return converted;
+#endif
 }
 
 MKW_PPC_COLD_LEAF inline float PpcFlushSubnormalForNi(float value)
@@ -524,18 +542,6 @@ inline float PpcFusedMultiplyAddFloatViaDoubleInline(float a, float c, float b)
     return std::fma(a, c, b);
 }
 
-// The same operands can be evaluated under different host flush modes.
-template <typename T>
-MKW_PPC_FORCE_INLINE T PpcFpModeOperandInline(T value)
-{
-#if defined(__x86_64__)
-    __asm__ __volatile__("" : "+v"(value));
-#elif defined(__aarch64__)
-    __asm__ __volatile__("" : "+w"(value));
-#endif
-    return value;
-}
-
 // On v2, std::fma is a CRT call that is ~12x slower in software without hardware FMA (THP decode).
 // Use the double path there; CPUs with FMA3/FMA4 keep the CRT's hardware path.
 inline float PpcFusedMultiplyAddFloatInline(float a, float c, float b)
@@ -676,7 +682,8 @@ inline double PpcFmulsNoNiInline(double a, double c)
 //   float midpoint is at least 2^-24 relative away from one, more than a double rounding moves it).
 // - NI set: the host FTZ never produces a subnormal, and an exact result below 2^-126 is flushed to
 //   +-0 by both forms (the double result of two singles never rounds up to 2^-126 from below) or,
-//   if the host rounded it up first, comes out as +-FLT_MIN and takes the generic form.
+//   if the host rounded it up first, comes out as +-FLT_MIN and takes the generic form. AArch64
+//   never rounds it up first, so there +-FLT_MIN is a true result and is not asked for.
 template <bool CheckMin>
 inline bool PpcSingleResultNeedsGenericInline(float result)
 {
@@ -685,6 +692,10 @@ inline bool PpcSingleResultNeedsGenericInline(float result)
     if constexpr (CheckMin)
         return !__builtin_islessgreater(std::abs(result), std::numeric_limits<float>::min());
     return std::isnan(result);
+#elif defined(__aarch64__) && !__FINITE_MATH_ONLY__
+    // One FCMP. AArch64 looks for a tiny result before it rounds, as Gekko does (Arm ARM, FPRound), so FZ never leaves a
+    // rounded-up FLT_MIN, and without FZ the single result is the one the generic form gives.
+    return result != result;
 #else
     // Keep the NaN check in translation units built with finite-math-only.
     const uint32_t magnitudeBits = PpcBitCastToU32Inline(result) << 1;
@@ -697,7 +708,7 @@ inline bool PpcSingleResultNeedsGenericInline(float result)
 template <bool CheckMin = true, typename Op>
 inline double PpcSingleArithmeticInline(double a, double b, float as, float bs, Op op)
 {
-    const float result = op(as, bs);
+    const float result = op(PpcFpModeOperandInline(as), bs);
     if (PpcSingleResultNeedsGenericInline<CheckMin>(result)) [[unlikely]]
         return static_cast<double>(PpcForceSingleValueSlowInline(op(a, b)));
     return static_cast<double>(result);
@@ -1210,7 +1221,8 @@ inline double PPC_PsAbsInline(double value)
 
 inline float PpcPairedSumInline(float a, float b)
 {
-    const float result = PpcFpModeOperandInline(a) + b;
+    // With known operands no check is left to hold the sum in front of the next change of the mode; the outer barrier does.
+    const float result = PpcFpModeOperandInline(PpcFpModeOperandInline(a) + b);
     if ((PpcBitCastToU32Inline(result) << 1) > 0xFF000000u) [[unlikely]] {
         if (const uint32_t nan = PpcQuietSingleNanBitsInline(a))
             return PpcBitCastToFloatInline(nan);
@@ -1402,14 +1414,17 @@ MKW_PPC_COLD_PRESERVE inline float PpcMaddSingleSlow(A a, C c, B b)
 }
 
 // Three single operands need one fused rounding. Keep the double path for
-// NaN selection, raw subnormal inputs and the pre-round NI threshold.
+// NaN selection, raw subnormal inputs and, except on AArch64, the pre-round NI threshold.
 template <bool Subtract, bool Negate, typename A, typename C, typename B>
 inline float PpcMaddSingleInline(A a, C c, B b)
 {
     const float addend = PpcSingleValueInline(b);
     const float result = PpcFusedMultiplyAddFloatInline(
         PpcSingleValueInline(a), PpcSingleValueInline(c), Subtract ? -addend : addend);
-#if defined(__x86_64__) && defined(__FMA__)
+#if defined(__aarch64__) && !__FINITE_MATH_ONLY__
+    // FMADD rounds once and flushes what was tiny before that.
+    const bool slow = PpcSingleResultNeedsGenericInline<false>(result);
+#elif defined(__x86_64__) && defined(__FMA__)
     // Hardware FMA already rounds once and observes FTZ. Only FLT_MIN can
     // have rounded up from an exact tiny value that NI must flush.
     const bool slow = PpcSingleResultNeedsGenericInline<true>(result);

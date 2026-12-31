@@ -508,6 +508,11 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64|X86_64)$")
     if((NOT CMAKE_CROSSCOMPILING OR CMAKE_CROSSCOMPILING_EMULATOR) AND MKW_HOST_SUPPORTS_X86_V3)
         mkw_add_ax_mix_test(mkw_ax_mix_kernels_v3_tests)
         target_compile_options(mkw_ax_mix_kernels_v3_tests PRIVATE -march=x86-64-v3)
+        add_executable(mkw_cold_leaf_tests "${MKW_TEST_RUNTIME_DIR}/tests/cold_leaf_tests.cpp")
+        target_include_directories(mkw_cold_leaf_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+        target_compile_features(mkw_cold_leaf_tests PRIVATE cxx_std_17)
+        target_compile_options(mkw_cold_leaf_tests PRIVATE -O2 -march=x86-64-v3)
+        add_test(NAME mkw_cold_leaf_tests COMMAND mkw_cold_leaf_tests)
     endif()
 
     # Compile the same oracle cases for both paths. The v2 binary proves the

@@ -43,7 +43,7 @@ Due to legal requirements, no proprietary Nintendo assets or code are included i
 2. **nodtool** *(Required for disc extraction)*:
    - Download the macOS Apple Silicon binary of [nodtool](https://github.com/encounter/nod/releases):
      ```bash
-     curl -fsSL "https://github.com/encounter/nod/releases/download/v2.0.0-alpha.10/nodtool-macos-arm64" -o nodtool
+     curl -fsSL "https://github.com/encounter/nod/releases/download/v2.0.0-alpha.12/nodtool-macos-arm64" -o nodtool
      chmod +x nodtool
      ```
 3. **Retro Rewind Distribution** *(Skip if only building WiiCompiled)*:
@@ -217,7 +217,7 @@ translator emit-build-shards \
 ## 6. Step 4: Configure and Compile with CMake & Ninja
 
 > [!TIP]
-> `scripts/mkw100/build.sh [build-dir] [jobs]` does steps 2 to 4 for the base game. It also applies `patches/aurora/*.patch` to a private copy of Aurora (`aurora-mkw100/`). The commands below build Aurora without these patches, so its frame buffers are too small for big races.
+> `scripts/mkw100/build.sh [build-dir] [jobs]` does steps 2 to 4 for the base game, and `Launcher/local-build-macos.command` (see the end of this page) does everything up to the finished app. Both apply `patches/aurora/*.patch` to a private copy of Aurora (`aurora-mkw100/`). The commands below build Aurora without these patches, so its frame buffers are too small for big races: from about 255 racers on, parts of the picture are missing.
 
 Configure the native C++ build targeting Apple Silicon:
 
@@ -310,7 +310,7 @@ Press **F10** in-game at any time to open the configuration bar (controls, resol
 
 ## Quick Reference: Automated Helper Script
 
-The repository provides a script (`Launcher/local-build-macos.command`) that handles extraction, translation, and compilation in a single command.
+The repository provides a script (`Launcher/local-build-macos.command`) that handles extraction, translation, and compilation in a single command. It also builds Aurora with MKW100's patches. Leave out `--game` and `--nodtool` when `Assets/` is already there.
 
 ### Building Base Game Only:
 ```bash

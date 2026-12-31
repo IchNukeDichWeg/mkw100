@@ -84,8 +84,9 @@ bool ForEachObject(CpuContext* ctx, const uint32_t* objects, uint32_t count, voi
 // core's.
 bool ForEachIndex(CpuContext* ctx, uint32_t count, void (*function)(CpuContext*, uint32_t index), uint32_t atOnce = 16);
 // Whether loops that mostly wait for memory (the scene's lists, the draw list, the sound sources, the lap update) go to the threads as
-// well, about 17 times a step: only from 640 racers on. Each hand-out waits for all threads it woke, which took 25 to 35 us once they
-// slept. Measured on a Ryzen 7 PRO 6850U, varied racers: no difference at 255 and 512, 4.9 % more steps at 1,024 and 8.7 % at 2,500.
+// well, about 17 times a step: only from 900 racers on. Each hand-out waits for all threads it woke, which took 25 to 35 us once they
+// slept. Measured on a Ryzen 7 PRO 6850U, varied racers: no difference at 255 and 512, 1 % fewer steps a second at 640, 4.9 % more at
+// 1,024 and 8.7 % at 2,500. Between 640 and 1,024 it is not measured.
 // Tests: MKW100_TEST_SHARE_WALKS=<racers>, 1 for always. The same results either way.
 bool SharesWalks();
 

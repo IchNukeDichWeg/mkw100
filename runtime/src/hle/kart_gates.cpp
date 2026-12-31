@@ -633,6 +633,7 @@ extern "C" void KartGate_ListFloors_8081b7cc(CpuContext* ctx) {
     t_listsFloors = false;
     LeaveFloor();
 }
+MKW_NATIVE_KEEPS_FPRS(KartGate_ListFloors_8081b7cc);
 REGISTER_NATIVE_WRAPPER_AS(0x8081B7CC, KartGate_ListFloors_8081b7cc, "KartGate_ListFloors_8081b7cc");
 
 // From entity_manager.cpp: the running kart has found a floor near it and goes on to it, in a question or in UpdateKCL. Nothing else
@@ -740,4 +741,5 @@ extern "C" void KartGate_Floor_8081c958(CpuContext* ctx) {
     const FloorQuestion question(ctx, true);
     MKW_GUEST_NEXT(8081C958)(ctx);
 }
+MKW_NATIVE_KEEPS_FPRS(KartGate_Floor_8081c958);
 REGISTER_NATIVE_WRAPPER_AS(0x8081C958, KartGate_Floor_8081c958, "KartGate_Floor_8081c958");

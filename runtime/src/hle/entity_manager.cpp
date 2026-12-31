@@ -716,6 +716,7 @@ extern "C" void EntityManager_GetNext_80785d8c(CpuContext* ctx) {
     if (!Ours(ctx->gpr[3])) { MKW_GUEST_NEXT(80785D8C)(ctx); return; }
     ctx->gpr[3] = GetNext(0);
 }
+MKW_NATIVE_KEEPS_FPRS(EntityManager_GetNext_80785d8c);
 REGISTER_NATIVE_WRAPPER_AS(0x80785D8C, EntityManager_GetNext_80785d8c, "EntityManager_GetNext_80785d8c");
 
 // GetNextObj (items)
@@ -723,6 +724,7 @@ extern "C" void EntityManager_GetNext_80785df4(CpuContext* ctx) {
     if (!Ours(ctx->gpr[3])) { MKW_GUEST_NEXT(80785DF4)(ctx); return; }
     ctx->gpr[3] = GetNext(1);
 }
+MKW_NATIVE_KEEPS_FPRS(EntityManager_GetNext_80785df4);
 REGISTER_NATIVE_WRAPPER_AS(0x80785DF4, EntityManager_GetNext_80785df4, "EntityManager_GetNext_80785df4");
 
 // GetNextObjectCollidable
@@ -790,6 +792,7 @@ extern "C" void EntityManager_PrepareFromEntity_80786774(CpuContext* ctx) {
     SearchUnit(ctx->gpr[4], ctx->gpr[5]);
     ResetIterators();
 }
+MKW_NATIVE_KEEPS_FPRS(EntityManager_PrepareFromEntity_80786774);
 REGISTER_NATIVE_WRAPPER_AS(0x80786774, EntityManager_PrepareFromEntity_80786774, "EntityManager_PrepareFromEntity_80786774");
 
 extern "C" void EntityManager_PrepareFromSphere_80786b14(CpuContext* ctx) {
@@ -797,4 +800,5 @@ extern "C" void EntityManager_PrepareFromSphere_80786b14(CpuContext* ctx) {
     SearchSphere(float(ctx->fpr[1].d), ctx->gpr[4], ctx->gpr[5]);
     ResetIterators();
 }
+MKW_NATIVE_KEEPS_FPRS(EntityManager_PrepareFromSphere_80786b14);
 REGISTER_NATIVE_WRAPPER_AS(0x80786B14, EntityManager_PrepareFromSphere_80786b14, "EntityManager_PrepareFromSphere_80786b14");

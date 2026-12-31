@@ -339,4 +339,5 @@ extern "C" void ItemCycler_GetHeldCount_8079a65c(CpuContext* ctx) {
     }
     ctx->gpr[3] = held;
 }
+MKW_NATIVE_KEEPS_FPRS(ItemCycler_GetHeldCount_8079a65c);
 REGISTER_NATIVE_WRAPPER_AS(0x8079A65C, ItemCycler_GetHeldCount_8079a65c, "ItemCycler_GetHeldCount_8079a65c");

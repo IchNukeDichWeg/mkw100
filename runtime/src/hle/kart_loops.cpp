@@ -851,6 +851,7 @@ void KartLoops_Decides(bool on) {
 extern "C" void KartLoops_GetPlayer_80590100(CpuContext* ctx) {
     if (!KartLoops_StandIn(ctx)) MKW_GUEST_NEXT(80590100)(ctx);
 }
+MKW_NATIVE_KEEPS_FPRS(KartLoops_GetPlayer_80590100);
 REGISTER_NATIVE_WRAPPER_AS(0x80590100, KartLoops_GetPlayer_80590100, "KartLoops_GetPlayer_80590100");
 
 // AI::EnemyRouteHolder: the place across the road that no other racer heading for the same route point has.
@@ -869,6 +870,7 @@ extern "C" void KartLoops_SetLight_8059197c(CpuContext* ctx) {
     MKW_GUEST_NEXT(8059197C)(ctx);
     LightPool::Show(ctx, Memory::Read32(Memory::Read32(link) + 0x44), number);
 }
+MKW_NATIVE_KEEPS_FPRS(KartLoops_SetLight_8059197c);
 REGISTER_NATIVE_WRAPPER_AS(0x8059197C, KartLoops_SetLight_8059197c, "KartLoops_SetLight_8059197c");
 
 // Kart::Link::InitLights(this, index): the same without the soft change, as after a fall.

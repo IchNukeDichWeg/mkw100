@@ -30,7 +30,7 @@ Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay
 - **Fixed: recording two races in a row** could leave the first race's video in the format it was written in, instead of an ordinary MP4. The same happened when another program had the video open just then.
 - **Fixed: continuing the same saved race a second time replaced the finished video of the first time.** The second one gets a name of its own now, "... (whole race) (2).mp4".
 - **Fixed: after a new install, the first race from Start-Race.cmd or Continue-Race.cmd was already going on** behind the black "Compiling shaders" screen, for more than a minute. It waits until the screen is gone now, and so does the title.
-- **71 more shaders are prepared at the first start**, most of them for the award ceremony. Without them, parts of its scenery could show up late the first time.
+- **103 more shaders are prepared at the first start**, most of them for the award ceremony. Without them, parts of its scenery and some cups' trophies could show up late the first time.
 - **Start places come out the same on Windows and Mac** in the biggest races too. (By IchNukeDichWeg)
 - **Big races run faster.** On a laptop with a Ryzen 7 PRO 6850U, races of about 1,000 racers went from 56 to 72 steps a second, and from 41 to 60 when every racer has their own kart and driver (60 is full speed; averages of three races each). Part of it is by IchNukeDichWeg.
 - **Races of 100 to 255 racers run faster when many karts are in view**: at the start of a race with 255 racers, the same laptop went from about 40 to about 90 steps a second. Karts of a kind, and the heads on the minimap, are drawn together there now, as in bigger races. Not online and not with Retro Rewind or Item Fever.

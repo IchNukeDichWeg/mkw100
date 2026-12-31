@@ -309,7 +309,9 @@ struct Frame {
     uint32_t models = 0, jointed = 0, repeated = 0, epoch = 0, sequence = 0, cached = 0;
     bool capturing = false;
 };
-thread_local Frame frame;
+// The game's thread writes it. The karts' threads read it in CpuResource while the scene waits for them: as a thread_local it was
+// empty there, so with four threads they left three of four models to the game's. Nothing else here may run on them.
+Frame frame;
 
 void LogRacers() {
     const uint32_t manager = Memory::Read32(0x809C18F8);

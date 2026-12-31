@@ -178,9 +178,9 @@ void DrawMapControl(CpuContext* ctx, uint32_t control, uint32_t pass) {
 }
 
 // CtrlRace2DMapCharacter::OnUpdate (0x807EB250) starts a marker's hit animation (group 0, animation 1) when its kart's state has the
-// bit "hit by an item or an object", and goes back to animation 0 when it is over. Nothing else changes a marker's look. Until then the
-// marker needs its own update every step. The animation (common_w039_map_chara_icon_rotate.brlan) only turns the head around its middle,
-// 720 degrees in 59 frames, so a turning head is drawn with the others of its character, each with its own angle.
+// bit "hit by an item or an object", and goes back to animation 0 when it is over. Nothing else changes a marker's look. The animation
+// (common_w039_map_chara_icon_rotate.brlan) only turns the head around its middle, 720 degrees in 59 frames, so a turning head is drawn
+// with the others of its character, each with its own angle, and only its animation has to go on every step (TurnMarker).
 constexpr uint32_t kMarkerAnimations = 0x98;  // UIAnimator: AnimationGroup*, 0x44 bytes each
 constexpr uint32_t kMarkerKart = 0x1C8;
 constexpr float kMarkerTurn = 720.0f / 59.0f * 3.14159265f / 180.0f;  // a frame
@@ -197,6 +197,34 @@ bool MarkerHit(uint32_t control) {
     const uint32_t kart = FlatRead32(control + kMarkerKart);
     const uint32_t link = kart ? FlatRead32(kart) : 0, state = link ? FlatRead32(link + 4) : 0;
     return state && (FlatRead32(state + 8) & 1);
+}
+
+// The next frame of a marker's hit animation without the rest of the marker's update: what AnimationGroup::Update (0x8063CBE4) does while
+// it runs. False, and nothing changed, if there is more to do: it starts or ends. With 1,024 racers about a hundred heads turn at a time,
+// and their whole updates took about 0.2 ms a step (estimates from profiles, 31.12.2026).
+bool TurnMarker(uint32_t control) {
+    using namespace MemoryInline;
+    const uint32_t groups = FlatRead32(control + kMarkerAnimations), count = FlatRead32(control + kMarkerAnimations + 4);
+    if (!groups || FlatRead32(groups + 0x38) != 1 || !FlatRead8(groups + 0x35)) return false;  // which animation; whether it runs
+    for (uint32_t i = 1; i < count; ++i) if (FlatRead8(groups + 0x44 * i + 0x35)) return false;
+    const uint32_t animation = FlatRead32(groups) + 0x10;  // {AnimTransform*, the one after it, speed, backwards}
+    const uint32_t transform = FlatRead32(animation);
+    const float step = MapFloat(groups + 0x40) * MapFloat(animation + 8);
+    const float frame = MapFloat(groups + 0x3C) + step;
+    if (FlatRead8(animation + 0xC) || !(frame < float(FlatRead16(FlatRead32(transform + 0xC) + 8)))) return false;
+    FlatWriteFloat32Native(groups + 0x3C, frame);
+    FlatWriteFloat32Native(transform + 0x10, frame);
+    return true;
+}
+
+// The game holds the hit animations while the race is paused (0x807EB324). MKW100_TEST_TURN_MARKERS=0: a hit marker always gets its whole
+// update, for tests.
+bool TurnsMarkers() {
+    static const bool on = [] {
+        const char* value = std::getenv("MKW100_TEST_TURN_MARKERS");
+        return !value || *value != '0';
+    }();
+    return on && Memory::Read8(Memory::Read32(Memory::Read32(0x809C1E38)) + 0x38B) == 0;
 }
 
 // `first` was drawn through its layout in this picture. use that picture's size and material
@@ -382,12 +410,13 @@ extern "C" void ChildDrawOrder_ControlGroupUpdate_805c28d8(CpuContext* ctx) {
     if (frame > 1 && !LocalVs::ShowMinimap()) return;
     MapProjection projection{};
     static uint32_t layoutFrame = 0;
+    const bool turns = TurnsMarkers();
     if (frame > 1 && BatchMapHeads() && !Knockout::Any()) {
         if (LocalVs::SimulationOnlyTick()) {  // no picture: only the hit animations go on, at their own speed
             const uint32_t icons = Memory::Read32(group);
             for (uint32_t i = 1; i + 1 < count; ++i) {
                 const uint32_t control = Memory::Read32(icons + 4 * i);
-                if (Memory::Read8(control + 0x80) || !MarkerHit(control)) continue;
+                if (Memory::Read8(control + 0x80) || !MarkerHit(control) || (turns && TurnMarker(control))) continue;
                 ctx->gpr[3] = control;
                 InvokeIndirectCpu(Memory::Read32(Memory::Read32(control) + 0x10), ctx);
             }
@@ -416,8 +445,9 @@ extern "C" void ChildDrawOrder_ControlGroupUpdate_805c28d8(CpuContext* ctx) {
         // keep the local player, start line and each batch's source layout live
         if (projection.karts && i && i + 1 < count && !MemoryInline::FlatRead8(control + 0x80)) {
             const uint32_t head = MapHeadOf(rd, i);
-            if (head < drawn.size() && !MarkerHit(control)) {
-                if (drawn[head] && ((layoutFrame + i) & 15) && projection.Position(control, i)) continue;
+            const bool hit = MarkerHit(control);
+            if (head < drawn.size() && (!hit || turns)) {
+                if (drawn[head] && ((layoutFrame + i) & 15) && projection.Position(control, i) && (!hit || TurnMarker(control))) continue;
                 drawn[head] = 1;
             }
         }

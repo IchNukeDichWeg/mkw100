@@ -621,7 +621,7 @@ private:
 
 // The walk back along one of the roads, with its rows. It leaves what it knew at each route point it came past, for the roads that join there.
 struct RoadRows {
-    struct Passed { bool is = false; float back = 0; uint32_t checkpoint = 0; float gapFrom = -1, runUpTo = 0; };
+    struct Passed { bool is = false; float back = 0; uint32_t checkpoint = 0; float gapFrom = -1, runUpTo = 0, progress = 1; };
     CpuContext* ctx;
     const Checkpoints& course;
     std::vector<RoadSlot>& slots;
@@ -636,6 +636,7 @@ struct RoadRows {
     uint32_t checkpoint = 0;      // of the last row, followed back from the start line's
     float gapFrom = -1, runUpTo = 0;  // units back: where the gap it is in ends for the karts, how far the last one's run-up goes
     uint32_t row = 0, skipped = 0, runUps = 0;
+    float progressThere = 1;  // the game's lap progress where the walk begins: 1 at the start line, less where another road joins
 
     uint32_t Previous(uint32_t i) const {
         if (road == 0) return g_roadWay.before[i];
@@ -653,7 +654,7 @@ void RoadRows::Lay(uint32_t karts, float maxWalk) {
     auto offRoad = [&](float x, float y, float z) { return roadOnly && Touches(ctx, x, y, z, kGridOffRoad); };
     static const bool noRunUp = std::getenv("MKW100_TEST_START_NO_RUN_UP") != nullptr;  // to compare
     const TakenGround taken(road == 0 ? std::vector<RoadSlot>() : slots, kGridTaken * squeeze);
-    float progress = 1, progressAt = walked;  // the game's at the last row, and where that was
+    float progress = progressThere, progressAt = walked;  // the game's at the last row, and where that was
     while (slots.size() < karts && walked < maxWalk) {
         // Move `step` units back.
         bool ok = true;
@@ -665,7 +666,10 @@ void RoadRows::Lay(uint32_t karts, float maxWalk) {
             if (length>1 && remaining<=length*fraction) { fraction-=remaining/length; break; }
             remaining-=length*fraction; end=prev; fraction=1;
             if (road == 0) g_roadWalk.push_back(end);
-            if (!passed[end].is) passed[end] = {true, walked + (step - remaining), checkpoint, gapFrom, runUpTo};
+            if (!passed[end].is) {
+                const float back = walked + (step - remaining);
+                passed[end] = {true, back, checkpoint, gapFrom, runUpTo, lap > 0 ? progress - (back - progressAt) / lap : progress};
+            }
         }
         if (!ok) break;  // the route ends: as a lap that is full
         walked += step;
@@ -862,6 +866,7 @@ bool BuildRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t karts, std::vector<R
         rows.checkpoint = at.checkpoint;
         rows.gapFrom = at.gapFrom;
         rows.runUpTo = at.runUpTo;
+        rows.progressThere = at.progress;
         rows.Lay(0xFFFFFFFFu, reach);
         own.skipped += rows.skipped;
         own.runUps += rows.runUps;

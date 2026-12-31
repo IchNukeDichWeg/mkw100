@@ -710,6 +710,7 @@ struct KartLoops_Free {
     const uint32_t* objects;
     uint32_t count, hostFp;
     KartLoops_Guest call;
+    void (*byIndex)(CpuContext*, uint32_t);
 };
 KartLoops_Free g_kartFree;
 constexpr uint32_t kFreeAtOnce = 16;  // handing out each one alone costs about as much as the call
@@ -728,20 +729,27 @@ void KartLoops_FreeAround(void*, int thread, bool begin) {
 void KartLoops_FreeSome(void*, int thread, uint32_t part) {
     CpuContext* const c = thread == 0 ? g_kartGameCtx : &g_kartHelpers[thread].ctx;
     for (uint32_t i = part * kFreeAtOnce; i < std::min((part + 1) * kFreeAtOnce, g_kartFree.count); ++i) {
+        if (g_kartFree.byIndex != nullptr) { g_kartFree.byIndex(c, i); continue; }
         c->gpr[3] = g_kartFree.objects[i];
         g_kartFree.call(c);
     }
 }
-}  // namespace
-
-bool KartWorkers::ForEachObject(CpuContext* ctx, const uint32_t* objects, uint32_t count, void (*function)(CpuContext*)) {
+bool KartLoops_FreeAll(CpuContext* ctx, const uint32_t* objects, uint32_t count, KartLoops_Guest call, void (*byIndex)(CpuContext*, uint32_t)) {
     if (AccessTrace::kEnabled || !KartLoops_MayShare(count)) return false;
     KartWorkers::SetThreads(KartLoops_Threads());
     g_kartGameCtx = ctx;
-    g_kartFree = {*ctx, objects, count, MkwGetHostFpControl(), function};
+    g_kartFree = {*ctx, objects, count, MkwGetHostFpControl(), call, byIndex};
     KartWorkers::RunFree((count + kFreeAtOnce - 1) / kFreeAtOnce, KartLoops_FreeSome, KartLoops_FreeAround, nullptr);
     *ctx = g_kartFree.start;
     return true;
+}
+}  // namespace
+
+bool KartWorkers::ForEachObject(CpuContext* ctx, const uint32_t* objects, uint32_t count, void (*function)(CpuContext*)) {
+    return KartLoops_FreeAll(ctx, objects, count, function, nullptr);
+}
+bool KartWorkers::ForEachIndex(CpuContext* ctx, uint32_t count, void (*function)(CpuContext*, uint32_t)) {
+    return KartLoops_FreeAll(ctx, nullptr, count, nullptr, function);
 }
 
 // From far_cpu.cpp's wrapper. False: the caller runs the game's own function.

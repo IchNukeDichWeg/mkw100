@@ -79,6 +79,8 @@ void SetAllowed(bool on);
 // all are done. Only for functions that write nothing but their own object, and read nothing that another object's call writes. False if
 // the karts of this race run on one thread (see KartLoops_MayShare): nothing was called.
 bool ForEachObject(CpuContext* ctx, const uint32_t* objects, uint32_t count, void (*function)(CpuContext*));
+// The same for 0 .. count - 1 and a function of ours, which sets the registers it needs. The context is the thread's own.
+bool ForEachIndex(CpuContext* ctx, uint32_t count, void (*function)(CpuContext*, uint32_t index));
 
 }  // namespace KartWorkers
 

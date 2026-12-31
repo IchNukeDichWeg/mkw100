@@ -381,6 +381,86 @@ void DrawShadows(CpuContext* ctx, uint32_t listOffset, uint32_t base, float limi
     order.resize(place);
 }
 
+// What a stage of the scene does for one model of a group (nw4r::g3d::ScnMdlSimple, ScnMdl or ScnMdl1Mat1Shp: a shadow) only
+// touches that model, so the karts' threads can do it. With 10,000 racers a group has 20,000 models and more, and with 4 threads or
+// more the scene was the largest part of a step that ran on one core only.
+constexpr uint32_t kModelSimple = 0x800714B0, kModelFull = 0x80074770, kModelShadow = 0x800768E0;  // their G3dProc
+constexpr uint32_t kTaskWorld = 1, kTaskView = 4, kTaskUpdate = 8, kTaskSort = 0x10004;
+constexpr uint32_t kModelCallback = 0xD4, kModelAnimations = 0x124, kModelShapeAnimation = 0x138, kAnimationOwner = 4;
+constexpr uint32_t kSharedFewest = 512;  // models: below that, waking the threads costs as much as it saves
+struct SharedStage {
+    uint32_t task = 0, param = 0, info = 0;
+    std::vector<uint32_t> models;
+    std::vector<uint8_t> done;
+
+    // `model`, now at place i of the group. A model's stage could take another one out of the group: then the rest has moved.
+    bool Did(uint32_t i, uint32_t model) const {
+        if (i >= models.size() || models[i] != model) i = uint32_t(std::find(models.begin(), models.end(), model) - models.begin());
+        return i < models.size() && done[i];
+    }
+};
+std::vector<SharedStage*> g_sceneStages;  // a model of a group can be a group
+SharedStage* g_sceneStage = nullptr;         // the one the threads work on
+
+bool SharedModel(CpuContext* ctx, uint32_t object, const SharedStage& stage) {
+    using namespace MemoryInline;
+    const uint32_t proc = FlatRead32(FlatRead32(object) + 0xC);
+    if (proc != kModelSimple && proc != kModelFull && proc != kModelShadow) return false;
+    if (FlatRead32(object + 0xCC) & (1u << (stage.task - 1))) return true;  // switched off for this stage
+    if (stage.task == kTaskWorld && proc != kModelShadow) return !(stage.param & 1) && KartView::World(object, stage.info, proc == kModelSimple);
+    if (stage.task == kTaskView && proc != kModelShadow) return KartView::Calculate(object, stage.info);
+    if (FlatRead32(object + kModelCallback)) return false;
+    if (stage.task == kTaskUpdate) {
+        if (proc == kModelShadow) return true;  // nothing to do
+        bool any = false;
+        for (uint32_t at = kModelAnimations; at <= (proc == kModelFull ? kModelShapeAnimation : kModelShapeAnimation - 4); at += 4) {
+            const uint32_t animation = FlatRead32(object + at);
+            if (animation && FlatRead32(animation + kAnimationOwner) != object) return false;
+            any |= animation != 0;
+        }
+        if (!any) return true;
+    } else if (FlatRead32(FlatRead32(object) + 0x30) != 0x8006DF70) {  // CalcWorldMtx, the usual one
+        return false;
+    }
+    ctx->gpr[3] = object;
+    ctx->gpr[4] = stage.task;
+    ctx->gpr[5] = stage.param;
+    ctx->gpr[6] = stage.info;
+    ctx->lr = 0x8006EB28;
+    InvokeIndirectCpu(proc, ctx);
+    return true;
+}
+
+// The stage for as many of the group's models as the threads can do; null: none. The caller does the others, in the game's order.
+SharedStage* ShareStage(CpuContext* ctx, uint32_t group, uint32_t task, uint32_t param, uint32_t info) {
+    using namespace MemoryInline;
+    const uint32_t count = FlatRead32(group + 0xE4);
+    static const bool keep = std::getenv("MKW100_TEST_KEEP_SCENE") != nullptr;  // tests: all on one core
+    if (keep || count < kSharedFewest || (task != kTaskWorld && task != kTaskView && task != kTaskUpdate)) return nullptr;
+    if (g_sceneStages.empty()) g_sceneStages.push_back(new SharedStage);
+    SharedStage* const stage = g_sceneStages.back();
+    stage->task = task, stage->param = param, stage->info = info;
+    stage->models.resize(count);
+    stage->done.assign(count, 0);
+    const uint32_t children = FlatRead32(group + 0xDC);
+    for (uint32_t i = 0; i < count; ++i) stage->models[i] = FlatRead32(children + 4 * i);
+    g_sceneStage = stage;
+    const bool shared = KartWorkers::ForEachIndex(ctx, count, [](CpuContext* c, uint32_t i) {
+#if defined(__clang__) || defined(__GNUC__)
+        if (i + 6 < g_sceneStage->models.size()) {
+            const uint32_t next = g_sceneStage->models[i + 6];
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + next);
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0xCC);
+            __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0x110);
+        }
+#endif
+        g_sceneStage->done[i] = SharedModel(c, g_sceneStage->models[i], *g_sceneStage);
+    });
+    if (!shared) return nullptr;
+    g_sceneStages.pop_back();
+    return stage;
+}
+
 } // namespace
 
 extern "C" void RaceHeap_ScnMdlG3dProc_80074770(CpuContext*);
@@ -389,7 +469,7 @@ extern "C" void LightPool_SimpleG3dProc_800714b0(CpuContext*);
 extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
     using namespace MemoryInline;
     const uint32_t group = ctx->gpr[3], task = ctx->gpr[4];
-    if (!gFastRaceSceneTasks || (task - 1 >= 5 && task != 8) || FlatRead32(group + 0xD4) ||
+    if (!gFastRaceSceneTasks || (task - 1 >= 5 && task != kTaskUpdate && task != kTaskSort) || FlatRead32(group + 0xD4) ||
         FlatRead32(group + 0xE4) < 16) {
         MKW_GUEST_NEXT(8006E6F0)(ctx);
         return;
@@ -428,8 +508,10 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
         }
     }
 
+    SharedStage* const shared = ShareStage(ctx, group, task, param, info);
     for (uint32_t i = 0; i < FlatRead32(group + 0xE4); ++i) {
         const uint32_t children = FlatRead32(group + 0xDC);
+        if (shared != nullptr && shared->Did(i, FlatRead32(children + 4 * i))) continue;
 #if defined(__clang__) || defined(__GNUC__)
         if (i + 12 < FlatRead32(group + 0xE4)) {
             const uint32_t next = FlatRead32(children + 4 * (i + 12));
@@ -440,8 +522,10 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
 #endif
         const uint32_t object = FlatRead32(children + 4 * i);
         const uint32_t proc = FlatRead32(FlatRead32(object) + 0xC);
-        const bool simple = proc == 0x800714B0;
-        if (simple || proc == 0x80074770) {
+        const bool simple = proc == kModelSimple;
+        // The sort is the root's own work: a model has nothing to do in this stage.
+        if (task == kTaskSort && (simple || proc == kModelFull || proc == kModelShadow)) continue;
+        if (task != kTaskSort && (simple || proc == kModelFull)) {
             const uint32_t flags = FlatRead32(object + 0xCC);
             if (flags & (1u << (task - 1))) continue;
             if (task == 1 && !(param & 1) && KartView::World(object, info, simple)) continue;
@@ -463,9 +547,10 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
         ctx->gpr[5] = param;
         ctx->gpr[6] = info;
         if (simple) LightPool_SimpleG3dProc_800714b0(ctx);
-        else if (proc == 0x80074770) RaceHeap_ScnMdlG3dProc_80074770(ctx);
+        else if (proc == kModelFull) RaceHeap_ScnMdlG3dProc_80074770(ctx);
         else InvokeIndirectCpu(proc, ctx);
     }
+    if (shared != nullptr) g_sceneStages.push_back(shared);
     if (frustum) FlatWrite32(ctx->gpr[13] - 0x6AA0, frustum);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8006E6F0, ScnGroup_DefG3dProc_8006e6f0, "ScnGroup_DefG3dProc_8006e6f0");
@@ -514,11 +599,15 @@ REGISTER_NATIVE_WRAPPER_AS(0x805635E4, ScnMgr_SwitchScnRoot_805635e4, "ScnMgr_Sw
 
 extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     const uint32_t mgr = ctx->gpr[3];
-    if (!FastRaceScene(mgr) || (MemoryInline::FlatRead16(mgr + 0x40) & 6) ||
-        (Memory::Read8(0x802A40E9) && Memory::Read8(0x802A40E8)) ||
+    const bool undrawn = Memory::Read8(0x802A40E9) && Memory::Read8(0x802A40E8);
+    if (!FastRaceScene(mgr) || (MemoryInline::FlatRead16(mgr + 0x40) & 6) || undrawn ||
         MemoryInline::FlatRead32(0x808B4BF0) != 1 || int32_t(MemoryInline::FlatRead32(0x809C186C)) <= 0) {
         if (!LocalVs::LargeField()) KartBatch::EndFrame();
+        // With pictures at 30 a second every other step has none and comes here, for the animations.
+        const bool before = gFastRaceSceneTasks;
+        gFastRaceSceneTasks = undrawn && FastRaceScene(mgr);
         ModelLists_UpdateScnRoot(ctx, MKW_GUEST_NEXT(80562888));
+        gFastRaceSceneTasks = before;
         return;
     }
     Audio_HLE_PollDeferred();
@@ -588,6 +677,12 @@ void ScnGroups_Check() {
     if (!on || ++frames % 60 != 0) return;
     static std::vector<uint32_t> models;
     uint32_t listed = 0;
+    // The models themselves: matrices and flags. The same whatever number of threads worked on them.
+    std::array<uint64_t, 3> hashes;  // own matrices, joints in the world, joints as the camera sees them
+    hashes.fill(0xCBF29CE484222325ull);
+    const auto add = [&hashes](int which, uint32_t address, uint32_t bytes) {
+        for (uint32_t i = 0; i < bytes; i += 4) hashes[which] = (hashes[which] ^ Memory::Read32(address + i)) * 0x100000001B3ull;
+    };
     for (const uint32_t group : gSceneGroups) {
         const uint32_t list = Memory::Read32(group + 0xDC), count = Memory::Read32(group + 0xE4);
         models.clear();
@@ -595,6 +690,14 @@ void ScnGroups_Check() {
         for (uint32_t i = 0; i < count; ++i) {
             models.push_back(Memory::Read32(list + 4 * i));
             strangers += Memory::Read32(models.back() + 4) != group;
+            const uint32_t model = models.back(), proc = Memory::Read32(Memory::Read32(model) + 0xC);
+            if (proc != kModelSimple && proc != kModelFull && proc != kModelShadow) continue;
+            add(0, model + 0x3C, 0x60);
+            if (proc == kModelShadow) continue;
+            add(0, model + 0x100, 8);
+            const uint32_t matrices = Memory::Read16(model + 0x102), slot = Memory::Read8(model + 0x101);
+            add(1, Memory::Read32(model + 0xEC), 48 * matrices);
+            add(2, Memory::Read32(model + 0xF4) + slot * ((matrices * 48 + 31) & ~31u), 48 * matrices);
         }
         std::sort(models.begin(), models.end());
         const uint32_t twice = count - uint32_t(std::unique(models.begin(), models.end()) - models.begin());
@@ -603,5 +706,10 @@ void ScnGroups_Check() {
             RT_LOGF("scene", "WRONG model list %08X: %u models, %u in it twice, %u of another group\n", group, count, twice, strangers);
         }
     }
+    if (checks == 0) {
+        for (const uint32_t group : gSceneGroups) RT_LOGF("scene", "group %08X: %u of %u models\n", group, Memory::Read32(group + 0xE4), Memory::Read32(group + 0xE0));
+    }
+    RT_LOGF("scene", "models after %u frames: %016llx %016llx %016llx\n", frames, static_cast<unsigned long long>(hashes[0]),
+            static_cast<unsigned long long>(hashes[1]), static_cast<unsigned long long>(hashes[2]));
     if (++checks % 10 == 0) RT_LOGF("scene", "model lists checked %u times, %u wrong; now %u groups, %u models\n", checks, wrong, uint32_t(gSceneGroups.size()), listed);
 }

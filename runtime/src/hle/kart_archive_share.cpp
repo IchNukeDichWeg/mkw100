@@ -55,6 +55,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -392,12 +393,14 @@ void EndFrame() {
 
 bool CpuResource(uint32_t res) {
     if (!res || frame.ranges.empty()) return false;
-    auto& cached = frame.known[((res >> 5) ^ (res >> 17)) & (frame.known.size() - 1)];
-    if (cached == res) return true;
+    // Several threads ask at once (scene_groups.cpp); each entry is one word and either answer is right. Not std::atomic_ref: the
+    // libc++ of Xcode 16.2, the last one for macOS 14, has none.
+    uint32_t* const cached = &frame.known[((res >> 5) ^ (res >> 17)) & (frame.known.size() - 1)];
+    if (__atomic_load_n(cached, __ATOMIC_RELAXED) == res) return true;
     const auto after = std::upper_bound(frame.ranges.begin(), frame.ranges.end(), res,
         [](uint32_t a, const auto& range) { return a < range.first; });
     if (after == frame.ranges.begin() || res >= std::prev(after)->second) return false;
-    cached = res;
+    __atomic_store_n(cached, res, __ATOMIC_RELAXED);
     return true;
 }
 

@@ -215,8 +215,8 @@ void Memory::ClearDeferredReads() {
 bool MemoryInline::ResolveDeferredReads(uint32_t addr, size_t length) {
     if (length > GuestFlat::kGuestSpaceSize - addr)
         return false;
-    // Nearly always there is nothing here. Hosts whose pages are larger than 4 KiB (Apple silicon) come through here for every read
-    // without a page bias, and the threads that run karts all queued for the lock: 19% of the game thread with 255 racers.
+    // Nearly always there is nothing here. With checked accesses (AArch64 Linux with pages above 4 KiB) every read without a page
+    // bias comes through here, and the threads that run karts all queued for the lock: 19% of the game thread with 255 racers.
     if (!DeferredReadsMayCover(addr, length))
         return true;
     std::vector<DeferredRead> matches;

@@ -419,10 +419,25 @@ void DrawShadows(CpuContext* ctx, uint32_t listOffset, uint32_t base, float limi
 extern "C" void RaceHeap_ScnMdlG3dProc_80074770(CpuContext*);
 extern "C" void LightPool_SimpleG3dProc_800714b0(CpuContext*);
 
+// Once the draw list is sorted, ScnRoot::ZSort (0x8006FBC0) sends this task to every model too. It is for the groups that have a list of
+// their own to sort: each of the three kinds of models hands it on to ScnObj::DefG3dProc (0x8006E0B0), which does nothing with it. Going
+// to all of them for that was 0.27 ms a step at 1,024 racers (31.12.2026). MKW100_TEST_SKIP_SORTED_TASK=0 is the game's own way.
+constexpr uint32_t kSortedTask = 0x10004;
+constexpr uint32_t kOneShapeProc = 0x800768E0;  // ScnMdl1Mat1Shp::G3dProc
+
+static bool SkipSortedTask() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("MKW100_TEST_SKIP_SORTED_TASK");
+        return !value || std::strcmp(value, "0") != 0;
+    }();
+    return enabled;
+}
+
 extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
     using namespace MemoryInline;
     const uint32_t group = ctx->gpr[3], task = ctx->gpr[4];
-    if (!gFastRaceSceneTasks || (task - 1 >= 5 && task != 8) || FlatRead32(group + 0xD4) ||
+    const bool sorted = task == kSortedTask && SkipSortedTask();
+    if (!gFastRaceSceneTasks || (task - 1 >= 5 && task != 8 && !sorted) || FlatRead32(group + 0xD4) ||
         FlatRead32(group + 0xE4) < 16) {
         MKW_GUEST_NEXT(8006E6F0)(ctx);
         return;
@@ -467,13 +482,16 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
         if (i + 12 < FlatRead32(group + 0xE4)) {
             const uint32_t next = FlatRead32(children + 4 * (i + 12));
             __builtin_prefetch(MKW_FLAT_GUEST_BASE + next);
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0xCC);
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0x110);
+            if (!sorted) {
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0xCC);
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0x110);
+            }
         }
 #endif
         const uint32_t object = FlatRead32(children + 4 * i);
         const uint32_t proc = FlatRead32(FlatRead32(object) + 0xC);
         const bool simple = proc == 0x800714B0;
+        if (sorted && (simple || proc == 0x80074770 || proc == kOneShapeProc)) continue;
         if (simple || proc == 0x80074770) {
             const uint32_t flags = FlatRead32(object + 0xCC);
             if (flags & (1u << (task - 1))) continue;

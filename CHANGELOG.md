@@ -4,7 +4,7 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
-## 1.2.0-beta2 (not out yet)
+## 1.2.0-beta2 (31 December 2026)
 
 **This is a beta**: less tested than a normal version. Keep your 1.1.0 folder and install the beta in a folder of its own; INSTALL.md, "Trying the beta", says how. **Update-MKW100.cmd** moves you on to 1.2.0 when it is out.
 

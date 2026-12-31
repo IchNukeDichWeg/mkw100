@@ -145,6 +145,8 @@ if [[ -n "$translator_bin" ]]; then
     translator() { "$translator_bin" "$@"; }
 else
     command -v "$dotnet_bin" >/dev/null || fail "required tool not found: $dotnet_bin"
+    # The translator is a .NET 8 program. Homebrew's dotnet is newer and brings only its own runtime.
+    export DOTNET_ROLL_FORWARD=Major
     translator_dll="$workspace/translator/src/Translator.Cli/bin/Release/net8.0/Translator.Cli.dll"
     step build-translator 'Building the translator'
     "$dotnet_bin" build "$workspace/translator/src/Translator.Cli/Translator.Cli.csproj" -c Release

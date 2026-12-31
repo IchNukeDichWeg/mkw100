@@ -388,6 +388,45 @@ void Remove(uint32_t unit) {
     SetCount(m.count - 1);
 }
 
+constexpr int kSortFrom = 2000;  // units
+// A float as a number that compares as it does; both zeros are the same.
+uint32_t InOrder(float value) {
+    const uint32_t bits = std::bit_cast<uint32_t>(value);
+    return bits == 0x80000000u ? bits : bits ^ (uint32_t(int32_t(bits) >> 31) | 0x80000000u);
+}
+
+// What the exchanges of neighbours in Calc come to: both lists in order, equal places as they were, and all that points from one to the
+// other. The first of the low points that belong to a high point or a later one (minLowPoint) is the smallest from there on.
+void SortPoints() {
+    Manager& m = g_mgr;
+    const size_t count = size_t(m.count);
+    static std::vector<uint64_t> order;
+    static std::vector<HighPoint> high;
+    static std::vector<LowPoint> low;
+    static std::vector<int> toHigh, toLow;
+    order.resize(count); toHigh.resize(count); toLow.resize(count);
+    high.assign(m.high.begin(), m.high.begin() + m.count);
+    low.assign(m.low.begin(), m.low.begin() + m.count);
+    for (size_t i = 0; i < count; ++i) order[i] = uint64_t(InOrder(high[i].z)) << 32 | uint32_t(i);
+    std::sort(order.begin(), order.end());
+    for (size_t i = 0; i < count; ++i) m.high[i] = high[uint32_t(order[i])], toHigh[uint32_t(order[i])] = int(i);
+    for (size_t i = 0; i < count; ++i) order[i] = uint64_t(InOrder(low[i].z)) << 32 | uint32_t(i);
+    std::sort(order.begin(), order.end());
+    for (size_t i = 0; i < count; ++i) m.low[i] = low[uint32_t(order[i])], toLow[uint32_t(order[i])] = int(i);
+    for (size_t i = 0; i < count; ++i) {
+        LowPoint& l = m.low[i];
+        l.highPoint = toHigh[size_t(l.highPoint)];
+        WPoint(Unit(l.unitId) + kULow, int(i));
+        WPoint(Unit(l.unitId) + kUHigh, l.highPoint);
+    }
+    int first = m.count;
+    for (size_t i = count; i-- > 0;) {
+        HighPoint& h = m.high[i];
+        h.lowPoint = toLow[size_t(h.lowPoint)];
+        h.minLowPoint = first = std::min(first, h.lowPoint);
+    }
+}
+
 void Calc() {
     Manager& m = g_mgr;
     Clear();
@@ -411,6 +450,9 @@ void Calc() {
         if (++active >= m.count) break;
     }
     for (int i = 0; i < m.count; ++i) m.noPlace |= NotANumber(m.high[i].z) || NotANumber(m.low[i].z);
+
+    // With thousands of karts on one course each passes dozens of others in a step.
+    if (m.count >= kSortFrom && !m.noPlace) return SortPoints();
 
     for (int i = 1; i < m.count; ++i) {
         for (int j = i; j >= 1 && m.high[j - 1].z > m.high[j].z; --j) {
@@ -620,7 +662,23 @@ void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std
         boxes.push_back({RF(unit + kUXMin), RF(unit + kUXMax), l.z, m.high[l.highPoint].z, kart, FarPairs_Units(uint32_t(l.unitId)) != nullptr,
                          kart < 0 && (flag & kIteratorFlags[1]) != 0 ? R32(unit + kUData) : 0});
     }
-    std::sort(boxes.begin(), boxes.end(), [](const Box& a, const Box& b) { return a.x0 < b.x0; });
+    // The search on all threads stops at the first box that begins too far away, so none may begin nowhere: such a box is everywhere.
+    if (units.size() > 20000) {
+        for (Box& b : boxes) {
+            const auto number = [](float f) { return (std::bit_cast<uint32_t>(f) & 0x7F800000) != 0x7F800000; };  // -ffast-math has no isnan
+            if (!number(b.x0) || !number(b.x1)) b.x0 = -1e30f, b.x1 = 1e30f;
+            if (!number(b.z0) || !number(b.z1)) b.z0 = -1e30f, b.z1 = 1e30f;
+        }
+    }
+    // In the order they begin, by a number of 8 bytes each: for 10,000 racers a third of the time of sorting the boxes themselves.
+    static std::vector<uint64_t> order;
+    static std::vector<Box> sorted;
+    order.resize(boxes.size());
+    for (size_t i = 0; i < boxes.size(); ++i) order[i] = uint64_t(InOrder(boxes[i].x0)) << 32 | uint32_t(i);
+    std::sort(order.begin(), order.end());
+    sorted.resize(boxes.size());
+    for (size_t i = 0; i < order.size(); ++i) sorted[i] = boxes[uint32_t(order[i])];
+    boxes.swap(sorted);
     // Boxes that may still overlap the next ones; karts that pass through each other apart, as there can be thousands in one heap.
     static std::vector<uint32_t> open[2];
     open[0].clear();

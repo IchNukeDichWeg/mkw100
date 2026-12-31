@@ -35,6 +35,7 @@
 #include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
+#include "places_ahead.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "sound_ahead.h"
@@ -285,7 +286,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8058FFE8, FarCpu_KartManagerUpdate_8058ffe8, "FarCp
 namespace {
 
 bool FarCpu_MutedCharacter(uint32_t actor) {
-    const uint32_t racer = WideBytes::Read(actor + 0x6EC);
+    const uint32_t racer = MKW100_WideLoad(actor, 0x6EC);
     return racer < FarCpu_Racers && !g_farCpuSoundOn[racer];
 }
 
@@ -294,7 +295,7 @@ bool FarCpu_MutedLink(uint32_t link) {
     const uint32_t accessor = FarCpu_InRam(link) ? MemoryInline::FlatRead32(link) : 0;
     const uint32_t player = FarCpu_InRam(accessor) ? MemoryInline::FlatRead32(accessor) : 0;
     if (!FarCpu_InRam(player)) return false;
-    const uint32_t racer = WideBytes::Read(player + 0x10);
+    const uint32_t racer = MKW100_WideLoad(player, 0x10);
     return racer < FarCpu_Racers && !g_farCpuSoundOn[racer];
 }
 
@@ -330,8 +331,24 @@ void FarCpu_UpdateSoundActors(CpuContext* ctx, uint32_t list, bool scenery, std:
     const CpuContext saved = *ctx;
     const uint32_t next = Memory::Read16(list + 0xA) + 4;
     const uint32_t kart = MKW_GADDR(8070CA74), character = MKW_GADDR(80866D2C), item = MKW_GADDR(8070711C);
+    static PlacesAhead<12> ahead;
+    uint32_t place = 0;
     for (uint32_t obj = FlatRead32(list); obj; obj = FlatRead32(obj + next)) {
+        ahead.Ask(place);
         const uint32_t update = FlatRead32(FlatRead32(obj) + 0x10);
+        ahead.Keep(place++, [&](auto& reads) {
+            reads.Add(obj, 0, 0x20);
+            reads.Add(obj, next);
+            if (update == kart) {
+                reads.AddNumber(reads.Follow(reads.Follow(reads.Follow(obj, FarCpu_ActorLink - 0x94), 0), 0), 0x10);
+            } else if (update == character) {
+                reads.AddNumber(obj, 0x6EC - 0x94);
+            } else if (update == item) {
+                reads.Add(obj - 0x8C, 0);
+                reads.Add(obj - 0x8C, 0x64, 0x19);
+                reads.Add(reads.Follow(obj - 0x8C, 0x90), 0x44, 12);
+            }
+        });
         if (g_farCpuLimitSound &&
             ((update == kart && FarCpu_MutedLink(FlatRead32(obj - 0x94 + FarCpu_ActorLink))) ||
              (update == character && FarCpu_MutedCharacter(obj - 0x94)))) {

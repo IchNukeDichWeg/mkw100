@@ -302,6 +302,9 @@ struct Frame {
     std::unordered_set<uint32_t> submitted, materials;
     struct Recorded { uint32_t sequence, object; };
     std::unordered_map<uint32_t, Recorded> recorded;
+    // The last look into it by key: some hundred models, asked for by every kart and driver. An entry's place in the map stays.
+    struct RecordedNear { uint32_t key = 0; Recorded* last = nullptr; };
+    std::array<RecordedNear, 1024> recordedNear;
     std::array<uint32_t, 4096> known{};
     uint32_t templates = 0, lastArchive = 0;
     std::vector<uint32_t> deferred;
@@ -369,6 +372,7 @@ void BeginFrame() {
     const uint32_t race = Memory::Read32(0x809BD730);
     if (frame.lastArchive != g_archiveEpoch || !frame.sequence) {
         frame.recorded.clear();
+        frame.recordedNear.fill({});
         frame.lastArchive = g_archiveEpoch;
     }
     const uint32_t stage = race ? Memory::Read32(race + 0x28) : 0;
@@ -466,7 +470,9 @@ bool Draw(CpuContext* ctx, bool simple, void (*draw)(CpuContext*)) {
 
     const uint32_t key = res | (task - 6);
     if (!frame.templates) GxWorker::Run([epoch = frame.epoch] { aurora_racer_model(0, epoch, nullptr); });
-    auto& last = frame.recorded.try_emplace(key, Frame::Recorded{frame.sequence - 1, 0}).first->second;
+    auto& around = frame.recordedNear[((key >> 5) ^ (key >> 15) ^ (key << 9)) & (frame.recordedNear.size() - 1)];
+    if (around.key != key) around = {key, &frame.recorded.try_emplace(key, Frame::Recorded{frame.sequence - 1, 0}).first->second};
+    Frame::Recorded& last = *around.last;
     // The model the others were drawn from comes a second time: another pass over the scene, where nothing is recorded yet.
     if (last.sequence == frame.sequence && last.object != object) {
         GxWorker::Run([key, view] { aurora_racer_model(3, key, view.data()); });

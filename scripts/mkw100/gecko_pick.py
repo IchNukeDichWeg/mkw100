@@ -331,7 +331,9 @@ def write_list(codes: list[gecko.Code], picked: set[str], out: Path) -> int:
     chosen = [c for c in codes if not c.problem and code_id(c.lines) in picked]
     text = ["; Picked with Pick-GeckoCodes.cmd, which writes this file anew each time."]
     for number, code in enumerate(chosen, 1):
-        name = gecko.printable(code.name).lstrip("$+ ").strip() or f"code {number}"
+        # A part of a .gct with the player's own name keeps its made-up one here, or the next listing would take the own name for the list's.
+        listed = getattr(code, "listed_name", code.name)
+        name = gecko.printable(listed if MADE_UP.match(listed) else code.name).lstrip("$+ ").strip() or f"code {number}"
         text += ["", f"${name}", *(f"{a:08X} {b:08X}" for a, b in code.lines)]
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text("\n".join(text) + "\n", encoding="utf-8")
@@ -392,7 +394,7 @@ def main() -> int:
         row["picked"] = row["works"] and n in marks
         if row["picked"] and marks[n] == "part":
             row["notes"].append("last time only a part of this code was ticked; it is taken whole now")
-    gct = sorted({c.source for c in gecko.read_codes(args.codes, lambda _: None) if c.nameless})
+    gct = sorted({gecko.printable(c.source) for c in gecko.read_codes(args.codes, lambda _: None) if c.nameless})
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(json.dumps({"codes": rows, "messages": messages, "gct": gct}, indent=1), encoding="utf-8")
     return 0

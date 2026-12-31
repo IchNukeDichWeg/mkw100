@@ -178,6 +178,13 @@ bool SameItemPoint(uint32_t point, float x, float y, float z) {
     return farther == all;
 }
 
+// LocalVs::LargeField, asked once a step: Item::Manager::Update starts with the first racer.
+bool LargeFieldThisStep(uint32_t player) {
+    static bool large = false;
+    if (player == MemoryInline::FlatRead32(MemoryInline::FlatRead32(kItemPlayers) + 0x14)) large = LocalVs::LargeField();
+    return large;
+}
+
 // In a race past LocalVs::LargeFieldFrom() racers.
 bool UpdateIdleItemPlayer(uint32_t player) {
     using namespace MemoryInline;
@@ -260,7 +267,7 @@ void ItemCycler_NewRace() { g_itemPoints.section = 0; }
 extern "C" void ItemCycler_PlayerUpdate_80797928(CpuContext* ctx) {
     const uint32_t player = ctx->gpr[3];
     static PlacesAhead<28> ahead;
-    const bool large = LocalVs::LargeField();
+    const bool large = LargeFieldThisStep(player);
     const uint32_t place = large ? (player - Memory::Read32(Memory::Read32(kItemPlayers) + 0x14)) / kItemPlayerBytes : 0;
     if (large) ahead.Ask(place);
     RaceStudio::BeforeItems(ctx, player);
@@ -306,3 +313,24 @@ extern "C" void ItemCycler_PlayerUpdate_80797928(CpuContext* ctx) {
     *ctx = saved;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80797928, ItemCycler_PlayerUpdate_80797928, "ItemCycler_PlayerUpdate_80797928");
+
+// Item::Manager::GetHeldCount(object kind): how many of it all racers hold or carry. Asked for 15 kinds in every step, with two calls a
+// racer; here in one loop.
+extern "C" void ItemCycler_GetHeldCount_8079a65c(CpuContext* ctx) {
+    using namespace MemoryInline;
+    static const bool enabled = std::getenv("MKW100_TEST_PLAIN_ITEM_PLAYER") == nullptr;
+    if (!enabled || !LocalVs::LargeField()) return MKW_GUEST_NEXT(8079A65C)(ctx);
+    constexpr uint32_t kItems = 0x809C36A0, kItemBytes = 28;  // of each item: the object kind at +4, how many of them at +8
+    const uint32_t kind = ctx->gpr[3], count = WideBytes::Read(0x809C38B8);
+    uint32_t player = FlatRead32(FlatRead32(0x809C3618) + 0x14), held = 0;
+    for (uint32_t i = 0; i < count; ++i, player += 0x248) {
+        const uint32_t slot = FlatRead32(player + kSlotItem);
+        if (slot != 0x14 && FlatRead32(kItems + slot * kItemBytes + 4) == kind) held += FlatRead32(player + 0x90);
+        if (FlatRead32(player + kRoulette) == 0 || FlatRead8(player + 0x82) != 0) continue;
+        const uint32_t item = kItems + FlatRead32(player + 0x74) * kItemBytes;
+        if (FlatRead32(item + 4) == kind) held += FlatRead32(item + 8);
+    }
+    ctx->gpr[3] = held;
+}
+MKW_NATIVE_KEEPS_FPRS(ItemCycler_GetHeldCount_8079a65c);
+REGISTER_NATIVE_WRAPPER_AS(0x8079A65C, ItemCycler_GetHeldCount_8079a65c, "ItemCycler_GetHeldCount_8079a65c");

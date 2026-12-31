@@ -56,6 +56,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -434,39 +435,66 @@ static void EnsureMaterial(CpuContext* ctx, void (*draw)(CpuContext*)) {
     *ctx = saved;
 }
 
-bool Draw(CpuContext* ctx, bool simple, void (*draw)(CpuContext*)) {
-    const uint32_t object = ctx->gpr[3], task = ctx->gpr[4];
-    if (task == 2 && !simple) return DeferMaterial(object);
-    if (task - 6 > 1 || frame.capturing || (!frame.trace && frame.ranges.empty())) return false;
-    if ((MemoryInline::FlatRead32(object + 0xCC) & (1u << (task - 1))) || !MemoryInline::FlatRead32(object + 0x110 + (task - 6) * 4)) return false;
-    if (frame.trace) frame.submitted.insert(object);
-    const uint32_t res = MemoryInline::FlatRead32(object + kModelRes);
-    if (!CpuResource(res)) return false;
-    ++frame.models;
-    const auto original = [&] {
-        if (!simple) EnsureMaterial(ctx, draw);
-        return false;
-    };
+// What drawing one more model of a kind needs: which model it is and where it stands. Looking changes nothing, so the karts' threads do
+// it for a whole list before it is drawn.
+struct Placed {
+    enum : uint8_t { kNotOurs, kOriginal, kReady } state = kNotOurs;  // kOriginal: a kart, but the game has to draw it
+    bool jointed = false;
+    uint32_t object = 0, res = 0;
+    std::array<float, 12> view;
+};
+static std::vector<Placed> g_placed;       // of the list that is drawn now
+static const Placed* g_placedNow = nullptr;  // the model whose turn it is
+
+static void Look(uint32_t object, uint32_t task, bool simple, Placed& at) {
+    using namespace MemoryInline;
+    at.object = object;
+    at.state = Placed::kNotOurs;
+    if ((FlatRead32(object + 0xCC) & (1u << (task - 1))) || !FlatRead32(object + 0x110 + (task - 6) * 4)) return;
+    at.res = FlatRead32(object + kModelRes);
+    if (!CpuResource(at.res)) return;
+    at.state = Placed::kOriginal;
+    at.jointed = false;
     // leave per-model callbacks and custom paint to the guest
-    if ((MemoryInline::FlatRead32(object + 0xD4) && (MemoryInline::FlatRead16(object + 0xDA) & (1u << (task - 2)))) ||
-        (!simple && MemoryInline::FlatRead32(object + kModelTevColours))) return original();
+    if ((FlatRead32(object + 0xD4) && (FlatRead16(object + 0xDA) & (1u << (task - 2)))) || (!simple && FlatRead32(object + kModelTevColours))) return;
 
     // scnmdlsimple::getviewposmtxarray, 0x80072970
-    const uint32_t base = MemoryInline::FlatRead32(object + 0xF4);
-    const uint32_t count = MemoryInline::FlatRead16(object + 0x102), slot = MemoryInline::FlatRead8(object + 0x101);
+    const uint32_t base = FlatRead32(object + 0xF4);
+    const uint32_t count = FlatRead16(object + 0x102), slot = FlatRead8(object + 0x101);
     // A _4 kart and its driver are one solid part each (kart_lod.cpp): the one matrix below is all that differs between two of a kind.
-    frame.jointed += count > 1;
-    if (!Memory::IsObjectRam(base) || !count || slot >= MemoryInline::FlatRead8(object + 0x100)) return original();
+    at.jointed = count > 1;
+    if (!Memory::IsObjectRam(base) || !count || slot >= FlatRead8(object + 0x100)) return;
     const uint32_t pos = base + slot * ((count * 48 + 31) & ~31u);
-    std::array<float, 12> view;
+    std::array<float, 12>& view = at.view;
     for (uint32_t i = 0; i < view.size(); ++i) {
-        view[i] = MemoryInline::FlatReadFloat32(pos + i * 4);
-        if (!std::isfinite(view[i])) return original();
+        view[i] = FlatReadFloat32(pos + i * 4);
+        if (!std::isfinite(view[i])) return;
     }
     const float det = view[0] * (view[5] * view[10] - view[6] * view[9]) -
                       view[1] * (view[4] * view[10] - view[6] * view[8]) +
                       view[2] * (view[4] * view[9] - view[5] * view[8]);
-    if (std::abs(det) < 1e-10f) return original();
+    if (std::abs(det) < 1e-10f) return;
+    at.state = Placed::kReady;
+}
+
+bool Draw(CpuContext* ctx, bool simple, void (*draw)(CpuContext*)) {
+    const uint32_t object = ctx->gpr[3], task = ctx->gpr[4];
+    if (task == 2 && !simple) return DeferMaterial(object);
+    if (task - 6 > 1 || frame.capturing || (!frame.trace && frame.ranges.empty())) return false;
+    Placed here;
+    const bool looked = g_placedNow != nullptr && g_placedNow->object == object;
+    if (!looked) Look(object, task, simple, here);
+    const Placed& at = looked ? *g_placedNow : here;
+    if (frame.trace && !(MemoryInline::FlatRead32(object + 0xCC) & (1u << (task - 1))) && MemoryInline::FlatRead32(object + 0x110 + (task - 6) * 4)) frame.submitted.insert(object);
+    if (at.state == Placed::kNotOurs) return false;
+    ++frame.models;
+    frame.jointed += at.jointed;
+    if (at.state == Placed::kOriginal) {
+        if (!simple) EnsureMaterial(ctx, draw);
+        return false;
+    }
+    const uint32_t res = at.res;
+    const std::array<float, 12>& view = at.view;
 
     const uint32_t key = res | (task - 6);
     if (!frame.templates) GxWorker::Run([epoch = frame.epoch] { aurora_racer_model(0, epoch, nullptr); });
@@ -497,39 +525,58 @@ bool Draw(CpuContext* ctx, bool simple, void (*draw)(CpuContext*)) {
     GxWorker::Run([key] { aurora_racer_model(2, key, nullptr); });
     return true;
 }
+// Calls work(from, to) for all of 0 .. count - 1, on the karts' threads where the race has them.
+template <void (*work)(uint32_t from, uint32_t to)>
+static void InParts(CpuContext* ctx, uint32_t count) {
+    constexpr uint32_t kAtOnce = 8;
+    static uint32_t all = 0;
+    all = count;
+    if (!KartWorkers::ForEachIndex(ctx, (count + kAtOnce - 1) / kAtOnce, [](CpuContext*, uint32_t part) { work(part * kAtOnce, std::min(all, (part + 1) * kAtOnce)); })) work(0, count);
+}
+
 // make the two guest comparators' priority and depth reads once per object.
-static void Sort(uint32_t gather, uint32_t pass) {
-    const uint32_t objects = MemoryInline::FlatRead32(gather + 4 + pass * 4);
+// One number for each: priority, depth as a number that grows with it, place in the list. Models at the same depth keep their order.
+static struct { uint32_t objects, pass; std::vector<uint32_t> before; std::vector<uint64_t> keys; } g_sort;
+static void SortKeys(uint32_t from, uint32_t to) {
+    using namespace MemoryInline;
+    for (uint32_t i = from; i < to; ++i) {
+        const uint32_t object = FlatRead32(g_sort.objects + i * 4);
+        const float z = FlatReadFloat32(object + 0x98);
+        const uint32_t bits = std::isfinite(z) && z != 0.0f ? std::bit_cast<uint32_t>(g_sort.pass ? z : -z) : 0;
+        g_sort.before[i] = object;
+        g_sort.keys[i] = uint64_t(FlatRead8(object + 0xD0 + g_sort.pass)) << 56 | uint64_t(bits & 0x80000000u ? ~bits : bits | 0x80000000u) << 24 | i;
+    }
+}
+static void Sort(CpuContext* ctx, uint32_t gather, uint32_t pass) {
     const uint32_t count = MemoryInline::FlatRead32(gather + 0x10 + pass * 4);
     if (count < 2) return;
-    struct Entry {
-        uint32_t object, priority;
-        float z;
-    };
-    static thread_local std::vector<Entry> order;
-    order.clear();
-    order.reserve(count);
-    for (uint32_t i = 0; i < count; ++i) {
-        const uint32_t object = MemoryInline::FlatRead32(objects + i * 4);
-        const float z = MemoryInline::FlatReadFloat32(object + 0x98);
-        order.push_back({object, MemoryInline::FlatRead8(object + 0xD0 + pass), std::isfinite(z) ? (pass ? z : -z) : 0.f});
-    }
-    std::sort(order.begin(), order.end(), [](const Entry& a, const Entry& b) {
-        if (a.priority != b.priority) return a.priority < b.priority;
-        return a.z < b.z;
-    });
-    for (uint32_t i = 0; i < count; ++i) MemoryInline::FlatWrite32(objects + i * 4, order[i].object);
+    g_sort.objects = MemoryInline::FlatRead32(gather + 4 + pass * 4), g_sort.pass = pass;
+    g_sort.before.resize(count), g_sort.keys.resize(count);
+    InParts<SortKeys>(ctx, count);
+    std::sort(g_sort.keys.begin(), g_sort.keys.end());
+    for (uint32_t i = 0; i < count; ++i) MemoryInline::FlatWrite32(g_sort.objects + i * 4, g_sort.before[g_sort.keys[i] & 0xFFFFFF]);
 }
 
 extern "C" void KartBatch_ZSort_8006fff0(CpuContext* ctx) {
     if (frame.ranges.empty()) return MKW_GUEST_NEXT(8006FFF0)(ctx);
-    Sort(ctx->gpr[3], 0);
-    Sort(ctx->gpr[3], 1);
+    const uint32_t gather = ctx->gpr[3];
+    Sort(ctx, gather, 0);
+    Sort(ctx, gather, 1);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8006FFF0, KartBatch_ZSort_8006fff0, "KartBatch_ZSort_8006fff0");
 
 extern "C" void RaceHeap_ScnMdlG3dProc_80074770(CpuContext*);
 extern "C" void LightPool_SimpleG3dProc_800714b0(CpuContext*);
+
+static uint32_t g_drawObjects = 0, g_drawPass = 0;
+static void LookAt(uint32_t from, uint32_t to) {
+    using namespace MemoryInline;
+    for (uint32_t i = from; i < to; ++i) {
+        const uint32_t object = FlatRead32(g_drawObjects + i * 4), proc = FlatRead32(FlatRead32(object) + 0xC);
+        g_placed[i].object = 0;
+        if (proc == 0x80074770 || proc == 0x800714B0) Look(object, 6 + g_drawPass, proc == 0x800714B0, g_placed[i]);
+    }
+}
 
 static void DrawList(CpuContext* ctx, uint32_t pass) {
     const uint32_t gather = ctx->gpr[3], mode = ctx->gpr[4], sp = ctx->gpr[1], lr = ctx->lr;
@@ -538,8 +585,12 @@ static void DrawList(CpuContext* ctx, uint32_t pass) {
     Memory::Write32(sp + 4, lr);
     Memory::Write32(sp - 0x20, sp);
     ctx->gpr[1] = sp - 0x20;
+    g_drawObjects = objects, g_drawPass = pass;
+    g_placed.resize(count);
+    InParts<LookAt>(ctx, count);
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t object = MemoryInline::FlatRead32(objects + i * 4);
+        g_placedNow = &g_placed[i];
         const uint32_t proc = MemoryInline::FlatRead32(MemoryInline::FlatRead32(object) + 0xC);
         ctx->lr = pass ? 0x80070BAC : 0x80070B1C;
         ctx->gpr[3] = object;
@@ -550,6 +601,7 @@ static void DrawList(CpuContext* ctx, uint32_t pass) {
         else if (proc == 0x800714B0) LightPool_SimpleG3dProc_800714b0(ctx);
         else InvokeIndirectCpu(proc, ctx);
     }
+    g_placedNow = nullptr;
     ctx->gpr[1] = sp;
     ctx->lr = lr;
 }

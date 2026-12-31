@@ -292,6 +292,17 @@ MKW_PPC_FORCE_INLINE T PpcFpModeOperandInline(T value)
     return value;
 }
 
+// The same on ARM only, for the barriers that came with the shorter checks there. x86 has its own checks and keeps the code it had.
+template <typename T>
+MKW_PPC_FORCE_INLINE T PpcArmFpModeOperandInline(T value)
+{
+#if defined(__aarch64__)
+    return PpcFpModeOperandInline(value);
+#else
+    return value;
+#endif
+}
+
 inline float PpcForceSingleValueInline(double value)
 {
 #if defined(__aarch64__)
@@ -708,7 +719,7 @@ inline bool PpcSingleResultNeedsGenericInline(float result)
 template <bool CheckMin = true, typename Op>
 inline double PpcSingleArithmeticInline(double a, double b, float as, float bs, Op op)
 {
-    const float result = op(PpcFpModeOperandInline(as), bs);
+    const float result = op(PpcArmFpModeOperandInline(as), bs);
     if (PpcSingleResultNeedsGenericInline<CheckMin>(result)) [[unlikely]]
         return static_cast<double>(PpcForceSingleValueSlowInline(op(a, b)));
     return static_cast<double>(result);
@@ -1221,8 +1232,8 @@ inline double PPC_PsAbsInline(double value)
 
 inline float PpcPairedSumInline(float a, float b)
 {
-    // With known operands no check is left to hold the sum in front of the next change of the mode; the outer barrier does.
-    const float result = PpcFpModeOperandInline(PpcFpModeOperandInline(a) + b);
+    // With known operands no check is left to hold the sum in front of the next change of the mode; on ARM the outer barrier does.
+    const float result = PpcArmFpModeOperandInline(PpcFpModeOperandInline(a) + b);
     if ((PpcBitCastToU32Inline(result) << 1) > 0xFF000000u) [[unlikely]] {
         if (const uint32_t nan = PpcQuietSingleNanBitsInline(a))
             return PpcBitCastToFloatInline(nan);

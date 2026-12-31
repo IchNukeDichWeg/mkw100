@@ -2064,12 +2064,23 @@ static void EndAfterFirst(CpuContext* ctx, uint32_t info) {
 
 // Every race frame (Raceinfo::Update, race_oracle.cpp), any mode: battles have no position counter.
 void PollFinishNow(CpuContext* ctx) {
-    // Tests: MKW100_TEST_FINISH=<race frame> finishes every race at that frame (scripted runs only).
-    static const long testFinish = std::getenv("MKW100_TEST_FINISH") ? std::atol(std::getenv("MKW100_TEST_FINISH")) : 0;
+    // Tests: MKW100_TEST_FINISH=<race frame> finishes every race at that frame (scripted runs only). With commas, "400,0,400", one for each
+    // race of a series, the last for all that follow; 0: that race runs to its end.
+    static const std::vector<uint32_t> testFinish = [] {
+        std::vector<uint32_t> all;
+        const char* text = std::getenv("MKW100_TEST_FINISH");
+        while (text != nullptr) {
+            all.push_back(uint32_t(std::strtoul(text, nullptr, 10)));
+            text = std::strchr(text, ',');
+            if (text != nullptr) ++text;
+        }
+        return all;
+    }();
     const uint32_t info = Memory::Read32(MKW_GADDR(809BD730));
-    if (testFinish > 0 && (BootRace::Scripted() || AutoDriver::MenuAuto()) && info >= 0x80000000u &&
-        Memory::Read32(info + 0x20) == uint32_t(testFinish)) {
-        local_vs_detail::finishRaceNow = true;
+    if (!testFinish.empty() && (BootRace::Scripted() || AutoDriver::MenuAuto()) && info >= 0x80000000u) {
+        const size_t race = Memory::Read8(Memory::Read32(MKW_GADDR(809BD728)) + 0x20 + 0xB6C);
+        const uint32_t at = testFinish[std::min(race, testFinish.size() - 1)];
+        if (at != 0 && Memory::Read32(info + 0x20) == at) local_vs_detail::finishRaceNow = true;
     }
     // Netplay: the race ends as online races do: once every racer but one has finished (the last
     // place is decided), 30 s after the leader finished, or 5:00 after the start, so a frozen or lost

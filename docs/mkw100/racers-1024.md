@@ -443,6 +443,9 @@ M5 Pro, headless, `MKW100_TEST_ROAD_GRID=1 MKW100_TEST_START_WINDOW=600 --lockst
 
 So nobody drives off the road at the start by themselves any more on these two courses; those who still fall are pushed. Over the first
 1200 frames the gain is small (Wario's Gold Mine 168 to 152, Rainbow Road 173 to 159): many are pushed off at the next bend instead.
+On all 32 tracks together (31.12, based on 1.2.0, the same options) 325 racers were put back before and 286 now. Besides those two tracks
+GBA Shy Guy Beach gains (16 to 2). SNES Ghost Valley 2 is a little worse: 26, 43, 72 and 63 before and 27, 51, 70 and 90 now with 120,
+200, 240 and 255 racers. Nobody falls there when karts pass through each other, before or now.
 Results of 13 to 255 racers on the road grid change with this, so in an online race everyone needs the same version. The block grid of
 CPU-driven test races and races of up to 12 stay as they were. `MKW100_TEST_NO_START_ROUTE=1` with `MKW100_TEST_START_STRAIGHT=1` gives
 the start as before, to compare.

@@ -4,6 +4,11 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
+## 1.2.1 (not released yet)
+
+- **Fixed: foreign pictures on the sails of the windmill on Moo Moo Meadows.** The start banner and the trees there, and the trees on Mario Circuit, were drawn twice as well. It happened only with "Low-detail course" switched on (F10, off by default). In older versions, switching that setting off helps.
+- **Mac and Linux:** the build scripts can be started directly again.
+
 ## 1.2.0 (31 December 2026)
 
 The finished version of the two betas: everything under 1.2.0-beta2 below is in it. Races of more than 12 racers can end differently than in 1.1.0.

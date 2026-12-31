@@ -358,14 +358,23 @@ bool KartLoops_KeepLight(CpuContext* ctx) {
     g_kartLights[KartWorkers::CurrentKart()] = {ctx->gpr[3], uint8_t(ctx->gpr[4])};
     return true;
 }
+// What LightPool::Show has shown of each kart, as long as nobody else changes a light: most karts keep theirs, and with thousands of them
+// the look into the list of lights is a good part of what one core does here.
+std::vector<KartLoops_Light> g_kartLightsShown;
+uint32_t g_kartLightsChanges = ~0u;
 void KartLoops_SetLights() {
-    for (KartLoops_Light& l : g_kartLights) {
+    if (g_kartLightsShown.size() != g_kartLights.size() || g_kartLightsChanges != LightPool::Changes()) g_kartLightsShown.assign(g_kartLights.size(), {});
+    for (size_t kart = 0; kart < g_kartLights.size(); ++kart) {
+        KartLoops_Light& l = g_kartLights[kart];
         if (l.link == 0) continue;
         const uint32_t pointers = Memory::Read32(l.link);
         for (const uint32_t light : {0x44u, 0x48u}) Memory::Write8(Memory::Read32(pointers + light) + 0x21, l.index);
-        LightPool::Show(g_kartGameCtx, Memory::Read32(pointers + 0x44), l.index);
+        KartLoops_Light& shown = g_kartLightsShown[kart];
+        if (shown.link != l.link || shown.index != l.index) LightPool::Show(g_kartGameCtx, Memory::Read32(pointers + 0x44), l.index);
+        shown = l;
         l.link = 0;
     }
+    g_kartLightsChanges = LightPool::Changes();
 }
 
 // The item roulette asks every kart whether it is a Bullet Bill (Item::SlotData::DecideItem, one there: no second one). Of the karts

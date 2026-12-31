@@ -137,7 +137,7 @@ The window shows an error and stops. The common ones:
 | `Aurora source (run "git submodule update --init" ...)` | You cloned without `--recurse-submodules`, or downloaded the code as a ZIP (a ZIP has no submodule). Run `git submodule update --init` in the `mkw100` folder, or clone as in step 4, then rerun. |
 | `error NU1100: Unable to resolve 'YamlDotNet'` (or `Tomlyn`) | The .NET SDK could not download its packages. Check that you are online, update to the latest `mkw100` (it brings its own package source), then rerun. |
 | `Close WiiCompiled.exe, then rerun the installer` | The game is still open. Close it and run the installer again. |
-| `Build failed; see build-logs` | Something went wrong while compiling. Send the newest files in `mkw100\build-logs\` to whoever helps you. |
+| `Build failed` | Something went wrong while building. The reason is in `build_failure.txt` in the folder `mkw100\build-logs\`: send it, and `build_steps.txt` from the same folder, to whoever helps you. |
 
 If you want to start over, delete the `install-options.json` file in the `mkw100` folder. The installer then asks for your WiiCompiled folder again.
 

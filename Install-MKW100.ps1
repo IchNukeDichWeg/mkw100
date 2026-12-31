@@ -203,9 +203,13 @@ if ($ItemFeverItems) {
     # Said now, not after the first minutes of the build. Nothing has been saved or built yet.
     $python = Find-Python
     if (!$python) { throw "Python is needed for Item Fever's items in Retro Rewind. $PythonHelp" }
-    & $python -I (Join-Path $Repo 'scripts\mkw100\combine_pul.py') --check --rr (Join-Path $RetroRewind 'Binaries\Code.pul') `
-        --if (Join-Path $ItemFeverItems 'Binaries\Code.pul') --plan (Join-Path $Repo 'projects\mkwii\mkw100\rr-item-fever.txt')
-    if ($LASTEXITCODE -ne 0) { throw 'These versions of Retro Rewind and Item Fever cannot be combined; the reason is above.' }
+    Invoke-Kept $python @('-I',(Join-Path $Repo 'scripts\mkw100\combine_pul.py'),'--check','--rr',(Join-Path $RetroRewind 'Binaries\Code.pul'),
+        '--if',(Join-Path $ItemFeverItems 'Binaries\Code.pul'),'--plan',(Join-Path $Repo 'projects\mkwii\mkw100\rr-item-fever.txt')) | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        $reason = 'These versions of Retro Rewind and Item Fever cannot be combined.'
+        Save-BuildFailure (Join-Path $Repo 'build-logs') $reason (Get-BuildTitle $Repo 'Retro Rewind and Item Fever''s items')
+        throw $reason
+    }
 }
 
 [pscustomobject]@{ InstallRoot = $InstallRoot; RetroRewind = $RetroRewind; ItemFever = $ItemFever; ItemFeverItems = $ItemFeverItems; SplitScreen8 = $SplitScreen8; GeckoCodes = $GeckoCodes } |
@@ -218,7 +222,7 @@ if ($ItemFeverItems) { $buildArgs.ItemFeverItems = $ItemFeverItems }
 if ($SplitScreen8) { $buildArgs.SplitScreen8 = $SplitScreen8 }
 if ($GeckoCodes) { $buildArgs.GeckoCodes = $GeckoCodes }
 & (Join-Path $Repo 'Build-MKW100.ps1') @buildArgs
-if ($LASTEXITCODE -ne 0) { throw 'Build failed; see build-logs.' }
+if ($LASTEXITCODE -ne 0) { throw 'Build failed; build_failure.txt in the folder build-logs has the reason. Send it, and build_steps.txt, to whoever helps you.' }
 if ($PreflightOnly) { return }
 
 $native = Join-Path $Repo 'native-build-win'
@@ -356,9 +360,12 @@ if ($RetroRewind -and $ItemFeverItems) {
     $ifRoot = Join-Path $stageRrIf 'ItemFeverItems'
     Install-ModProduct -Name 'Retro Rewind + Item Fever items' -Stage $stageRrIf -Pack $RetroRewind -Players 100 -ExeName 'RetroRewindItemFever.exe' `
         -ConfigKey 'retro_rewind_root' -ExtraPaths "overlay_roots = [`"$(TomlPath $ifRoot)`"]"
-    & $python -I (Join-Path $Repo 'scripts\mkw100\stage_rr_item_fever.py') --stage $stageRrIf `
-        --rr-pack $RetroRewind --if-pack $ItemFeverItems
-    if ($LASTEXITCODE -ne 0) { throw 'Staging Item Fever''s files failed.' }
+    Invoke-Kept $python @('-I',(Join-Path $Repo 'scripts\mkw100\stage_rr_item_fever.py'),'--stage',$stageRrIf,
+        '--rr-pack',$RetroRewind,'--if-pack',$ItemFeverItems) | Out-Host
+    if ($LASTEXITCODE -ne 0) {
+        Save-BuildFailure (Join-Path $Repo 'build-logs') 'Staging Item Fever''s files failed.' (Get-BuildTitle $Repo 'Retro Rewind and Item Fever''s items')
+        throw 'Staging Item Fever''s files failed.'
+    }
     $config = Join-Path $stageRrIf 'UserData\Config.toml'
     if (!(Select-String -LiteralPath $config -Pattern '^\s*overlay_roots\s*=' -Quiet)) {
         Write-Warning "$config has no overlay_roots line: add  overlay_roots = [`"$(TomlPath $ifRoot)`"]  under [paths]."

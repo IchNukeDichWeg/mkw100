@@ -58,6 +58,45 @@ function Find-Python {
     return $null
 }
 
+# What a step of the installation printed, kept until the next step, so that build-logs\build_failure.txt can say why
+# one failed: players send that file, and the window it was printed in is gone by then.
+$KeptOutput = New-Object 'System.Collections.Generic.List[string]'
+
+# Runs a program and passes its lines on, errors included; the caller asks $LASTEXITCODE. Windows PowerShell 5.1 makes
+# an error record of each line of a program's error output, and 'Stop' would end the script at the first one.
+function Invoke-Kept([string]$Executable, [string[]]$Arguments) {
+    $ErrorActionPreference = 'Continue'
+    $KeptOutput.Clear()
+    $global:LASTEXITCODE = 9009   # a program that is not there leaves the code of the one before it
+    try {
+        & $Executable @Arguments 2>&1 | ForEach-Object {
+            $line = if ($_ -is [Management.Automation.ErrorRecord]) { [string]$_.TargetObject } else { [string]$_ }
+            $KeptOutput.Add($line)
+            $line
+        }
+    } catch { $KeptOutput.Add($_.Exception.Message); throw }
+    if ($LASTEXITCODE -eq 0) { $KeptOutput.Clear() }
+}
+
+# The failure file: the message, which version and what was being built, and the last lines of the step that failed.
+# The user's own folder is written as %USERPROFILE%, because the file is meant to be sent to others.
+function Save-BuildFailure([string]$Logs, [string]$Message, [string]$What) {
+    $text = @(('BUILD_FAILED: ' + $Message), $What)
+    $kept = @($KeptOutput | Where-Object { $_.Trim() } | Select-Object -Last 60 |
+        ForEach-Object { '  ' + $_.Substring(0, [Math]::Min(400, $_.Length)) })
+    if ($kept.Count -gt 0) { $text += @('What that step printed last:') + $kept }
+    if ($env:USERPROFILE) { $text = @($text | ForEach-Object { $_ -replace [regex]::Escape($env:USERPROFILE), '%USERPROFILE%' }) }
+    New-Item -ItemType Directory -Force -Path $Logs | Out-Null
+    $text | Set-Content -LiteralPath (Join-Path $Logs 'build_failure.txt') -Encoding UTF8
+}
+
+# "MKW100 1.2.1, with Retro Rewind", for the logs.
+function Get-BuildTitle([string]$Repo, [string]$ModName) {
+    $file = Join-Path $Repo 'VERSION.txt'
+    $version = if (Test-Path -LiteralPath $file) { ([string](Get-Content -LiteralPath $file -TotalCount 1)).Trim() } else { '(no VERSION.txt)' }
+    return 'MKW100 ' + $version + $(if ($ModName) { ', with ' + $ModName } else { ', without a mod' })
+}
+
 $VersionFolders = @('rank_icons', 'mkw100_assets', 'wii_bootstrap')
 
 function Get-VersionFiles([string]$Folder) {

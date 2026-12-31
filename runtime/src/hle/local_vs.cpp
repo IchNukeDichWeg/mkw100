@@ -2264,7 +2264,8 @@ void LocalVs::ForceHalfRate(CpuContext* ctx, bool on) {
 extern "C" void LocalVs_Framerate_8051af84(CpuContext* ctx) {
     if (g_framerateAdapting) { MKW_GUEST_NEXT(8051AF84)(ctx); return; }
     const bool scripted = BootRace::Scripted();
-    const bool test30 = scripted && std::getenv("MKW100_TEST_30FPS") != nullptr;
+    const char* thirty = std::getenv("MKW100_TEST_30FPS");  // 0 is off
+    const bool test30 = scripted && thirty && std::atoi(thirty) != 0;
     const int from = local_vs_detail::halfPicturesFrom.load();
     // Not while the race is recorded: a video takes its time and should have every picture.
     const bool half = from != 0 && local_vs_detail::RaceCount() >= uint32_t(from) && !RaceRecorder::Enabled();

@@ -22,6 +22,7 @@ Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay
 - **Fixed: the place counter stopped at 12th** in Retro Rewind's battle without teams.
 - **Fixed: after a new install, the first race from Start-Race.cmd or Continue-Race.cmd was already going on** behind the black "Compiling shaders" screen, for more than a minute. It waits until the screen is gone now, and so does the title.
 - **Start places come out the same on Windows and Mac** in the biggest races too. (By IchNukeDichWeg)
+- **Faster on Macs with Apple silicon**: a race step takes about a quarter less time, measured on an M5 Pro with 255, 1,000 and 2,500 racers. (By IchNukeDichWeg)
 - **Mac: installing with one command works again**, and INSTALL.md has the steps. The script did not start, and the game it built left out parts of the picture in races of about 255 racers and more. (By IchNukeDichWeg)
 - **Linux:** the same two repairs for its build script. Not tested yet.
 

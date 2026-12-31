@@ -22,11 +22,12 @@ inline uint32_t LargeFieldFrom() {
     return from;
 }
 bool LargeField();
-// Of all that, only how the scene and the karts are drawn (scene_groups.cpp), and one copy of a kart archive for everybody with that kart
-// and character (kart_archive_share.cpp), which karts need to be drawn together: already from this many racers on. Nothing of the race
-// changes with it, so a race of up to 255 stays step for step what it was, and racer numbers stay bytes. A smaller race with the whole
-// pack in view was slower than a race of 1,000 before (255 racers, countdown, Ryzen 7 PRO 6850U: 54 against 129 steps a second with all
-// of the large field's shortcuts). Not online, not in a mod's build, not with a second player.
+// Of all that, only how the scene and the karts are drawn (scene_groups.cpp), the heads on the minimap (child_draw_order.cpp), and one
+// copy of a kart archive for everybody with that kart and character (kart_archive_share.cpp), which karts need to be drawn together:
+// already from this many racers on. Nothing of the race changes with it, so a race of up to 255 stays step for step what it was, and
+// racer numbers stay bytes. A smaller race with the whole pack in view was slower than a race of 1,000 before (Ryzen 7 PRO 6850U,
+// countdown: 110 steps a second at 100, 81 at 150, 65 at 200, 53 at 250). Not taken along: the 11 threads, which cost 6 % at 250.
+// Not online, not in a mod's build, not with a second player.
 // Tests: MKW100_TEST_DRAW_TOGETHER=<13 or more>; 256 is as it was.
 inline constexpr uint32_t kDrawTogether = 100;
 inline uint32_t DrawTogetherFrom() {

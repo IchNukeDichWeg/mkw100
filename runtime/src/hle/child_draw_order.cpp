@@ -107,11 +107,11 @@ bool HudFast() {
         const char* setting = std::getenv("MKW100_TEST_FAST_HUD");
         return !setting || *setting != '0';
     }();
-    return enabled && LocalVs::LargeField();
+    return enabled && LocalVs::DrawsTogether();
 }
 
 bool HudMapGroup(uint32_t group, uint32_t count) {
-    return count > LocalVs::LargeFieldFrom() && group == Memory::Read32(kHudMap) + 0x68 && HudFast() &&
+    return count > LocalVs::DrawTogetherFrom() && group == Memory::Read32(kHudMap) + 0x68 && HudFast() &&
            count == WideBytes::Read(Memory::Read32(0x809BD728) + 0x24) + 1;
 }
 

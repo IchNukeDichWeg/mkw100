@@ -30,6 +30,7 @@ Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay
 - **Fixed: after a new install, the first race from Start-Race.cmd or Continue-Race.cmd was already going on** behind the black "Compiling shaders" screen, for more than a minute. It waits until the screen is gone now, and so does the title.
 - **71 more shaders are prepared at the first start**, most of them for the award ceremony. Without them, parts of its scenery could show up late the first time.
 - **Start places come out the same on Windows and Mac** in the biggest races too. (By IchNukeDichWeg)
+- **Big races run faster.** On a laptop with a Ryzen 7 PRO 6850U, races of about 1,000 racers went from 56 to 72 steps a second, and from 41 to 60 when every racer has their own kart and driver (60 is full speed; averages of three races each). Part of it is by IchNukeDichWeg.
 - **Faster on Macs with Apple silicon**: a race step takes about a quarter less time, measured on an M5 Pro with 255, 1,000 and 2,500 racers. (By IchNukeDichWeg)
 - **Mac: installing with one command works again**, and INSTALL.md has the steps. The script did not start, and the game it built left out parts of the picture in races of about 255 racers and more. (By IchNukeDichWeg)
 - **Linux:** the same two repairs for its build script. Not tested yet.

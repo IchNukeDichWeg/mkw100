@@ -177,7 +177,7 @@ A player who is out watches the others, or the race ends then (`knockout_players
 **Every item on the road** (`all_land`). A racer who is hit drops what it holds. In the game only shells, bananas, mushrooms, stars, fake boxes and Bob-ombs
 stay on the road; now lightning, POW Blocks, Bloopers, Mega and Golden Mushrooms, Bullet Bills and blue shells do too. Whoever drives over one, you or a computer
 racer, gets it as the game does it with mushrooms and stars: at once. Only a Golden Mushroom and a blue shell go into the hand, if it is empty; otherwise the Golden
-Mushroom is one boost and the blue shell is lost. A Mega Mushroom or Bullet Bill goes into the hand if the kart can't take it at that moment.
+Mushroom is one boost of four seconds, until you are hit, and the blue shell is lost. A Mega Mushroom or Bullet Bill goes into the hand if the kart can't take it at that moment.
 Item rain drops all kinds but the Thunder Cloud. Lightning is rare there, 0.5% of the items or about one in 20 seconds at 10 a second, as it hits the whole field. With `rain_cloud` that one comes too: it can't lie on the road, so it comes down on the racer closest to where it would fall. Nobody ever drops one.
 Each kind keeps its limit, with two more of these seven, and they are gone after 20 seconds, as item boxes give no lightning while all there may be lie around. When all there
 may be of a kind are out, the game takes away the oldest that has lain for 5 seconds.

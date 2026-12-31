@@ -6,6 +6,7 @@ Numbers: the middle one goes up with new features, the last one with fixes and s
 
 ## 1.2.1 (not released yet)
 
+- **A Golden Mushroom on the road is one long boost when your hands are full**: four seconds, until you are hit, instead of a short one. With an empty item slot you still get to keep it. (Only with F10, Items, "Every item can lie on the road")
 - **Battles of more than 12 racers: everybody has a start place of their own.** An arena has six start points for each team, so with 160 racers up to 14 karts stood on one, pushed each other apart during the countdown, and some fell over the edge. Teams still start on their own sides.
 - **Fixed: the place counter stopped at 12th** in Retro Rewind's battle without teams.
 - **Fixed: after a new install, the first race from Start-Race.cmd or Continue-Race.cmd was already going on** behind the black "Compiling shaders" screen, for more than a minute. It waits until the screen is gone now, and so does the title.

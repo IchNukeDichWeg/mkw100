@@ -4,6 +4,10 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
+## 1.2.1 (not released yet)
+
+- **Fixed: Coin Runners could crash or never end with more than 12 racers.** It always has 12 now, and a sentence on the screen says so. Your racer count stays for all other modes. In a friend room of more than 12 people the round is a Balloon Battle instead.
+
 ## 1.2.0 (31 December 2026)
 
 The finished version of the two betas: everything under 1.2.0-beta2 below is in it. Races of more than 12 racers can end differently than in 1.1.0.

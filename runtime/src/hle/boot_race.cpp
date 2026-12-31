@@ -141,6 +141,7 @@ bool g_mirror = false; // --race-mirror: the Mirror flag, a 200cc race with cc20
 // battles are always red / blue teams.
 bool g_battle = false;
 uint32_t g_battleType = 0;  // 0 balloon, 1 coin
+bool g_coinHeld = false;    // Coin Runners was asked for with more than its 12 racers, and the player has not been told yet
 constexpr uint32_t kSectionP1Battle = 0x28;
 // --race-gp: a Grand Prix race (gameMode 0, the 1P GP section) on the given course.
 bool g_gp = false;
@@ -216,6 +217,7 @@ void SetUpMenuScenario(uint32_t course) {
         throw std::runtime_error("--race: Racedata does not exist yet at SectionMgr::Init");
     }
     const uint32_t scenario = racedata + kMenuScenarioOffset;
+    if (std::exchange(g_coinHeld, false)) LocalVs::NoteCoinRacers();
     const uint32_t most = static_cast<uint32_t>(LocalVs::MaxRacers());
     if (g_players > most) {
         throw std::invalid_argument("--race-players: this build goes to " + std::to_string(most) + " racers");
@@ -281,6 +283,14 @@ void SetUpMenuScenario(uint32_t course) {
     Memory::Write32(settings + kSettingsModeFlags, (g_teams || g_battle ? 2 : 0) | (g_mirror ? 1 : 0));
 }
 
+// --race-players and --race-battle=coin come in any order.
+void HoldCoinRacers() {
+    if (!g_battle || g_battleType != 1 || g_players <= LocalVs::kCoinRacers) return;
+    RT_LOGF("boot-race", "Coin Runners: %u racers instead of %u\n", LocalVs::kCoinRacers, g_players);
+    g_players = LocalVs::kCoinRacers;
+    g_coinHeld = true;
+}
+
 } // namespace
 
 namespace BootRace {
@@ -301,6 +311,7 @@ bool ParseArgument(std::string_view arg) {
     }
     if (arg.starts_with(kPlayersOption)) {
         g_players = ParsePlayers(arg.substr(kPlayersOption.size()));
+        HoldCoinRacers();
         if (LocalVs::NeedsWideBytes(uint32_t(g_players))) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
         return true;
     }
@@ -379,6 +390,7 @@ bool ParseArgument(std::string_view arg) {
         g_battle = true;
         g_battleType = arg.ends_with("coin") ? 1 : 0;
         if (!g_course) g_course = kBlockPlaza;
+        HoldCoinRacers();
         return true;
     }
     if (arg == "--race-gp") {
@@ -513,6 +525,7 @@ void ResetSetup() {
     g_gp = false;
     g_battle = false;
     g_battleType = 0;
+    g_coinHeld = false;
     LocalVs::ResetBootOptions();
 }
 

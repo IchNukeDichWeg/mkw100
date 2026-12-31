@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <string>
 #include <string_view>
 #include <vector>
 struct CpuContext;
@@ -64,6 +65,13 @@ int CpuSpeedBoost(int tier);
 int LapKoPerLap();  // --race-very-hard / --race-impossible, for this run only
 // Racers for the next single-player VS series, 1..PlayerSlots::kMaxPlayers (F10 and the VS rules page).
 int DesiredCount();
+// Coin Runners always has 12 racers: with more the game crashes while it loads, or the battle never ends. DesiredCount itself stays.
+constexpr uint32_t kCoinRacers = 12;
+// DesiredCount for what the menus are set to: at most kCoinRacers once Coin Runners is picked. For the battle's team screen (team_ui.cpp).
+uint32_t MenuRacers();
+// A sentence on the screen for some seconds, a new line at each \n. NoteCoinRacers: why Coin Runners has fewer racers than asked for.
+void Note(std::string text);
+void NoteCoinRacers();
 // The setting itself and the most it may hold: past MaxRacers it counts from the next start of the game (F10, the racers row of the rules pages).
 int WantedCount();
 int MaxSetting();

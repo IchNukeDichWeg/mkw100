@@ -862,8 +862,61 @@ void DrawSpeedometer() {
     list->AddText(font, size * 0.45f, ImVec2(at.x + w + size * 0.15f, at.y + size * 0.48f), IM_COL32(230, 230, 230, 230), "speed");
 }
 
+// The sentence of Note: written on the game thread, drawn here. Its time runs from the first picture that shows it.
+static std::mutex g_noteMutex;
+static std::string g_note;
+static bool g_noteNew = false;
+constexpr double kNoteSeconds = 10.0;
+
+void Note(std::string text) {
+    std::lock_guard lock(g_noteMutex);
+    g_note = std::move(text);
+    g_noteNew = true;
+}
+
+void NoteCoinRacers() {
+    Note("Coin Runners has 12 racers: with more it can crash.\nYour racer count stays for all other modes.");
+}
+
+static void DrawNote() {
+    static double until = 0.0;
+    std::lock_guard lock(g_noteMutex);
+    if (g_note.empty()) return;
+    const double now = ImGui::GetTime();
+    if (std::exchange(g_noteNew, false)) until = now + kNoteSeconds;
+    if (now >= until) {
+        g_note.clear();
+        return;
+    }
+    const auto* vp = ImGui::GetMainViewport();
+    ImDrawList* list = ImGui::GetForegroundDrawList();
+    ImFont* font = ImGui::GetFont();
+    const float size = vp->Size.y * 0.035f;
+    const ImVec2 box = font->CalcTextSizeA(size, FLT_MAX, 0.0f, g_note.c_str());
+    const float middle = vp->Pos.x + vp->Size.x / 2, top = vp->Pos.y + vp->Size.y * 0.78f;
+    list->AddRectFilled(ImVec2(middle - box.x / 2 - size / 2, top - size / 4), ImVec2(middle + box.x / 2 + size / 2, top + box.y + size / 4),
+                        IM_COL32(15, 15, 30, 170), size / 4);
+    float y = top;
+    for (size_t at = 0; at <= g_note.size();) {
+        const size_t end = std::min(g_note.find('\n', at), g_note.size());
+        const std::string line = g_note.substr(at, end - at);
+        list->AddText(font, size, ImVec2(middle - font->CalcTextSizeA(size, FLT_MAX, 0.0f, line.c_str()).x / 2, y), IM_COL32(235, 235, 235, 255), line.c_str());
+        y += size;
+        at = end + 1;
+    }
+}
+
+// Coin Runners in the menu scenario's settings: a battle (mode 3) whose type (0 Balloon Battle) is the other one.
+static bool CoinBattle(uint32_t menu) { return Memory::Read32(menu + 0xB50) == 3 && Memory::Read32(menu + 0xB58) != 0; }
+
+uint32_t MenuRacers() {
+    const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728)), racers = uint32_t(DesiredCount());
+    return rd != 0 && CoinBattle(rd + 0xC10) ? std::min(racers, kCoinRacers) : racers;
+}
+
 void DrawHud() {
     using namespace local_vs_detail;
+    DrawNote();
     DrawSpeedometer();
     const uint32_t packed=hudRank.load();
     if (!packed || NowMs()-hudTime.load()>250+2*hudStep.load()) return;
@@ -1024,8 +1077,13 @@ void PrepareRace(uint32_t rd) {
     // Retro Rewind's "restart race" restarts the race scene with the same scenario and no course
     // intro: restarting a series' first race looks like a new series (race 0 again). It keeps the
     // series' deal, or the race waited for karts of a new roster the intro never loaded (freeze).
+    // Only the same kind of race again: a VS or Balloon Battle after Coin Runners has its own racer count.
     static bool lastWasFirstRace = false;
-    const bool restart = lastWasFirstRace && !preview && Memory::Read8(menu+0xB6C)==0 && seriesCount!=0;
+    static uint32_t lastKind = 0;
+    const bool coin = CoinBattle(menu);
+    const uint32_t kind = mode * 2 + (coin ? 1 : 0);
+    const bool restart = lastWasFirstRace && kind == lastKind && !preview && Memory::Read8(menu+0xB6C)==0 && seriesCount!=0;
+    lastKind = kind;
     lastWasFirstRace = eligible && !preview && Memory::Read8(menu+0xB6C)==0;
     if (!eligible) {
         for (uint32_t i=12;i<PlayerSlots::Capacity();++i) Memory::Write32(Player(menu,i)+0x10,5);
@@ -1054,11 +1112,17 @@ void PrepareRace(uint32_t rd) {
                     unsigned(SplitScreen8::kWideMaxRacers), seriesCount);
             seriesCount=SplitScreen8::kWideMaxRacers;
         }
+        const bool held = coin && seriesCount > kCoinRacers;
+        if (held) {
+            RT_LOGF("local-vs", "Coin Runners: %u racers instead of %u\n", kCoinRacers, seriesCount);
+            seriesCount = kCoinRacers;
+        }
         { std::lock_guard lock(standingsMutex); standings.clear(); }
         // The course intro (gameType 5) and the race after it are both race 0 and the intro loads
         // the karts: the race keeps the intro's deal, or it waited for karts never loaded (black
         // screen after the intro).
         static bool rosterDealtInPreview = false;
+        if (held && (!rosterDealtInPreview || preview)) NoteCoinRacers();  // once, not again after the intro
         if (!rosterDealtInPreview || preview) DealSeriesRoster(locals, seriesCount);
         rosterDealtInPreview = preview;
     }

@@ -18,6 +18,7 @@
 #include "gx_worker.h"
 #include "hle/base_skins.h"
 #include "hle/knockout.h"
+#include "hle/teams.h"
 #include "local_vs.h"
 #include "memory.h"
 #include "runtime_log.h"
@@ -120,11 +121,19 @@ constexpr uint32_t kMapCharacters = 24;
 
 // Racers whose markers show the same picture have the same number: the character's, or with a custom character for everyone
 // (base_skins.cpp) its own. MapHeadCount() and up: a picture nobody shares.
-uint32_t MapHeadCount() { return kMapCharacters + BaseSkins::HeadGroups(); }
-uint32_t MapHeadOf(uint32_t racedata, uint32_t racer) {
-    if (const uint32_t group = BaseSkins::HeadGroup(racer)) return kMapCharacters + group - 1;
+// Teams with chosen skins (rivals.h) have a rim in their colour (team_ui.cpp), so there the same head in another team is another one.
+bool MapTeams() { return BaseSkins::SkinsChosen() && Teams::Active(); }
+uint32_t MapHeadCount() { return (kMapCharacters + BaseSkins::HeadGroups()) * (MapTeams() ? Teams::kMaxTeams : 1u); }
+uint32_t MapHeadOf(uint32_t racedata, uint32_t racer, bool teams) {
+    uint32_t team = 0;
+    if (teams) {
+        team = Teams::TeamOf(racer);
+        if (team >= Teams::kMaxTeams) return ~0u;
+    }
+    const uint32_t before = team * (kMapCharacters + BaseSkins::HeadGroups());
+    if (const uint32_t group = BaseSkins::HeadGroup(racer)) return before + kMapCharacters + group - 1;
     const uint32_t character = Memory::Read32(racedata + MKW100_PlayerSlotOffset(racer) + 0x34);
-    return character < kMapCharacters ? character : ~0u;
+    return character < kMapCharacters ? before + character : ~0u;
 }
 
 bool BatchMapHeads() {
@@ -194,8 +203,9 @@ bool MarkerHit(uint32_t control) {
 // for `markers`, cpu racers with the same character (picture::drawself, 0x8007b220).
 // The copies are placed in the map's own pane, not in the first head's: that one turns when its racer is hit, and the pictures in
 // between (video.frame_interpolation_fps) blend its matrix, which swung every copy around the map.
-bool DrawMapCopies(CpuContext* ctx, uint32_t first, const std::vector<MapHead>& markers) {
-    const uint32_t pane = Memory::Read32(first + 0x1B8);
+// `part`: 0 the head, 1 and 2 the same picture behind it, which is its rim in the team's colour.
+bool DrawMapCopies(CpuContext* ctx, uint32_t first, const std::vector<MapHead>& markers, uint32_t part = 0) {
+    const uint32_t pane = Memory::Read32(first + 0x1B8 + 4 * part);
     const uint32_t pos = Memory::Read32(first + 0x198);
     if (!pane || !pos || !(Memory::Read8(pane + 0xBB) & 1)) return false;
     const uint32_t parent = Memory::Read32(pos + 0xC), material = Memory::Read32(pane + 0x28);
@@ -296,6 +306,7 @@ bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass
     struct Marker { uint32_t control, head, place; };
     std::vector<Marker> markers;
     markers.reserve(racers);
+    const bool teams = MapTeams();
     std::vector<uint32_t> sources(MapHeadCount());  // of each head the first marker: the update keeps its layout live
     uint32_t drawn = 1, turning = 0, batched = 0, batches = 0, kinds = 0;
     DrawMapControl(ctx, child(count - 1), pass);
@@ -303,7 +314,7 @@ bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass
         const uint32_t control = child(i);
         if (Memory::Read8(control + 0x80)) continue;
         ++drawn;
-        const uint32_t head = MapHeadOf(rd, i);
+        const uint32_t head = MapHeadOf(rd, i, teams);
         if (head < sources.size() && sources[head] == 0) {
             sources[head] = control;
             ++kinds;
@@ -323,6 +334,9 @@ bool DrawMapHeads(CpuContext* ctx, uint32_t group, uint32_t count, uint32_t pass
         const uint32_t pos = Memory::Read32(marker.control + 0x198);
         const float own = pos ? Memory::ReadFloat32(pos + 0x34) : 0.0f;  // a player's lies above all others, past 12
         heads[marker.head].push_back({marker.control, racers > 12 && own <= 12.0f ? 12.0f - 1.2f * float(marker.place) / float(racers) : own});
+    }
+    for (size_t head = 0; teams && head < heads.size(); ++head) {  // all rims, then the heads: each at its racer's depth
+        for (const uint32_t part : {1u, 2u}) if (!heads[head].empty()) DrawMapCopies(ctx, sources[head], heads[head], part);
     }
     for (size_t head = 0; head < heads.size(); ++head) {
         if (heads[head].empty()) continue;
@@ -372,12 +386,13 @@ extern "C" void ChildDrawOrder_ControlGroupUpdate_805c28d8(CpuContext* ctx) {
         projection.Prepare();
     }
     const uint32_t rd = Memory::Read32(0x809BD728), children = Memory::Read32(group);
+    const bool teams = MapTeams();
     std::vector<uint8_t> drawn(MapHeadCount());
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t control = Memory::Read32(children + 4 * i);
         // keep the local player, start line and each batch's source layout live
         if (projection.karts && i && i + 1 < count && !Memory::Read8(control + 0x80)) {
-            const uint32_t head = MapHeadOf(rd, i);
+            const uint32_t head = MapHeadOf(rd, i, teams);
             if (head < drawn.size() && !MarkerHit(control)) {
                 if (drawn[head] && ((layoutFrame + i) & 15) && projection.Position(control, i)) continue;
                 drawn[head] = 1;

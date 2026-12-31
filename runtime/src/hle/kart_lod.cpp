@@ -133,6 +133,11 @@ void KartLod_OnLoadKartArchive(CpuContext* ctx) {
     }
 }
 
+// A racer who wears a skin (base_skins.cpp): the function above does not run for that one.
+void KartLod_KeepFullDetail(uint32_t racer) {
+    if (racer < KartLod_Racers) g_lowDetail[racer] = false;
+}
+
 // Kart::BRRESHandle::__ct(this, ?, ghost, racer): the merged kart for a low-detail racer.
 extern "C" void KartBRRESHandle_ct_80576b3c(CpuContext* ctx) {
     const uint32_t handle = ctx->gpr[3];
@@ -219,6 +224,7 @@ extern "C" void DriverController_CreateModelDirectors_807d21f8(CpuContext* ctx) 
     const uint32_t handle = ctx->gpr[6];
     if (Memory::IsObjectRam(handle)) {
         const uint32_t racer = WideBytes::Read(handle + KartLod_HandleRacer);
+        BaseSkins::OnCreateDriver(ctx->gpr[3], racer);
         if ((racer < KartLod_Racers && g_lowDetail[racer] && !BaseSkins::FullDriver(racer)) || BaseSkins::LightDriver(racer)) Memory::Write8(ctx->gpr[3] + KartLod_DriverCpuModel, 1);
     }
     MKW_GUEST_NEXT(807D21F8)(ctx);

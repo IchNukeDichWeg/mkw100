@@ -126,7 +126,7 @@ $form.CancelButton = $close
 
 function Get-Codes { if ($state.List) { @($state.List.codes) } else { @() } }
 function Show-Count {
-    $count = @(Get-Codes | Where-Object { $state.Ticked[$_.id] }).Count
+    $count = $state.Ticked.Count  # asked for every row, so no walk over the codes
     $build.Enabled = $count -gt 0
     $form.Text = "MKW100: Gecko codes ($count ticked)"
 }
@@ -324,6 +324,7 @@ function Use-Names([string]$File) {
     if (!(Open-List $state.Path)) { return }
     if (@(Get-Codes | Where-Object { $_.nameless }).Count -lt $nameless) { Save-Names; return }
     if ($previous) { $own.lists[$state.Path] = $previous } else { $own.lists.Remove($state.Path) }
+    [void](Open-List $state.Path)  # the rows as the earlier list has them again: their ids are what gets written
     $details.Text = "No code of $File is in $($state.Path). Is it the same list, for the same game?`r`n" + $details.Text
 }
 $openFile.Add_Click({

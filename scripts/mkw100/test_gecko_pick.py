@@ -1,7 +1,9 @@
 """Tests of gecko_pick.py with made-up codes: python -m unittest test_gecko_pick (in this folder)."""
 
 import ast
+import json
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -162,6 +164,25 @@ class GctTest(unittest.TestCase):
         out = self.folder / "picked" / "my-codes.txt"
         pick.write_list(codes, {pick.code_id(codes[0].lines)}, out)
         self.assertIn("$Mine", out.read_text(encoding="utf-8"))
+
+    def test_an_own_name_can_be_taken_away_again(self):
+        codes = self.read()
+        part = pick.code_id(codes[0].lines)
+        listed = codes[0].name
+        pick.give_own_names(codes, {part: "Mine"})
+        out = self.folder / "picked" / "my-codes.txt"
+        pick.write_list(codes, {part}, out)
+        again = self.read(gecko.read_codes([out], self.fail))
+        pick.give_own_names(again, {})
+        self.assertEqual((again[0].name, again[0].listed_name), (listed, listed))
+
+    def test_a_file_name_that_is_not_printable(self):
+        odd = self.folder / "My\u00a0codes.gct"
+        self.gct.rename(odd)
+        out = self.folder / "list.json"
+        subprocess.run([sys.executable, pick.__file__, "list", "--codes", str(odd), "--out", str(out)], check=True, capture_output=True)
+        rows = json.loads(out.read_text(encoding="utf-8"))
+        self.assertEqual(rows["gct"], [rows["codes"][0]["source"]])
 
     def test_what_a_piece_changes(self):
         game = gecko.load_game(None, None, [])

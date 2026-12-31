@@ -5,7 +5,8 @@ plus the research commit). Nothing here is on main and nothing is pushed. The pl
 measurements behind it are in [past-255.md](past-255.md).
 
 The build raises the base game's cap to 1024 racers (`PlayerSlots::kMaxPlayers`). Up to 255 racers
-it behaves exactly like main: the 12- and 255-racer reference races give main's hashes.
+it behaves exactly like main: the 12- and 255-racer reference races give main's hashes. (Since 30.12 the
+start on the road grid differs from 13 racers on, see "Smaller fields" below.)
 
 ## Reference races on the real start grid (28.12)
 
@@ -16,6 +17,8 @@ With `MKW100_TEST_ROAD_GRID=1`, items on, the lists `real` of the test scripts; 
 |---|---|---|
 | 24 | `01df1ad64e7f9a07` / `2c5d83b4003d20fe` | `5975894e70475877` / `8389517d00ed9b76` |
 | 255 | `a7d203cea9b171a6` / `d7b191d57df5e5e1` | `e8f6ef001f8c48bc` / `eeee4ac84a7328e0` |
+
+These are from before the start fix for 13 racers and more ("Smaller fields" below), which changes both rows.
 
 All hashes further down come from the old test grid (karts past the first places all on one spot) unless they say otherwise.
 
@@ -423,6 +426,30 @@ neighbouring rows where they stand close together (0.6 of the usual spacing on D
 last: the CPUs next to the player at the very back kept point 0. They get theirs now. This changes results
 past 255 racers; `MKW100_TEST_START_SKIP12=1` leaves them out again, to compare with older ones.
 
+**Smaller fields (30.12).** The route point ahead and the first goals (`SetGoals`, below) were only for races past 255 racers. The road
+grid of a smaller field reaches round bends too, and there every CPU drove straight at point 0. Now both apply from 13 racers on when the
+race has the road grid, which every race with a player in it has. Racers put back in the first 600 frames, 255 racers, one run each, Mac
+M5 Pro, headless, `MKW100_TEST_ROAD_GRID=1 MKW100_TEST_START_WINDOW=600 --lockstep`:
+
+| Course | Before | Now |
+|---|---|---|
+| Wario's Gold Mine (0x07) | 58 | 27 |
+| Rainbow Road (0x0D) | 72 | 31 |
+| Bowser's Castle (0x0C) | 1 | 1 |
+| GBA Bowser Castle 3 (0x1E) | 8 | 4 |
+| Luigi Circuit (0x08) | 0 | 0 |
+| Wario's Gold Mine, karts pass through each other (`MKW100_TEST_FAR_PAIRS=1`) | 41 | 0 |
+| Rainbow Road, karts pass through each other | 35 | 0 |
+
+So nobody drives off the road at the start by themselves any more on these two courses; those who still fall are pushed. Over the first
+1200 frames the gain is small (Wario's Gold Mine 168 to 152, Rainbow Road 173 to 159): many are pushed off at the next bend instead.
+On all 32 tracks together (31.12, based on 1.2.0, the same options) 325 racers were put back before and 286 now. Besides those two tracks
+GBA Shy Guy Beach gains (16 to 2). SNES Ghost Valley 2 is a little worse: 26, 43, 72 and 63 before and 27, 51, 70 and 90 now with 120,
+200, 240 and 255 racers. Nobody falls there when karts pass through each other, before or now.
+Results of 13 to 255 racers on the road grid change with this, so in an online race everyone needs the same version. The block grid of
+CPU-driven test races and races of up to 12 stay as they were. `MKW100_TEST_NO_START_ROUTE=1` with `MKW100_TEST_START_STRAIGHT=1` gives
+the start as before, to compare.
+
 ## The start grid of 10240 on every course (23.12)
 
 A grid test: `MKW100_TEST_GRID_FOR=10240` lays out the grid of a 10240-racer field and puts a smaller field on
@@ -788,7 +815,7 @@ the award ceremony.
 
 The road grid (`start_grid.cpp`) lays rows back along the CPU route, measures each row's road with
 the checkpoint quads, the fall-boundary AREAs and the course collision (`CourseMgr::IsColliding`
-0x8078F500), and stands karts on the floor found. Past 255 racers each CPU takes its slot's route
+0x8078F500), and stands karts on the floor found. Past 255 racers (since 30.12 from 13 on) each CPU takes its slot's route
 point and `ENPTController::Init` runs again (`start_route.cpp`). 1024 racers, Luigi Circuit: 0
 start respawns (52 before). Rainbow Road still loses most far-back karts over the edge after the
 start, at 200 racers too; not solved. (Since 23.12 none is off the road before GO, see "Rainbow Road with a big field".)

@@ -7,14 +7,19 @@
 // back, round the last bends, and those CPUs first drove across the infield towards point 0, then
 // turned round once they noticed (seen at 1024 racers on Luigi Circuit).
 //
-// Here, past 255 racers, the trackers are recorded as the game sets them up, and while the race
-// has not started (Raceinfo stage below 2: karts stand on the grid) each CPU's +8 is set to the
+// Here, on the road grid from 13 racers on and on every grid past 255, the trackers are recorded as
+// the game sets them up, and while the race has not started (Raceinfo stage below 2: karts stand on the
+// grid) each CPU's +8 is set to the
 // route point ahead of its kart: the nearest point, or the next one along the route (ENPH) when the
 // kart already stands past the nearest. ENPTController::Init (0x8073C644) works out the rest of
 // the tracker from +8 (the points before and after it, the target position and its offset) right
 // after the start point is set, so a new +8 alone left those on point 0 and the CPUs still drove
 // straight at it (play-test 21.12.2026): Init runs again with its own arguments (r4, f1, recorded
-// below) whenever +8 changes. Up to 255 racers nothing changes.
+// below) whenever +8 changes. Up to 12 racers, and on the block grid up to 255, nothing changes.
+//
+// Until 30.12.2026 this was for races past 255 racers only. The road grid of a smaller field reaches round bends too: of 255
+// racers on Wario's Gold Mine 58 drove or were pushed off the road at the start, 27 with this. With karts that pass through
+// each other (MKW100_TEST_FAR_PAIRS=1), so that nobody is pushed, it was 41 and 0 (racers-1024.md, "Smaller fields").
 //
 // Init's f1 is how far to the side of the route the CPU drives. The game takes it from the grid column
 // (start place modulo 3: left, middle, right of the route, a share of the point's width). In a grid as
@@ -45,6 +50,7 @@
 namespace start_route {
 
 constexpr uint32_t kRacedata = 0x809BD728;     // scenario at +0x20: count (wbyte) at +0x24
+constexpr uint32_t kGameMode = 0xB70;          // Racedata: this race's mode
 constexpr uint32_t kKartManager = 0x809C18F8;  // Kart::Manager*: KartPlayer** at +0x20
 constexpr uint32_t kKmpManager = 0x809BD6E8;   // KMP::Manager*: ENPH at +0xC, ENPT at +0x10
 constexpr uint32_t kTrackerPoint = 0x8;        // u8: the ENPT point the CPU drives to
@@ -160,13 +166,17 @@ MKW_SAVE_STATE(g_route, g_chosen);
 extern "C" void StartRoute_SetStart_8073c5f8(CpuContext* ctx) {
     const uint32_t tracker = ctx->gpr[3], racer = ctx->gpr[4];
     MKW_GUEST_NEXT(8073C5F8)(ctx);
-    if (WideBytes::Enabled() && !start_route::Off()) start_route::g_trackers[racer] = tracker;
+    if (start_route::Off()) return;
+    start_route::g_trackers[racer] = tracker;
+    // A new race sets its trackers up: nothing chosen for the last one counts any more. One left before GO never came to
+    // stage 2, and the next one's Raceinfo can be at the same address.
+    start_route::g_setFor = 0;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8073C5F8, StartRoute_SetStart_8073c5f8, "StartRoute_SetStart_8073c5f8");
 
 // AI::ENPTController::Init(tracker r3, u8 r4, float f1).
 extern "C" void StartRoute_Init_8073c644(CpuContext* ctx) {
-    if (WideBytes::Enabled() && !start_route::Off()) start_route::g_initArgs[ctx->gpr[3]] = {ctx->gpr[4], ctx->fpr[1].d};
+    if (!start_route::Off()) start_route::g_initArgs[ctx->gpr[3]] = {ctx->gpr[4], ctx->fpr[1].d};
     MKW_GUEST_NEXT(8073C644)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8073C644, StartRoute_Init_8073c644, "StartRoute_Init_8073c644");
@@ -174,7 +184,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8073C644, StartRoute_Init_8073c644, "StartRoute_Ini
 namespace StartRoute {
 void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     namespace sr = start_route;
-    if (!WideBytes::Enabled() || sr::g_trackers.empty()) return;
+    if (sr::g_trackers.empty()) return;
     const uint32_t stage = Memory::Read32(raceinfo + 0x28);
     if (stage >= sr::kStageRace) {
         // Racing: the next race records its own trackers (this race's are freed with its scene).
@@ -187,13 +197,19 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     const uint32_t racedata = Memory::Read32(sr::kRacedata);
     if (!sr::Ram(racedata)) return;
     const uint32_t racers = WideBytes::Read(racedata + 0x24);
-    if (racers <= 0xFF) return;
+    if (racers <= 12) return;
+    if (racers <= 0xFF) {
+        // A battle has no road grid, but OnRoad still tells of the last race that had one.
+        const uint32_t mode = Memory::Read32(racedata + sr::kGameMode);
+        const bool battle = mode == 3 || mode == 9 || mode == 10;  // offline, public, private
+        if (battle || !StartGrid::OnRoad()) return;
+    }
     if (sr::g_setFor != raceinfo) {
         sr::g_route = sr::Route{};
         if (!sr::LoadRoute(sr::g_route)) return;
         sr::g_chosen.assign(racers, 0xFFFF);
         sr::g_setFor = raceinfo;
-        RT_LOGF("start-route", "past 255 racers: %zu route trackers, %zu route points\n", sr::g_trackers.size(),
+        RT_LOGF("start-route", "%zu route trackers, %zu route points\n", sr::g_trackers.size(),
                 sr::g_route.x.size());
     }
     uint32_t moved = 0, unchanged = 0, badTracker = 0, noPosition = 0, reinit = 0;
@@ -204,8 +220,12 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     static const uint32_t skipped = std::getenv("MKW100_TEST_START_SKIP12") ? 12 : 0;
     // MKW100_TEST_START_COLUMNS: the game's offset, to compare.
     static const bool lanes = std::getenv("MKW100_TEST_START_COLUMNS") == nullptr;
-    for (const auto& [racer, tracker] : sr::g_trackers) {
-        if (racer < skipped || racer >= racers) continue;
+    // Init below draws from the race's random numbers, so the order counts. From the last racer to the first: that is how
+    // libc++'s unordered_map gave them (Windows and Mac) when this went through the map itself; another library may not.
+    for (uint32_t racer = racers; racer-- > skipped;) {
+        const auto found = sr::g_trackers.find(racer);
+        if (found == sr::g_trackers.end()) continue;
+        const uint32_t tracker = found->second;
         if (!sr::Ram(tracker) || Memory::Read32(tracker + 0x30) != racer) { ++badTracker; continue; }
         // Chosen again every frame: the karts stand on the grid only once the intro has placed them
         // (on the first frames of the scene every CPU's point ahead was point 0).

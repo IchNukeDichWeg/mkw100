@@ -4,6 +4,23 @@ A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races:
 
 **What is new:** [CHANGELOG.md](CHANGELOG.md). F10 shows which version you have.
 
+![10,240 racers at the start of Luigi Circuit](docs/mkw100/pictures/start-10240.jpg)
+
+10,240 racers at the start of Luigi Circuit. A race this big runs in slow motion; [these sizes run well](#more-than-255-racers-experimental).
+
+<table>
+<tr>
+<td align="center" valign="top" width="33%"><a href="docs/mkw100/pictures/countdown-10240.jpg"><img src="docs/mkw100/pictures/countdown-10240.jpg" alt="In 1,513th place of 10,240"></a><br>In 1,513th place of 10,240</td>
+<td align="center" valign="top" width="33%"><a href="docs/mkw100/pictures/coconut-mall-1000.jpg"><img src="docs/mkw100/pictures/coconut-mall-1000.jpg" alt="1,000 racers on Coconut Mall"></a><br>1,000 racers on Coconut Mall</td>
+<td align="center" valign="top" width="33%"><a href="docs/mkw100/pictures/marios-against-luigis.jpg"><img src="docs/mkw100/pictures/marios-against-luigis.jpg" alt="1,000 Marios against 1,000 Luigis"></a><br>1,000 Marios against 1,000 Luigis</td>
+</tr>
+<tr>
+<td align="center" valign="top" width="33%"><a href="docs/mkw100/pictures/balloon-battle-160.jpg"><img src="docs/mkw100/pictures/balloon-battle-160.jpg" alt="Balloon battle with 160 racers"></a><br>Balloon battle with 160 racers</td>
+<td align="center" valign="top" width="33%"><a href="docs/mkw100/pictures/results-miis.jpg"><img src="docs/mkw100/pictures/results-miis.jpg" alt="Results of a race against Miis"></a><br>Results of a race against Miis</td>
+<td align="center" valign="top" width="33%"><a href="docs/mkw100/pictures/f10-menu.jpg"><img src="docs/mkw100/pictures/f10-menu.jpg" alt="The F10 menu"></a><br>The F10 menu</td>
+</tr>
+</table>
+
 ## What it does
 
 - **VS race**: 1 to 255 racers. Set the count in the new **Racers** row on the VS rules page, or in F10 → Race. Both also go [past 255](#more-than-255-racers-experimental).

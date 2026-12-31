@@ -1366,7 +1366,7 @@ bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t racer
         }
         // MKW100_TEST_START_STRAIGHT: every CPU straight for the route point ahead, to compare
         // (MKW100_TEST_START_COLUMNS, start_route.cpp, too).
-        if (builtOk && GuidedStart(racers) && std::getenv("MKW100_TEST_START_STRAIGHT") == nullptr &&
+        if (builtOk && racers > kGridKarts && std::getenv("MKW100_TEST_START_STRAIGHT") == nullptr &&
             std::getenv("MKW100_TEST_START_COLUMNS") == nullptr) {
             SetGoals(ctx, slots);
         }

@@ -144,7 +144,7 @@ for ($slot = 0; $slot -lt $Clients; ++$slot) {
     Copy-Item -LiteralPath $SeedNand -Destination $nand -Recurse
     $text = [regex]::Replace($configText, '(?m)^nand_root\s*=.*$', ('nand_root = "' + $nand.Replace('\', '/') + '"'))
     if ($Laps -gt 0) { $text = Set-LocalVs $text 'laps' "$Laps" }
-    if ($Render30) { $text = Set-LocalVs $text 'render_30fps' 'true' }
+    if ($Render30) { $text = Set-LocalVs $text 'half_pictures_from' '13' }
     [IO.File]::WriteAllText((Join-Path $dir 'UserData/Config.toml'), $text, [Text.UTF8Encoding]::new($false))
 
     $human = $Human -and $slot -eq 0

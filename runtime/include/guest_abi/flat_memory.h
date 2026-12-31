@@ -1,6 +1,7 @@
 #pragma once
 
 // Flat 4 GiB guest address space constants used by translated accesses; see guest_flat_memory.h.
+#include "guest_abi/flat_write_policy.h"
 #include <cstddef>
 #include <cstdint>
 
@@ -43,17 +44,44 @@ inline constexpr uintptr_t kFixedFlatGuestBase = 0x0000'0010'0000'0000ull;
 // accesses must use the checked Memory::* path.
 // Windows user mode and x86-64 always use a 4 KiB base page, so those builds
 // fold this to a compile-time false: it appears in every flat access and must
-// not become a hot-path load. Only AArch64, where the page size is a kernel
-// configuration (4/16/64 KiB), has to probe it at runtime.
+// not become a hot-path load. Apple silicon folds it to true for the same
+// reason. Only AArch64 Linux, where the page size is a kernel configuration
+// (4/16/64 KiB), has to probe it at runtime.
 #if defined(_WIN32) || defined(__x86_64__)
 #define MKW_GUEST_FLAT_FIXED_PAGE_SIZE 1
 #endif
 
+// D-form accesses (`base + d`, d a signed 16-bit displacement) may skip the 32-bit wrap of
+// base + d and address host base + zext(base) + sext(d) directly, which lets the host compiler fold
+// d into the addressing mode. The two differ only when base + d wraps past 0 or 2^32, and then by
+// exactly 4 GiB, so guest_flat_memory.cpp maps a kFlatWrapGuardSize alias on each side of the
+// reservation that behaves exactly as the guest block it wraps onto: guest 0xFFFF0000.. below the
+// base and guest 0x00000000.. above base + 4 GiB. Only the Windows x86-64 mapping provides those
+// aliases; every other host wraps in 32 bits as before.
+#if defined(_WIN32) && defined(__x86_64__)
+inline constexpr bool kFlatFoldsDisplacement = true;
+#else
+inline constexpr bool kFlatFoldsDisplacement = false;
+#endif
+inline constexpr uint64_t kFlatWrapGuardSize = 0x10000;  // one allocation granule, covers |d| <= 32 KiB + 8
+
 #if defined(MKW_GUEST_FLAT_FIXED_PAGE_SIZE)
 inline constexpr bool RequiresCheckedAccess() noexcept { return false; }
+#elif defined(__APPLE__) && defined(__aarch64__)
+// Always 16 KiB pages.
+inline constexpr bool RequiresCheckedAccess() noexcept { return true; }
 #else
+#define MKW_GUEST_FLAT_ASKS_PAGE_SIZE 1
 extern bool g_requiresCheckedAccess;
 inline bool RequiresCheckedAccess() noexcept { return g_requiresCheckedAccess; }
 #endif
+
+// The checked path is the only one here, so it is worth its room at every access.
+#if defined(MKW_GUEST_FLAT_ASKS_PAGE_SIZE)
+inline constexpr bool kAlwaysChecked = false;
+#else
+inline constexpr bool kAlwaysChecked = RequiresCheckedAccess();
+#endif
+#undef MKW_GUEST_FLAT_ASKS_PAGE_SIZE
 
 } // namespace GuestFlat

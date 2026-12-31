@@ -42,6 +42,9 @@ std::filesystem::path VoiceFolder();
 std::string VoiceOf(uint32_t racer);
 
 uint32_t HeadPicture(CpuContext* ctx, uint32_t racer);
+// Which of the dealt heads the racer's is, from 1 to HeadGroups(); 0: the game's own (child_draw_order.cpp draws equal ones together).
+uint32_t HeadGroup(uint32_t racer);
+uint32_t HeadGroups();
 void OnNewScene();
 
 // With :all, the racer wears a skin with the light driver model (kart_lod.cpp).
@@ -50,8 +53,8 @@ bool FullDriver(uint32_t racer);  // one whose light driver is faulty in the fil
 extern uint32_t g_resultRacer;  // whose results row is being filled (netplay.cpp)
 extern uint32_t g_showPicture;  // what MiiGroup::GetMiiTexObj gives while a head is set, 0 otherwise (mii_racers.cpp)
 
-// The "CPU character skins" choice on the VS settings page.
-void DrawSetting();
+// "Custom characters" in the F10 menu (settings_menu.h).
+void BindSettings();
 
 } // namespace BaseSkins
 

@@ -1,5 +1,6 @@
 #include "hle/race_studio.h"
 #include "save_state.h"
+#include "settings_menu.h"
 
 #include "abi_bridge.h"
 #include "boot_race.h"
@@ -397,6 +398,20 @@ void RaceStudio::HandleKey(uint32_t scancode, bool down) {
     if (scancode == SDL_SCANCODE_C) { g_drives = !ComputerDrives(); return; }
     if (scancode == SDL_SCANCODE_0) { g_repeat = (g_repeat + 1) % kRepeats; return; }
     for (const StudioChoice& c : kChoices) if (c.key != 0 && c.key == scancode) StudioSet(c.id);
+}
+
+// What of it is worth having before a race, in F10's Recording. Like the panel's, these are not saved.
+void RaceStudio::BindSettings() {
+    SettingsMenu::Bind("studio.drives", {.get = [] { return ComputerDrives() ? 1 : 0; }, .set = [](int to) { g_drives = to; }, .live = [] { return !BootRace::CpuDriven(); },
+                                         .note = [] { return std::string(BootRace::CpuDriven() ? "This race was started with the game's own computer driver." : ""); }});
+    SettingsMenu::Bind("studio.look_often", {.get = [] { return g_lookOften ? 1 : 0; }, .set = [](int to) { g_lookOften = to != 0; }});
+    SettingsMenu::Bind("studio.camera", {.get = [] { return TvCamera::Current(); }, .set = [](int to) { TvCamera::Set(to); }, .high = TvCamera::kViews - 1});
+    SettingsMenu::Bind("studio.camera.leader", {.shown = [] { return TvCamera::Current() == TvCamera::kLeader; }, .draw = [](float) { TvCamera::DrawSettings(); }});
+    SettingsMenu::Bind("studio.panel", {.set = [](int) {
+        g_panel = true;
+        SettingsMenu::Hide();
+    }});
+    RaceDisplay::BindSettings();
 }
 
 void RaceStudio::DrawPanel() {

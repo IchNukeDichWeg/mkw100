@@ -3,14 +3,20 @@
 // order; anywhere else they run as before. Functions with a native wrapper of their own do the same there.
 
 #include "abi_bridge.h"
+#include "guest_abi/access_trace.h"
 #include "guest_function_imports.h"
 #include "kart_workers.h"
 #include "memory.h"
+#include "start_grid.h"
 #include "guest_abi/wide_bytes.h"
 #include "runtime_log.h"
 
 #include <atomic>
 #include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <utility>
+#include <vector>
 
 namespace {
 // MKW100_TEST_BOOSTS (cpu_way.cpp): each time a kart starts or ends a boost effect on racer 0, which kart it was. The kart is found
@@ -36,6 +42,9 @@ void KartGateWho(const CpuContext* ctx, const char* what) {
 }
 } // namespace
 
+bool EffectsOrder_Hidden(uint32_t holder);
+bool FarCpu_MutedKart(uint32_t actor);
+
 extern "C" void KartGate_RandomNextFloatLimited_805556a8(CpuContext* ctx) {
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(805556A8)(ctx);
@@ -49,6 +58,7 @@ extern "C" void KartGate_EffectsItemVan_8068d5e8(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x8068D5E8, KartGate_EffectsItemVan_8068d5e8, "KartGate_EffectsItemVan_8068d5e8");
 
 extern "C" void KartGate_EffectsBoostA_806a3948(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     KartGateWho(ctx, "boost effect A");
     MKW_GUEST_NEXT(806A3948)(ctx);
@@ -56,6 +66,7 @@ extern "C" void KartGate_EffectsBoostA_806a3948(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x806A3948, KartGate_EffectsBoostA_806a3948, "KartGate_EffectsBoostA_806a3948");
 
 extern "C" void KartGate_EffectsBoostB_806a3ac4(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     KartGateWho(ctx, "boost effect B");
     MKW_GUEST_NEXT(806A3AC4)(ctx);
@@ -63,6 +74,7 @@ extern "C" void KartGate_EffectsBoostB_806a3ac4(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x806A3AC4, KartGate_EffectsBoostB_806a3ac4, "KartGate_EffectsBoostB_806a3ac4");
 
 extern "C" void KartGate_EffectsHit_806a65ec(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806A65EC)(ctx);
 }
@@ -87,12 +99,14 @@ extern "C" void KartGate_EffectsMegaC_806aa988(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x806AA988, KartGate_EffectsMegaC_806aa988, "KartGate_EffectsMegaC_806aa988");
 
 extern "C" void KartGate_EffectsOutOfCourse_806ab6b0(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806AB6B0)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806AB6B0, KartGate_EffectsOutOfCourse_806ab6b0, "KartGate_EffectsOutOfCourse_806ab6b0");
 
 extern "C" void KartGate_EffectsWater_806ab8a0(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806AB8A0)(ctx);
 }
@@ -118,6 +132,7 @@ extern "C" void KartGate_EffectsRespawnBoost_806b2964(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x806B2964, KartGate_EffectsRespawnBoost_806b2964, "KartGate_EffectsRespawnBoost_806b2964");
 
 extern "C" void KartGate_EffectsBoostEnd_806b2dac(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     KartGateWho(ctx, "boost effect end");
     MKW_GUEST_NEXT(806B2DAC)(ctx);
@@ -143,12 +158,16 @@ extern "C" void KartGate_SoundStart_807082d8(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x807082D8, KartGate_SoundStart_807082d8, "KartGate_SoundStart_807082d8");
 
 extern "C" void KartGate_SoundGround_80708b44(CpuContext* ctx) {
+    // apply the guest's early exits before waiting for shared audio.
+    if (KartWorkers::CurrentThread() >= 0 && (ctx->gpr[4] > 7 ||
+        (!Memory::Read8(ctx->gpr[3] + 0xE0) && Memory::Read32(0x809C26AC) - 0x32u > 2))) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(80708B44)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80708B44, KartGate_SoundGround_80708b44, "KartGate_SoundGround_80708b44");
 
 extern "C" void KartGate_SoundBoost_80708bac(CpuContext* ctx) {
+    if (KartWorkers::CurrentThread() >= 0 && FarCpu_MutedKart(ctx->gpr[3])) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(80708BAC)(ctx);
 }
@@ -209,6 +228,10 @@ extern "C" void KartGate_VoiceA_80865050(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x80865050, KartGate_VoiceA_80865050, "KartGate_VoiceA_80865050");
 
 extern "C" void KartGate_VoiceB_80865138(CpuContext* ctx) {
+    if (KartWorkers::CurrentThread() >= 0 && !Memory::Read8(ctx->gpr[3] + 0x6FA)) {
+        ctx->gpr[3] = 0;
+        return;
+    }
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(80865138)(ctx);
 }
@@ -329,34 +352,361 @@ extern "C" void KartGate_PassCloud_8079a578(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8079A578, KartGate_PassCloud_8079a578, "KartGate_PassCloud_8079a578");
 
-// ObjectsKCLMgr's collision questions (r3 manager, r7 what is known from the last one) first ask the drivable course part the kart is
-// on already. The ones near it come from EntityManager::GetNextObjectKCL, which waits by itself.
-static void KartGate_CoursePart(CpuContext* ctx) {
-    if (KartWorkers::CurrentThread() < 0 || Memory::Read16(ctx->gpr[3] + 4) == 0 || ctx->gpr[7] == 0) return;
-    const uint32_t known = Memory::Read32(ctx->gpr[7] + 0x58);
-    if (known != 0 && (Memory::Read32(known) & 0x100) != 0 && Memory::Read32(known + 4) != 0) KartWorkers::WaitForEarlier();
+// The course's moving floors (ObjectsKCLMgr). What they share between karts, all in a floor's own memory:
+//  - its place: a question (r3 manager) works out where the floor is in the frame it is asked about, notes that in the floor and goes on
+//    from there. The karts of a loop all ask about the same frame, so any of them may do it, one at a time;
+//  - its lists of the triangles near a kart: every kart makes its own before its questions (UpdateKCL), over the last kart's. Here each
+//    kart's are kept and laid back into the floor when that kart asks again.
+// So one kart at a time has a floor, but in any order. Until 30.12.2026 each kart at a floor waited for all karts before it.
+namespace {
+constexpr uint32_t kFloorMgr = 0x809C4310;  // ObjectsKCLMgr*: u16 count +4, array +8
+constexpr int kMaxControllers = 4;
+// A floor's controllers (ObjectKCLController*), by its class (vtable) or else by what the class makes its lists with (vtable +0xE0).
+// These are all the game's functions that call ObjectKCLController::Update; classes with another one there have no lists.
+// `end`: of what working out its place can change in the floor (from kFloorFrom on), never past the object.
+constexpr struct { uint32_t is, end, controllers[kMaxControllers]; } kFloorKinds[] = {
+    {0x808D5150, 0x16C, {0xAC, 0x16C, 0x170, 0x174}},  // a VolcanoPiece that puts its +0x174 to +0xAC once it falls
+    {0x808044C0, 0x16C, {0xAC, 0x16C, 0x170}},         // VolcanoPiece
+    {0x808135F4, 0x158, {0xAC, 0x150, 0x154}},         // moving walks
+    {0x806807E8, 0x104, {0xAC}},                       // ObjectExternKCL, most floors
+    {0x80802D98, 0x104, {0xAC}},
+    {0x8086BB34, 0x104, {0xAC}},                       // the roulette wheel
+};
+constexpr uint32_t kPlaceSize = 0x68;       // of a controller: its matrices and scale; its lists' KCLController* is at +0
+constexpr uint32_t kControllerSize = 0x74;  // with the way it moves in this frame
+constexpr uint32_t kListsSize = 0x2A4;      // KCLController
+constexpr uint32_t kFloorFrom = 0x2C, kFloorMostEnd = 0x16C;
+constexpr uint32_t kFloorUnit = 0x24, kUnitFlags = 0xC;  // its entry in the EntityManager: a VolcanoPiece takes itself out of the searches
+
+struct Floor {
+    KartWorkers::Turn turn;  // all below is for its holder
+    uint32_t address = 0;
+    uint32_t end = 0;        // kFloorKinds
+    int count = 0;           // of controllers
+    uint32_t controllers[kMaxControllers] = {}, lists[kMaxControllers] = {};
+    bool placed = false, scaled = false;  // a question of this loop has worked it out, or would find it as it is
+    std::vector<uint32_t> karts;          // those that made lists, in no order, and their lists. Entry 0: none, before the loop
+    std::vector<uint8_t> kept;
+    size_t inside = 0, last = 0;          // whose lists are in the floor; the highest kart's
+
+    void Copy(size_t entry, bool out) {
+        const size_t each = size_t(count) * kListsSize;
+        if (kept.size() < (entry + 1) * each) kept.resize(2 * (entry + 1) * each);
+        for (int i = 0; i < count; ++i) {
+            uint8_t* const mine = kept.data() + entry * each + size_t(i) * kListsSize;
+            uint8_t* const floor = Memory::GetPointer(lists[i], kListsSize);
+            std::memcpy(out ? mine : floor, out ? floor : mine, kListsSize);
+        }
+    }
+    void LayIn(size_t entry) {
+        if (inside == entry) return;
+        Copy(inside, true);
+        Copy(entry, false);
+        inside = entry;
+    }
+    size_t Add(uint32_t kart) {
+        const size_t entry = karts.size();
+        karts.push_back(kart);
+        if (last == 0 || kart > karts[last]) last = entry;
+        // The same start for all, so that no result depends on which thread came first.
+        LayIn(0);
+        Copy(0, true);
+        inside = entry;
+        return entry;
+    }
+};
+std::deque<Floor> g_floors;
+// Per kart, only for the thread that runs it: the floors it made lists of in this loop, and which entry they are there.
+std::vector<std::vector<std::pair<Floor*, size_t>>> g_kartFloors;
+
+Floor* FindFloor(uint32_t address) {
+    for (Floor& f : g_floors) if (f.address == address) return &f;
+    return nullptr;
 }
 
-extern "C" void KartGate_CoursePart_8081be48(CpuContext* ctx) {
-    KartGate_CoursePart(ctx);
+size_t EntryOf(const Floor& f, uint32_t kart) {  // 0: none
+    for (const auto& [floor, entry] : g_kartFloors[kart]) if (floor == &f) return entry;
+    return 0;
+}
+
+// One kart at a time has a floor. The recorder of what karts share (kart_access_trace.cpp) has to know.
+void TakeFloor(Floor& f) {
+    KartWorkers::TakeTurn(f.turn);
+    if constexpr (!AccessTrace::kEnabled) return;
+    std::pair<uint32_t, uint32_t> memory[1 + 2 * kMaxControllers] = {{f.address, f.end}};
+    int count = 1;
+    for (int i = 0; i < f.count; ++i) {
+        memory[count++] = {f.controllers[i], kControllerSize};
+        memory[count++] = {f.lists[i], kListsSize};
+    }
+    AccessTrace::KartHolds(memory, count);
+}
+void LeaveFloor() {
+    KartWorkers::EndTurn();
+    if constexpr (AccessTrace::kEnabled) AccessTrace::KartHolds(nullptr, 0);
+}
+
+// The running kart is about to ask `f`. A kart that made no lists of it in this loop finds those of the last kart that did: only that
+// one has to wait for all karts before it.
+void AskFloor(Floor& f) {
+    if (f.count == 0) { KartWorkers::WaitForEarlier(); return; }  // of a class not above: in the game's order, as before
+    TakeFloor(f);
+    const uint32_t kart = KartWorkers::CurrentKart();
+    size_t entry = EntryOf(f, kart);
+    if (entry == 0) {
+        KartWorkers::WaitForEarlier();
+        for (size_t i = 1; i < f.karts.size(); ++i) {
+            if (f.karts[i] < kart && (entry == 0 || f.karts[i] > f.karts[entry])) entry = i;
+        }
+    }
+    f.LayIn(entry);
+}
+
+// The running kart is about to make its lists of `f` (UpdateKCL), where the last question left the floor. In the game's order the first
+// karts of a frame still find a floor that moves where it was a frame ago, the ones from the first question on where it is now. So a kart
+// before which nobody has asked yet waits for the earlier ones, to see whether one of them does.
+void ListFloor(Floor& f) {
+    if (f.count == 0) { KartWorkers::WaitForEarlier(); return; }
+    TakeFloor(f);
+    if (!f.placed || !f.scaled) KartWorkers::WaitForEarlier();
+    const uint32_t kart = KartWorkers::CurrentKart();
+    if (const size_t entry = EntryOf(f, kart); entry != 0) f.LayIn(entry);
+    else g_kartFloors[kart].push_back({&f, f.Add(kart)});
+}
+
+thread_local int t_floorQuestions = 0;
+thread_local bool t_listsFloors = false;
+
+struct FloorQuestion {
+    explicit FloorQuestion(const CpuContext* ctx, bool knownFirst) {
+        ++t_floorQuestions;
+        if (!knownFirst || KartWorkers::CurrentThread() < 0 || Memory::Read16(ctx->gpr[3] + 4) == 0 || ctx->gpr[7] == 0) return;
+        const uint32_t known = Memory::Read32(ctx->gpr[7] + 0x58);
+        if (known == 0 || (Memory::Read32(known) & 0x100) == 0) return;
+        const uint32_t floor = Memory::Read32(known + 4);
+        if (Floor* f = FindFloor(floor)) AskFloor(*f);
+        else if (floor != 0) KartWorkers::WaitForEarlier();
+    }
+    ~FloorQuestion() {
+        if (--t_floorQuestions == 0) LeaveFloor();
+    }
+};
+
+// After a question worked something out.
+void NoteFloor(uint32_t address, bool Floor::*what) {
+    if (KartWorkers::CurrentThread() < 0) return;
+    if (Floor* f = FindFloor(address)) f->*what = true;
+}
+
+// Would a question find the floor where it is already? Asks it, looks and puts everything back.
+void LookWhetherItMoves(CpuContext* ctx, Floor& f) {
+    uint8_t floor[kFloorMostEnd - kFloorFrom], before[kMaxControllers][kControllerSize];
+    const uint32_t size = f.end - kFloorFrom, unit = Memory::Read32(f.address + kFloorUnit);
+    uint8_t* const at = Memory::GetPointer(f.address + kFloorFrom, size);
+    std::memcpy(floor, at, size);
+    const uint32_t flags = unit != 0 ? Memory::Read32(unit + kUnitFlags) : 0;
+    for (int i = 0; i < f.count; ++i) std::memcpy(before[i], Memory::GetPointer(f.controllers[i], kControllerSize), kControllerSize);
+    const auto same = [&] {
+        for (int i = 0; i < f.count; ++i) if (std::memcmp(before[i], Memory::GetPointer(f.controllers[i], kPlaceSize), kPlaceSize) != 0) return false;
+        return true;
+    };
+    const CpuContext start = *ctx;
+    bool* const found[] = {&f.placed, &f.scaled};
+    for (const uint32_t function : {0x120u, 0x124u}) {
+        ctx->gpr[3] = f.address;
+        ctx->gpr[4] = 0;  // frames back
+        InvokeIndirectCpu(Memory::Read32(Memory::Read32(f.address) + function), ctx);
+        *found[function == 0x124u] = same();
+        *ctx = start;
+        for (int i = 0; i < f.count; ++i) std::memcpy(Memory::GetPointer(f.controllers[i], kControllerSize), before[i], kControllerSize);
+        std::memcpy(at, floor, size);
+        if (unit != 0) Memory::Write32(unit + kUnitFlags, flags);
+    }
+}
+}  // namespace
+
+// From kart_loops.cpp, around a loop on several threads.
+void KartGates_BeginFloors(CpuContext* ctx, uint32_t karts) {
+    const uint32_t manager = Memory::Read32(kFloorMgr), floors = Memory::IsObjectRam(manager) ? Memory::Read32(manager + 8) : 0;
+    const uint32_t count = Memory::IsObjectRam(floors) ? Memory::Read16(manager + 4) : 0;
+    if (g_floors.size() != count) g_floors.clear(), g_floors.resize(count);
+    g_kartFloors.resize(karts);
+    for (auto& k : g_kartFloors) k.clear();
+    for (uint32_t i = 0; i < count; ++i) {
+        Floor& f = g_floors[i];
+        f.address = Memory::Read32(floors + 4 * i);
+        f.end = 0;
+        f.count = 0;
+        f.karts.assign(1, 0);
+        f.inside = f.last = 0;
+        const uint32_t vtable = Memory::Read32(f.address), makes = Memory::Read32(vtable + 0xE0);
+        for (const auto& kind : kFloorKinds) {
+            if (kind.is != vtable && kind.is != makes) continue;
+            f.end = kind.end;
+            for (const uint32_t field : kind.controllers) {
+                const uint32_t controller = field != 0 ? Memory::Read32(f.address + field) : 0;
+                if (controller == 0) continue;
+                f.controllers[f.count] = controller;
+                f.lists[f.count++] = Memory::Read32(controller);
+            }
+            break;
+        }
+        if (f.count != 0) LookWhetherItMoves(ctx, f);
+    }
+}
+// A floor is left with the lists of the last kart that made some.
+void KartGates_EndFloors() {
+    for (Floor& f : g_floors) f.LayIn(f.last);
+}
+
+// A floor works out its place (vtable +0x120) and its scale (+0x124): the functions of all classes above.
+extern "C" void KartGate_FloorPlace_8081ad6c(CpuContext* ctx) {
+    const uint32_t floor = ctx->gpr[3];
+    MKW_GUEST_NEXT(8081AD6C)(ctx);
+    NoteFloor(floor, &Floor::placed);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081AD6C, KartGate_FloorPlace_8081ad6c, "KartGate_FloorPlace_8081ad6c");
+
+extern "C" void KartGate_FloorPlace_80812850(CpuContext* ctx) {
+    const uint32_t floor = ctx->gpr[3];
+    MKW_GUEST_NEXT(80812850)(ctx);
+    NoteFloor(floor, &Floor::placed);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80812850, KartGate_FloorPlace_80812850, "KartGate_FloorPlace_80812850");
+
+extern "C" void KartGate_FloorPlace_80818334(CpuContext* ctx) {
+    const uint32_t floor = ctx->gpr[3];
+    MKW_GUEST_NEXT(80818334)(ctx);
+    NoteFloor(floor, &Floor::placed);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80818334, KartGate_FloorPlace_80818334, "KartGate_FloorPlace_80818334");
+
+extern "C" void KartGate_FloorScale_8081af28(CpuContext* ctx) {
+    const uint32_t floor = ctx->gpr[3];
+    MKW_GUEST_NEXT(8081AF28)(ctx);
+    NoteFloor(floor, &Floor::scaled);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081AF28, KartGate_FloorScale_8081af28, "KartGate_FloorScale_8081af28");
+
+extern "C" void KartGate_FloorScale_80818674(CpuContext* ctx) {
+    const uint32_t floor = ctx->gpr[3];
+    MKW_GUEST_NEXT(80818674)(ctx);
+    NoteFloor(floor, &Floor::scaled);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80818674, KartGate_FloorScale_80818674, "KartGate_FloorScale_80818674");
+
+// ObjectsKCLMgr::UpdateKCL: goes through the floors near the kart, and each makes its lists.
+extern "C" void KartGate_ListFloors_8081b7cc(CpuContext* ctx) {
+    t_listsFloors = true;
+    MKW_GUEST_NEXT(8081B7CC)(ctx);
+    t_listsFloors = false;
+    LeaveFloor();
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081B7CC, KartGate_ListFloors_8081b7cc, "KartGate_ListFloors_8081b7cc");
+
+// From entity_manager.cpp: the running kart has found a floor near it and goes on to it, in a question or in UpdateKCL. Nothing else
+// looks for floors.
+void KartGates_FoundFloor(uint32_t address) {
+    if (KartWorkers::CurrentThread() < 0) return;
+    Floor* const f = FindFloor(address);
+    if (f == nullptr) { KartWorkers::WaitForEarlier(); return; }  // not one of the manager's
+    if (t_listsFloors) ListFloor(*f);
+    else AskFloor(*f);
+}
+
+extern "C" void KartGate_Floor_8081b870(CpuContext* ctx) {
+    const FloorQuestion question(ctx, false);
+    MKW_GUEST_NEXT(8081B870)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081B870, KartGate_Floor_8081b870, "KartGate_Floor_8081b870");
+
+extern "C" void KartGate_Floor_8081b940(CpuContext* ctx) {
+    const FloorQuestion question(ctx, false);
+    MKW_GUEST_NEXT(8081B940)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081B940, KartGate_Floor_8081b940, "KartGate_Floor_8081b940");
+
+extern "C" void KartGate_Floor_8081ba10(CpuContext* ctx) {
+    const FloorQuestion question(ctx, true);
+    MKW_GUEST_NEXT(8081BA10)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081BA10, KartGate_Floor_8081ba10, "KartGate_Floor_8081ba10");
+
+extern "C" void KartGate_Floor_8081bb54(CpuContext* ctx) {
+    const FloorQuestion question(ctx, true);
+    MKW_GUEST_NEXT(8081BB54)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081BB54, KartGate_Floor_8081bb54, "KartGate_Floor_8081bb54");
+
+extern "C" void KartGate_Floor_8081bc98(CpuContext* ctx) {
+    const FloorQuestion question(ctx, false);
+    MKW_GUEST_NEXT(8081BC98)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081BC98, KartGate_Floor_8081bc98, "KartGate_Floor_8081bc98");
+
+extern "C" void KartGate_Floor_8081bd70(CpuContext* ctx) {
+    const FloorQuestion question(ctx, false);
+    MKW_GUEST_NEXT(8081BD70)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081BD70, KartGate_Floor_8081bd70, "KartGate_Floor_8081bd70");
+
+extern "C" void KartGate_Floor_8081be48(CpuContext* ctx) {
+    if (StartGrid::OnlyCourseFloor()) { ctx->gpr[3] = 0; return; }  // what it answers on a course without moving floors
+    const FloorQuestion question(ctx, true);
     MKW_GUEST_NEXT(8081BE48)(ctx);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x8081BE48, KartGate_CoursePart_8081be48, "KartGate_CoursePart_8081be48");
+REGISTER_NATIVE_WRAPPER_AS(0x8081BE48, KartGate_Floor_8081be48, "KartGate_Floor_8081be48");
 
-extern "C" void KartGate_CoursePart_8081bfa0(CpuContext* ctx) {
-    KartGate_CoursePart(ctx);
+extern "C" void KartGate_Floor_8081bfa0(CpuContext* ctx) {
+    const FloorQuestion question(ctx, true);
     MKW_GUEST_NEXT(8081BFA0)(ctx);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x8081BFA0, KartGate_CoursePart_8081bfa0, "KartGate_CoursePart_8081bfa0");
+REGISTER_NATIVE_WRAPPER_AS(0x8081BFA0, KartGate_Floor_8081bfa0, "KartGate_Floor_8081bfa0");
 
-extern "C" void KartGate_CoursePart_8081c7c8(CpuContext* ctx) {
-    KartGate_CoursePart(ctx);
+extern "C" void KartGate_Floor_8081c0f8(CpuContext* ctx) {
+    const FloorQuestion question(ctx, false);
+    MKW_GUEST_NEXT(8081C0F8)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081C0F8, KartGate_Floor_8081c0f8, "KartGate_Floor_8081c0f8");
+
+extern "C" void KartGate_Floor_8081c1e8(CpuContext* ctx) {
+    const FloorQuestion question(ctx, false);
+    MKW_GUEST_NEXT(8081C1E8)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081C1E8, KartGate_Floor_8081c1e8, "KartGate_Floor_8081c1e8");
+
+extern "C" void KartGate_Floor_8081c2d8(CpuContext* ctx) {
+    const FloorQuestion question(ctx, true);
+    MKW_GUEST_NEXT(8081C2D8)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081C2D8, KartGate_Floor_8081c2d8, "KartGate_Floor_8081c2d8");
+
+extern "C" void KartGate_Floor_8081c43c(CpuContext* ctx) {
+    const FloorQuestion question(ctx, true);
+    MKW_GUEST_NEXT(8081C43C)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081C43C, KartGate_Floor_8081c43c, "KartGate_Floor_8081c43c");
+
+extern "C" void KartGate_Floor_8081c5a0(CpuContext* ctx) {
+    const FloorQuestion question(ctx, false);
+    MKW_GUEST_NEXT(8081C5A0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081C5A0, KartGate_Floor_8081c5a0, "KartGate_Floor_8081c5a0");
+
+extern "C" void KartGate_Floor_8081c6b4(CpuContext* ctx) {
+    const FloorQuestion question(ctx, false);
+    MKW_GUEST_NEXT(8081C6B4)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8081C6B4, KartGate_Floor_8081c6b4, "KartGate_Floor_8081c6b4");
+
+extern "C" void KartGate_Floor_8081c7c8(CpuContext* ctx) {
+    const FloorQuestion question(ctx, true);
     MKW_GUEST_NEXT(8081C7C8)(ctx);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x8081C7C8, KartGate_CoursePart_8081c7c8, "KartGate_CoursePart_8081c7c8");
+REGISTER_NATIVE_WRAPPER_AS(0x8081C7C8, KartGate_Floor_8081c7c8, "KartGate_Floor_8081c7c8");
 
-extern "C" void KartGate_CoursePart_8081c958(CpuContext* ctx) {
-    KartGate_CoursePart(ctx);
+extern "C" void KartGate_Floor_8081c958(CpuContext* ctx) {
+    const FloorQuestion question(ctx, true);
     MKW_GUEST_NEXT(8081C958)(ctx);
 }
-REGISTER_NATIVE_WRAPPER_AS(0x8081C958, KartGate_CoursePart_8081c958, "KartGate_CoursePart_8081c958");
+REGISTER_NATIVE_WRAPPER_AS(0x8081C958, KartGate_Floor_8081c958, "KartGate_Floor_8081c958");

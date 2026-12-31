@@ -168,6 +168,7 @@ struct State {
     std::vector<uint8_t> order;   // lap crossings of this round
     std::vector<uint32_t> plan;   // knockouts per round (lap)
     bool resolvePending = false;  // a new round began with racers already past its line
+    MKW_SAVE_STATE_FIELDS(on, mgr, n, usual, active, crossed, lastLap, order, plan, resolvePending)
 };
 State s;
 MKW_SAVE_STATE(s);
@@ -552,6 +553,7 @@ struct State {
     std::vector<uint8_t> previous;      // balloons last frame
     std::vector<uint16_t> poweredLoss;  // race frame of the last star / bullet / mega balloon loss
     std::vector<uint8_t> stealLock;     // [gaining * n + losing]: frames a mushroom steal is locked
+    MKW_SAVE_STATE_FIELDS(mgr, n, eliminations, previous, poweredLoss, stealLock)
 };
 State r;
 MKW_SAVE_STATE(r);

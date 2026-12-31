@@ -1,4 +1,5 @@
 #include "fiber_manager.h"
+#include "fiber_state.h"
 #include "memory.h"
 #include "abi_bridge.h"
 #include "hle_stubs.h"
@@ -16,6 +17,8 @@ void OS_HLE_RestoreInterruptMirror(bool enabled) noexcept;
 #include <iostream>
 #include <iomanip>
 #include <sstream>
+#include <string>
+#include <utility>
 
 namespace Fiber {
 
@@ -31,6 +34,8 @@ bool GuestFiberManager::s_initialized = false;
 uint64_t GuestFiberManager::s_threadChanges = 0;
 
 namespace {
+constexpr size_t kHostStackSize = 1024 * 1024;  // of a guest thread, see CreateGuestFiber
+
 void SwitchKeepingAmbientContext(void* target) {
     CpuContext* const ambient = TryGetCpuContext();
     const uint32_t fpControl = MkwGetHostFpControl();
@@ -304,7 +309,6 @@ bool GuestFiberManager::CreateGuestFiber(uint32_t guestThreadAddr, uint32_t entr
     // it can exhaust the guarded coroutine stack as unrelated host work (such
     // as a window resize) adds a little more nesting. Keep enough headroom for
     // those chains while the guest stack remains separately bounded.
-    constexpr size_t kHostStackSize = 1024 * 1024;
     gf.fiber = HostContext::Create(kHostStackSize, FiberProc,
                                    reinterpret_cast<void*>(static_cast<uintptr_t>(guestThreadAddr)));
     
@@ -668,6 +672,137 @@ void GuestFiberManager::SaveStatePut() {
 void GuestFiberManager::SaveStateDrop() {
     g_keptFibers.clear();
     g_keptFibers.shrink_to_fit();
+}
+
+namespace {
+// Contexts for the threads of a file, by guest thread, until SaveStatePutIn.
+struct MadeRoom {
+    void* context = nullptr;
+    bool ours = false;  // made for it, the thread has none here
+};
+std::unordered_map<uint32_t, MadeRoom> g_madeRoom;
+
+void DropRoom() {
+    for (const auto& [thread, room] : g_madeRoom) {
+        if (room.ours) HostContext::Destroy(room.context);
+    }
+    g_madeRoom.clear();
+}
+
+// Its stack, and the context itself: code that began a thread may still have its handle at hand.
+void AddThreadPlaces(std::vector<HostContext::Place>& places, uint32_t thread, void* context, const void* mainTop) {
+    HostContext::Place place = HostContext::StackOf(context);
+    // Of the main thread's the part below `mainTop`. What is above moves on its own, see SaveState_Run.
+    if (mainTop != nullptr) place.size = reinterpret_cast<uintptr_t>(mainTop) - place.from;
+    place.name = "stack " + std::to_string(thread);
+    places.push_back(std::move(place));
+    places.push_back({"context " + std::to_string(thread), reinterpret_cast<uintptr_t>(context), 1, 0});
+}
+} // namespace
+
+bool GuestFiberManager::SaveStateTakeOut(const void* mainTop, GuestThreadsKept& out, std::vector<HostContext::Place>& places) {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    out = {};
+    for (const auto& [address, fiber] : s_fibers) {
+        GuestThreadsKept::Thread& thread = out.threads.emplace_back();
+        thread.address = address;
+        thread.fiber = fiber;
+        const auto generation = s_threadGenerations.find(address);
+        thread.generation = generation != s_threadGenerations.end() ? generation->second : 0;
+        if (fiber.fiber == nullptr || fiber.terminated) continue;
+        const void* const top = fiber.isSchedulerFiber ? mainTop : nullptr;
+        if (!HostContext::Copy(fiber.fiber, top, thread.stack)) return false;
+        thread.hasStack = true;
+        AddThreadPlaces(places, address, fiber.fiber, top);
+    }
+    out.current = s_currentGuestThread;
+    out.pendingRetraces = g_viRetracePendingCount;
+    out.nextGeneration = s_nextThreadGeneration;
+    return true;
+}
+
+const char* GuestFiberManager::SaveStateMakeRoom(const GuestThreadsKept& kept, const void* mainTop, std::vector<HostContext::Place>& places) {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    DropRoom();
+    const char* why = nullptr;
+    bool hasMain = false;
+    for (const GuestThreadsKept::Thread& thread : kept.threads) {
+        if (!thread.hasStack) continue;
+        const auto here = s_fibers.find(thread.address);
+        const bool main = thread.fiber.isSchedulerFiber;
+        if (main) {
+            if (here == s_fibers.end() || !here->second.isSchedulerFiber) why = "the game's main thread is another one";
+            hasMain = true;
+        }
+        if (why != nullptr) break;
+        MadeRoom room;
+        if (here != s_fibers.end() && here->second.fiber != nullptr && here->second.isSchedulerFiber == main) {
+            room.context = here->second.fiber;
+        } else {
+            room.context = HostContext::Create(kHostStackSize, FiberProc, reinterpret_cast<void*>(static_cast<uintptr_t>(thread.address)));
+            room.ours = true;
+        }
+        if (room.context == nullptr) {
+            why = "not enough memory";
+            break;
+        }
+        g_madeRoom[thread.address] = room;
+        AddThreadPlaces(places, thread.address, room.context, main ? mainTop : nullptr);
+        // The main thread runs right now, so what is known of its stack is from its last turn: the caller has made sure of the room.
+        if (!main && !HostContext::CanPutMoved(thread.stack, room.context, nullptr)) {
+            why = "the threads look different";
+            break;
+        }
+    }
+    if (why == nullptr && !hasMain) why = "the game's main thread is missing";
+    if (why != nullptr) DropRoom();
+    return why;
+}
+
+bool GuestFiberManager::SaveStateFitsMain(const GuestThreadsKept& kept, const void* mainTop) {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    for (const GuestThreadsKept::Thread& thread : kept.threads) {
+        const auto room = g_madeRoom.find(thread.address);
+        if (thread.hasStack && thread.fiber.isSchedulerFiber) {
+            return room != g_madeRoom.end() && HostContext::CanPutMoved(thread.stack, room->second.context, mainTop);
+        }
+    }
+    return false;
+}
+
+void GuestFiberManager::SaveStateDropRoom() {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    DropRoom();
+}
+
+void GuestFiberManager::SaveStatePutIn(const GuestThreadsKept& kept, const void* mainTop, const std::vector<HostContext::Move>& moves) {
+    std::lock_guard<std::mutex> lock(s_mutex);
+    std::unordered_map<uint32_t, GuestFiber> fibers;
+    s_threadGenerations.clear();
+    for (const GuestThreadsKept::Thread& thread : kept.threads) {
+        GuestFiber fiber = thread.fiber;
+        fiber.fiber = nullptr;
+        if (const auto room = g_madeRoom.find(thread.address); thread.hasStack && room != g_madeRoom.end()) {
+            fiber.fiber = room->second.context;
+            HostContext::PutMoved(thread.stack, fiber.fiber, fiber.isSchedulerFiber ? mainTop : nullptr, moves);
+            room->second.ours = false;
+        }
+        fibers.emplace(thread.address, fiber);
+        if (thread.generation != 0) s_threadGenerations.emplace(thread.address, thread.generation);
+    }
+    // Threads that the state does not have.
+    for (const auto& [address, fiber] : s_fibers) {
+        const auto now = fibers.find(address);
+        if (fiber.fiber != nullptr && !fiber.isSchedulerFiber && (now == fibers.end() || now->second.fiber != fiber.fiber)) {
+            HostContext::Destroy(fiber.fiber);
+        }
+    }
+    s_fibers = std::move(fibers);
+    s_currentGuestThread = kept.current;
+    g_viRetracePendingCount = kept.pendingRetraces;
+    s_nextThreadGeneration = kept.nextGeneration;
+    ++s_threadChanges;  // a state in memory from before this does not fit any more
+    DropRoom();
 }
 
 bool GuestFiberManager::RegisterMainThreadAsFiber(uint32_t guestThreadAddr, CpuContext* cpu) {

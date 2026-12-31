@@ -1,11 +1,35 @@
 #pragma once
-#include <string_view>
+#include <algorithm>
 #include <cstdint>
+#include <cstdlib>
+#include <string_view>
 #include <vector>
 struct CpuContext;
 namespace LocalVs {
 void Initialize();
-void DrawSettings();
+// Offline races of this many racers and more, of the normal game and with one player, take the shortcuts patchzyy made for the largest ones.
+// 256: measured 30.12.2026 on Luigi Circuit, real grid: 384 racers 42 -> 60 steps a second, 504 racers 26 -> 54. A race of up to 255 stays
+// step for step what it is without them.
+inline constexpr uint32_t kLargeField = 256;
+// The number that counts. Tests: MKW100_TEST_LARGE_FIELD=<13 or more> takes them from another one on, to find where they begin to pay.
+// Never with 12 racers. Pictures (half_pictures_from), far looks and the crowd's rule have numbers of their own.
+inline uint32_t LargeFieldFrom() {
+    static const uint32_t from = [] {
+        const char* const text = std::getenv("MKW100_TEST_LARGE_FIELD");
+        return text != nullptr ? uint32_t(std::max(std::atoi(text), 13)) : kLargeField;
+    }();
+    return from;
+}
+bool LargeField();
+// Whether a race of so many needs racer numbers past a byte (guest_abi/wide_bytes.h). The shared kart archives, without which karts
+// cannot be drawn together, come with them, so a lower start needs them too.
+inline bool NeedsWideBytes(uint32_t racers) { return racers > 0xFF || (LargeFieldFrom() <= 0xFF && racers >= LargeFieldFrom()); }
+bool HideNames();  // no names above the racers in this race ([local_vs] big_race_names)
+bool SimulationOnlyTick();
+// From this many racers on only every second picture is drawn, the race itself the same (F10, Screen and sound, Advanced;
+// [local_vs] half_pictures_from, 0 never). The default is here only.
+inline constexpr int kHalfPicturesFrom = 0;  // never
+void BindSettings();  // for the F10 menu (settings_menu.h): these, and those of the files that only have a few
 void DrawHud();
 void TestItems(CpuContext* ctx, uint32_t raceinfo);
 // F10 "Finish race / battle now" and MKW100_TEST_FINISH, polled every race frame.
@@ -16,12 +40,16 @@ void FinishRace(CpuContext* ctx, uint32_t ms);
 bool ParseEndAfterFirst(std::string_view arg);
 // Adaptive frame skip past 12 racers: 30 FPS rendering while the race cannot keep 60, every race frame.
 void AdaptiveFramerate(CpuContext* ctx);
+// As a frame begins: one that is late does not wait for the next retrace.
+void LateFrame(CpuContext* ctx);
 // The running race at half rendering rate (on) or as AdaptiveFramerate has it (off), for a netplay
 // watcher catching up (netplay.cpp). ctx null: only lets AdaptiveFramerate decide again.
 void ForceHalfRate(CpuContext* ctx, bool on);
 void PrepareRace(uint32_t racedata);
 // After RaceConfig::InitRace: past 12 racers in GP, every racer's start position from the cup standings.
 void AfterInitRace(uint32_t racedata);
+// Raceinfo was built: the position counters' first pictures (rank_icons.cpp) are composed while the race loads.
+void ExpectStartPlaces(uint32_t raceinfo);
 bool UnlocksEnabled();
 // The menu series whose CPU roster is dealt (1, 2, ...; 0 before the first). Direct-boot races keep 0.
 uint32_t SeriesId();
@@ -59,6 +87,9 @@ uint32_t LocalPlayers();
 uint32_t SectionLocalPlayers();
 // [local_vs] speedometer (F10): the race HUD speedometer (hud_speedometer.cpp; ImGui in mod products).
 bool SpeedometerEnabled();
+// [local_vs] warnings (F10): which items coming from behind get the icon and the beep (shell_warning.cpp).
+enum class Warnings : uint32_t { All, Nearest, OnlyBlue };
+Warnings ItemWarnings();
 void SetDesiredCount(int count);
 // Retro Rewind KO past 12 (rr_ko_modes.cpp): the series goes on with these racers of the last race,
 // in this order (the menu scenario was compacted the same way).
@@ -79,6 +110,7 @@ ItemsOut CurrentItemsOut();
 std::vector<uint32_t> PlayerCharacters();  // of the human racers, 1 to 4, as the menus have them
 bool CarefulCpus();  // computer racers fall off and get stuck less (cpu_way.cpp)
 void CarefulCpusThisRun();  // --race-careful-cpus
+bool PlainMap();    // every head on the minimap drawn on its own, as the game does ([local_vs] plain_map)
 bool PlaceSound();  // the sound when a player's place changes, in any race (rank_sound_pitch.cpp)
 void SetBootLaps(int laps);  // --race-laps, for this run only
 // The results after the race roll by themselves from your place up to the winner ([local_vs] results_scroll, F10; --race-results=scroll for
@@ -86,6 +118,7 @@ void SetBootLaps(int laps);  // --race-laps, for this run only
 void ScrollResultsThisRun();
 void NewRaceResults();
 bool ResultsStillScroll();
+void HideListDpad(uint32_t holder);  // a pad was updated: its D-pad moves the results list, not a pack's names and times
 // The run's --race-laps (0: none) and --race-very-hard / --race-impossible tier (0: none), and back to
 // none (netplay applies the host's instead).
 int BootLaps();

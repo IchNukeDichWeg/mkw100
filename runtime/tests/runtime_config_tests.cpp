@@ -4,6 +4,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace {
 bool Require(bool value, const char* message) {
@@ -34,6 +35,78 @@ bool SetsOffset(const std::string& original, const char* message) {
 } // namespace
 
 int main() {
+    for (const auto* text : {"[paths]\ndvd_root = \"D:\\Games\\DATA\"\n",
+                             "[paths]\nnand_root = \"D:\\Games\\NAND\"\n",
+#if defined(_WIN32)
+                             "[paths]\nnand_root = \"D:\\nand\"\n",
+                             "[paths]\ndvd_root = \"D:\\test\"\n",
+#endif
+                             "paths = { retro_rewind_root = 123 }\n", "[paths.retro_rewind_root]\n",
+                             "[paths]\ndvd_root = 'a'\ndvd_root = 'b'\n",
+                             "[paths]\ndvd_root = 1\n", "paths = false\n", "[[paths]]\n"}) {
+        std::istringstream input(text);
+        const auto config = RuntimeConfigFile::ParseConfig(input, "portable/Config.toml");
+        if (!Require(config.loadError.find("portable/Config.toml") != std::string::npos &&
+                         config.loadError.find("line ") != std::string::npos &&
+                         config.loadError.find("column ") != std::string::npos,
+                     "config error did not identify the file and location")) return 1;
+    }
+    {
+        std::istringstream input("[paths]\ndvd_root = \"D:\\\\Games\\\\DATA\"\nnand_root = 'D:\\Games\\NAND'\n");
+        const auto config = RuntimeConfigFile::ParseConfig(input);
+        if (!Require(config.loadError.empty() && config.dvdRoot == "D:\\Games\\DATA" &&
+                         config.nandRoot == "D:\\Games\\NAND", "valid Windows paths were rejected")) return 1;
+    }
+    for (const auto* text : {"", "[video]\nshow_fps = false\n", "[paths]\nnand_root = 'missing'\n"}) {
+        std::istringstream input(text);
+        const auto config = RuntimeConfigFile::ParseConfig(input);
+        if (!Require(config.loadError.empty() && !config.dvdRoot, "missing path treated as bad TOML")) return 1;
+    }
+    {
+        std::istringstream input("[video]\nframe_interpolation_fps = 240\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "interp240.toml");
+        if (!Require(config.frameInterpolationFps == std::optional<uint32_t>{240u},
+                     "240 FPS frame interpolation setting was not loaded")) return 1;
+    }
+    for (const uint32_t fps : {0u, 1u, 61u, 75u, 144u, 165u, 270u, 300u, 360u, 1000u}) {
+        std::istringstream input("[video]\nframe_interpolation_fps = " + std::to_string(fps) + "\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "interp_high.toml");
+        if (!Require(config.frameInterpolationFps == std::optional<uint32_t>{fps},
+                     "frame interpolation setting was not loaded")) return 1;
+    }
+    for (const uint32_t ahead : {0u, 50u, 100u, 101u}) {
+        std::istringstream input("[video]\nframe_interpolation_ahead = " + std::to_string(ahead) + "\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "interp_ahead.toml");
+        if (!Require(config.frameInterpolationAhead == (ahead <= 100 ? std::optional<uint32_t>{ahead} : std::nullopt),
+                     "how far pictures are ahead was not loaded, or too much was accepted")) return 1;
+    }
+    for (const uint32_t fps : {2u, 30u, 60u, 1001u}) {
+        // No more than the game's own rate, or absurd.
+        std::istringstream input("[video]\nframe_interpolation_fps = " + std::to_string(fps) + "\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "interp_bad.toml");
+        if (!Require(!config.frameInterpolationFps, "unsupported frame interpolation rate was accepted")) return 1;
+    }
+    {
+        std::istringstream input("[video]\ndebug_overlay = true\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "debug_overlay.toml");
+        if (!Require(config.debugOverlay == std::optional<bool>{true}, "debug overlay setting was not loaded")) return 1;
+    }
+    {
+        std::istringstream input("[video]\ndebug_overlay = \"yes\"\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "debug_overlay_bad.toml");
+        if (!Require(!config.debugOverlay, "invalid debug overlay setting was accepted")) return 1;
+    }
+    {
+        std::istringstream input("[video]\ndebug_options = true\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "debug_options.toml");
+        if (!Require(config.debugOptions == std::optional<bool>{true}, "debug options flag was not loaded")) return 1;
+    }
+    {
+        // Hidden by default: the flag is absent unless hand-edited in.
+        std::istringstream input("[video]\ndebug_overlay = true\n");
+        const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "debug_options_absent.toml");
+        if (!Require(!config.debugOptions, "debug options flag appeared without being set")) return 1;
+    }
     {
         std::istringstream input("[video]\nmetalfx_spatial_upscaling = true\n");
         const RuntimeUserConfig config = RuntimeConfigFile::ParseConfig(input, "enabled.toml");
@@ -190,5 +263,31 @@ int main() {
                      RuntimeConfigFile::PortControllerButtonKey(4, 0).empty() &&
                      RuntimeConfigFile::PortControllerButtonKey(0, 12).empty(),
                  "per-port button key layout is wrong")) return 1;
+    {
+        // Changed defaults: old defaults go once, choices and everything else stay.
+        std::vector<std::string> changed;
+        const auto text = RuntimeConfigFile::CarryOverText("[local_vs]\nplayers = 150\nscoring = \"classic_spread\"\ncrowd = \"push\"\n"
+                                                           "[chaos]\nall_land = 0\nitem_rain = 10\n", &changed);
+        if (!Require(text && changed == std::vector<std::string>{"local_vs.scoring", "chaos.all_land"}, "old defaults were not taken out")) return 1;
+        const auto root = toml::parse_str<toml::ordered_type_config>(*text);
+        const auto& vs = root.at("local_vs").as_table();
+        const auto& chaos = root.at("chaos").as_table();
+        if (!Require(!vs.contains("scoring") && vs.at("players").as_integer() == 150 && vs.at("crowd").as_string() == "push" &&
+                         !chaos.contains("all_land") && chaos.at("item_rain").as_integer() == 10,
+                     "carrying settings over changed something else")) return 1;
+        if (!Require(!RuntimeConfigFile::CarryOverText(*text), "settings were carried over twice")) return 1;
+        const auto again = RuntimeConfigFile::UpdateSettingText(*text, "local_vs", "scoring", "\"classic_spread\"");
+        if (!Require(again && !RuntimeConfigFile::CarryOverText(*again), "an old value picked again did not stay")) return 1;
+        changed.clear();
+        const auto pictures = RuntimeConfigFile::CarryOverText("[local_vs]\ndefaults_seen = 1\nscoring = \"classic_spread\"\n"
+                                                               "half_pictures_from = 512\nadaptive_30fps = true\n", &changed);
+        if (!Require(pictures && changed == std::vector<std::string>{"local_vs.half_pictures_from", "local_vs.adaptive_30fps"},
+                     "a file from 1.2.0-beta1 did not follow the new picture defaults")) return 1;
+        changed.clear();
+        if (!Require(RuntimeConfigFile::CarryOverText("[local_vs]\ndefaults_seen = 1\nhalf_pictures_from = 300\nadaptive_30fps = false\n", &changed) &&
+                         changed.empty(), "a chosen picture setting did not stay")) return 1;
+        if (!Require(RuntimeConfigFile::CarryOverText("").has_value(), "a file without settings got no mark")) return 1;
+        if (!Require(!RuntimeConfigFile::CarryOverText("[local_vs\n"), "a broken file was not left alone")) return 1;
+    }
     return 0;
 }

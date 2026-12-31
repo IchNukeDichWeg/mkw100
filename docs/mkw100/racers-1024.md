@@ -82,7 +82,7 @@ values are kept beside the game's bytes:
   from that copy (one `EGG::Archive` mount more), and the four functions that free an archive
   (destructor, `ClearAll`, `Unmount`, `ClearArchive`) leave it to the last file still using it.
   With every racer on a different file there are at most about 360 vehicle and character pairs.
-- `clip_info_limit.cpp`: past 255 racers, `ClipInfoMgr` holds 512 + 12 per racer clip infos
+- `clip_info_limit.cpp`: past 12 racers (until 28.12.2026: past 255), `ClipInfoMgr` holds 512 + 12 per racer clip infos
   instead of 512. Every kart (`Kart::Player` +0x6C), every pooled item object (`Item::Obj` +0xA4,
   from each item's `InitSelf`; the pools grow by about 5.5 objects per racer) and every course
   object takes one at setup, and `ClipInfoMgr::Insert` (0x80787AB8) returns null once the 512 are
@@ -263,7 +263,7 @@ showed:
   course without walls, no longer dropped at GO.
 - The results pages ended after 10 seconds, with about 800 of 4096 racers seen. Past 12 racers they
   stay 60 seconds, counted again from each scroll (A still ends them, online keeps the room's clock),
-  and a held stick crosses the whole field in about 20 seconds (`local_vs.cpp`). Checked at 1024 racers
+  and a held stick or D-pad crosses the whole field in about 20 seconds (`local_vs.cpp`). Checked at 1024 racers
   (r1k-hold-w45): last row after 9.4 s of holding, page ended 60 s after the last scroll.
 - 69 and 77 seconds to free the blocks a race leaves in other heaps (1.3 million and 300,000). They
   are freed in one pass down the free list now (`DescendingFree`, `race_heap.cpp`). `MKW100_HEAP_CHECK=1`
@@ -942,16 +942,17 @@ says nothing about the cost there. Always solid instead of Drive through (Crowds
 - Position counter: every place past 12th is composed at run time (`rank_compose.cpp`) from
   `rank_icons/rank_glyphs.bin` (digits and suffixes as 4x ink masks, 1.5 MB), coloured by its share of
   the field (`PaletteFor`; until 25.12 the places to 255th were `rankNNN.tpl` files in green and blue);
-  a worker thread composes the asked place and the 8 either side (about 0.05 s each), or the whole field up
-  to 255 racers, and the counter keeps its icon meanwhile. In a race with thousands of racers a frame takes
-  up to seconds and the place is another one each time, so there the game waits for the picture (at most half
-  a frame's time, 0.3 s). `MKW100_TEST_RANK_ICONS=1` logs how often the counter was late. A picture per place
-  would be 47 KB each. The overlay counter (used when an icon is missing) packed place and count
+  a worker thread composes the asked place. Like the game's own counter, it takes a new place only when it is turned away: one picture is
+  asked for halfway through turning away and goes in at the hidden moment, and until it is ready the counter keeps its icon.
+  If the place has moved on by then, the counter turns again. `MKW100_TEST_RANK_ICONS=1` logs how often the counter was late
+  and what it shows at its first 10 frames of each race. A picture per place
+  would be 47 KB each. The overlay counter (used when a race can have no pictures at all: no glyph file or
+  no memory; while the first picture is being composed the counter is hidden) packed place and count
   into 8 + 24 bits: 1021st of 1024 showed as "253/1027"; it now uses 16 bits each and four-digit
-  widths (`local_vs.cpp`). With `[local_vs] racer_total` (F10, "Show the racer count under your place",
+  widths (`local_vs.cpp`). With `[local_vs] racer_total` (F10, "Racer count under your place",
   off by default) the icon has the racer count under the place, from 13th place on. About 256
   pictures are kept.
-- The sound when your place changes hardly ever stops in a big race. `[local_vs] place_sound = false` (F10, "Play a sound when your
+- The sound when your place changes hardly ever stops in a big race. `[local_vs] place_sound = false` (F10, "Sound when your
   place changes", on by default) turns it off in any race, at once (`rank_sound_pitch.cpp`).
 - The game's sound thread goes before the race and follows the clock. With thousands of karts one of its blocks can take longer than
   the 3 ms it lasts; then the next one is always due and the race never gets a turn again (seen once in a while with 2,048 racers,

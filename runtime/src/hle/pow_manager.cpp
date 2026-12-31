@@ -12,6 +12,8 @@
 // Local-screen animation still uses the original twelve-slot view (local P1 is
 // slot zero). Other modes retain the earlier safety clamp. <=12 is unchanged.
 
+#include "pow_manager.h"
+
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
@@ -49,6 +51,18 @@ void WithClampedCount(CpuContext* ctx, void (*next)(CpuContext*)) {
 }
 
 } // namespace
+
+// PowMgr+0 counts down from 159 with every race frame; the shocks come at 143, 95 and 45 (Item::PowMgr::Update 0x807B22F8), only the
+// last one hits (Kart::Damage::SetPOWParams 0x80567524).
+int32_t PowBlock::FramesUntilSmash(uint32_t racer) {
+    const uint32_t self = Memory::Read32(0x809C3660u);
+    if (!Memory::IsObjectRam(self)) return kNoPow;
+    const int32_t left = static_cast<int32_t>(Memory::Read32(self));
+    if (left <= 0) return kNoPow;
+    const bool expanded = ExpandedSolo();
+    if (racer >= (expanded ? uint32_t(expandedHits.size()) : kPowHitSlots)) return kNoPow;
+    return (expanded ? expandedHits[racer] : Memory::Read8(self + 9 + racer)) != 0 ? left - 45 : kNoPow;
+}
 
 extern "C" void PowMgr_DeployPow_807b1db4(CpuContext* ctx) {
     const uint32_t self=ctx->gpr[3], owner=ctx->gpr[4];

@@ -36,7 +36,7 @@ from values that play well; racers, laps and the rest stay. On the command line 
 fits) and how many of them. The numbers are shares, the field is always full: `Bowser, Daisy` is half and half, `any on Quacker` puts everybody on the Quacker,
 `3 Peach, 1 Funky Kong on Flame Runner` is three to one. You are not counted in, so against 1000 racers it is 999 that are shared out. The kinds are mixed all over the
 start grid; with `, together` at the end each kind stands in one block, the first in front. Vehicles go by the American or the PAL name (Flame Runner is the Bowser Bike).
-For races from the game's menus the same is in F10, VS, "Choose who the computer racers are" (`rivals` under `[local_vs]` in Config.toml), from the next series on:
+For races from the game's menus the same is in F10, Racers, "Choose who the computer racers are" (`rivals` under `[local_vs]` in Config.toml), from the next series on:
 Grand Prix, VS and battle, offline.
 
 **Teams with their own characters and vehicles** (more than 12 racers): put a colour behind each kind, `1000 Mario for red, 1000 Luigi on Mach Bike for green`. The
@@ -93,7 +93,7 @@ In an offline race, while the panel is open or after a start from the window:
 | B | looks back, and ahead again with the next press; held down: looks back until you let go |
 | N | looks back now and then: 2.5 seconds of every 12 |
 | V | the camera: behind you, behind the leader, the biggest crowd, TV |
-| C | a simple driver drives for you, or stops (in a race you started as the driver; it is no match for the game's own) |
+| C | a simple driver drives for you, or stops (in a race you started as the driver; it is no match for the game's own). It dodges POW Blocks |
 
 The panel has the other items too, "Use it at once" (off: the item waits in your slot), and "Karts bump into each other". They use the game's own item
 code: a Bullet Bill waits until the road is under you, nothing is given while you fall. A race with this help is not a clean result.
@@ -130,12 +130,13 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `bullets` | 0 to 5000 | 0 | Bullet Bills at once: item boxes give them until so many racers are in one. 0 is the game's own rule, none while anybody is in one |
 | `everyone` | 0 to 3 | 0 | everybody starts with a star, a mega or a Bullet Bill |
 | `everyone_first` | 0 to 120 s | 0 | the first time this many seconds after GO |
-| `everyone_again` | 0 to 120 s | 0 | and again after so many seconds |
+| `everyone_again` | 0 to 120 s | 0 | and again after so many seconds. With Bullet Bills, a racer who is jammed for 4 seconds goes back with Lakitu |
 | `everyone_who` | 0 to 3 | 0 | who gets it: 0 everybody, 1 the light characters, 2 the medium ones, 3 the heavy ones |
 | `items_every` | 0 to 600 s | 0 | an item for everybody every so many seconds, as from an item box: the roulette spins, with the odds of your place. Nothing for those who still hold one. A big field gets them within one second |
 | `item_rain` | 0 to 60 a second | 0 | items fall round you, or round the racer on camera (not with `--race-same-in-every-view`), from under the ceiling where there is one. Eleven kinds; megas, Golden Mushrooms, Bullet Bills and blue shells are gone once they touch the road, and the first three do nothing to a kart that touches them in the air. `all_land` changes that, and is on by default with more than 12 racers |
 | `all_land` | -1 to 1 | -1 | every item can lie on the road, see below: 0 never, 1 always, -1 with more than 12 racers, so that a race of 12 stays the original's. Not in modded games: Retro Rewind and Item Fever keep their own way |
 | `rain_cloud` | 0, 1 | 0 | item rain has Thunder Clouds too. Only while every item can lie on the road |
+| `rain_power` | 0 to 100% | 20 | how many stars, Mega Mushrooms and Bullet Bills item rain has. 100 is as in 1.1.0, about 26% of all items; 20 is a fifth of that, about 5%. Mushrooms, bananas, shells, fake boxes and Bob-ombs fall instead |
 | `lightning` | 0 to 600 s | 0 | lightning for everybody every so many seconds. The last racer who is not you sends it, so it can hit you; stars and Bullet Bills are safe as always |
 | `lightning_length` | 10 to 2000 % | 100 | how long lightning keeps karts small, also from item boxes. 100 is the game's own time, longest for those in front. Thunder clouds stay as they are |
 | `explosions` | 10 to 2000 % | 100 | Bob-ombs and blue shells: the fireball and what it hits |
@@ -146,9 +147,14 @@ in `[chaos]`. With everything at its normal value the game is not touched: the t
 | `box_rain` | 0 to 10 | 0 | item boxes a second that fall onto the road around you; each stays there for 12 seconds, or until somebody takes it when item boxes do not come back at once |
 | `knockout` | 0 to 600 s | 0 | every so many seconds the racers at the back go out, see below |
 | `knockout_racers` | 0 to 5000 | 0 | how many at a time; 0 is a tenth of the field, which makes ten rounds |
+| `knockout_lap` | 0, 1 | 0 | Lap KO: at the end of each lap the last ones go out, see below. Not in Retro Rewind, which has its own |
+| `knockout_lap_racers` | 0 to 5000 | 0 | how many each lap; 0 fits the field and the laps |
 | `knockout_me` | 0, 1 | 1 | 0: you cannot be sent out before the last knockout |
 | `knockout_fall` | 0, 1 | 0 | elimination: whoever falls off is out, and the last one driving wins. Also together with `knockout`. With `knockout_me:0` you stay in |
 | `knockout_hit` | 0 to 3 | 0 | whoever is hit is out: 1 by anything (items, stars, giants, things on the course) but lightning and POW, 2 only by an explosion, 3 by lightning and POW too, which can end the race at once |
+| `knockout_no_blue` | 0, 1 | 0 | with `knockout_hit`: a blue shell knocks nobody out, neither the leader nor those near its explosion. They still get hit, and a fall after it still counts with `knockout_fall`. Bob-ombs count as before |
+| `knockout_still` | 0 to 120 s | 10 | with `knockout_fall` or `knockout_hit`: whoever stays in one place for so long is out too. Time after a hit or with Lakitu does not count, and a countdown warns you for the last 5 seconds. 0: off |
+| `knockout_players` | 0, 1 | 0 | with any elimination: the race ends 5 seconds after the last player on this screen went out. Those still driving get the places they have then. Not while the computer drives for you |
 | `mega_swap` | 0 to 120 s | 0 | you and the others take turns as giants, that many seconds each, you first: a Mega Mushroom for the one side, half size for the other |
 | `random_hits` | 0, 1 | 0 | every hit does something else |
 | `go` | 0, 1 | 0 | you never stop accelerating |
@@ -160,6 +166,13 @@ laps before that ends the race as usual, so set enough laps; the start window sa
 In split screen with 2 to 4 players, whoever goes out watches the leader on their own part of the screen while the others drive on. Item rain falls near each player still in, in turns, and `knockout_me:0` keeps all of you in.
 Item boxes go by the place among those still in, so the back of what is left gets lightning, stars and Bullet Bills as the back of the whole field did.
 For Grand Prix and VS, offline.
+
+**Lap KO.** The same at the end of each lap: once all the others have driven the lap, those still on it go out, until one is left. The race gets the laps that takes and the lap counter shows them.
+With `knockout_lap_racers:0` the laps you set (F10 or `--race-laps`; Start-Race.cmd always sets them) are shared out evenly; without any, a tenth of the field goes each lap: 12 racers have 6 laps with 2 out,
+150 have 10 with 15, 10,240 have 10 with 1,024. With a number the laps follow from it and the Laps setting does not count: 150 racers at 25 have 6. There are 99 laps at most, so 10,240 racers lose 104 a lap even at 1.
+Whoever is first over the last line has won, and the race ends there. In a very big field the leader can be a whole lap further before a lap is settled; then the last places go at once.
+It goes together with the knockout every so many seconds and with elimination by falls and hits: whatever comes first counts, and with 0 the rest of the field is shared out over the laps that are left. With a number the race can then end before its last lap.
+A player who is out watches the others, or the race ends then (`knockout_players`). `knockout_me:0` works here too.
 
 **Every item on the road** (`all_land`). A racer who is hit drops what it holds. In the game only shells, bananas, mushrooms, stars, fake boxes and Bob-ombs
 stay on the road; now lightning, POW Blocks, Bloopers, Mega and Golden Mushrooms, Bullet Bills and blue shells do too. Whoever drives over one, you or a computer
@@ -194,4 +207,4 @@ Item boxes: `extra_boxes.cpp` adds entries to the track's list of objects before
 series' racers in `local_vs.cpp` for one from the menus.
 
 `MKW100_TEST_STUDIO=<race frame>:<command>,...` works the panel in tests (commands in `race_studio.cpp`). `MKW100_TEST_SHOW=panel` or `=chaos` starts with the
-panel or the Chaos page open, for pictures of them.
+panel or the F10 menu at Chaos open, for pictures of them.

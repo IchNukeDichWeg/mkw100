@@ -10,6 +10,7 @@
 #include "local_vs.h"
 #include "recomp_mod_loader.h"
 #include "runtime_config.h"
+#include "settings_menu.h"
 
 #include <imgui.h>
 
@@ -47,6 +48,8 @@ constexpr int kRandomCourse = -1;
 bool g_open = false;
 bool g_visible = false;
 bool g_loaded = false;
+bool g_inMenu = false;  // drawing in the F10 menu, not in the window
+bool g_menuNoRoom = false;  // the menu's page is open and showed how to host or join
 std::array<char, 16> g_name{};
 int g_character = 0x16;  // Funky Kong
 int g_vehicle = 0x17;    // Flame Runner
@@ -102,11 +105,15 @@ std::string RacerText(uint8_t character, uint8_t vehicle) {
     return std::string(kCharacters[character]) + " / " + kVehicles[vehicle];
 }
 
+// In heights of the text, for the room's own window and the F10 menu, where there may be less room.
+void NetplayWidth(float ems) { ImGui::SetNextItemWidth(g_inMenu ? std::min(ImGui::GetFontSize() * ems, ImGui::GetContentRegionAvail().x * 0.5f) : ImGui::GetFontSize() * ems); }
+void NetplayWrap() { ImGui::PushTextWrapPos(g_inMenu ? 0.0f : ImGui::GetCursorPosX() + ImGui::GetFontSize() * 40.0f); }
+
 void DrawPlayer(const Netplay::PanelState& state) {
     ImGui::TextUnformatted("You");
-    ImGui::SetNextItemWidth(220);
+    NetplayWidth(17);
     ImGui::InputText("Name", g_name.data(), g_name.size());
-    ImGui::SetNextItemWidth(220);
+    NetplayWidth(17);
     if (ImGui::BeginCombo("Character", kCharacters[size_t(g_character)])) {
         for (int i = 0; i < int(kCharacters.size()); ++i) {
             if (ImGui::Selectable(kCharacters[size_t(i)], i == g_character)) {
@@ -117,7 +124,7 @@ void DrawPlayer(const Netplay::PanelState& state) {
         }
         ImGui::EndCombo();
     }
-    ImGui::SetNextItemWidth(220);
+    NetplayWidth(17);
     if (ImGui::BeginCombo("Kart or bike", kVehicles[size_t(g_vehicle)])) {
         for (int i = kCharacterWeight[size_t(g_character)]; i < int(kVehicles.size()); i += 3) {
             if (ImGui::Selectable(kVehicles[size_t(i)], i == g_vehicle)) g_vehicle = i;
@@ -135,23 +142,23 @@ void DrawPlayer(const Netplay::PanelState& state) {
 void DrawHostJoin() {
     if (!ImGui::BeginTabBar("netplay-mode")) return;
     if (ImGui::BeginTabItem("Host a room")) {
-        ImGui::SetNextItemWidth(120);
+        NetplayWidth(10);
         ImGui::InputInt("UDP port", &g_port, 0);
         g_port = std::clamp(g_port, 1024, 65535);
         ImGui::Checkbox("Only this PC (two game windows, for testing)", &g_thisPcOnly);
-        ImGui::SetNextItemWidth(220);
+        NetplayWidth(17);
         ImGui::SliderInt("Input delay (race frames)", &g_delay, 1, 10, "%d", ImGuiSliderFlags_AlwaysClamp);
         ImGui::TextDisabled("The least it is: the room raises it for players far away (their round trips).");
-        ImGui::SetNextItemWidth(220);
+        NetplayWidth(17);
         ImGui::SliderInt("Drop a player holding the race under", &g_slowPercent, 0, 90, g_slowPercent == 0 ? "never" : "%d%% speed",
                          ImGuiSliderFlags_AlwaysClamp);
         if (g_slowPercent > 0) {
-            ImGui::SetNextItemWidth(220);
+            NetplayWidth(17);
             ImGui::SliderInt("for (seconds)", &g_slowSeconds, 10, 120, "%d s", ImGuiSliderFlags_AlwaysClamp);
         }
         ImGui::TextDisabled("Every racer runs at the slowest game's speed. Your own game is never dropped.");
         ImGui::Checkbox("Newcomers watch the race in progress (else they wait for the next)", &g_hostWatching);
-        if (ImGui::Button("Open the room", ImVec2(200, 0))) {
+        if (ImGui::Button("Open the room", ImVec2(ImGui::GetFontSize() * 15.0f, 0))) {
             SavePlayer();
             RuntimeConfigFile::WriteSetting("netplay", "port", std::to_string(g_port));
             RuntimeConfigFile::WriteSetting("netplay", "this_pc_only", g_thisPcOnly ? "true" : "false");
@@ -164,7 +171,7 @@ void DrawHostJoin() {
             Netplay::PanelHost(uint16_t(g_port), g_thisPcOnly, uint32_t(g_delay), Player());
         }
         ImGui::Spacing();
-        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 520);
+        NetplayWrap();
         ImGui::TextUnformatted(
             "Others join with your address and this port. Over the internet use Tailscale or ZeroTier (their "
             "address), or forward this UDP port on your router (your public address). Windows may ask to let "
@@ -173,9 +180,9 @@ void DrawHostJoin() {
         ImGui::EndTabItem();
     }
     if (ImGui::BeginTabItem("Join a room")) {
-        ImGui::SetNextItemWidth(260);
+        NetplayWidth(20);
         ImGui::InputTextWithHint("Host's address", "100.64.0.2:7100", g_join.data(), g_join.size());
-        if (ImGui::Button("Join", ImVec2(200, 0))) {
+        if (ImGui::Button("Join", ImVec2(ImGui::GetFontSize() * 15.0f, 0))) {
             SavePlayer();
             RuntimeConfigFile::WriteSetting("netplay", "join", RuntimeConfigFile::FormatString(g_join.data()));
             Netplay::PanelJoin(g_join.data(), Player());
@@ -202,9 +209,9 @@ void DrawRoom(const Netplay::PanelState& state) {
     }
     if (state.welcomed) {
         ImGui::Text("%zu in the room", state.members.size());
-        const float height = std::min(300.0f, ImGui::GetTextLineHeightWithSpacing() * float(state.members.size() + 2));
+        const float height = std::min(ImGui::GetFontSize() * 23.0f, ImGui::GetTextLineHeightWithSpacing() * float(state.members.size() + 2));
         if (ImGui::BeginTable("netplay-room", 3, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
-                              ImVec2(540, height))) {
+                              ImVec2(ImGui::GetFontSize() * 41.0f, height))) {
             ImGui::TableSetupColumn("Player");
             ImGui::TableSetupColumn("Racer");
             ImGui::TableSetupColumn("Where");
@@ -225,7 +232,7 @@ void DrawRoom(const Netplay::PanelState& state) {
     if (state.hosting && state.welcomed) {
         ImGui::TextUnformatted("The race");
         const char* courseLabel = g_courseIndex == kRandomCourse ? "Random" : kCourseNames[size_t(g_courseIndex)].name;
-        ImGui::SetNextItemWidth(260);
+        NetplayWidth(20);
         if (ImGui::BeginCombo("Course", courseLabel)) {
             if (ImGui::Selectable("Random", g_courseIndex == kRandomCourse)) g_courseIndex = kRandomCourse;
             for (int i = 0; i < int(kCourseNames.size()); ++i) {
@@ -237,15 +244,15 @@ void DrawRoom(const Netplay::PanelState& state) {
         const int humans = std::max(1, int(state.members.size()));
         const int most = LocalVs::MaxOnlineRacers();
         g_racers = std::clamp(g_racers, humans, most);
-        ImGui::SetNextItemWidth(260);
+        NetplayWidth(20);
         ImGui::SliderInt("Racers (players and CPUs)", &g_racers, humans, most, "%d", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::SetNextItemWidth(260);
+        NetplayWidth(20);
         ImGui::SliderInt("Input delay (race frames)", &g_delay, 1, 10, "%d", ImGuiSliderFlags_AlwaysClamp);
-        ImGui::TextDisabled("Laps, items and CPU difficulty: the Local VS menu (F10). Everyone races with yours.");
+        ImGui::TextDisabled("Laps, CPU difficulty and items: Race and Items in the F10 menu. Everyone races with yours.");
         bool everyone = true;
         for (const Netplay::PanelMember& member : state.members) everyone = everyone && (member.tool || member.inRoom);
         ImGui::BeginDisabled(!state.roomOpen || state.starting);
-        if (ImGui::Button(state.starting ? "Starting ..." : "Start the race", ImVec2(200, 0))) {
+        if (ImGui::Button(state.starting ? "Starting ..." : "Start the race", ImVec2(ImGui::GetFontSize() * 15.0f, 0))) {
             const uint32_t course = g_courseIndex == kRandomCourse ? kCourseNames[g_random() % kCourseNames.size()].id
                                                                     : kCourseNames[size_t(g_courseIndex)].id;
             RuntimeConfigFile::WriteSetting("netplay", "course", std::to_string(g_courseIndex == kRandomCourse ? 0xFF : course));
@@ -265,10 +272,51 @@ void DrawRoom(const Netplay::PanelState& state) {
         ImGui::TextUnformatted(state.starting ? "The race is starting ..." : "Waiting for the host to start the race.");
     }
     ImGui::Spacing();
-    if (ImGui::Button(state.hosting ? "Close the room" : "Leave the room", ImVec2(200, 0))) Netplay::PanelLeave();
+    if (ImGui::Button(state.hosting ? "Close the room" : "Leave the room", ImVec2(ImGui::GetFontSize() * 15.0f, 0))) Netplay::PanelLeave();
+}
+
+void DrawNoRoom() {
+    if (RecompMod::HasGeckoCodes())
+        ImGui::TextUnformatted("Online play is off in the game with your own Gecko codes.\nStart the game without them to play online.");
+    else DrawHostJoin();
+}
+
+void DrawVersion(const Netplay::PanelState& state) {
+    static const std::string version = Netplay::BuildId();
+    ImGui::TextDisabled("Online version %s (everyone in a room needs the same)", version.c_str());
+    if (state.error.empty()) return;
+    ImGui::Spacing();
+    NetplayWrap();
+    ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", state.error.c_str());
+    ImGui::PopTextWrapPos();
+}
+
+// The F10 menu's Online page: host or join. A room has the window of its own, which comes back after each race.
+void DrawInMenu(float) {
+    const Netplay::PanelState state = Netplay::PanelSnapshot();
+    const bool inRoom = state.inRoom && !state.wfc;
+    if (inRoom && g_menuNoRoom && !state.racing) SettingsMenu::Hide();  // just joined or opened from here: the window is there
+    g_menuNoRoom = !inRoom;
+    LoadChoices();
+    if (inRoom || state.wfc) {
+        ImGui::TextUnformatted(state.wfc ? "You are in the online pages' race room." : state.racing ? "The room is racing." : "You are in a room.");
+        if (inRoom && !state.racing && ImGui::Button("Show the room")) {
+            Open();
+            SettingsMenu::Hide();
+        }
+        return;
+    }
+    g_inMenu = true;
+    DrawPlayer(state);
+    ImGui::Separator();
+    DrawNoRoom();
+    DrawVersion(state);
+    g_inMenu = false;
 }
 
 } // namespace
+
+void BindSettings() { SettingsMenu::Bind("netplay.room", {.draw = DrawInMenu, .leave = [] { g_menuNoRoom = false; }}); }
 
 void Open() {
     g_open = true;
@@ -358,17 +406,8 @@ void Draw() {
         DrawPlayer(state);
         ImGui::Separator();
         if (state.inRoom) DrawRoom(state);
-        else if (RecompMod::HasGeckoCodes())
-            ImGui::TextUnformatted("Online play is off in the game with your own Gecko codes.\nStart the game without them to play online.");
-        else DrawHostJoin();
-        static const std::string version = Netplay::BuildId();
-        ImGui::TextDisabled("Online version %s (everyone in a room needs the same)", version.c_str());
-        if (!state.error.empty()) {
-            ImGui::Spacing();
-            ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 520);
-            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", state.error.c_str());
-            ImGui::PopTextWrapPos();
-        }
+        else DrawNoRoom();
+        DrawVersion(state);
     }
     ImGui::End();
     if (!keepOpen) {

@@ -50,7 +50,11 @@ Page* MakePage(uint32_t address) {
 }
 
 // Save states: the pages with a value in them. A page is never given back.
-struct KeptPage { uint32_t index; std::vector<uint16_t> values; };
+struct KeptPage {
+    uint32_t index;
+    std::vector<uint16_t> values;
+    MKW_SAVE_STATE_FIELDS(index, values)
+};
 std::vector<KeptPage> g_keptPages;
 void KeepPages() {
     static_assert(sizeof(std::atomic<uint16_t>) == sizeof(uint16_t));
@@ -66,13 +70,15 @@ void KeepPages() {
 void PutPagesBack() {
     size_t next = 0;
     for (uint32_t i = 0; i < kPages; ++i) {
-        Page* const page = g_pages[i].load();
-        if (page == nullptr) continue;
         const bool kept = next < g_keptPages.size() && g_keptPages[next].index == i;
+        // After a restart one may not be there yet.
+        Page* const page = kept ? MakePage(i << kPageShift) : g_pages[i].load();
+        if (page == nullptr) continue;
         if (kept) std::memcpy(static_cast<void*>(page), g_keptPages[next++].values.data(), sizeof(Page));
         else std::memset(static_cast<void*>(page), 0, sizeof(Page));
     }
 }
+MKW_SAVE_STATE_KEPT(g_keptPages);
 MKW_SAVE_STATE_PART("racer numbers past 255", nullptr, KeepPages, PutPagesBack);
 
 bool Keeps(uint32_t value) { return value - 0x100u < WideBytes::kLimit - 0x100u; }

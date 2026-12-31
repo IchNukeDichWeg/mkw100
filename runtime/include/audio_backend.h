@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <vector>
@@ -42,6 +43,7 @@ private:
     float EffectiveGainLocked() const;
     void ApplyGainLocked();
     void FollowPaceLocked();
+    float LivePaceLocked(float queuedMs);
 
     mutable std::mutex m_mutex;
     SDL_AudioStream* m_stream = nullptr;
@@ -57,6 +59,10 @@ private:
     float m_playedPace = 1.0f;  // as set on the stream
     float m_queuedMs = 0.0f;    // smoothed, while there is a pace; negative: not known yet
     bool m_tooSlow = false;
+    // Live play: the least that was queued since m_leastSince, and whether too much of it is played a little faster now.
+    float m_leastMs = -1.0f;
+    std::chrono::steady_clock::time_point m_leastSince{};
+    bool m_catchingUp = false;
     bool m_reportedDroppedBlock = false;
     std::vector<int16_t> m_convertBuffer;
 };

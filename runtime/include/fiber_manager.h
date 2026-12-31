@@ -22,6 +22,10 @@
 
 // Forward declarations
 struct CpuContext;
+namespace HostContext {
+struct Place;
+struct Move;
+}
 
 // GuestFiberManager: each guest OSThread maps to a host context. A scheduler context picks
 // which guest fiber runs; a real timer thread queues VI retraces at the VI cadence. Guest
@@ -49,6 +53,8 @@ struct GuestFiber {
     bool terminated = false;            // Thread has exited
     bool interrupted = false;           // Lost its last turn in the middle of its work, not by waiting for something
 };
+
+struct GuestThreadsKept;  // fiber_state.h
 
 class GuestFiberManager {
 public:
@@ -113,6 +119,16 @@ public:
     static bool SaveStateTake(const void* mainTop);
     static void SaveStatePut();
     static void SaveStateDrop();
+    // The same for a file. Within that work: all threads, and where their stacks are.
+    static bool SaveStateTakeOut(const void* mainTop, GuestThreadsKept& out, std::vector<HostContext::Place>& places);
+    // Before that work, in another run: makes a context for each thread and adds where their stacks are now. Null, or why it cannot be
+    // done; then nothing has changed.
+    static const char* SaveStateMakeRoom(const GuestThreadsKept& kept, const void* mainTop, std::vector<HostContext::Place>& places);
+    // Within it, for the main thread: whether its stack can be put back too. SaveStateDropRoom: it is not done after all.
+    static bool SaveStateFitsMain(const GuestThreadsKept& kept, const void* mainTop);
+    static void SaveStateDropRoom();
+    // Within it, after both.
+    static void SaveStatePutIn(const GuestThreadsKept& kept, const void* mainTop, const std::vector<HostContext::Move>& moves);
 
 private:
     // The fiber entry point wrapper

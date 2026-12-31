@@ -20,8 +20,13 @@ enum Label : int { kLabelWith, kLabelInstead, kLabelOff, kLabels };
 bool ParseArgument(std::string_view arg);        // --race-view-label=with|instead|off, for this run (boot_race.cpp)
 void SetLabelFromConfig(std::string_view word);
 void RaceFrame(uint32_t raceinfo);               // once a race step, after TvCamera::RaceFrame
+void RaceLeft();                                 // the race is quit or over and another scene comes (race_oracle.cpp)
+bool Left();                                     // since then, until the next race's first step: its texts are gone
 void DrawHud();                                  // on the screen (settings_overlay.cpp); a video has it from race_recorder.h
 void DrawSetting();                              // in the race controls (F9)
+void BindSettings();                             // for the F10 menu (settings_menu.h)
+
+uint32_t ClockControl();                         // CtrlRaceTime of the first screen in this race, 0 before its first update
 
 // While a map marker is placed: the racer shown looks like the local player on the map, and the player's own like the others.
 class MapMarker {

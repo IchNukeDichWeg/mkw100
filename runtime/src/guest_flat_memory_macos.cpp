@@ -13,7 +13,6 @@
 #include <vector>
 
 namespace GuestFlat {
-bool g_requiresCheckedAccess = false;
 namespace {
 
 struct Store {
@@ -60,7 +59,6 @@ bool IsActive() { return g_active; }
 void Initialize(const std::vector<RegionRequest>& regions) {
     std::lock_guard lock(g_mutex);
     const uint64_t pageSize = static_cast<uint64_t>(getpagesize());
-    g_requiresCheckedAccess = pageSize > kGuestPageSize;
     if (g_active) {
         if (!Same(g_layout, regions))
             throw std::runtime_error("flat guest layout cannot be remapped");
@@ -187,6 +185,8 @@ void ProtectDeferredRange(uint32_t, size_t) {}
 void UnprotectDeferredRange(uint32_t, size_t) {}
 void RegisterExecutableRange(uint32_t, uint32_t) {}
 FaultCounters Counters() { return {}; }
+void ArmNullGuard() {}
+bool FirstNullDereference(NullDereference&) noexcept { return false; }
 void LogFaultSummary() noexcept {}
 bool HandleAccessViolation(void*, bool) noexcept { return false; }
 

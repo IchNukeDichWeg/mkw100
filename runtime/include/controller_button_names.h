@@ -1,9 +1,9 @@
 #pragma once
 
 // The single vocabulary shared by everything that has to turn a Config.toml
-// controller name into a real button: the F10 settings bar, the macro engine,
+// controller name into a real button: the F10 menu, the macro engine,
 // and the startup mapping pass. Keeping one table here means a name that the
-// settings bar offers is always a name the config parser accepts, and vice
+// menu offers is always a name the config parser accepts, and vice
 // versa; the two used to drift because each side carried its own copy.
 
 #include <algorithm>

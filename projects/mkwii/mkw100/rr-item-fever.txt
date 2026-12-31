@@ -427,3 +427,11 @@ keep 0x8057934C   # Kart::Movement::Update+0xA70
 nest-bl 0x17234 0x39C78 build=5061374c   # Retro Rewind 6.13.5
 nest-bl 0x17234 0x3FA74 build=7a4085f2   # Retro Rewind 6.14.0
 nest-bl 0x17234 0x3FDDC build=bc19e619   # Retro Rewind 6.14.3
+# Both packs wrap Kart::Player::ApplyPhysics' call of Kart::Collision::CheckKartCollision. Item Fever's
+# wrapper lets a Boo's ghost through other karts (without it a Boo Mushroom's user bumps off them and
+# never gets close enough to steal) and does the boulder's bumps; it now calls Retro Rewind's, which
+# only turns kart bumps off in some modes.
+keep 0x80596DC8   # Kart::Player::ApplyPhysics+0xCC
+nest-bl 0x709A4 0x11558 build=5061374c   # Retro Rewind 6.13.5
+nest-bl 0x709A4 0x12D8C build=7a4085f2   # Retro Rewind 6.14.0
+nest-bl 0x709A4 0x12E70 build=bc19e619   # Retro Rewind 6.14.3

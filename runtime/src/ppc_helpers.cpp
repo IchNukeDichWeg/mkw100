@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <stdexcept>
@@ -93,6 +94,7 @@ uint64_t GetTimeBase() {
 }
 
 MKW_SAVE_STATE(g_sprShadow, g_reservationAddr, g_hasReservation);
+MKW_SAVE_STATE_KEPT(g_timeBaseKept);
 MKW_SAVE_STATE_PART("clock", nullptr, [] { g_timeBaseKept = GetTimeBase(); }, [] { g_timeBaseBack += GetTimeBase() - g_timeBaseKept; });
 
 constexpr uint32_t kFpscrFx = 1u << 31;
@@ -452,6 +454,11 @@ extern "C" uint32_t PPC_Mftbu()
     return static_cast<uint32_t>(GetTimeBase() >> 32);
 }
 
+extern "C" uint64_t PPC_ReadTimeBase()
+{
+    return GetTimeBase();
+}
+
 extern "C" uint32_t OSSystemCall()
 {
     return 0;
@@ -570,6 +577,16 @@ extern "C" void PPC_WriteSpr(uint32_t spr, uint32_t value)
     {
         g_sprShadow[spr] = value;
     }
+}
+
+extern "C" [[noreturn]] void PPC_GqrInvariantViolated(uint32_t index, uint32_t expected, uint32_t value)
+{
+    std::fprintf(stderr,
+                 "[runtime] FATAL: guest wrote GQR%u = 0x%08X, but the translation assumes GQR%u is always "
+                 "0x%08X. Retranslate without the GQR invariant to run this code.\n",
+                 index, value, index, expected);
+    std::fflush(stderr);
+    std::abort();
 }
 
 extern "C" uint32_t PPC_Cntlzw(uint32_t value)

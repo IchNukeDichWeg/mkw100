@@ -16,6 +16,8 @@ namespace BootRace {
 // False when `arg` is not a boot-race option; throws on a malformed one.
 bool ParseArgument(std::string_view arg);
 bool Requested();
+// This run of the game began in a race: the title screen and the licence page were skipped, so the player has no licence and no name.
+bool StartedInRace();
 // The racers a requested boot race asks for (--race-players, 12 by default), 0 without one.
 uint32_t Players();
 // `--boot-menu[=LICENSE]`: the game starts in the main menu with that save license (default 0) and a

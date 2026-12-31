@@ -871,7 +871,7 @@ void RaceRoomFrame(CpuContext* ctx, uint32_t section) {
     if (!room.welcomed || !room.roomOpen || room.starting || Netplay::WfcRoomMembers() < group.totalPlayers) return;
     started = true;
     // Worldwide: 24 racers. A friend room: the host's Racers setting (the VS rules page's row, or F10 >
-    // Local VS), 2-100 and never fewer than the room's players; CPUs fill the rest.
+    // Race), 2-100 and never fewer than the room's players; CPUs fill the rest.
     const uint32_t racers = friendRoom ? FriendRoomRacers(group.totalPlayers) : Netplay::kWorldwideRacers;
     // A friend room races GPs: kWfcGpRaces races whose points add up, then the room page. Worldwide:
     // every race on its own (VR).
@@ -880,7 +880,7 @@ void RaceRoomFrame(CpuContext* ctx, uint32_t section) {
         gpGroup = group.id;
         gpRaces = 0;
     }
-    // Each GP takes the host's setting at its start (F10 > Local VS: changing it during a GP counts
+    // Each GP takes the host's setting at its start (F10 > Online: changing it during a GP counts
     // from the next).
     if (gpRaces % gpLength == 0) {
         gpLength = Netplay::GpRacesSetting();
@@ -910,7 +910,7 @@ void RaceRoomFrame(CpuContext* ctx, uint32_t section) {
 // shows the racer count instead ("Racers: 24 (L / R)"), and the L/R shoulder buttons change it (the
 // D-pad moves through the page's buttons; play-test 09.12) (held, it
 // repeats), from the room's players (at least 2) to 100: LocalVs::SetDesiredCount, the setting the
-// VS rules page's Racers row and F10 > Local VS edit too, which the host's Start takes
+// VS rules page's Racers row and F10 > Race edit too, which the host's Start takes
 // (FriendRoomRacers). The page's roster has 12 places (this game's view of the room, see
 // netplay_lobby.cpp); a room of more players shows its whole count there too, for every game
 // ("Players: 37   Racers: 40  (L / R)" for the host, "Players: 37" else; the bubbles show 12, a

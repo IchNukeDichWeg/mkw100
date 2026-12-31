@@ -357,31 +357,25 @@ bool WallAt(CpuContext* ctx, float x, float y, float z) {
 // grass beside it, a big field does (the user's note, 24.12.2026). kGridGrassEdge: room to the grass, which is no drop.
 constexpr float kGridRoadPart = 0.5f, kGridGrassEdge = 100.0f;
 
-// ObjectsKCLMgr (the floors that belong to objects), u16 count at +4: with 0 its IsColliding
-// (0x8081BE48), the second half of CourseMgr::IsColliding, finds nothing. Ghost Valley 2's road has
+// Without the floors that belong to objects: ObjectsKCLMgr::IsColliding (0x8081BE48, kart_gates.cpp),
+// the second half of CourseMgr::IsColliding, finds nothing, as if the course had none. Ghost Valley 2's road has
 // 602 loose blocks along its edges (obakeblockSFC) that drop once karts are on them: with the grid's
 // outer lanes on them most of a 4096-racer field fell at GO (3143 respawns in 20 s, the user's race,
 // 22.12.2026). The grid takes the course's own floor and uses the objects' only for a field that
 // does not fit on it.
-constexpr uint32_t kGridObjectFloors = 0x809C4310;
-constexpr uint32_t kGridObjectFloorCount = 0x4;
+// Only for the thread that asks. Until 30.12.2026 the count itself was 0 meanwhile: while one kart had the places of a respawn point
+// worked out, karts on other threads found no moving floors either (RespawnPlaces; Rainbow Road, Delfino Square, Ghost Valley 2).
+thread_local bool t_courseFloorOnly = false;
 
 class CourseFloorOnly {
 public:
-    explicit CourseFloorOnly(bool on) {
-        manager_ = on ? Memory::Read32(kGridObjectFloors) : 0;
-        if (manager_ == 0) return;
-        count_ = Memory::Read16(manager_ + kGridObjectFloorCount);
-        Memory::Write16(manager_ + kGridObjectFloorCount, 0);
-    }
-    ~CourseFloorOnly() {
-        if (manager_) Memory::Write16(manager_ + kGridObjectFloorCount, uint16_t(count_));
-    }
+    explicit CourseFloorOnly(bool on) : before_(t_courseFloorOnly) { t_courseFloorOnly |= on; }
+    ~CourseFloorOnly() { t_courseFloorOnly = before_; }
     CourseFloorOnly(const CourseFloorOnly&) = delete;
     CourseFloorOnly& operator=(const CourseFloorOnly&) = delete;
 
 private:
-    uint32_t manager_ = 0, count_ = 0;
+    const bool before_;
 };
 
 float g_roadLap = 0;  // the lap the last grid was laid along, 0 if the route does not lead back to the start
@@ -1436,6 +1430,8 @@ float LapsBack(uint32_t place, uint32_t racers) {
     if (!g_roadOk || g_roadLap <= 0 || slot == 0 || slot > g_roadSlots.size()) return 0;
     return g_roadSlots[slot - 1].back / g_roadLap;
 }
+
+bool OnlyCourseFloor() { return t_courseFloorOnly; }
 
 // The game's twelve places are three rows of four, 300 units apart, the first across the point. Here the rows go on to
 // kRows and the columns out to 1050 units, each column as far back as the road goes on at its height, without a wall and

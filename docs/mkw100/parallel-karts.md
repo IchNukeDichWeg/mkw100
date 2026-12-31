@@ -3,7 +3,7 @@
 The wider plan: `fps-plan.md`.
 
 Offline GP and VS races of more than 12 racers in the base game update their karts on several CPU cores. To turn it off: F10 >
-Local VS > "Use several CPU cores for the karts", or `several_cores = false` under `[local_vs]` in `Config.toml`. It takes effect
+Race > Advanced > "Use several CPU cores for the karts", or `several_cores = false` under `[local_vs]` in `Config.toml`. It takes effect
 at once. The race should come out the same either way.
 
 It uses half of the threads the PC has, less one, and at most six: 6 on an 8-core CPU, 5 on a 6-core one, 3 on a 4-core one. More than
@@ -46,7 +46,17 @@ on the number of cores, so a kart here waits for exactly the earlier karts that 
 
 6. **Neighbours keep their order too.** If karts A and B both push kart X, their pushes must add up in the game's order: float
    sums in another order differ in the last bit. `KartLoops_Neighbours` therefore orders everything that touches the same kart.
-7. **The item roulette** reads one state bit of every other kart. It gets the bits noted at the start of the loop, or the new ones for
+7. **Moving floors** (escalators, conveyor belts, falling rocks; `kart_gates.cpp`) keep notes in themselves while a kart asks them:
+   where they are in this frame, and the triangles near that kart. One kart at a time has a floor, in any order. Each kart gets its
+   own triangles back when it asks again. A kart still waits for all earlier ones
+   - at a floor that moves in this frame and that nobody before it has asked yet: it has to see the floor where it was a frame ago
+     if none of them asks. Which floors move is looked up before each loop;
+   - if it asks a floor of which it has not listed the triangles in this loop.
+
+   Until 30.12.2026 every kart near a moving floor waited for all earlier karts. Without that, on an M5 Pro with six threads and
+   1,000 racers on the course's grid, no window: Toad's Factory 27.6 -> 38.8 steps a second, Coconut Mall 36.3 -> 37.8 (means of two
+   runs, less than 1% apart). With 255 racers both ways reach 60, and one of the two loops takes 3.0 -> 1.3 ms and 2.1 -> 1.3 ms.
+8. **The item roulette** reads one state bit of every other kart. It gets the bits noted at the start of the loop, or the new ones for
    the karts before it, instead of waiting for everybody.
 
 Online the loops stay on one thread, whatever the setting says.
@@ -67,6 +77,7 @@ A race that differs shows only a different checksum, up to 600 frames late. Thes
   racers: `UpdateCharacterInk` (karts that share a light and have no ink write the same), `CheckKartCollision` (one ball for all
   items, behind a lock), and karts' own units in the entity index (the AI's search for obstacles skips karts; a unit's place in
   the index moves together with the index).
+- A floor that one kart at a time has (`AccessTrace::KartHolds`) is listed only if a kart also touches it without having it.
 - The recorder sees guest memory only, not state that native code keeps on the host side.
 - `MKW100_TEST_SCENE_LISTS=1`: checks the scene's model lists every 60 frames. Two karts that hid or showed a model at once broke
   them (missing karts and drivers on screen); no race checksum shows that. Neither the recorded frames nor the list of functions

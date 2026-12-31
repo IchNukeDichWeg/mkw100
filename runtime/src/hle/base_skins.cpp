@@ -4,7 +4,7 @@
 // Retro Rewind keeps a race archive per vehicle, character and skin in its Character folder,
 // "<kart>-<char>-<n>.szs" next to the disc's Race/Kart/<kart>-<char>.szs, and maps that folder onto
 // /Race/Kart. Character Expansion is a bigger set in the same layout. Here the chosen folder
-// (VS settings, "CPU character skins"; [local_vs] cpu_skins = "off" / "retro_rewind" /
+// (F10, Racers, "Custom characters"; [local_vs] cpu_skins = "off" / "retro_rewind" /
 // "character_expansion") is added to the disc index under /mkw100/skins/ at DVDInit (dvd.cpp), and
 // ArchiveMgr::LoadKartArchive (0x80540E3C) and its second-array twin (0x80540F90) load a CPU racer's
 // skin instead of the stock archive: both build the path with snprintf (0x80011938, returning to
@@ -49,8 +49,8 @@
 #include "runtime_log.h"
 #include "save_state.h"
 #include "runtime_product.h"
+#include "settings_menu.h"
 
-#include <imgui.h>
 
 #include <algorithm>
 #include <array>
@@ -525,6 +525,12 @@ uint32_t BaseSkins::HeadPicture(CpuContext* ctx, uint32_t racer) {
     return picture;
 }
 
+uint32_t BaseSkins::HeadGroups() { return g_everyone ? uint32_t(g_dealt.size()) : 0; }
+uint32_t BaseSkins::HeadGroup(uint32_t racer) {
+    const Dealt* dealt = DealtTo(racer);
+    return dealt != nullptr ? uint32_t(dealt - g_dealt.data()) + 1 : 0;
+}
+
 std::filesystem::path BaseSkins::VoiceFolder() {
     if (!g_everyone && g_own.empty()) return {};
     const fs::path character = SourceFolder(BootSource());
@@ -623,28 +629,27 @@ extern "C" void BaseSkins_Snprintf_80011938(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80011938, BaseSkins_Snprintf_80011938, "BaseSkins_Snprintf_80011938");
 
-void BaseSkins::DrawSetting() {
-    if (RuntimeProduct::IsRetroRewind()) return;
-    const int booted = BootSource() == kCharacterExpansion && g_everyone ? int(kEverybody) : BootSource();
-    if (g_chosen.load() < 0) g_chosen = booted;
-    int choice = g_chosen.load();
-    ImGui::SetNextItemWidth(240);
-    if (ImGui::Combo("CPU character skins (needs restart)", &choice, kNames.data(), int(kNames.size()))) {
-        g_chosen = choice;
-        RuntimeConfigFile::WriteSetting("local_vs", "cpu_skins", RuntimeConfigFile::FormatString(kKeys[choice]));
-    }
-    if (choice == kOff) {
-        ImGui::TextUnformatted("CPUs use the game's 24 looks. Skins come from a Retro Rewind or Character Expansion folder.");
-    } else if (const uint32_t count = CountSkins(choice == kEverybody ? int(kCharacterExpansion) : choice); count == 0) {
-        ImGui::Text("No %s folder found: set [paths] %s in Config.toml.", kNames[choice == kEverybody ? int(kCharacterExpansion) : choice],
-                    choice == kRetroRewind ? "skins_retro_rewind" : "skins_character_expansion");
-    } else if (choice == kEverybody) {
-        ImGui::Text("%u skin archives. All computer racers are custom characters, with their own", count);
-        ImGui::TextUnformatted("heads and voices. In a big race each has a simple model far away.");
-    } else {
-        ImGui::Text("%u skin archives. CPUs past 12 with a skin keep full-detail models.", count);
-    }
-    if (choice != booted) {
-        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.2f, 1.0f), "Close and start the game again: skins load only at start.");
-    }
+void BaseSkins::BindSettings() {
+    static const auto booted = [] { return BootSource() == kCharacterExpansion && g_everyone ? int(kEverybody) : BootSource(); };
+    static const auto chosen = [] { return g_chosen.load() < 0 ? booted() : g_chosen.load(); };
+    SettingsMenu::Bind("local_vs.cpu_skins", {
+        .get = [] { return chosen(); },
+        .set = [](int to) {
+            g_chosen = to;
+            RuntimeConfigFile::WriteSetting("local_vs", "cpu_skins", RuntimeConfigFile::FormatString(kKeys[size_t(to)]));
+        },
+        .high = int(kKeys.size()) - 1,
+        .shown = [] { return !RuntimeProduct::IsRetroRewind(); },
+        .note = [] {
+            const int choice = chosen(), folder = choice == kEverybody ? int(kCharacterExpansion) : choice;
+            if (choice == kOff) return std::string("Off: they have the game's 24 looks.");
+            const uint32_t count = CountSkins(folder);
+            if (count == 0) {
+                return std::string("No ") + kNames[size_t(folder)] + " folder found: set [paths] " +
+                       (choice == kRetroRewind ? "skins_retro_rewind" : "skins_character_expansion") + " in Config.toml.";
+            }
+            return std::to_string(count) + (choice == kEverybody
+                ? " skins. All computer racers are custom characters, with their own heads and voices. In a big race each has a simple model far away."
+                : " skins. Computer racers past 12 with a skin keep full-detail models.");
+        }});
 }

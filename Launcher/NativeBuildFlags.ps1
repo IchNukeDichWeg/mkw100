@@ -66,18 +66,21 @@ function Get-MkwBuildSafePath([string]$Path, [string]$Kind, [string]$MarkerFile)
         $link = Join-Path (Join-Path $base 'WiiCompiled') $linkName
         try {
             [IO.Directory]::CreateDirectory((Split-Path -Parent $link)) | Out-Null
-            $existing = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
-            if ($null -ne $existing) {
-                # Never trust a directory just because it has the marker: it could point at a
-                # different installation. Nor may we remove a directory we did not create.
-                if ($existing.LinkType -ne 'Junction' -or
-                    @($existing.Target).Count -ne 1 -or
-                    -not [string]::Equals([IO.Path]::GetFullPath(@($existing.Target)[0]),
-                        $full, [StringComparison]::OrdinalIgnoreCase)) {
-                    throw "An existing path is not the expected junction: $link"
+            $junction = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+            if ($null -eq $junction) {
+                # Windows PowerShell expands -Target as a wildcard and consumes backticks.
+                $target = $full
+                if ($PSVersionTable.PSEdition -eq 'Desktop') {
+                    $target = [WildcardPattern]::Escape($full.Replace('`', '``'))
                 }
-            } else {
-                New-Item -ItemType Junction -Path $link -Target $full -ErrorAction Stop | Out-Null
+                $junction = New-Item -ItemType Junction -Path $link -Target $target -ErrorAction Stop
+            }
+            # A different installation can have the same marker. Never replace an unexpected link.
+            if ($junction.LinkType -ne 'Junction' -or
+                @($junction.Target).Count -ne 1 -or
+                -not [string]::Equals([IO.Path]::GetFullPath(@($junction.Target)[0]),
+                    $full, [StringComparison]::OrdinalIgnoreCase)) {
+                throw "Path is not the expected junction: $link"
             }
             Assert-File (Join-Path $link $MarkerFile) "$Kind junction marker"
             Write-Host "MKWCBUILD: Building the $Kind through $link, because $full contains characters the native build cannot quote reliably"
@@ -132,6 +135,75 @@ function Get-MkwProjectPins([string]$ProjectFile) {
     return $pins
 }
 
+function Get-MkwVersionName([string]$GameId) {
+    <# A game id in words: "the European (PAL) version, RMCP01". #>
+    if ($GameId -cnotmatch '^RMC[A-Z]') { return "not an original Mario Kart Wii disc (its id is '$GameId')" }
+    $region = switch -CaseSensitive ($GameId.Substring(3, 1)) {
+        'P' { 'European (PAL)' } 'E' { 'American (NTSC-U)' } 'J' { 'Japanese (NTSC-J)' } 'K' { 'Korean (NTSC-K)' }
+        default { 'unknown' }
+    }
+    return "the $region version, $GameId"
+}
+
+function Get-MkwDiscHeader([string]$DataDirectory) {
+    <# Game id and revision from an extracted disc's sys\boot.bin, or $null without a readable one. #>
+    $bootBin = Join-Path $DataDirectory 'sys\boot.bin'
+    if (-not (Test-Path -LiteralPath $bootBin -PathType Leaf)) { return $null }
+    $bytes = [IO.File]::ReadAllBytes($bootBin)
+    if ($bytes.Length -lt 8) { return $null }
+    return [pscustomobject]@{ GameId = [Text.Encoding]::ASCII.GetString($bytes, 0, 6); Revision = [int]$bytes[7] }
+}
+
+function Test-MkwDolIncomplete([string]$Path) {
+    <# Whether a main.dol ends before the last of the 18 sections its own header lists. #>
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -lt 0x100) { return $true }
+    $word = { param($at) ([long]$bytes[$at] -shl 24) -bor ([long]$bytes[$at + 1] -shl 16) -bor ([long]$bytes[$at + 2] -shl 8) -bor [long]$bytes[$at + 3] }
+    for ($i = 0; $i -lt 18; $i++) {
+        $size = & $word (0x90 + 4 * $i)
+        if ($size -gt 0 -and (& $word (4 * $i)) + $size -gt $bytes.Length) { return $true }
+    }
+    return $false
+}
+
+function Get-MkwGameFilesProblem([string]$Workspace, [string]$AssetsDirectory, [string]$DataDirectory, [string]$WantedGameId) {
+    <#
+    What is wrong with main.dol and StaticR.rel in plain words, or '' when they are a supported release
+    ($WantedGameId: only that one). A file's hash only names the clean releases that projects\*\recomp.yml
+    pins; for the rest the header of the disc they were extracted from ($DataDirectory) tells what it can.
+    #>
+    $releases = @(Get-ChildItem -LiteralPath (Join-Path $Workspace 'projects') -Filter 'recomp.yml' -Recurse -File |
+        ForEach-Object { Get-MkwProjectPins $_.FullName })
+    $dolPath = Join-Path $AssetsDirectory 'main.dol'
+    $dolSha = Get-MkwFileSha256 $dolPath
+    $relSha = Get-MkwFileSha256 (Join-Path $AssetsDirectory 'StaticR.rel')
+    $dolGame = [string]($releases | Where-Object { $_.DolSha256 -eq $dolSha } | ForEach-Object { $_.GameId } | Select-Object -First 1)
+    $relGame = [string]($releases | Where-Object { $_.RelSha256 -eq $relSha } | ForEach-Object { $_.GameId } | Select-Object -First 1)
+    if ($dolGame -and $dolGame -eq $relGame -and (-not $WantedGameId -or $dolGame -eq $WantedGameId)) { return '' }
+
+    $header = Get-MkwDiscHeader $DataDirectory
+    $supported = if ($WantedGameId) { @($WantedGameId) } else { @($releases | ForEach-Object { $_.GameId }) }
+    if ($dolGame -and $dolGame -eq $relGame) {
+        $why = "Another region: this is $(Get-MkwVersionName $dolGame)."
+    } elseif ($dolGame -and $relGame) {
+        $why = "Two versions are mixed: main.dol is from $(Get-MkwVersionName $dolGame), StaticR.rel from $(Get-MkwVersionName $relGame)."
+    } elseif ($null -ne $header -and $header.GameId -cnotmatch '^RMC[A-Z]') {
+        $why = "Another disc: this is $(Get-MkwVersionName $header.GameId). Mod discs often have an id of their own."
+    } elseif ($null -ne $header -and $supported -cnotcontains $header.GameId) {
+        $why = "Another version: the disc is $(Get-MkwVersionName $header.GameId)."
+    } elseif ($null -ne $header -and $header.Revision -ne 0) {
+        $why = "Perhaps another revision: the disc is $(Get-MkwVersionName $header.GameId), but revision $($header.Revision)."
+    } else {
+        $files = if ($dolGame) { 'StaticR.rel is' } elseif ($relGame) { 'main.dol is' } else { 'main.dol and StaticR.rel are' }
+        $why = "Changed or damaged: $files not as on the original disc. The game was patched with a mod, or the copy is damaged."
+        if (-not $dolGame -and (Test-MkwDolIncomplete $dolPath)) { $why = 'Damaged: main.dol is incomplete, part of the file is missing.' }
+        if ($null -ne $header) { $why += " The disc calls itself $(Get-MkwVersionName $header.GameId)." }
+    }
+    $needed = @($supported | ForEach-Object { Get-MkwVersionName $_ }) -join '; or '
+    return "The game files are not the ones needed. $why`nNeeded: an unmodified copy of $needed.`n" +
+        "Found: main.dol $dolSha, StaticR.rel $relSha."
+}
+
 function Resolve-MkwProjectForAssets([string]$Workspace, [string]$AssetsDirectory) {
     <#
     The translation project pinned to the main.dol in AssetsDirectory, after checking that
@@ -141,9 +213,8 @@ function Resolve-MkwProjectForAssets([string]$Workspace, [string]$AssetsDirector
     foreach ($file in Get-ChildItem -LiteralPath (Join-Path $Workspace 'projects') -Filter 'recomp.yml' -Recurse -File) {
         $pins = Get-MkwProjectPins $file.FullName
         if ($pins.DolSha256 -ne $dolSha) { continue }
-        if ((Get-MkwFileSha256 (Join-Path $AssetsDirectory 'StaticR.rel')) -ne $pins.RelSha256) {
-            throw "StaticR.rel does not match the clean $($pins.GameId) release of main.dol."
-        }
+        $problem = Get-MkwGameFilesProblem $Workspace $AssetsDirectory (Join-Path $AssetsDirectory 'DATA')
+        if ($problem) { throw $problem }
         $bootBin = Join-Path $AssetsDirectory 'DATA\sys\boot.bin'
         if (Test-Path -LiteralPath $bootBin -PathType Leaf) {
             $discId = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes($bootBin), 0, 6)
@@ -153,7 +224,7 @@ function Resolve-MkwProjectForAssets([string]$Workspace, [string]$AssetsDirector
         }
         return [pscustomobject]@{ Path = $file.FullName; Pins = $pins }
     }
-    throw "main.dol (sha256 $dolSha) is not a supported clean Mario Kart Wii release."
+    throw (Get-MkwGameFilesProblem $Workspace $AssetsDirectory (Join-Path $AssetsDirectory 'DATA'))
 }
 
 function Invoke-Checked([string]$FilePath, [string[]]$Arguments, [string]$Description,
@@ -202,7 +273,11 @@ function Invoke-Checked([string]$FilePath, [string[]]$Arguments, [string]$Descri
         }
     }
     $global:LASTEXITCODE = $exitCode
-    if ($exitCode -ne 0) { throw "$Description failed with exit code $exitCode." }
+    if ($exitCode -ne 0) {
+        $failure = [InvalidOperationException]::new("$Description failed with exit code $exitCode.")
+        $failure.Data['BuildExitCode'] = $exitCode
+        throw $failure
+    }
 }
 
 function Get-MkwNativeFixedConfigureFlags {

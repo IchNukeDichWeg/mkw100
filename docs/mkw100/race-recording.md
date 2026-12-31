@@ -1,6 +1,6 @@
 # Recording races as video
 
-An option, **off by default**: F10, Graphics, "Record races as video" (`[video] record_races` in `UserData\Config.toml`).
+An option, **off by default**: F10, Recording, "Record races as video" (`[video] record_races` in `UserData\Config.toml`).
 While it is on, every race becomes an MP4 file in `UserData\Recordings`, for example
 `2026-12-23 07-05-12 Luigi Circuit 1024 racers.mp4`. The page also has a button that opens the folder.
 
@@ -35,7 +35,7 @@ editions without media features, the option is not shown.
 
 As large as the picture is drawn or shown, whichever is more, at most 1920x1080. A window that changes its shape during
 a race gets black bars. The bit rate follows the size: about 12 Mbit/s at 1920x1080 at most, which is just under 100 MB
-a minute. **High quality** (F10, below the first box; `[video] record_high_quality`, off by default) takes about four times
+a minute. **High quality** (F10, below the first switch; `[video] record_high_quality`, off by default) takes about four times
 that, for videos that are cut or uploaded: a crowd in motion is hard to compress, and YouTube compresses it once more. A
 race drawn at 30 pictures a second gets half of either.
 
@@ -46,6 +46,8 @@ goes at once and the process stays until the file is complete, at most a minute.
 stays as it was written, and the next recording deletes the unfinished copy (`.mp4.part`).
 
 Recording needs 5 GB of free space to start and ends when less than 2 GB are left.
+
+A race that was saved to disk goes on with its video after a crash: `save-states.md`.
 
 ## Measured
 

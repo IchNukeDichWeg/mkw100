@@ -14,6 +14,7 @@ struct View {
     std::string below;   // smaller, under it
     bool large = false;
     bool operator==(const View&) const = default;
+    template <class See> void SaveStateFields(See&& see) { see(line, below, large); }  // save_state.h
 };
 struct ViewPlace { float left, top, size, belowTop, belowSize; };
 inline ViewPlace PlaceOf(const View& view) {
@@ -26,6 +27,7 @@ struct Text {
     bool alarm = false;  // the line in red
     View view;
     bool operator==(const Text&) const = default;
+    template <class See> void SaveStateFields(See&& see) { see(line, banner, alarm, view); }
 };
 
 // On an NV12 picture without gaps. One thread only. Without a font on this system it does nothing.

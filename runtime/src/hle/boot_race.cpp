@@ -36,6 +36,7 @@
 
 bool FarPairs_ParseArgument(std::string_view arg);  // far_pairs.cpp: --race-same-in-every-view
 
+namespace ItemWaits { bool ParseArgument(std::string_view arg); }  // item_waits.cpp: --item-waits=
 bool ItemSlots_ParseArgument(std::string_view arg);  // item_slots.cpp: --item-odds=
 namespace {
 
@@ -300,7 +301,7 @@ bool ParseArgument(std::string_view arg) {
     }
     if (arg.starts_with(kPlayersOption)) {
         g_players = ParsePlayers(arg.substr(kPlayersOption.size()));
-        if (g_players > 0xFF) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
+        if (LocalVs::NeedsWideBytes(uint32_t(g_players))) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
         return true;
     }
     if (arg.starts_with("--race-laps=")) {
@@ -338,7 +339,7 @@ bool ParseArgument(std::string_view arg) {
         return true;
     }
     if (MixedKarts::ParseArgument(arg) || Chaos::ParseArgument(arg) || RaceStudio::ParseArgument(arg) || TvCamera::ParseArgument(arg) || RaceDisplay::ParseArgument(arg) || FarPairs_ParseArgument(arg) || BaseSkins::ParseArgument(arg) || Rivals::ParseArgument(arg)) return true;
-    if (LocalVs::ParseEndAfterFirst(arg) || ItemSlots_ParseArgument(arg)) return true;
+    if (LocalVs::ParseEndAfterFirst(arg) || ItemSlots_ParseArgument(arg) || ItemWaits::ParseArgument(arg)) return true;
     if (constexpr std::string_view kItems = "--race-items="; arg.starts_with(kItems)) {
         constexpr std::array<std::string_view, 4> kChoices{{"recommended", "frantic", "basic", "none"}};
         const auto choice = std::find(kChoices.begin(), kChoices.end(), arg.substr(kItems.size()));
@@ -467,6 +468,7 @@ bool ParseArgument(std::string_view arg) {
     return true;
 }
 
+bool StartedInRace() { return g_startedInRace; }
 bool Requested() {
     return g_course.has_value();
 }

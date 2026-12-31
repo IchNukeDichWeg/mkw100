@@ -72,7 +72,7 @@ def prepare_home(home: Path, dvd_root: Path, seed_nand: Path | None = None) -> P
             shutil.rmtree(entry)
         else:
             entry.unlink()
-    (data_dir / "Config.toml").write_text(CONFIG.format(dvd_root=dvd_root))
+    (data_dir / "Config.toml").write_text(CONFIG.format(dvd_root=dvd_root.as_posix()))
     if seed_nand is not None and seed_nand.exists():
         shutil.copytree(seed_nand, data_dir / "NAND")
     return data_dir / "Cache"

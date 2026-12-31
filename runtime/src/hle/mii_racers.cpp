@@ -1,6 +1,6 @@
 // mkw100: CPU racers race as Miis, each a different one, from Mii files the player adds.
 //
-// [local_vs] cpu_miis = "none" (default) / "some" (every second CPU) / "all"; F10, VS settings.
+// [local_vs] cpu_miis = "none" (default) / "some" (every second CPU) / "all"; F10, Racers.
 // Miis come from UserData/Miis: Wii Mii files of 74 bytes (RFLCharData, what Mii editors save as
 // .mii / .miigx / .mae) or 76 bytes (RFLStoreData: the same with its checksum), and RFL_DB.dat, the
 // Wii's own Mii database (100 of them). No Mii is written to a save or to the console's database,
@@ -39,8 +39,8 @@
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "runtime_product.h"
+#include "settings_menu.h"
 
-#include <imgui.h>
 
 #include <algorithm>
 #include <array>
@@ -90,7 +90,6 @@ constexpr uint32_t kFirstMiiCharacter = 0x18, kEndMiiCharacter = 0x2C;
 constexpr uint32_t kVehicles = 36;
 
 constexpr std::array<const char*, 3> kKeys{{"none", "some", "all"}};
-constexpr std::array<const char*, 3> kNames{{"None", "Every second CPU", "All CPUs"}};
 
 using StoreData = std::array<uint8_t, kStoreSize>;
 
@@ -590,24 +589,24 @@ void OnInitRace(CpuContext* ctx, uint32_t racedata) {
             std::min<size_t>(given, miis.size()), madeUp ? ", made up (no Miis in the folder)" : "");
 }
 
-void DrawSetting() {
-    if (RuntimeProduct::IsRetroRewind()) return;
-    int choice = Choice();
-    ImGui::SetNextItemWidth(240);
-    if (ImGui::Combo("CPU racers as Miis", &choice, kNames.data(), int(kNames.size()))) {
-        g_choice = choice;
-        g_rescan = true;
-        RuntimeConfigFile::WriteSetting("local_vs", "cpu_miis", RuntimeConfigFile::FormatString(kKeys[choice]));
-    }
-    if (choice == 0) return;
-    ImGui::TextUnformatted("Offline, from the next series. Put Wii Mii files or RFL_DB.dat in UserData/Miis.");
-    const int count = g_poolCount.load();
-    if (count == 0) {
-        ImGui::TextUnformatted("No Miis found there: the CPUs get made-up ones.");
-    } else if (count > 0) {
-        ImGui::Text("%d Miis read, %u skipped (the log says why).", count, g_poolSkipped.load());
-    }
-    if (ImGui::Button("Read the Miis folder again (next race)")) g_rescan = true;
+void BindSettings() {
+    const auto shown = [] { return !RuntimeProduct::IsRetroRewind(); };
+    SettingsMenu::Bind("local_vs.cpu_miis", {
+        .get = [] { return Choice(); },
+        .set = [](int to) {
+            g_choice = to;
+            g_rescan = true;
+            RuntimeConfigFile::WriteSetting("local_vs", "cpu_miis", RuntimeConfigFile::FormatString(kKeys[size_t(to)]));
+        },
+        .high = int(kKeys.size()) - 1,
+        .shown = shown,
+        .note = [] {
+            const int count = g_poolCount.load();
+            if (count < 0) return std::string();
+            if (count == 0) return std::string("No Miis found there: the computer racers get made-up ones.");
+            return std::to_string(count) + " Miis read, " + std::to_string(g_poolSkipped.load()) + " skipped (the log says why).";
+        }});
+    SettingsMenu::Bind("local_vs.cpu_miis.read", {.set = [](int) { g_rescan = true; }, .shown = shown});
 }
 
 } // namespace MiiRacers

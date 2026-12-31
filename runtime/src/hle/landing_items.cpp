@@ -47,6 +47,8 @@
 #include <utility>
 #include <vector>
 
+void ItemLimits_PickedUp(uint32_t itemPlayer, uint32_t object);  // item_limits.cpp
+
 namespace {
 
 constexpr uint32_t kLandingRaceinfo = 0x809BD730;     // Raceinfo*: players +0xC
@@ -120,15 +122,18 @@ bool LandingGive(CpuContext* ctx, uint32_t player, uint32_t racer, uint32_t kind
     case kLightningObj:
         LandingCall(ctx, 0x807B7C20, racer);  // Item::ObjThunder::ApplyToPlayers
         if (Memory::IsObjectRam(slots)) LandingCall(ctx, 0x807BB9BC, slots);  // as the item: no other one from a box for a while
+        ItemLimits_PickedUp(player, kind);
         RaceMoments::Lightning();
         return true;
     case kBlooperObj:
         LandingCall(ctx, 0x807A9128, Memory::Read32(kLandingGessoManager), racer);  // Item::GessoMgr::DeployBlooper; one at a time
         if (Memory::IsObjectRam(slots)) LandingCall(ctx, 0x807BB9D4, slots);
+        ItemLimits_PickedUp(player, kind);
         return true;
     case kPowObj:
         LandingCall(ctx, 0x807B1DB4, Memory::Read32(kLandingPowManager), racer);  // Item::PowMgr::DeployPow; one at a time
         if (Memory::IsObjectRam(slots)) LandingCall(ctx, 0x807BB9E0, slots);
+        ItemLimits_PickedUp(player, kind);
         return true;
     case kMegaObj:
         if (LandingBusy(player)) return LandingIntoHand(ctx, player, kMegaItem);
@@ -260,8 +265,16 @@ REGISTER_NATIVE_WRAPPER_AS(0x80573170, LandingItems_Noop_80573170, "LandingItems
 extern "C" void LandingItems_BlueShell_805731b0(CpuContext* ctx) {
     if (LandingTouched(ctx->gpr[3], ctx->gpr[4])) { ctx->gpr[3] = 0xFFFFFFFFu; return; }
     MKW_GUEST_NEXT(805731B0)(ctx);
+    Knockout::Exploded(ctx->gpr[3] == 7);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x805731B0, LandingItems_BlueShell_805731b0, "LandingItems_BlueShell_805731b0");
+
+// The same for a Bob-omb: its explosion is no blue shell's (knockout.cpp).
+extern "C" void LandingItems_Bomb_805731c8(CpuContext* ctx) {
+    MKW_GUEST_NEXT(805731C8)(ctx);
+    Knockout::Exploded(false);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x805731C8, LandingItems_Bomb_805731c8, "LandingItems_Bomb_805731c8");
 
 // Item::ObjKouraTogezo::OnKill(this): the explosion. A dropped one goes the way of the other items, Item::Obj::OnKill.
 extern "C" void LandingItems_BlueShellKill_807ae414(CpuContext* ctx) {

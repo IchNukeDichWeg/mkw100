@@ -101,6 +101,17 @@ bool RangesOverlap(uint32_t firstStart, size_t firstLength,
         : static_cast<size_t>(firstStart - secondStart) < secondLength;
 }
 
+// Without the lock: false only if no registered read overlaps a page of the range. One that another thread registers at this moment has no
+// order with the caller's read anyway.
+bool DeferredReadsMayCover(uint32_t addr, size_t length) {
+    if (length == 0) return false;
+    const uint32_t last = static_cast<uint32_t>((static_cast<uint64_t>(addr) + length - 1) >> MemoryInline::kPageShift);
+    for (uint32_t page = addr >> MemoryInline::kPageShift; page <= last; ++page) {
+        if (__atomic_load_n(&MemoryInline::g_deferredReadCoveredPages[page], __ATOMIC_ACQUIRE) != 0) return true;
+    }
+    return false;
+}
+
 void RefreshDeferredReadPage(uint32_t page) {
     const uint32_t pageStart = page << MemoryInline::kPageShift;
     const auto& reads = DeferredReads();
@@ -109,7 +120,7 @@ void RefreshDeferredReadPage(uint32_t page) {
     });
     MemoryInline::g_fullReadablePageBias[page] =
         !covered ? MemoryInline::g_fullPageBias[page] : 0;
-    MemoryInline::g_deferredReadCoveredPages[page] = covered ? 1 : 0;
+    __atomic_store_n(&MemoryInline::g_deferredReadCoveredPages[page], uint8_t(covered ? 1 : 0), __ATOMIC_RELEASE);
 }
 
 struct Region {
@@ -158,6 +169,12 @@ uint64_t Memory::RegisterDeferredRead(uint32_t addr, size_t length,
         length > GuestFlat::kGuestSpaceSize - addr) {
         return 0;
     }
+    // The MMIO window has no backing store. Opening it for a deferred read would let a load
+    // there complete, and FlatWriteAfterRead* takes a completed load as proof that the
+    // address is not MMIO, so the paired store would skip GX HLE and land in memory.
+    if (addr < 0xCE000000u && static_cast<uint64_t>(addr) + length > 0xCC000000u) {
+        return 0;
+    }
 
     std::lock_guard lock{DeferredReadMutex()};
     uint64_t token = NextDeferredReadToken()++;
@@ -168,7 +185,7 @@ uint64_t Memory::RegisterDeferredRead(uint32_t addr, size_t length,
         (static_cast<uint64_t>(addr) + length - 1) >> MemoryInline::kPageShift);
     for (uint32_t page = firstPage; page <= lastPage; ++page) {
         MemoryInline::g_fullReadablePageBias[page] = 0;
-        MemoryInline::g_deferredReadCoveredPages[page] = 1;
+        __atomic_store_n(&MemoryInline::g_deferredReadCoveredPages[page], uint8_t(1), __ATOMIC_RELEASE);
     }
     // Clearing the readable bias only intercepts the checked path. A flat read
     // needs the host pages themselves to trap, which is what PAGE_NOACCESS on
@@ -198,6 +215,10 @@ void Memory::ClearDeferredReads() {
 bool MemoryInline::ResolveDeferredReads(uint32_t addr, size_t length) {
     if (length > GuestFlat::kGuestSpaceSize - addr)
         return false;
+    // Nearly always there is nothing here. Hosts whose pages are larger than 4 KiB (Apple silicon) come through here for every read
+    // without a page bias, and the threads that run karts all queued for the lock: 19% of the game thread with 255 racers.
+    if (!DeferredReadsMayCover(addr, length))
+        return true;
     std::vector<DeferredRead> matches;
     std::vector<uint32_t> affectedPages;
     {
@@ -281,7 +302,6 @@ void RefreshFastPathTables() {
     for (uint32_t page = 0; page < MemoryInline::kPageCount; ++page) {
         const uintptr_t bias = MemoryInline::g_fullPageBias[page];
         MemoryInline::g_fullReadablePageBias[page] = bias;
-        MemoryInline::g_deferredReadCoveredPages[page] = 0;
         MemoryInline::g_sparseWritablePageTables[page] = nullptr;
         sparseStorage[page].reset();
 
@@ -315,15 +335,20 @@ void RefreshFastPathTables() {
             sparseStorage[page] = std::move(sparse);
         }
     }
+    // Never cleared in between: DeferredReadsMayCover looks without the lock.
     std::lock_guard lock{DeferredReadMutex()};
+    std::vector<uint8_t> covered(MemoryInline::kPageCount);
     for (const auto& read : DeferredReads()) {
         const uint32_t firstPage = read.start >> MemoryInline::kPageShift;
         const uint32_t lastPage = static_cast<uint32_t>(
             (static_cast<uint64_t>(read.start) + read.length - 1) >> MemoryInline::kPageShift);
         for (uint32_t page = firstPage; page <= lastPage; ++page) {
             MemoryInline::g_fullReadablePageBias[page] = 0;
-            MemoryInline::g_deferredReadCoveredPages[page] = 1;
+            covered[page] = 1;
         }
+    }
+    for (uint32_t page = 0; page < MemoryInline::kPageCount; ++page) {
+        __atomic_store_n(&MemoryInline::g_deferredReadCoveredPages[page], covered[page], __ATOMIC_RELEASE);
     }
 }
 

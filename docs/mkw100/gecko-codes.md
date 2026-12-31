@@ -4,7 +4,15 @@ You can build MKW100 with Gecko codes you already have: PAL Mario Kart Wii codes
 on a Wii or in Dolphin. The game with your codes is a separate one in `play-gecko\`. Your normal game in
 `play\` doesn't change, and nothing is on unless you ask for it.
 
-## Adding codes
+## Picking codes from a list
+
+Double-click **Pick-GeckoCodes.cmd** and open the list you downloaded (**python** must be installed). It
+shows every code, says which can't be used and why, and builds the game with the ones you tick. Next time
+the same codes are ticked again. The picked codes are kept in `GeckoCodes\picked\my-codes.txt`.
+
+MKW100 downloads no codes itself: they belong to the people who wrote them.
+
+## Adding codes by hand
 
 1. Put your codes in a text file, or put several files in one folder. A folder named `GeckoCodes` in the
    checkout is a good place: git ignores it. **python** must be on PATH.
@@ -62,7 +70,8 @@ controller (`28348200`) work with your normal controller. A code's notes often g
 | Hooks at a place only known while the game runs | no, for the same reason |
 | Changes inside a function MKW100 replaces with its own, or console code only those used (the GameCube controller driver) | no: the change would do nothing |
 
-A code is taken whole or left out whole, never in part. If two codes change the same place in different
+A code is taken whole or left out whole, never in part. A line that is cut off or has a wrong digit leaves
+its whole code out too, with the line number in the message. If two codes change the same place in different
 ways, the first one in your list is kept and the other is left out; the message names both.
 
 ### How many public codes that is

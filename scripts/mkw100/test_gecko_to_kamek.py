@@ -96,6 +96,23 @@ class Reading(unittest.TestCase):
         c, = g.parse_text("One\n04520000 60000000\nor this:\n04520000 38600001\n", "x")
         self.assertIn("after a note", c.problem)
 
+    def test_damaged_lines(self):
+        good = "04520000 60000000\n"
+        for bad in ("04520004", "04520004 6000000", "04520004 600000000", "0452000 60000000", "04520004 6000000Ox"):
+            for text in (f"$One\n{bad}\n{good}", f"$One\n{good}{bad}\n", f"$One\n{bad}\n",
+                         f"One\n{bad}\n{good}", f"One\n{good}{bad}\n", f"One\n{bad}\n", f"{bad}\n{good}"):
+                with self.subTest(text=text):
+                    c, = g.parse_text(text, "x")
+                    self.assertRegex(c.problem or "", r"^line \d+ .*(cut off or damaged|more code lines)")
+
+    def test_words_are_not_damaged_lines(self):
+        for note in ("Facade", "by Me, 2012", "100 cc", "20 000 points", "Decade 2009", "[Me] v1.2"):
+            with self.subTest(note=note):
+                c, = g.parse_text(f"$One\n{note}\n04520000 60000000\n", "x")
+                self.assertIsNone(c.problem)
+                c, = g.parse_text(f"One\n{note}\n04520000 60000000\n{note}\n", "x")
+                self.assertIsNone(c.problem)
+
     def test_another_region(self):
         with self.assertRaisesRegex(g.CodeError, "PAL"):
             g.parse_text("RMCE01\nMario Kart Wii\n\nOne\n04520000 60000000\n", "x")

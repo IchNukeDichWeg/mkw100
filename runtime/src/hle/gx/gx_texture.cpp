@@ -1,5 +1,6 @@
 ﻿// gx_texture.cpp - Texture Object and TLUT Functions
 #include "gx_internal.h"
+#include "../kart_view.h"
 #include "runtime_log.h"
 
 // Aurora's source layout supplies the identity carried by GXLoadTexObj.
@@ -736,11 +737,20 @@ PPC_NATIVE_OVERRIDE_VOID(80170dc8, GX__LoadTexObjPreLoaded_80170dc8, (uint32_t o
 // Texture Object Getters
 // ============================================================================
 
-extern "C" void GX__GetTexObjAll_80170bf8(uint32_t oa, uint32_t dp, uint32_t wp, uint32_t hp, uint32_t fp, uint32_t wsp, uint32_t wtp, uint32_t mp) {
+static bool ReadTextureForAnimation(uint32_t oa, TexObjMeta& meta) {
+    // inittexobjsplit writes the sdk bytes immediately, before the worker gets the host copy.
+    if (gFastRaceSceneTasks && GxWorker::ShouldDefer()) {
+        meta = ExtractTexObjMetaFromGuest(oa);
+        if (meta.width && meta.height && meta.dataAddr) return true;
+    }
     GX_SYNC_INLINE();
     std::lock_guard<std::mutex> guard(g_texObjMutex);
+    return TryGetOrExtractTexObjMeta(oa, meta);
+}
+
+extern "C" void GX__GetTexObjAll_80170bf8(uint32_t oa, uint32_t dp, uint32_t wp, uint32_t hp, uint32_t fp, uint32_t wsp, uint32_t wtp, uint32_t mp) {
     TexObjMeta meta;
-    if (!TryGetOrExtractTexObjMeta(oa, meta)) {
+    if (!ReadTextureForAnimation(oa, meta)) {
         RT_LOGF(RT_TAG_GX, "GXGetTexObjAll: failed to get metadata for GXTexObj @0x%08X\n", oa);
         // Return zeros on failure
         if (dp) Memory::Write32(dp, 0); if (wp) Memory::Write16(wp, 0); if (hp) Memory::Write16(hp, 0); 
@@ -752,10 +762,8 @@ extern "C" void GX__GetTexObjAll_80170bf8(uint32_t oa, uint32_t dp, uint32_t wp,
 PPC_NATIVE_OVERRIDE_VOID(80170bf8, GX__GetTexObjAll_80170bf8, (uint32_t oa, uint32_t dp, uint32_t wp, uint32_t hp, uint32_t fp, uint32_t wsp, uint32_t wtp, uint32_t mp), (oa, dp, wp, hp, fp, wsp, wtp, mp));
 
 extern "C" void GX__GetTexObjLODAll_80170cbc(uint32_t oa, uint32_t mifp, uint32_t mafp, uint32_t milp, uint32_t malp, uint32_t lbp, uint32_t bcp, uint32_t elp, uint32_t map) {
-    GX_SYNC_INLINE();
-    std::lock_guard<std::mutex> guard(g_texObjMutex);
     TexObjMeta meta;
-    if (!TryGetOrExtractTexObjMeta(oa, meta)) {
+    if (!ReadTextureForAnimation(oa, meta)) {
         RT_LOGF(RT_TAG_GX, "GXGetTexObjLODAll: failed to get metadata for GXTexObj @0x%08X\n", oa);
         // Return zeros on failure
         if (mifp) Memory::Write32(mifp, 0); if (mafp) Memory::Write32(mafp, 0); if (milp) Memory::WriteFloat32(milp, 0.0f);
@@ -771,23 +779,68 @@ PPC_NATIVE_OVERRIDE_VOID(80170cbc, GX__GetTexObjLODAll_80170cbc, (uint32_t oa, u
 // TLUT (Texture Lookup Table)
 // ============================================================================
 
-extern "C" void GX__InitTlutObj_80170f80(uint32_t oa, uint32_t da, uint32_t f, uint32_t e) {
-    GX_DEFER_CALL(GX__InitTlutObj_80170f80, oa, da, f, e);
-    std::lock_guard<std::mutex> guard(g_tlutObjMutex); GXTlutObj* obj = CreateHostTlutObj(oa); TlutObjMeta& meta = GetTlutObjMeta(oa);
-    meta.dataAddr=CanonicalizeGxMainRamAddress(da); meta.format=f; meta.entries=(u16)e; meta.dirty=false;
-    // Leave the object unconstructed on a bad descriptor. A later GXLoadTlut
-    // then takes GetHostTlutObj's soft-fail path and gets a fresh empty object
-    // instead of aurora reading entries*2 bytes off an unvalidated pointer.
-    if (!ValidateTlutData(oa, meta)) return;
-    GXInitTlutObj(obj, GuestToHostPtr(da), (GXTlutFmt)f, (u16)e); MarkHostTlutObjConstructed(oa);
+static constexpr uint32_t kTlutLoadRegister = 0x64000000u;
+// the hardware's 24 bits and mkw100's 25th for extra ram 2, as in WriteGuestTexObj
+static constexpr uint32_t kTlutAddressMask = 0x01ffffffu;
+
+extern "C" void GX__InitTlutObj_80170f80(uint32_t object, uint32_t data, uint32_t format, uint32_t entries) {
+    // nw4r copies and compares these words before loading a palette
+    try {
+        Memory::Write32(object, (format & 3u) << 10);
+        Memory::Write32(object + 4, kTlutLoadRegister | ((data >> 5) & kTlutAddressMask));
+        Memory::Write16(object + 8, static_cast<uint16_t>(entries));
+        GxWorker::Run([object] {
+            std::lock_guard guard(g_tlutObjMutex);
+            if (auto it = g_TlutObjMeta.find(object); it != g_TlutObjMeta.end()) {
+                it->second.dirty = true;
+            }
+        });
+    } catch (const Memory::AccessViolation& e) {
+        LogMemoryError(RT_TAG_GX, "GXInitTlutObj", e);
+    }
 }
 PPC_NATIVE_OVERRIDE_VOID(80170f80, GX__InitTlutObj_80170f80, (uint32_t oa, uint32_t da, uint32_t f, uint32_t e), (oa, da, f, e));
 
-static void LoadTlutImpl(uint32_t oa, uint32_t tl) { std::lock_guard<std::mutex> guard(g_tlutObjMutex); if (tl >= kMaxTluts) { RT_LOGF(RT_TAG_GX, "GXLoadTlut: invalid TLUT index %u (oa=0x%08X)\n", tl, oa); return; } auto metaIt = g_TlutObjMeta.find(oa); if (metaIt != g_TlutObjMeta.end() && metaIt->second.dirty) { if (ValidateTlutData(oa, metaIt->second)) { GXTlutObj* rebuild = CreateHostTlutObj(oa); GXInitTlutObj(rebuild, GuestToHostPtr(metaIt->second.dataAddr), (GXTlutFmt)metaIt->second.format, metaIt->second.entries); MarkHostTlutObjConstructed(oa); } metaIt->second.dirty = false; } GXTlutObj* obj = GetHostTlutObj(oa); GXLoadTlut(obj, (GXTlut)tl); }
+static void LoadTlutImpl(uint32_t object, uint32_t slot, const TlutObjMeta& palette) {
+    std::lock_guard guard(g_tlutObjMutex);
+    const auto it = g_TlutObjMeta.find(object);
+    if (it == g_TlutObjMeta.end() || it->second.dirty ||
+        it->second.dataAddr != palette.dataAddr || it->second.entries != palette.entries ||
+        it->second.format != palette.format) {
+        if (!ValidateTlutData(object, palette)) return;
+        auto* host = CreateHostTlutObj(object);
+        GXInitTlutObj(host, GuestToHostPtr(palette.dataAddr), static_cast<GXTlutFmt>(palette.format), palette.entries);
+        MarkHostTlutObjConstructed(object);
+        GetTlutObjMeta(object) = palette;
+    }
+    GXLoadTlut(GetHostTlutObj(object), static_cast<GXTlut>(slot));
+}
 
-extern "C" void GX__LoadTlut_80170fa8(uint32_t oa, uint32_t tl) {
-    GxWorker::Run([oa, tl] { LoadTlutImpl(oa, tl); });
-    try { uint32_t gd = Memory::Read32(kGXDataPtrAddr); if (gd) Memory::Write16(gd + 2, 0); } catch (...) {}
+extern "C" void GX__LoadTlut_80170fa8(uint32_t object, uint32_t slot) {
+    if (slot >= kMaxTluts) {
+        RT_LOGF(RT_TAG_GX, "GXLoadTlut: invalid TLUT index %u (oa=0x%08X)\n", slot, object);
+        return;
+    }
+    try {
+        // the guest may reuse this descriptor before the worker gets to it
+        const uint32_t source = Memory::Read32(object + 4);
+        if ((source & ~kTlutAddressMask) != kTlutLoadRegister) return;
+        // default gx regions start at 0xc0000 and 0xe0000, in 512-byte units above 0x80000
+        const uint32_t region = slot < 16 ? 0x200u + slot * 16 : 0x300u + (slot - 16) * 64;
+        const uint32_t control = Memory::Read32(object);
+        Memory::Write32(object, (control & ~0x3ffu) | region);
+        const TlutObjMeta palette{
+            .dataAddr = (source & kTlutAddressMask) << 5,
+            .entries = Memory::Read16(object + 8),
+            .format = (control >> 10) & 3u,
+            .dirty = false,
+        };
+        GxWorker::Run([object, slot, palette] { LoadTlutImpl(object, slot, palette); });
+        const uint32_t gxData = Memory::Read32(kGXDataPtrAddr);
+        if (gxData) Memory::Write16(gxData + 2, 0);
+    } catch (const Memory::AccessViolation& e) {
+        LogMemoryError(RT_TAG_GX, "GXLoadTlut", e);
+    }
 }
 PPC_NATIVE_OVERRIDE_VOID(80170fa8, GX__LoadTlut_80170fa8, (uint32_t oa, uint32_t tl), (oa, tl));
 

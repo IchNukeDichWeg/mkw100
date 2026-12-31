@@ -68,6 +68,38 @@ racer: kart physics/collision 42 µs, HUD 9 µs, AI 8 µs, audio 6 µs, model ca
 about 50 µs is simulation. Everything else per frame (course, camera, effects, present) is roughly
 8-9 ms.
 
+## Where the shortcuts for the largest races begin
+
+256 racers, offline, one player, no mod (`LocalVs::LargeField()`; 512 before 30.12.2026). `MKW100_TEST_LARGE_FIELD=<13 or more>` moves that for a test; a race of 12 never takes them.
+
+It moves:
+
+| What | Where | Can the race end differently? |
+|---|---|---|
+| Models are updated and gathered by our own code; karts of a kind are drawn together | `scene_groups.cpp`, `kart_archive_share.cpp` | no |
+| Computer racers look at the standings every fourth step, not every step | `ai_rank.cpp` | **yes** |
+| Far drivers skip most of their animations | `draw_distance.cpp` | no |
+| Karts run on up to 11 helper threads instead of 6, in a freer order | `kart_loops.cpp`, `kart_workers.cpp` | no |
+| Moving floors on several threads | `entity_manager.cpp` | should not; compare the results |
+| Sectors for the places of all racers, worked out at once | `race_oracle.cpp` | should not; compare the results |
+| Effects: none in a step without a picture, hidden ones every 15th step | `effects_order.cpp` | no |
+| Sound sources sorted by our own code; only the nearest 11 computer racers are heard | `audio_source_cap.cpp`, `far_cpu.cpp` | no |
+| Minimap heads drawn together | `child_draw_order.cpp` | no |
+| Names above the racers off, unless switched on | `local_vs.cpp` | no |
+| The step's clock (`VI_HLE_PaceLargeRace`) | `save_state.cpp` | no |
+
+Sharing kart files needs racer numbers past a byte, which otherwise come past 255 racers only. A test number below 256 switches them on too.
+
+It does not move, because these have a number of their own:
+
+| What | From | Setting |
+|---|---|---|
+| Every second picture | never (512 in 1.2.0-beta1) | `[local_vs] half_pictures_from` |
+| Shadows of far racers not drawn | 512 | `[video] far_looks_from` |
+| Karts pass through each other in crowds, and past 1,100 units (3,000 without the shortcuts) | 600 | `kCrowdRacers`; everybody is solid below it |
+
+So a fair test at 178 racers sets `MKW100_TEST_LARGE_FIELD=100`, once with `half_pictures_from = 0` and once with `100`.
+
 ## What was changed (all on branch `perf-high-count`)
 
 ### 1. Display-list and FIFO layout following — `[video] gx_follow_layout`, default on
@@ -90,19 +122,12 @@ the copy with the worker's state on every query: 0 differences over 936,462 quer
 
 On its own this gains little (about +2% at 255): the wait moves to the next sync point, `GXCopyTex`.
 
-### 2. Asynchronous GXCopyTex — `[video] gx_async_copy_tex`, **default off**
+### 2. Copies and the end of a picture no longer wait (since 1.2.0 always)
 
-`EGG::CapTexture::copyFromEFB` calls `GXCopyTex` once a frame; the HLE synced with the GX worker
-and drained Aurora's FIFO thread (`GXDrawDone`) on the game thread first, so the game thread waited
-for everything drawn so far. Now it is recorded for the worker like `GXCopyDisp` already was: the
-copy still runs after every prior draw (the worker keeps the order), the game thread just does not
-wait. +4% at 128 and +6% at 255 on top of 1 (together with 1: +4%, +8%; RR +11%, +5%).
-
-Off by default because it has not been looked at on screen: EFB copies are GPU-side only (except
-the lens-flare probe, which was asynchronous before too), so nothing should change, but the copy
-destination is now registered on the worker, a little after the game thread moves on. Turn it on
-in `UserData/Config.toml` (`[video]` `gx_async_copy_tex = true`) and check the bloom / depth of
-field and the item-box / water reflections.
+WiiCompiled itself records `GXCopyTex` for the GX worker now, and the game calculates the next step while the worker finishes the
+picture (`EndAuroraFrame(deferSync)`), up to the first GX call after it. So the setting `[video] gx_async_copy_tex` is gone, and pull
+request 48 (`gx_async_frame`, the same idea) is not in. It found that the lens flare's glow came later when its 4x4 depth probe was
+recorded as well; that has not been looked at here yet.
 
 ### 3. Far CPU racers — `[video] far_cpu_distance`, **default 0 (off)**
 
@@ -160,6 +185,7 @@ it proportionally; more cores do not, apart from the worker threads that already
   stack walks (Dawn / driver / ntdll frames keep their caller), and lists every thread's CPU time.
   `scripts/mkw100/profile_report.py PROFILE EXE` (exclusive, inclusive, `--callers`, `--filter`) and
   `profile_buckets.py PROFILE EXE` resolve it; use the exact exe that produced the profile.
+  It also works on Apple silicon Macs, where the report scripts use `nm` if there is no `llvm-nm`.
 - Overrides: `MKW100_TEST_GX_FOLLOW=0/1`, `MKW100_TEST_ASYNC_COPYTEX=0/1`, `MKW100_TEST_FAR_CPU=<d>`,
   `MKW100_TEST_FAR_PARTS`, `MKW100_TEST_VTX_VERIFY=1`.
 
@@ -296,11 +322,22 @@ if other gains get them close.
 
 ### Sound
 
+- `sound_ahead.cpp`: most of the time in `Audio::RaceMgr::Calc` outside the engine sounds was waiting for memory, as
+  every kart, driver and item reads its position and state through several pointers in a row. The actors come in the
+  same order every step, so their data is now asked for a few places ahead: 9.4% to 7.0% of the game thread's time at
+  1024 racers (1.1.0, M5 Pro, three profiles each). `MKW100_TEST_OLD_LOOPS=1` leaves it out, and the faster HUD sort too.
 - Muting all but the 12 nearest CPUs (`MKW100_TEST_FAR_PARTS=sound`) gains nothing at 1024: 7.97 against
   7.92 Hz. `Audio::KartActor::Update` is 2.9 ms of a 135 ms frame there. (At 255 it gave 10%, see above.)
 - All sound is 11 ms (8%): 5.3 ms the sound thread, 4.9 ms the race's sound logic. That is the most that
   removing sound altogether could give.
 - The sound part read the racer id as a byte, so past 255 racers it muted the wrong karts; fixed in f6eeb3f.
+
+### Effects
+
+- `effects_ahead.cpp`: `Effects::Mgr::Update` looks at about forty places in memory per kart, most of them through several
+  pointers in a row. The karts come in the same order every step, so their data is now asked for a few places ahead:
+  `Effects::Player::Update` takes 10 to 13% less time at 1024 racers (M5 Pro), under 1% of the game thread's time. Most of what
+  is left is calculating. `MKW100_TEST_OLD_LOOPS=1` leaves it out, and the faster HUD sort too.
 
 ### HUD draw order (`child_draw_order.cpp`)
 
@@ -315,6 +352,33 @@ so it matters more above that. `MKW100_TEST_OLD_LOOPS=1` keeps the game's sort,
 frames, old and new sort alike: 1024 `ffc87fdc42febb7f`, 2048 `7f9163db466d26ee`. Adaptive runs have
 their own at 1024 (`bcf9af4acc856121`), with and without the draw limit. Probably the far-pair skip, whose
 camera distances then change only on rendered frames; not checked.
+
+### Model lists (`model_lists.cpp`)
+
+Every step `ScnMgr::UpdateScnRoot` goes through all models of the scene up to three times, to note which are too far
+away or hidden. The models are a linked list, so the next one's address is only known once the one before it has come
+from memory, and most of the time went on waiting for that. The walks now remember the order from the step before and
+ask for the next models early. In a profile on an M5 Pro with 1024 racers, the function went from 9.7% of the game
+thread's time to 6.0%. Going through the list natively but without asking early only gave about 0.4 points.
+`MKW100_TEST_OLD_LOOPS=1` keeps the game's walks, `MKW100_TEST_VERIFY_LOOPS=1` lets the game do each one again and
+compares.
+
+### Item points (`item_cycler.cpp`)
+
+The game keeps for each racer the item point of the course it is nearest to, and looks at the points up to two steps away in every
+step. In a big race that check now reads a point's neighbours once a race, not from the game's memory for every racer.
+A racer whose nearest point changes still goes through the game's code. Mac, M5 Pro, 8 kart threads, no window, Luigi Circuit,
+PRs 56 to 59 included: 48.5 to 49.8 steps a second with 2,500 racers (three pairs of runs, +2.6%), 24.1 to 24.7 with 5,000 (two pairs).
+With 1,000 both are at the limit of 60. The races come out the same.
+
+### Shadow lists (`scene_groups.cpp`)
+
+The shadows are two linked lists of models, walked for every picture. In a big race the walk already remembered the order of the last
+one, to ask memory early for the models ahead, but both lists wrote into the same memory of it, so each found the other's order and
+the early questions were for nothing. Now each list has its own, and the distance data of a model is asked for early too. Mac, M5 Pro,
+8 kart threads, no window, Luigi Circuit, PRs 56 to 60 included: 49.8 to 52.5 steps a second with 2,500 racers (three pairs of runs,
++5%), 24.8 to 26.1 with 5,000 (two pairs). With 1,000 both are at the limit of 60. Which shadows are drawn, and in which order, stays
+the same.
 
 ### Tried and dropped
 

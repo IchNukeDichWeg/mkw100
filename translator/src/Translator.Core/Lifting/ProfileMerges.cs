@@ -1,4 +1,5 @@
 using System.Globalization;
+using Translator.Core.IO;
 
 namespace Translator.Core.Lifting;
 
@@ -23,9 +24,9 @@ public static class ProfileMerges
     public static IReadOnlyList<Part> Load(string path, string profile)
     {
         var parts = new List<Part>();
-        if (!File.Exists(path))
+        if (!TrackedFs.FileExists(path))
             return parts;
-        foreach (var (raw, index) in File.ReadLines(path).Select((line, i) => (line, i)))
+        foreach (var (raw, index) in TrackedFs.ReadLines(path).Select((line, i) => (line, i)))
         {
             var text = raw.Split('#', 2)[0].Trim();
             if (text.Length == 0)

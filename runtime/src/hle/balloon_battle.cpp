@@ -29,6 +29,7 @@
 #include "memory.h"
 #include "hle/extra_boxes.h"
 #include "hle/rank_icons.h"
+#include "local_vs.h"
 #include "rr_ko_modes.h"
 #include "save_state.h"
 
@@ -480,6 +481,7 @@ extern "C" void Raceinfo_ct_805327a0(CpuContext* ctx) {
     RankIcons::NewRace();  // every race, battle or not: the old scene's icon buffers are gone
     MKW_GUEST_NEXT(805327A0)(ctx);
     const uint32_t raceinfo = ctx->gpr[3];
+    LocalVs::ExpectStartPlaces(raceinfo);
     const uint32_t racedata = Memory::Read32(kBalloonRacedata);
     const uint32_t holder = raceinfo == 0 ? 0 : Memory::Read32(raceinfo + kRaceinfoKmgHolder);
     if (racedata == 0 || holder == 0 || WideBytes::Read(racedata + 0x24) <= kBalloonInline) return;

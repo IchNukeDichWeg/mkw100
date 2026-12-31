@@ -16,11 +16,12 @@
 
 #include "hle/base_skins.h"
 #include "hle/chaos.h"
-#include "hle/fps_note.h"
 #include "save_state.h"
+#include "settings_menu.h"
 
 #include "abi_bridge.h"
 #include "boot_race.h"
+#include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
 #include "guest_function_imports.h"
 #include "hle/knockout.h"
@@ -34,14 +35,16 @@
 #include "memory.h"
 #include "runtime_config.h"
 #include "runtime_log.h"
+#include "runtime_product.h"
 
-#include <imgui.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <stdexcept>
 #include <numeric>
 #include <string>
@@ -74,6 +77,7 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"item_rain", 0, 60, 0, "Item rain, items a second", "They fall around you, or around the racer on camera."},
     {"all_land", -1, 1, -1, "Every item can lie on the road", "Racers who are hit drop lightning, POW, Blooper, mega, Bullet Bill and the like too, and whoever drives over one gets it. Item rain drops all of them. Not in modded games."},
     {"rain_cloud", 0, 1, 0, "Item rain with Thunder Clouds", "One comes down on a racer now and then. Only while every item can lie on the road."},
+    {"rain_power", 0, 100, 20, "Stars, megas and Bullet Bills in item rain %", "How many of them fall. 100: a quarter of all items if every item can lie on the road. 20: a fifth of that, and more ordinary items instead. 0: none."},
     {"lightning", 0, 600, 0, "Lightning for everybody, every, seconds", "The racer in last place sends it, or the one before you if that is you. 0: only from item boxes."},
     {"lightning_length", 10, 2000, 100, "Lightning lasts %", "How long everybody stays small. From item boxes too; thunder clouds stay as they are."},
     {"explosions", 10, 2000, 100, "Size of explosions %", "Bob-ombs and blue shells: the fireball and what it hits."},
@@ -84,9 +88,14 @@ const std::array<Chaos::Entry, Chaos::kOptions> Chaos::kEntries{{
     {"box_rain", 0, 10, 0, "Item box rain, boxes a second", "They fall around you and stay on the road for 12 seconds."},
     {"knockout", 0, 600, 0, "Knockout every, seconds", "The racers at the back go out until one is left. Set enough laps: whoever finishes them ends the race. 0: no knockout."},
     {"knockout_racers", 0, 5000, 0, "Racers out at a time", "0: a tenth of the field, which makes ten rounds."},
+    {"knockout_lap", 0, 1, 0, "Lap KO: knockout after every lap", "The last ones over the line go out until one is left. The race gets the laps that takes. Grand Prix and VS. Not in Retro Rewind, which has its own."},
+    {"knockout_lap_racers", 0, 5000, 0, "Lap KO: racers out each lap", "0: fits the field, a tenth of it, or as many as it takes for the laps you set. With a number of your own the laps follow from it, 99 at most: a field too big for that loses a few more each lap."},
     {"knockout_me", 0, 1, 1, "You can be knocked out", "Off: you stay in until the last knockout, which ends the race."},
     {"knockout_fall", 0, 1, 0, "Whoever falls off is out", "The last one driving wins. With or without the knockout every so many seconds."},
     {"knockout_hit", 0, 3, 0, "Whoever is hit is out", "By an item, a star or a giant, or by something on the course. The last one driving wins. Lightning and POW hit nearly everybody at once, which can end the race with one item, so they only count if you say so."},
+    {"knockout_no_blue", 0, 1, 0, "... but not by a blue shell", "Neither the leader nor those near the explosion go out by it; they still fly. Bob-ombs still count, and so does a fall if falls count."},
+    {"knockout_still", 0, 120, 10, "... or who stands still, seconds", "Only counts while one of the two above is on: whoever stays in one place for so long is out too. Being pushed does not help you. Time after a hit or with Lakitu does not count. 0: standing still is fine."},
+    {"knockout_players", 0, 1, 0, "Race ends when all players are out", "A few seconds after the last one of you was knocked out. The others get the places they have then. Off: it ends when the next racer has driven all laps."},
     {"mega_swap", 0, 120, 0, "You and the others take turns as giants, seconds", "First you get a Mega Mushroom and everybody else is small, then the other way round, until the end. 0: off."},
 }};
 
@@ -106,6 +115,7 @@ constexpr uint32_t kChaosRacedata = 0x809BD728;
 constexpr uint32_t kChaosThunder = 0x807B7C20;      // Item::ObjThunder::ApplyToPlayers(racer who used it)
 constexpr uint32_t kChaosSetItem = 0x807BC940;      // Item::PlayerInventory::SetItem(inventory, item, 0)
 constexpr uint32_t kChaosDecideItem = 0x80798C38;   // Item::Player::DecideItem(player, box set of a human, of a computer, 0): what a box calls
+constexpr uint32_t kChaosLeaveCourse = 0x80573B00, kChaosCollision = 0x30;  // Kart::Collision::ActivateOOB(collision, 0, 0, 0, 0): back with Lakitu
 constexpr uint32_t kChaosBlueShell = 7, kChaosBobomb = 6, kChaosNoItem = 0x14;  // by item, not by object
 constexpr uint32_t kChaosStar = 0x80798684, kChaosMega = 0x807986B4, kChaosBullet = 0x807986E4;
 
@@ -252,6 +262,23 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
     };
     if (all) choose(kAllDrops);
     else choose(kDrops);
+    // rain_power: only so many percent of the stars, megas and Bullet Bills. For each of the others an ordinary item falls: mushroom,
+    // banana, shell, fake box or Bob-omb, as often as they are to each other anyway. At 100 nothing is drawn, so such a race is as before.
+    if ((object == 4 || object == 8 || object == 13) && g_chaos[Chaos::kRainPower] < 100 && ChaosRandom() % 100 >= uint32_t(g_chaos[Chaos::kRainPower])) {
+        const auto ordinary = [&](const auto& drops) {
+            const auto counts = [](const Drop& drop) { return drop.object <= 3 || drop.object == 7 || drop.object == 9; };
+            uint32_t sum = 0;
+            for (const Drop& drop : drops) sum += counts(drop) ? drop.share : 0;
+            pick = ChaosRandom() % sum;
+            for (const Drop& drop : drops) {
+                if (!counts(drop)) continue;
+                if (pick < drop.share) { object = drop.object; return; }
+                pick -= drop.share;
+            }
+        };
+        if (all) ordinary(kAllDrops);
+        else ordinary(kDrops);
+    }
     static std::array<uint32_t, 16> dropped{};  // only for the log
     ++dropped[object];
     if (const uint32_t sum = std::accumulate(dropped.begin(), dropped.end(), 0u); sum % 500 == 0) {
@@ -297,6 +324,38 @@ void ChaosRain(CpuContext* ctx, uint32_t manager, uint32_t player) {
     *ctx = saved;
 }
 
+// A Bullet Bill against a wall ends after a few seconds and the kart gets free. With one after the other for everybody it never ends (30.12.2026,
+// GCN DK Mountain at 1000cc: a racer stood for 80 seconds). So whoever moved no further than this in that time goes back with Lakitu.
+constexpr float kChaosJammed = 2500.0f;
+constexpr uint32_t kChaosJammedFrames = 240, kChaosJammedEvery = 10;
+struct ChaosSpot { float x, y, z; uint32_t since; };
+std::array<ChaosSpot, PlayerSlots::kMaxPlayers> g_chaosSpot{};
+uint32_t g_chaosBacks = 0;
+MKW_SAVE_STATE(g_chaosSpot, g_chaosBacks);
+
+void ChaosJammedBullet(CpuContext* ctx, uint32_t player, uint32_t racer, uint32_t raceinfo) {
+    if (racer >= g_chaosSpot.size() || g_chaosFrame % kChaosJammedEvery != racer % kChaosJammedEvery) return;
+    const uint32_t pointers = Memory::Read32(player), players = Memory::Read32(raceinfo + 0xC);
+    if (!Memory::IsObjectRam(pointers) || !Memory::IsObjectRam(players)) return;
+    const uint32_t state = Memory::Read32(pointers + 4), collision = Memory::Read32(pointers + kChaosCollision), info = Memory::Read32(players + 4 * racer);
+    const uint32_t body = Memory::Read32(pointers + 8), holder = Memory::IsObjectRam(body) ? Memory::Read32(body + 0x90) : 0;
+    const uint32_t physics = Memory::IsObjectRam(holder) ? Memory::Read32(holder + 4) : 0;
+    if (!Memory::IsObjectRam(state) || !Memory::IsObjectRam(collision) || !Memory::IsObjectRam(info) || !Memory::IsObjectRam(physics)) return;
+    ChaosSpot& spot = g_chaosSpot[racer];
+    const ChaosSpot now{Memory::ReadFloat32(physics + 0x68), Memory::ReadFloat32(physics + 0x6C), Memory::ReadFloat32(physics + 0x70), g_chaosFrame};
+    const float x = now.x - spot.x, y = now.y - spot.y, z = now.z - spot.z;
+    if (spot.since == 0 || spot.since > g_chaosFrame || x * x + y * y + z * z > kChaosJammed * kChaosJammed || (Memory::Read32(state + 4) & 0x10u) != 0 || (Memory::Read32(info + 0x38) & 2) != 0) {
+        spot = now;  // it moves, or Lakitu has it, or it is over the line
+        return;
+    }
+    if (g_chaosFrame - spot.since < kChaosJammedFrames) return;
+    spot = {};
+    if (++g_chaosBacks <= 10 || g_chaosBacks % 500 == 0) RT_LOGF("chaos", "race frame %u: racer %u is jammed as a Bullet Bill and goes back (%u so far)\n", g_chaosFrame, racer, g_chaosBacks);
+    const CpuContext saved = *ctx;
+    ChaosCall(ctx, kChaosLeaveCourse, collision, 0, 0, 0, 0);
+    *ctx = saved;
+}
+
 // Not in a Bullet Bill or while Lakitu has the kart, and not past the finish line: they get it as soon as that is over, until the turn ends.
 void ChaosMegaTurn(CpuContext* ctx, uint32_t player, uint32_t racer, uint32_t raceinfo) {
     const uint32_t turn = ChaosSwapTurn();
@@ -335,6 +394,8 @@ void Chaos::OnInitRace(uint32_t racedata) {
     g_chaosFrame = g_chaosEffect = g_chaosStrike = g_chaosFirst = g_chaosCount = 0;
     g_chaosRainDue = g_chaosShellsDue = 0;
     g_chaosRainTurn = 0;
+    g_chaosSpot.fill({});
+    g_chaosBacks = 0;
     g_chaosRandom = 0x2545F491 ^ BootRace::RaceNumberMix();
     if (g_chaosRandom == 0) g_chaosRandom = 1;  // it would stay 0
     g_chaosBombs = 0;
@@ -352,6 +413,7 @@ void Chaos::OnInitRace(uint32_t racedata) {
         text += std::string(text.empty() ? "" : ", ") + kEntries[i].key + " " + std::to_string(g_chaos[i]);
     }
     if (g_chaosOn) RT_LOGF("chaos", "this race: %s\n", text.c_str());
+    Knockout::PlanLaps(racedata);
 }
 
 bool Chaos::OfflineRace() { return g_chaosOffline; }
@@ -483,6 +545,7 @@ void Chaos::RacerFrame(CpuContext* ctx, uint32_t player) {
         }
     }
     if (ChaosIs(kMegaSwap)) ChaosMegaTurn(ctx, player, racer, raceinfo);
+    if (g_chaos[kEveryone] == 3 && g_chaos[kEveryoneAgain] != 0 && !Knockout::Out(racer) && ChaosGets(racer)) ChaosJammedBullet(ctx, player, racer, raceinfo);
     if (!ChaosIs(kEveryone) || g_chaosEffect != g_chaosFrame || Knockout::Out(racer) || !ChaosGets(racer)) return;
     const CpuContext saved = *ctx;
     ChaosCall(ctx, g_chaos[kEveryone] == 1 ? kChaosStar : g_chaos[kEveryone] == 2 ? kChaosMega : kChaosBullet, player);
@@ -654,10 +717,11 @@ extern "C" void Chaos_SetDamage_805675dc(CpuContext* ctx) {
     }
     if (ChaosIs(Chaos::kKnockoutHit)) {
         const uint32_t damage = ctx->gpr[3], kind = ctx->gpr[4], was = Memory::Read32(damage + 0x1C);  // the hit it has, -1: none
+        const bool spared = Knockout::ByBlueShell(ctx->gpr[5] != 0);
         MKW_GUEST_NEXT(805675DC)(ctx);
         if (was != kind && Memory::Read32(damage + 0x1C) == kind) {  // it was not refused
             const uint32_t pointers = Memory::Read32(damage), settings = Memory::IsObjectRam(pointers) ? Memory::Read32(pointers) : 0;
-            if (Memory::IsObjectRam(settings)) Knockout::Hit(WideBytes::Read(settings + 0x10), kind);
+            if (!spared && Memory::IsObjectRam(settings)) Knockout::Hit(WideBytes::Read(settings + 0x10), kind);
         }
         return;
     }
@@ -691,67 +755,28 @@ bool Chaos::ParseArgument(std::string_view arg) {
     return true;
 }
 
-void Chaos::DrawSettings() {
-    ImGui::TextUnformatted("Offline races, from the next race on. Extreme values can break a race: that is part of the fun.");
-    bool any = false;
+// Their names in the F10 menu are in settings_menu_table.cpp, as "chaos.<key>".
+void Chaos::BindSettings() {
     for (uint32_t i = 0; i < kOptions; ++i) {
         const Entry& e = kEntries[i];
-        int value = ChaosSetting(i);
-        bool changed = false;
-        ImGui::PushID(int(i));
-        ImGui::SetNextItemWidth(260);
-        if (i == kItem) {
-            const std::string now = value == -1 ? "The game's own" : value == -2 ? "Completely random" : value < int(kChaosItems.size()) ? std::string("Only ") + kChaosItems[size_t(value)] : "?";
-            if (ImGui::BeginCombo(e.label, now.c_str())) {
-                for (int choice = -2; choice < int(kChaosItems.size()); ++choice) {
-                    const char* name = choice == -2 ? "Completely random" : choice == -1 ? "The game's own" : kChaosItems[size_t(choice)];
-                    if (ImGui::Selectable(name, choice == value)) { value = choice; changed = true; }
-                }
-                ImGui::EndCombo();
-            }
-        } else if (i == kEveryoneWho) {
-            constexpr std::array<const char*, 4> kWho{{"Everybody", "The light characters", "The medium characters", "The heavy characters"}};
-            changed = ImGui::Combo(e.label, &value, kWho.data(), int(kWho.size()));
-        } else if (i == kKnockoutHit) {
-            constexpr std::array<const char*, 4> kHits{{"No", "By any hit but lightning and POW", "By an explosion", "By any hit, lightning and POW too"}};
-            changed = ImGui::Combo(e.label, &value, kHits.data(), int(kHits.size()));
-        } else if (i == kAllLand) {
-            constexpr std::array<const char*, 3> kLand{{"With more than 12 racers", "No", "Yes, with 12 racers or fewer too"}};
-            int choice = value + 1;
-            changed = ImGui::Combo(e.label, &choice, kLand.data(), int(kLand.size()));
-            value = choice - 1;
-        } else if (i == kEveryone) {
-            constexpr std::array<const char*, 4> kNames{{"Nothing", "A star", "A Mega Mushroom", "A Bullet Bill"}};
-            changed = ImGui::Combo(e.label, &value, kNames.data(), int(kNames.size()));
-        } else if (e.low == 0 && e.high == 1) {
-            bool on = value != 0;
-            changed = ImGui::Checkbox(e.label, &on);
-            value = on ? 1 : 0;
-        } else {
-            const bool logarithmic = e.high >= 200 && e.normal == 100;
-            changed = ImGui::SliderInt(e.label, &value, e.low, e.high, i == kCc && value == 0 ? "The game's own" : "%d",
-                                       ImGuiSliderFlags_AlwaysClamp | (logarithmic || i == kCc ? ImGuiSliderFlags_Logarithmic : 0));
-            if (i == kCc && value != 0) { ImGui::SameLine(); ImGui::Text("x%.1f", SpeedFactor(value)); }
+        SettingsMenu::Value value{.get = [i] { return ChaosSetting(i); },
+                                  .set = [i](int to) {
+                                      g_chaosRunSet[i] = false;
+                                      Settings()[i] = to;
+                                      RuntimeConfigFile::WriteSetting("chaos", kEntries[i].key, std::to_string(to));
+                                  },
+                                  .normal = e.normal, .low = e.low, .high = e.high};
+        if (i == kKnockoutLap || i == kKnockoutLapRacers) value.shown = [] { return !RuntimeProduct::IsRetroRewind(); };  // it has a Lap KO of its own
+        if (i == kCc) {
+            value.note = [] {
+                std::array<char, 48> text{};
+                if (const int cc = ChaosSetting(kCc); cc != 0) std::snprintf(text.data(), text.size(), "%.1f times as fast as 150cc.", SpeedFactor(cc));
+                return std::string(text.data());
+            };
         }
-        if (e.help[0] != '\0' && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", e.help);
-        if (i == kRain) FpsNote("FPS: 10 items a second make a race about 30% slower with 255 racers, 15% with 504.");
-        ImGui::PopID();
-        if (changed) {
-            g_chaosRunSet[i] = false;
-            Settings()[i] = value;
-            RuntimeConfigFile::WriteSetting("chaos", e.key, std::to_string(value));
+        if (i == kRainCloud || i == kRainPower) {
+            value.note = [] { return std::string(ChaosSetting(kAllLand) == 0 ? "\"Every item can lie on the road\" (Items) is off." : ""); };
         }
-        any |= value != e.normal;
+        SettingsMenu::Bind(std::string("chaos.") + e.key, std::move(value));
     }
-    ImGui::BeginDisabled(!any);
-    if (ImGui::Button("Everything back to normal")) {
-        for (uint32_t i = 0; i < kOptions; ++i) {
-            if (ChaosSetting(i) == kEntries[i].normal) continue;
-            g_chaosRunSet[i] = false;
-            Settings()[i] = kEntries[i].normal;
-            RuntimeConfigFile::WriteSetting("chaos", kEntries[i].key, std::to_string(kEntries[i].normal));
-        }
-    }
-    ImGui::EndDisabled();
-    ImGui::TextUnformatted("Ctrl+click a slider to type a number.");
 }

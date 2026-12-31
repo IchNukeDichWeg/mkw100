@@ -40,6 +40,7 @@
 #include "runtime_log.h"
 #include "save_state.h"
 #include "kart_workers.h"
+#include "local_vs.h"
 
 #include <algorithm>
 #include <array>
@@ -47,7 +48,6 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
-#include <cstring>
 #include <numeric>
 #include <utility>
 #include <vector>
@@ -81,6 +81,8 @@ constexpr uint32_t kFlagIntangible = 0x200, kFlagActive = 0x400;
 constexpr uint32_t kFlagRecalc = 0x100, kFlagRecalcOnce = 0x800;
 constexpr uint32_t kIteratorFlags[4] = {0x1, 0x2, 0xC, 0x10};  // kart, item, object, drivable
 
+bool g_parallelFloors = false;
+
 struct HighPoint { float z; int lowPoint; int minLowPoint; };
 struct LowPoint { float z; int highPoint; int unitId; };
 
@@ -92,6 +94,7 @@ struct Manager {
     std::vector<int> unitIds;
     int count = 0, nextUnitId = 0, maxId = 0;
     bool overLogged = false;
+    MKW_SAVE_STATE_FIELDS(guest, origPool, origList, high, low, unitIds, count, nextUnitId, maxId, overLogged)
 };
 Manager g_mgr;
 MKW_SAVE_STATE(g_mgr);
@@ -497,6 +500,8 @@ void SearchSphere(float radius, uint32_t posAddr, uint32_t flag) {
 
 } // namespace
 
+void KartGates_FoundFloor(uint32_t address);  // kart_gates.cpp
+
 // Karts on several threads (kart_loops.cpp): a helper thread's searches keep their results to themselves.
 void EntityManager_OwnResults(int thread, bool on) {
     t_found = on ? &g_found[size_t(thread)] : nullptr;
@@ -510,7 +515,7 @@ void EntityManager_OwnResults(int thread, bool on) {
 // object whose box, as Update left it, overlaps the searching kart's, so these are all the pairs that can touch:
 //  - two karts with overlapping boxes, unless both pass through others (FarPairs_Units);
 //  - karts whose boxes overlap the same item or course object: each waits for its predecessor there, which is enough, as that one
-//    waits for its own. Not at drivable course parts: whoever finds one waits for all karts before it (GetNextObjectKCL below);
+//    waits for its own. Not at drivable course parts: one kart at a time asks those (GetNextObjectKCL below);
 //  - a kart whose box overlaps an item's and the kart that item belongs to.
 // A pair (a, b) means b waits for a, a < b.
 void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std::pair<uint32_t, uint32_t>>& pairs) {
@@ -520,7 +525,13 @@ void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std
     static std::vector<std::pair<uint32_t, uint32_t>> touch;  // object box, kart
     pairs.clear(); boxes.clear(); touch.clear();
     Manager& m = g_mgr;
+    g_parallelFloors = false;
     if (m.guest == 0) return;
+    static const bool parallelFloors = [] {
+        const char* v = std::getenv("MKW100_TEST_PARALLEL_FLOORS");
+        return !v || std::atoi(v) != 0;
+    }();
+    g_parallelFloors = parallelFloors && units.size() >= LocalVs::LargeFieldFrom() && LocalVs::LargeField();
     kartOf.assign(kMaxUnits, -1);
     for (size_t k = 0; k < units.size(); ++k) if (units[k] != 0) kartOf[size_t(UnitId(units[k]))] = int32_t(k);
     for (int i = 0; i < m.count; ++i) {
@@ -648,8 +659,15 @@ REGISTER_NATIVE_WRAPPER_AS(0x80785E5C, EntityManager_GetNext_80785e5c, "EntityMa
 extern "C" void EntityManager_GetNext_80785ec4(CpuContext* ctx) {
     if (!Ours(ctx->gpr[3])) { MKW_GUEST_NEXT(80785EC4)(ctx); return; }
     ctx->gpr[3] = GetNext(3);
-    // Such a course part keeps notes from one collision question to the next, and karts can move it.
-    if (ctx->gpr[3] != 0) KartWorkers::WaitForEarlier();
+    if (!ctx->gpr[3] || KartWorkers::CurrentThread() < 0) return;
+    if (g_parallelFloors) {
+        const uint32_t obj = ctx->gpr[3], vt = R32(obj);
+        // twisting roads and wave floors read their mesh and write only the kart's collision scratch.
+        // Not flame poles (0x808C1098): a kart can ask one with the lists of the last kart before it. With a copy of each pole per thread
+        // that was the last kart on the thread, and races on Bowser's Castle ended differently each time.
+        if (vt == 0x808D62F8 || vt == 0x808C1A20 || vt == 0x808C1B48 || vt == 0x808C1C70 || vt == 0x808C1D98) return;
+    }
+    KartGates_FoundFloor(ctx->gpr[3]);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80785EC4, EntityManager_GetNext_80785ec4, "EntityManager_GetNext_80785ec4");
 

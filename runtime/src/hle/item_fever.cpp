@@ -12,6 +12,7 @@
 
 #include "hle/mod_build.h"
 #include "hle/item_fever.h"
+#include "hle/item_waits.h"
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
 #include "memory.h"
@@ -22,6 +23,7 @@
 #include "save_state.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -303,12 +305,96 @@ extern "C" void RrItemFever_BooReset_819181ac(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x819181AC, RrItemFever_BooReset_819181ac, "RrItemFever_BooReset_819181ac");
 
-// The freeze (Ice Flower, Penguin Suit) past 12 racers. Its per-frame pass (module +0x3F8E4: thaw
-// countdown, ice block) runs its racer loop up to 24 racers (array-sites.txt; tables 0xB5664 and
-// 0xB7244 hold 24, and the freeze itself stops there too). Its last two loops, over the 6 ice
-// blocks, look at racers 0..11 only: the first hides a block no racer 0..11 holds, the second
-// clears the slot of racers 0..11 no longer frozen. For racers 12..23 they are completed here:
-// a frozen racer's block is shown again, a thawed racer's slot cleared.
+// Item Fever's wrapper of the game's kart-against-kart check (+0x70948) first asks whether a kart is a
+// ghost (+0x5DAF0: no bump, so a Boo user gets close enough to steal), whether one is a boulder
+// (+0x22070) and whether a leaping kart lands on something (+0x4DF64). All three look the karts up among
+// racers 0..11: a ghost 12+ bumped into everyone, and each pair of karts cost up to 36 look-ups. Past 12
+// racers the ghosts are looked up here for every racer, and the other two only run when they can matter.
+namespace {
+// A kart's racer number, from its Kart::Link: pointers, settings, u8 at +0x10 (0x80590A5C).
+uint32_t RacerOfLink(uint32_t link) {
+    return Memory::Read8(Memory::Read32(Memory::Read32(link)) + 0x10);
+}
+
+// 12 < racers <= 255, in the build this wrapper is for.
+bool PastTwelve(bool combinedSite) {
+    if (!BooSite(combinedSite)) return false;
+    const uint32_t manager = Memory::Read32(0x809C18F8);
+    return manager && Memory::Read8(manager + 0x24) > 12;
+}
+
+// A Boo Mushroom's ghost (u8 [12] at +0xC0234) or a Boo's (+0xC03A0), as +0x589C0.
+bool IsGhost(uint32_t racer) {
+    static const uint32_t mushroom = ShadowOfRacerTable(0x818C0234), boo = ShadowOfRacerTable(0x818C03A0);
+    if (racer >= 12) {  // asked for every pair of karts
+        return (mushroom && Memory::Read8(mushroom + racer - 12)) || (boo && Memory::Read8(boo + racer - 12));
+    }
+    const uint32_t offset = ModBuild::ItemFeverOffset();
+    return Memory::Read8(0x818C0234 + offset + racer) || Memory::Read8(0x818C03A0 + offset + racer);
+}
+
+// r3: Kart::Collision (its Kart::Link at +4), r4: the other kart's Kart::Link.
+bool GhostPair(CpuContext* ctx, bool combinedSite) {
+    if (!PastTwelve(combinedSite)) return false;
+    const bool ghost = IsGhost(RacerOfLink(ctx->gpr[3] + 4)) || IsGhost(RacerOfLink(ctx->gpr[4]));
+    ctx->gpr[3] = ghost && (BooCall(ctx, 0x81800000 + ModBuild::ItemFeverOffset() + 0x5889C, 0) & 0xFF) ? 1 : 0;
+    return true;
+}
+
+// The boulder flags (u8 [12] at +0xA9CC0) are all off: its answer is no.
+bool NoBoulder(CpuContext* ctx, bool combinedSite) {
+    if (!PastTwelve(combinedSite)) return false;
+    const uint32_t flags = 0x818A9CC0 + ModBuild::ItemFeverOffset();
+    if (Memory::Read32(flags) | Memory::Read32(flags + 4) | Memory::Read32(flags + 8)) return false;
+    ctx->gpr[3] = 0;
+    return true;
+}
+
+// It only acts for a racer 0..11 whose state (u8 [12] at +0xBC348) is 2.
+bool NotLeaping(CpuContext* ctx, bool combinedSite) {
+    if (!PastTwelve(combinedSite)) return false;
+    const uint32_t racer = RacerOfLink(ctx->gpr[3] + 4);
+    return racer >= 12 || Memory::Read8(0x818BC348 + ModBuild::ItemFeverOffset() + racer) != 2;
+}
+} // namespace
+
+extern "C" void ItemFever_GhostPair_8185daf0(CpuContext* ctx) {
+    if (!GhostPair(ctx, false)) MKW_GUEST_NEXT(8185DAF0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8185DAF0, ItemFever_GhostPair_8185daf0, "ItemFever_GhostPair_8185daf0");
+
+extern "C" void RrItemFever_GhostPair_8191daf0(CpuContext* ctx) {
+    if (!GhostPair(ctx, true)) MKW_GUEST_NEXT(8191DAF0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8191DAF0, RrItemFever_GhostPair_8191daf0, "RrItemFever_GhostPair_8191daf0");
+
+extern "C" void ItemFever_BoulderPair_81822070(CpuContext* ctx) {
+    if (!NoBoulder(ctx, false)) MKW_GUEST_NEXT(81822070)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x81822070, ItemFever_BoulderPair_81822070, "ItemFever_BoulderPair_81822070");
+
+extern "C" void RrItemFever_BoulderPair_818e2070(CpuContext* ctx) {
+    if (!NoBoulder(ctx, true)) MKW_GUEST_NEXT(818E2070)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x818E2070, RrItemFever_BoulderPair_818e2070, "RrItemFever_BoulderPair_818e2070");
+
+extern "C" void ItemFever_LeapPair_8184df64(CpuContext* ctx) {
+    if (!NotLeaping(ctx, false)) MKW_GUEST_NEXT(8184DF64)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8184DF64, ItemFever_LeapPair_8184df64, "ItemFever_LeapPair_8184df64");
+
+extern "C" void RrItemFever_LeapPair_8190df64(CpuContext* ctx) {
+    if (!NotLeaping(ctx, true)) MKW_GUEST_NEXT(8190DF64)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8190DF64, RrItemFever_LeapPair_8190df64, "RrItemFever_LeapPair_8190df64");
+
+// The Wand's Goomba past 12 racers (called "the freeze" here until 2026-12-28; the Ice Flower's and
+// the Penguin Suit's freeze is another part of Item Fever, +0x7E21C). Its per-frame pass (module
+// +0x3F8E4: countdown, Goomba model) runs its racer loop for every racer (array-sites.txt). Its last
+// two loops, over the 6 Goomba models, look at racers 0..11 only: the first hides a model no racer
+// 0..11 holds, the second clears the slot of racers 0..11 no longer Goombas. For racers 12+ they are
+// completed here: a Goomba's model is shown again, a racer turned back gives its slot back. A Goomba's
+// kart is hidden behind its model, so a racer the 6 models ran out for keeps its kart in sight.
 namespace {
 void FreezePast12(CpuContext* ctx, bool combinedSite) {
     if (!BooSite(combinedSite)) return;
@@ -318,37 +404,57 @@ void FreezePast12(CpuContext* ctx, bool combinedSite) {
     if (!frozen || !slots || !manager) return;
     const uint32_t code = 0x81800000 + ModBuild::ItemFeverOffset();
     const uint32_t blocks = 0x818B9EBC + ModBuild::ItemFeverOffset();  // u32 [6] at +0xB9EBC (0xB3F04 + 0x5FB8)
-    const uint32_t count = std::min<uint32_t>(Memory::Read8(manager + 0x24), 24);
-    static uint8_t was[12] = {};
+    const uint32_t count = Memory::Read8(manager + 0x24);
+    if (count <= 12) return;
+    static uint8_t was[kFeverShadowRacers] = {};
     MKW_SAVE_STATE_OWN(was);
+    auto keepInSight = [&](uint32_t p) {
+        const uint32_t kart = BooCall(ctx, 0x80590100, manager, p);  // Kart::Manager::GetKartPlayer
+        if (!kart) return;
+        const CpuContext saved = *ctx;
+        ctx->gpr[3] = kart;
+        ctx->gpr[4] = 1;
+        ctx->gpr[5] = 0;
+        ctx->gpr[6] = 0;
+        ctx->gpr[7] = 1;
+        InvokeIndirectCpu(0x80590A9C, ctx);                          // Kart::Link::ToggleVisible, as Item Fever's
+        *ctx = saved;
+    };
+    for (uint32_t p = 0; p < 12; ++p) {
+        const uint32_t offset = ModBuild::ItemFeverOffset();
+        if (Memory::Read8(0x818B90E8 + offset + p) && Memory::Read8(0x818A2E64 + offset + p) >= 6) keepInSight(p);
+    }
     for (uint32_t p = 12; p < count; ++p) {
         const uint32_t i = p - 12;
         const uint8_t slot = Memory::Read8(slots + i);
         const uint8_t now = Memory::Read8(frozen + i) ? 1 : 0;
-        if (now != was[i]) RT_LOGF("item-fever", "freeze: racer %u %s (ice block %u)\n", p, now ? "frozen" : "thawed", slot);
+        if (now != was[i]) RT_LOGF("item-fever", "wand: racer %u %s (model %u)\n", p, now ? "is a Goomba" : "is back", slot);
         was[i] = now;
         if (!now) {
             if (slot != 0xFF) Memory::Write8(slots + i, 0xFF);
         } else if (slot < 6 && Memory::Read32(blocks + 4 * slot)) {
             BooCall(ctx, code + 0x3D3CC, slot, 1);
+        } else {
+            keepInSight(p);
         }
     }
 }
 } // namespace
 
-// Item Fever gives a newly frozen racer an ice block (+0x3DB60, one of 6) none of racers 0..11
-// holds; a racer 12+ holding one is not seen, so two frozen racers could share it. After it, a
-// racer 12+ given a block someone else holds moves to a free one (its pass places it next frame).
+// Item Fever gives a new Goomba a model (+0x3DB60, one of 6) none of racers 0..11 holds; a racer 12+
+// holding one is not seen, so two Goombas could share it. After it, a racer given a model someone else
+// holds moves to a free one (the pass places it next frame), or gives it back when none is free.
 namespace {
 void FreezeOwnBlock(bool combinedSite, uint32_t victim) {
-    if (!BooSite(combinedSite) || victim < 12 || victim >= 24) return;
+    if (!BooSite(combinedSite) || victim >= 255) return;
     const uint32_t frozen = ShadowOfRacerTable(0x818B90E8);
     const uint32_t slots = ShadowOfRacerTable(0x818A2E64);
     const uint32_t manager = Memory::Read32(0x809C18F8);
     if (!frozen || !slots || !manager) return;
     const uint32_t offset = ModBuild::ItemFeverOffset();
     const uint32_t blocks = 0x818B9EBC + offset;
-    const uint32_t count = std::min<uint32_t>(Memory::Read8(manager + 0x24), 24);
+    const uint32_t count = Memory::Read8(manager + 0x24);
+    if (count <= 12 || victim >= count) return;
     auto slotOf = [&](uint32_t p) {
         return p < 12 ? Memory::Read8(0x818A2E64 + offset + p) : Memory::Read8(slots + p - 12);
     };
@@ -366,12 +472,51 @@ void FreezeOwnBlock(bool combinedSite, uint32_t victim) {
         shared |= s == mine;
     }
     if (!shared) return;
+    const uint32_t slot = victim < 12 ? 0x818A2E64 + offset + victim : slots + victim - 12;
     for (uint8_t s = 0; s < 6; ++s) {
         if (!used[s] && s != mine && Memory::Read32(blocks + 4 * s)) {
-            Memory::Write8(slots + victim - 12, s);
+            Memory::Write8(slot, s);
             return;
         }
     }
+    Memory::Write8(slot, 0xFF);
+}
+
+// A wand used by a racer 12+. Its use (+0x3C56C, Item::Player in r3) is a green shell's; for racers
+// 0..11 it also leaves word for the pass (+0x3F8E4), which makes the shells the racer now holds wand
+// shots (+0x3BBB8). Racers 12+ only got green shells. Their word is kept here, and the pass is followed
+// by the same call: what Item Fever does with a wand shot takes any owner (its own guards leave out the
+// charging and the item slot past 12).
+std::vector<uint8_t> g_wandUsed;
+MKW_SAVE_STATE(g_wandUsed);
+
+void WandUsed(bool combinedSite, uint32_t itemPlayer) {
+    if (!BooSite(combinedSite)) return;
+    const uint32_t manager = Memory::Read32(0x809C3618);  // Item::Manager
+    const uint32_t players = manager ? Memory::Read32(manager + 0x14) : 0;
+    if (!players || itemPlayer < players) return;
+    const uint32_t racer = (itemPlayer - players) / 0x248;
+    if (racer < 12 || racer >= Memory::Read8(manager + 0x10) || players + racer * 0x248 != itemPlayer) return;
+    if (std::find(g_wandUsed.begin(), g_wandUsed.end(), uint8_t(racer)) == g_wandUsed.end())
+        g_wandUsed.push_back(uint8_t(racer));
+}
+
+void WandShotsPast12(CpuContext* ctx, bool combinedSite) {
+    if (g_wandUsed.empty() || !BooSite(combinedSite)) return;
+    const uint32_t code = 0x81800000 + ModBuild::ItemFeverOffset();
+    const uint32_t manager = Memory::Read32(0x809C3618);
+    const uint32_t players = manager ? Memory::Read32(manager + 0x14) : 0;
+    const uint32_t count = manager ? Memory::Read8(manager + 0x10) : 0;
+    for (const uint8_t racer : g_wandUsed) {
+        if (!players || racer >= count) continue;
+        for (uint32_t i = 0; i < 3; ++i) {
+            const uint32_t object = Memory::Read32(players + racer * 0x248 + 0xD4 + 4 * i);
+            if (!object) continue;
+            BooCall(ctx, code + 0x3BBB8, object);  // does nothing for a shot it already knows
+            RT_LOGF("item-fever", "wand: racer %u holds a wand shot\n", racer);
+        }
+    }
+    g_wandUsed.clear();
 }
 // The Penguin Suit's model past 12 racers. Putting the suit on (module +0x32CAC) gives the wearer
 // one of 12 suit models (u32 [12] at +0xB1880 by model; the wearer's model u8 [12] at +0xB18E0,
@@ -426,6 +571,331 @@ void SuitOwnModel(CpuContext* ctx, bool combinedSite) {
 }
 } // namespace
 
+// The Penguin Suit's contact past 12 racers. Item Fever's check (module +0x33824, once per wearer and
+// frame: manager r3, wearer r4, its position r5) looks for a racer to freeze among racers 0..11 only,
+// whoever wears the suit. The racers 12+ are looked at here, by the same rules: not on the wearer's
+// team, not already hit by it in the last 45 frames, free to be hit, not wearing a suit, not frozen,
+// and within the two karts' radii. The hit goes through the kart's own damage call, which Item
+// Fever's hook turns into the freeze (+0x7E950).
+namespace {
+// Frames left before a wearer can hit that racer again (wearer * 255 + racer).
+std::vector<uint8_t> g_suitPairs;
+MKW_SAVE_STATE(g_suitPairs);
+
+float SuitRadius(CpuContext* ctx, uint32_t code, uint32_t kart) {
+    const CpuContext saved = *ctx;
+    ctx->gpr[3] = kart;
+    InvokeIndirectCpu(code + 0x319A0, ctx);
+    const float radius = float(ctx->fpr[1].d);
+    *ctx = saved;
+    return radius;
+}
+
+void SuitContactPast12(CpuContext* ctx, bool combinedSite, uint32_t manager, uint32_t wearer, uint32_t at) {
+    if (!BooSite(combinedSite) || !manager || !at) return;
+    const uint32_t count = Memory::Read8(manager + 0x24);
+    if (count <= 12 || count > 255 || wearer >= count) return;
+    const uint32_t offset = ModBuild::ItemFeverOffset();
+    const uint32_t code = 0x81800000 + offset;
+    auto element = [&](uint32_t table, uint32_t size, uint32_t racer) {
+        return racer < 12 ? table + offset + racer * size : ShadowOfRacerTable(table) + (racer - 12) * size;
+    };
+    for (const uint32_t table : {0x818B0610u, 0x818B0910u, 0x818B0920u, 0x818B0938u, 0x818B1810u, 0x818B1840u,
+                                 0x818B1868u, 0x818B1900u, 0x818B1918u}) {
+        if (!ShadowOfRacerTable(table)) return;
+    }
+    if (g_suitPairs.size() != 255u * 255u) g_suitPairs.assign(255u * 255u, 0);
+
+    const float x = GuestFloat(at), y = GuestFloat(at + 4), z = GuestFloat(at + 8);
+    auto squaredDistance = [&](uint32_t position) {
+        const float dx = GuestFloat(position) - x, dy = GuestFloat(position + 4) - y, dz = GuestFloat(position + 8) - z;
+        return dx * dx + dy * dy + dz * dz;
+    };
+    float mine = 0.0f, extra = 0.0f;
+    bool measured = false;
+    for (uint32_t j = 12; j < count; ++j) {
+        if (j == wearer) continue;
+        uint8_t& left = g_suitPairs[wearer * 255u + j];
+        if (left) { --left; continue; }
+        const uint32_t kart = BooCall(ctx, 0x80590100, manager, j);  // Kart::Manager::GetKartPlayer
+        if (!kart) continue;
+        const uint32_t position = BooCall(ctx, 0x8059020C, kart);    // Kart::Link::GetKartPosition
+        const float distance = squaredDistance(position);
+        if (!(distance <= 2000.0f * 2000.0f)) continue;              // far beyond any two karts' radii
+        const uint32_t damage = Memory::Read32(kart + 0x48);
+        if (!damage) continue;
+        if (const uint32_t state = Memory::Read32(kart + 0x20)) {
+            if (Memory::Read32(state + 8) & 0x80000000u) continue;             // in a Star
+            if (Memory::Read32(state + 0xC) & (0x8000u | 0x08000000u)) continue; // Mega Mushroom, Bullet Bill
+        }
+        if (BooCall(ctx, code + 0x35CDC, wearer, j) & 0xFF) continue;  // same team
+        if (BooCall(ctx, code + 0x22808, j) & 0xFF) continue;
+        if (Memory::Read8(element(0x818B0910, 1, j))) continue;        // wears a suit itself
+        if (BooCall(ctx, code + 0x7DE1C, j) & 0xFF) continue;          // frozen
+        if (!measured) {
+            mine = SuitRadius(ctx, code, BooCall(ctx, 0x80590100, manager, wearer));
+            extra = GuestFloat(code + 0x99AD0);
+            measured = true;
+        }
+        const float reach = extra + mine + SuitRadius(ctx, code, kart);
+        if (distance > reach * reach) continue;
+
+        // The hit: kind 2 by the wearer, marked as a suit's (u8 at +0xB18FE) while it runs. It writes -1
+        // to its r7 when the kart did not take it.
+        const uint32_t frame = ctx->gpr[1] - 0x40;
+        Memory::Write32(frame, ctx->gpr[1]);
+        Memory::Write32(frame + 8, 0xFFFFFFFFu);
+        Memory::Write8(0x818B18FE + offset, 1);
+        {
+            const CpuContext saved = *ctx;
+            ctx->gpr[1] = frame;
+            ctx->gpr[3] = damage;
+            ctx->gpr[4] = 2;
+            ctx->gpr[5] = 0;
+            ctx->gpr[6] = 1;
+            ctx->gpr[7] = frame + 8;
+            ctx->gpr[8] = wearer;
+            ctx->gpr[9] = 0;
+            InvokeIndirectCpu(Memory::Read32(Memory::Read32(damage + 0xC) + 0xC), ctx);
+            *ctx = saved;
+        }
+        Memory::Write8(0x818B18FE + offset, 0);
+        if (Memory::Read32(frame + 8) == 0xFFFFFFFFu) continue;
+
+        left = 45;
+        RT_LOGF("item-fever", "penguin: racer %u hits racer %u\n", wearer, j);
+        // What the wearer gets for it: its pose, 67 frames more in the suit, its sparkles and sound.
+        Memory::Write8(element(0x818B0938, 1, wearer), 8);
+        const uint32_t worn = element(0x818B0920, 2, wearer);
+        const uint16_t frames = Memory::Read16(worn);
+        Memory::Write16(worn, frames > 67 ? uint16_t(frames - 67) : uint16_t(0));
+        BooCall(ctx, code + 0x33744, j);
+        if (Memory::Read32(element(0x818B1810, 4, wearer))) Memory::Write16(element(0x818B1840, 2, wearer), 26);
+        const uint32_t flash = element(0x818B1900, 2, wearer), step = element(0x818B1918, 1, wearer);
+        if (!Memory::Read16(flash) && !Memory::Read8(step)) {
+            Memory::Write8(step, 2);
+            Memory::Write16(flash, 30);
+        }
+        const uint32_t soundWait = element(0x818B1868, 2, wearer);
+        if (!Memory::Read16(soundWait)) {
+            const CpuContext saved = *ctx;
+            ctx->gpr[3] = wearer;
+            ctx->gpr[4] = 6817;
+            ctx->gpr[5] = element(0x818B0610, 32, wearer);
+            InvokeIndirectCpu(code + 0x32878, ctx);
+            *ctx = saved;
+            Memory::Write16(soundWait, 90);
+        }
+    }
+}
+} // namespace
+
+extern "C" void ItemFever_SuitContact_81833824(CpuContext* ctx) {
+    const uint32_t manager = ctx->gpr[3], wearer = ctx->gpr[4], at = ctx->gpr[5];
+    MKW_GUEST_NEXT(81833824)(ctx);
+    SuitContactPast12(ctx, false, manager, wearer, at);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x81833824, ItemFever_SuitContact_81833824, "ItemFever_SuitContact_81833824");
+
+extern "C" void RrItemFever_SuitContact_818f3824(CpuContext* ctx) {
+    const uint32_t manager = ctx->gpr[3], wearer = ctx->gpr[4], at = ctx->gpr[5];
+    MKW_GUEST_NEXT(818F3824)(ctx);
+    SuitContactPast12(ctx, true, manager, wearer, at);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x818F3824, RrItemFever_SuitContact_818f3824, "RrItemFever_SuitContact_818f3824");
+
+// Items on the road (Item Rain, Loot Party, dropped items) for racers 12+. Item Fever's per-frame pickup
+// (module +0x7AAA8) goes over its 19 kinds of ground items and looks for a racer 0..11 on each. Racers 12+
+// are looked at after it, by the same rules, and pick up through Item Fever's own call (+0x7A5A0, its
+// guard and tables past 12). A racer 12+ leaves two kinds alone, as before: the Boo (22), whose hand-over
+// keeps its state for racers 0..11, and the explosive shell (62), whose blast keeps a sound per racer 0..11.
+namespace {
+void GroundItemsPast12(CpuContext* ctx, bool combinedSite) {
+    if (!PastTwelve(combinedSite)) return;
+    const uint32_t offset = ModBuild::ItemFeverOffset();
+    const uint32_t code = 0x81800000 + offset;
+    const uint32_t manager = Memory::Read32(0x809C18F8);  // Kart::Manager
+    const uint32_t count = Memory::Read8(manager + 0x24);
+    const uint32_t busy = ShadowOfRacerTable(0x818CD314);     // u8: picked something up this frame
+    const uint32_t squashed = ShadowOfRacerTable(0x818CF9D0); // u32 (racers 0..11 are asked the same)
+    if (!busy || !squashed) return;
+    for (uint32_t i = 0; i + 12 < count; ++i) Memory::Write8(busy + i, 0);  // as its memset for 0..11
+    const uint32_t ground = 0x818C9A24 + offset, kinds = code + 0x9E730;
+
+    struct Kart { uint8_t racer; float x, y, z; };
+    static std::vector<Kart> karts;
+    karts.clear();
+    auto remove = [&](uint32_t item) {
+        Memory::Write8(item, 0);
+        for (const uint32_t model : {Memory::Read32(item + 0x14), Memory::Read32(item + 0x18)}) {
+            if (model) BooCall(ctx, Memory::Read32(Memory::Read32(model) + 0xC), model, 0);  // hide it
+        }
+    };
+    for (uint32_t k = 0; k < 19; ++k) {
+        const uint32_t kind = kinds + 0x20 * k, id = Memory::Read32(kind);
+        if (id == 22 || id == 62) continue;
+        const float reach = GuestFloat(kind + 0x10);  // squared
+        const uint32_t first = Memory::Read16(ground + 2 * k), places = Memory::Read16(ground + 0x28 + 2 * k);
+        for (uint32_t n = 0; n < places; ++n) {
+            const uint32_t item = ground + 0x50 + 84 * (first + n);
+            if (!Memory::Read8(item) || Memory::Read8(item + 0x38)) continue;  // no item, or still in the air
+            if (karts.empty()) {
+                for (uint32_t p = 12; p < count; ++p) {
+                    const uint32_t kart = BooCall(ctx, 0x80590100, manager, p);  // GetKartPlayer
+                    if (!kart) continue;
+                    if (Memory::Read32(squashed + 4 * (p - 12))) continue;
+                    if (BooCall(ctx, code + 0x58A24, p) & 0xFF) continue;  // a Boo's ghost
+                    if (BooCall(ctx, code + 0x20E24, p) & 0xFF) continue;  // a Bullet Bill
+                    const uint32_t at = BooCall(ctx, 0x8059020C, kart);   // GetKartPosition
+                    karts.push_back({uint8_t(p), GuestFloat(at), GuestFloat(at + 4), GuestFloat(at + 8)});
+                }
+                if (karts.empty()) return;
+            }
+            const float x = GuestFloat(item + 8), y = GuestFloat(item + 0xC), z = GuestFloat(item + 0x10);
+            const uint32_t owner = Memory::Read8(item + 0x20), age = Memory::Read32(item + 0x1C);
+            const bool rained = Memory::Read8(item + 0x45) != 0;
+            for (const Kart& kart : karts) {
+                // Its own item only after a while: 60 frames, or what a rained one says.
+                if (kart.racer == owner && age < (rained ? Memory::Read32(item + 0x50) : 60u)) continue;
+                const float dx = kart.x - x, dy = kart.y - y, dz = kart.z - z;
+                if (!(dx * dx + dy * dy + dz * dz < reach)) continue;
+                const CpuContext saved = *ctx;
+                ctx->gpr[3] = kart.racer;
+                ctx->gpr[4] = kind;
+                ctx->gpr[5] = Memory::Read8(item + 0x21);
+                InvokeIndirectCpu(code + 0x7A5A0, ctx);
+                const bool taken = ctx->gpr[3] != 0;
+                *ctx = saved;
+                if (!taken) continue;
+                RT_LOGF("item-fever", "ground: racer %u picks up item %u\n", kart.racer, id);
+                remove(item);
+                break;
+            }
+        }
+    }
+}
+} // namespace
+
+// Item Rain (module +0x465FC) rains around racers 0..11: each has a stream that lets an item fall now and
+// then (+0x447A4: racer r3, its Kart::Player r4). Past 12 racers the streams stay 12, so no more items fall
+// than in a race of 12, but each goes round its racers in turn (stream 3: racers 3, 15, 27, ...). A
+// human's stream stays with that human.
+namespace {
+bool RainTest() {
+    static const bool on = [] {
+        const char* v = std::getenv("MKW100_TEST_ITEM_RAIN");
+        return v && *v && *v != '0';
+    }();
+    return on;
+}
+
+std::array<uint8_t, 12> g_rainTurn{};
+MKW_SAVE_STATE(g_rainTurn);
+
+// Can an item fall for this racer now: the checks +0x465FC makes for racers 0..11 (Kart::Status flags).
+bool RainReaches(uint32_t kart) {
+    const uint32_t status = Memory::Read32(kart + 0x20);
+    if (!status) return true;
+    return !(Memory::Read32(status + 4) & 0x10) && !(Memory::Read32(status + 8) & 0x2) &&
+           !(Memory::Read32(status + 0xC) & 0x86000);
+}
+
+void SpreadRain(CpuContext* ctx, bool combinedSite) {
+    const uint32_t stream = ctx->gpr[3] & 0xFF;
+    if (!PastTwelve(combinedSite) || stream >= 12) return;
+    const uint32_t racedata = Memory::Read32(0x809BD728), raceinfo = Memory::Read32(0x809BD730);
+    const uint32_t manager = Memory::Read32(0x809C18F8);  // Kart::Manager
+    if (!racedata || !raceinfo || !manager) return;
+    if (Memory::Read32(racedata + 0xF0 * stream + 0x38) == 0) return;  // a human
+    const uint32_t count = Memory::Read8(manager + 0x24), infos = Memory::Read32(raceinfo + 0xC);
+    const uint32_t turns = (count - stream + 11) / 12;  // racers stream, stream + 12, ... below count
+    for (uint32_t tried = 0; infos && tried < turns; ++tried) {
+        const uint32_t turn = g_rainTurn[stream] % turns, racer = stream + 12 * turn;
+        g_rainTurn[stream] = uint8_t((turn + 1) % turns);
+        const uint32_t kart = BooCall(ctx, 0x80590100, manager, racer);  // GetKartPlayer
+        const uint32_t info = Memory::Read32(infos + 4 * racer);
+        if (!kart || !info || !RainReaches(kart)) continue;
+        ctx->gpr[3] = racer;
+        ctx->gpr[4] = kart;
+        ctx->gpr[5] = Memory::Read8(info + 0x20);
+        break;
+    }
+}
+
+void RainStream(CpuContext* ctx, void (*next)(CpuContext*), bool combinedSite) {
+    if (!BooSite(combinedSite)) return next(ctx);  // another mod's code at this address
+    SpreadRain(ctx, combinedSite);
+    if (RainTest()) RT_LOGF("item-fever", "rain: an item is due near racer %u\n", ctx->gpr[3] & 0xFF);
+    next(ctx);
+}
+
+// MKW100_TEST_ITEM_RAIN=1: Item Rain on, as from Item Fever's menu (setting page 0, row 5), for the module's
+// own checks only: the setting itself is put back, so nothing of it reaches the save.
+void RainSetting(CpuContext* ctx, void (*next)(CpuContext*), bool combinedSite) {
+    uint32_t setting = 0;
+    if (RainTest() && BooSite(combinedSite)) {
+        const uint32_t settings = Memory::Read32(0x818A5AFC + ModBuild::ItemFeverOffset());
+        const uint32_t file = settings ? Memory::Read32(settings + 0x40) : 0;
+        if (file) setting = file + Memory::Read32(file + 0x10) + 0x14 + 5;
+    }
+    if (!setting) return next(ctx);
+    const uint8_t before = Memory::Read8(setting);
+    Memory::Write8(setting, 1);
+    next(ctx);
+    Memory::Write8(setting, before);
+}
+} // namespace
+
+extern "C" void ItemFever_RainStream_818447a4(CpuContext* ctx) { RainStream(ctx, MKW_GUEST_NEXT(818447A4), false); }
+REGISTER_NATIVE_WRAPPER_AS(0x818447A4, ItemFever_RainStream_818447a4, "ItemFever_RainStream_818447a4");
+extern "C" void RrItemFever_RainStream_819047a4(CpuContext* ctx) { RainStream(ctx, MKW_GUEST_NEXT(819047A4), true); }
+REGISTER_NATIVE_WRAPPER_AS(0x819047A4, RrItemFever_RainStream_819047a4, "RrItemFever_RainStream_819047a4");
+
+// The rain's own check (+0x40890), the ground items' (+0x40BE4) and the item boxes' (+0x41000).
+extern "C" void ItemFever_RainOn_81840890(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81840890), false); }
+REGISTER_NATIVE_WRAPPER_AS(0x81840890, ItemFever_RainOn_81840890, "ItemFever_RainOn_81840890");
+extern "C" void RrItemFever_RainOn_81900890(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81900890), true); }
+REGISTER_NATIVE_WRAPPER_AS(0x81900890, RrItemFever_RainOn_81900890, "RrItemFever_RainOn_81900890");
+extern "C" void ItemFever_RainGround_81840be4(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81840BE4), false); }
+REGISTER_NATIVE_WRAPPER_AS(0x81840BE4, ItemFever_RainGround_81840be4, "ItemFever_RainGround_81840be4");
+extern "C" void RrItemFever_RainGround_81900be4(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81900BE4), true); }
+REGISTER_NATIVE_WRAPPER_AS(0x81900BE4, RrItemFever_RainGround_81900be4, "RrItemFever_RainGround_81900be4");
+extern "C" void ItemFever_RainBoxes_81841000(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81841000), false); }
+REGISTER_NATIVE_WRAPPER_AS(0x81841000, ItemFever_RainBoxes_81841000, "ItemFever_RainBoxes_81841000");
+extern "C" void RrItemFever_RainBoxes_81901000(CpuContext* ctx) { RainSetting(ctx, MKW_GUEST_NEXT(81901000), true); }
+REGISTER_NATIVE_WRAPPER_AS(0x81901000, RrItemFever_RainBoxes_81901000, "RrItemFever_RainBoxes_81901000");
+
+// A thrown Thunder Cloud reaches a racer (module +0x75758, r3 the racer): its check for racers 0..11 is
+// raised in array-sites.txt; here only the log of who got the cloud.
+namespace {
+void ThrownCloud(CpuContext* ctx, void (*next)(CpuContext*), bool combinedSite) {
+    if (!BooSite(combinedSite)) return next(ctx);  // another mod's code at this address
+    const uint32_t racer = ctx->gpr[3] & 0xFF;
+    next(ctx);
+    const uint32_t slot = BooCall(ctx, 0x81800000 + ModBuild::ItemFeverOffset() + 0x770D4, racer);
+    RT_LOGF("item-fever", "thrown cloud: reaches racer %u, %s\n", racer,
+            int32_t(slot) >= 0 ? "who has it now" : "who gets none");
+}
+} // namespace
+
+extern "C" void ItemFever_ThrownCloud_81875758(CpuContext* ctx) { ThrownCloud(ctx, MKW_GUEST_NEXT(81875758), false); }
+REGISTER_NATIVE_WRAPPER_AS(0x81875758, ItemFever_ThrownCloud_81875758, "ItemFever_ThrownCloud_81875758");
+
+extern "C" void RrItemFever_ThrownCloud_81935758(CpuContext* ctx) { ThrownCloud(ctx, MKW_GUEST_NEXT(81935758), true); }
+REGISTER_NATIVE_WRAPPER_AS(0x81935758, RrItemFever_ThrownCloud_81935758, "RrItemFever_ThrownCloud_81935758");
+
+extern "C" void ItemFever_GroundItems_8187aaa8(CpuContext* ctx) {
+    MKW_GUEST_NEXT(8187AAA8)(ctx);
+    GroundItemsPast12(ctx, false);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8187AAA8, ItemFever_GroundItems_8187aaa8, "ItemFever_GroundItems_8187aaa8");
+
+extern "C" void RrItemFever_GroundItems_8193aaa8(CpuContext* ctx) {
+    MKW_GUEST_NEXT(8193AAA8)(ctx);
+    GroundItemsPast12(ctx, true);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8193AAA8, RrItemFever_GroundItems_8193aaa8, "RrItemFever_GroundItems_8193aaa8");
+
 extern "C" void ItemFever_SuitOn_81832cac(CpuContext* ctx) {
     MKW_GUEST_NEXT(81832CAC)(ctx);
     SuitOwnModel(ctx, false);
@@ -452,14 +922,30 @@ extern "C" void RrItemFever_FreezeBlock_818fdb60(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x818FDB60, RrItemFever_FreezeBlock_818fdb60, "RrItemFever_FreezeBlock_818fdb60");
 
+extern "C" void ItemFever_WandUse_8183c56c(CpuContext* ctx) {
+    const uint32_t itemPlayer = ctx->gpr[3];
+    MKW_GUEST_NEXT(8183C56C)(ctx);
+    WandUsed(false, itemPlayer);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8183C56C, ItemFever_WandUse_8183c56c, "ItemFever_WandUse_8183c56c");
+
+extern "C" void RrItemFever_WandUse_818fc56c(CpuContext* ctx) {
+    const uint32_t itemPlayer = ctx->gpr[3];
+    MKW_GUEST_NEXT(818FC56C)(ctx);
+    WandUsed(true, itemPlayer);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x818FC56C, RrItemFever_WandUse_818fc56c, "RrItemFever_WandUse_818fc56c");
+
 extern "C" void ItemFever_FreezePass_8183f8e4(CpuContext* ctx) {
     MKW_GUEST_NEXT(8183F8E4)(ctx);
+    WandShotsPast12(ctx, false);
     FreezePast12(ctx, false);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8183F8E4, ItemFever_FreezePass_8183f8e4, "ItemFever_FreezePass_8183f8e4");
 
 extern "C" void RrItemFever_FreezePass_818ff8e4(CpuContext* ctx) {
     MKW_GUEST_NEXT(818FF8E4)(ctx);
+    WandShotsPast12(ctx, true);
     FreezePast12(ctx, true);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x818FF8E4, RrItemFever_FreezePass_818ff8e4, "RrItemFever_FreezePass_818ff8e4");
@@ -654,7 +1140,9 @@ void BlooperInkRest(CpuContext* ctx, uint32_t timer);  // blooper_places.cpp
 uint32_t BlooperTimer();
 extern "C" void ItemManager_Update_80799850(CpuContext* ctx) {
     const uint32_t blooper = BlooperTimer();
+    ItemWaits::BeforeUpdate();
     ApplyReserveImmediate(ctx, 0x8079992C, MKW_GUEST_NEXT(80799850));
+    ItemWaits::AfterUpdate();
     BlooperInkRest(ctx, blooper);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80799850, ItemManager_Update_80799850, "ItemManager_Update_80799850");
@@ -815,13 +1303,15 @@ void ItemFever::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     if (raceinfo != lastRaceinfo || frame < lastFrame) {
         ReadyRacerTables();
         LogRacerTables(0);
+        g_suitPairs.clear();
+        g_wandUsed.clear();
     }
     lastRaceinfo = raceinfo;
     lastFrame = frame;
     LogRacerTables(frame);
     if (ModBuild::IsKnownItemFever()) TestGiveItem(ctx, raceinfo);  // the combined build: rr_item_fever.cpp
-    // MKW100_TEST_FREEZE=<racer>[,<racer>...]: at race frame 900, racer 0 freezes those racers through
-    // Item Fever's own freeze (module +0x3E0C8: owner r4, victim r5), as an Ice Flower hit does.
+    // MKW100_TEST_FREEZE=<racer>[,<racer>...]: at race frame 900, racer 0 turns those racers into Goombas
+    // through Item Fever's own call (module +0x3E0C8: owner r4, victim r5), as a wand shot does.
     static const std::vector<uint32_t> freezeVictims = [] {
         std::vector<uint32_t> out;
         if (const char* text = std::getenv("MKW100_TEST_FREEZE")) {
@@ -841,7 +1331,23 @@ void ItemFever::RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
             ctx->gpr[5] = victim;
             InvokeIndirectCpu(code + 0x3E0C8, ctx);
             *ctx = saved;
-            RT_LOGF("item-fever", "test: racer 0 froze racer %u\n", victim);
+            RT_LOGF("item-fever", "test: racer 0 uses the wand on racer %u\n", victim);
+        }
+    }
+    // MKW100_TEST_ICE=1: log each racer freezing and thawing (its frames left, u16 [12] at +0xCD3AC), hit by
+    // an ice ball or a Penguin Suit.
+    static const bool iceLog = std::getenv("MKW100_TEST_ICE") != nullptr;
+    if (iceLog && Memory::Read32(raceinfo + 0x28) == 2) {
+        static std::vector<uint8_t> icy(255, 0);
+        MKW_SAVE_STATE_OWN(icy);
+        if (frame < 2) std::fill(icy.begin(), icy.end(), 0);
+        const uint32_t table = 0x818CD3AC + ModBuild::ItemFeverOffset(), shadow = ShadowOfRacerTable(0x818CD3AC);
+        const uint32_t manager = Memory::Read32(0x809C18F8);
+        const uint32_t count = manager ? Memory::Read8(manager + 0x24) : 0;
+        for (uint32_t i = 0; i < count && i < 255 && shadow; ++i) {
+            const uint8_t now = (i < 12 ? Memory::Read16(table + 2 * i) : Memory::Read16(shadow + 2 * (i - 12))) != 0;
+            if (now != icy[i]) RT_LOGF("item-fever", "ice: frame %u racer %u %s\n", frame, i, now ? "frozen" : "thawed");
+            icy[i] = now;
         }
     }
     // MKW100_TEST_PENGUIN=1: log each racer's Penguin Suit going on and off (u8 [12] at +0xB0910, set

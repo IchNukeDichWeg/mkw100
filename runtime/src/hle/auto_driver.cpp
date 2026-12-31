@@ -31,6 +31,7 @@
 #include <utility>
 #include <vector>
 #include "hle/netplay.h"
+#include "hle/pow_manager.h"
 
 namespace {
 
@@ -60,6 +61,9 @@ MKW_SAVE_STATE(g_frame, g_lastProgressFrame, g_stuckX, g_stuckZ, g_reverseUntil)
 struct AutoOwnState { uint32_t frame = 0, progress = 0, reverse = 0; float x = 0, z = 0; };
 std::array<AutoOwnState, 4> g_autoLocals{};  // FillLocalPads: the values above for players 2 to 4
 MKW_SAVE_STATE(g_autoLocals);
+struct AutoPowState { uint32_t pressed = 0, until = 0; bool dodged = false; };
+std::array<AutoPowState, 4> g_autoPow{};  // AutoDodgePow
+MKW_SAVE_STATE(g_autoPow);
 std::chrono::steady_clock::time_point g_finishedAt{};  // of this race; none before the finish
 
 bool InGuestRam(uint32_t address) {
@@ -181,6 +185,43 @@ float SteerSign() {
     return sign;
 }
 
+// The press that dodges a POW Block: trick input 1, D-pad up on a GameCube pad (GCNController::UpdateImpl 0x805201B0), counted on
+// the frame it goes down. It holds for 10 race frames (Kart::Movement +0x152, set at 0x80581118; ApplyPOWDamage 0x80568064 asks for
+// it), and within 8 frames of the hit it still works (0x80581124). The game's own computer racers give the same input one frame
+// before the last shock (0x8072A7A0). Here it comes 4 frames before, as the pad is read ahead of the race. Karts and bikes alike, but
+// a bike also starts a wheelie with it, in which it turns badly: D-pad down (input 2) ends that as soon as the game lets it, after 20
+// frames (MovementBike::TryStartWheelie 0x80588798). In the air nothing hits, so nothing is pressed.
+uint32_t AutoDodgePow(uint32_t player, uint32_t kart) {
+    constexpr uint32_t kGround = 0x40000, kWheelie = 0x20000000, kPowDamage = 11;
+    constexpr int32_t kBefore = 4;
+    const uint32_t pointers = Memory::Read32(kart);
+    if (player >= g_autoPow.size() || !InGuestRam(pointers)) return 0;
+    const uint32_t state = Memory::Read32(pointers + 4), damage = Memory::Read32(pointers + 0x2C);
+    if (!InGuestRam(state) || !InGuestRam(damage)) return 0;
+    AutoPowState& own = g_autoPow[player];
+    const uint32_t bits = Memory::Read32(state + 4);
+    const int32_t left = PowBlock::FramesUntilSmash(player);
+    if (left == PowBlock::kNoPow || left > kBefore) own.dodged = false;
+    if (g_frame < own.until) return PAD_BUTTON_UP;
+    // Landed in the shock, so that it hit before the press: not dodged yet (+0xCC & 2), in its first frames (+0xC4).
+    const bool late = Memory::Read32(damage + 0x1C) == kPowDamage && Memory::Read32(damage + 0xC4) < 6 && (Memory::Read16(damage + 0xCC) & 2) == 0;
+    const uint32_t since = own.pressed != 0 ? g_frame - own.pressed : 1000;
+    const bool early = left >= 0 && left <= kBefore && !own.dodged && (bits & kGround) != 0;  // kNoPow is more than kBefore
+    if (early || (late && since > 3)) {  // the hit throws the kart up: late counts in the air too
+        own = {g_frame, g_frame + 2, true};
+        RT_LOGF("race-auto", "player %u dodges the POW, %s the shock\n", player + 1, early ? "just before" : "just after");
+        return PAD_BUTTON_UP;
+    }
+    return since < 90 && (bits & kWheelie) != 0 && since % 4 < 2 ? PAD_BUTTON_DOWN : 0;
+}
+
+// Tests (MKW100_AUTO_POW set): how each POW hit on the racer ended.
+void AutoPowResult(uint32_t player, uint32_t kart) {
+    const uint32_t pointers = Memory::Read32(kart), damage = InGuestRam(pointers) ? Memory::Read32(pointers + 0x2C) : 0;
+    if (!InGuestRam(damage) || Memory::Read32(damage + 0x1C) != 11 || Memory::Read32(damage + 0xC4) != 9) return;  // the press counts for 8 frames
+    RT_LOGF("race-auto", "player %u was hit by the POW, %s\n", player + 1, (Memory::Read16(damage + 0xCC) & 2) != 0 ? "dodged" : "not dodged");
+}
+
 // The race runs and is not paused: its frame count goes on.
 bool StudioRaceRuns() {
     static uint32_t last = 0, still = 0;
@@ -279,6 +320,26 @@ void AutoDriver::FillPad(PADStatus& status, uint32_t player) {
         static const std::chrono::seconds ownPad{[] { const char* t = std::getenv("MKW100_TEST_RESULTS_PAD"); return t ? std::atoi(t) : 0; }()};
         const auto now = std::chrono::steady_clock::now();
         if (g_finishedAt == std::chrono::steady_clock::time_point{}) g_finishedAt = now;
+        // MKW100_TEST_RESULTS_DPAD=<seconds> (tests): that long after the finish, once, it uses the results list's D-pad:
+        // three taps down, down held for four seconds, right twice, left once, two taps up. "[local-vs] results: row" in the log.
+        static const int dpadAt = [] { const char* t = std::getenv("MKW100_TEST_RESULTS_DPAD"); return t ? std::atoi(t) : 0; }();
+        if (dpadAt > 0) {
+            static uint32_t dpadFrame = 0;
+            MKW_SAVE_STATE_OWN(dpadFrame);
+            if (now - g_finishedAt < std::chrono::seconds(dpadAt)) {
+                dpadFrame = 0;
+                return;
+            }
+            struct Press { uint32_t from, to; u16 button; };
+            static constexpr Press kPresses[] = {{0, 8, PAD_BUTTON_DOWN}, {40, 48, PAD_BUTTON_DOWN}, {80, 88, PAD_BUTTON_DOWN}, {140, 380, PAD_BUTTON_DOWN},
+                                                 {440, 448, PAD_BUTTON_RIGHT}, {480, 488, PAD_BUTTON_RIGHT}, {520, 528, PAD_BUTTON_LEFT},
+                                                 {560, 568, PAD_BUTTON_UP}, {600, 608, PAD_BUTTON_UP}};
+            const uint32_t at = dpadFrame++;
+            for (const Press& press : kPresses) {
+                if (at >= press.from && at < press.to) status.button = press.button;
+            }
+            return;
+        }
         if (now - g_finishedAt < ownPad) {
             if (own.err == PAD_ERR_NONE) status = own;
             return;
@@ -356,6 +417,11 @@ void AutoDriver::FillPad(PADStatus& status, uint32_t player) {
         status.button |= PAD_TRIGGER_L;
         status.triggerL = 255;
     }
+    // MKW100_AUTO_POW=1 or 0: dodge POW Blocks or not. As it comes only when driving for the player (F9), so that the results of
+    // --race-auto tests stay the same; recordings switch it on.
+    static const int dodge = [] { const char* t = std::getenv("MKW100_AUTO_POW"); return t ? std::atoi(t) : -1; }();
+    if (dodge < 0 ? studio : dodge != 0) status.button |= AutoDodgePow(player, kart);
+    if (dodge >= 0) AutoPowResult(player, kart);
     if (studio && own.err == PAD_ERR_NONE) {  // still the player's: pause, look back, use an item
         status.button |= own.button & (PAD_BUTTON_START | PAD_BUTTON_X | PAD_TRIGGER_L | PAD_TRIGGER_R | PAD_TRIGGER_Z);
         status.triggerL = std::max(status.triggerL, own.triggerL);

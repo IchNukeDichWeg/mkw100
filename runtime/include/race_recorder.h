@@ -6,8 +6,9 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
-// mkw100: records races as video files ([video] record_races, F10, Graphics; off by default).
+// mkw100: records races as video files ([video] record_races, F10, Recording; off by default).
 //
 // Every picture the game draws gets the time of its race step, 60 to a second, and the sound is made at the pace of
 // the race. So the video is smooth and at normal speed however slowly the game runs, and no step of the race is
@@ -57,5 +58,30 @@ void Sound(uint32_t address, uint32_t bytes);
 
 // The game ends: completes the videos, at most for a minute. On any thread.
 void Finish();
+
+// --- For a race that goes on after a restart, from a state on disk (hle/save_state_disk.h). The rest of it becomes a file of its own, and
+// at the end all are put together in another one, without encoding anything again. Nothing that was there before is changed.
+
+// "2026-12-23 07-05-12 Luigi Circuit 1024 racers", for file names.
+std::string RaceName(uint32_t racedata);
+
+struct KeptPart {
+    std::string path;
+    uint64_t step = 0, sound = 0;  // where it begins: race step, and samples of the game's sound
+    template <class See> void SaveStateFields(See&& see) { see(path, step, sound); }
+};
+struct Kept {
+    std::vector<KeptPart> parts;   // the files so far; none if the race is not recorded
+    uint64_t step = 0, sound = 0;  // up to here they are of use
+    uint32_t finished = 0;
+    bool done = false;
+    std::string list;              // the moments, and how long that file was
+    uint64_t listSize = 0;
+    template <class See> void SaveStateFields(See&& see) { see(parts, step, sound, finished, done, list, listSize); }
+};
+Kept Keep();
+// No recording for now: this is the race's start once more, until the state is back.
+void Hold(bool on);
+void GoOn(const Kept& kept, uint32_t raceinfo);
 
 } // namespace RaceRecorder

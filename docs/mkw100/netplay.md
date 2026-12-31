@@ -210,7 +210,7 @@ link.
 ## Playing from the menus: the online panel (since 02.12.2026)
 
 No command line: start the game as usual. The main menu's online button (Nintendo WFC, 1 or 2
-players) opens the **online panel** instead of WFC, which this game can't reach; F10 > Online opens
+players) opens the **online panel** instead of WFC, which this game can't reach; F10 > Online has the same, and opens
 it too. The panel covers the main menu, whose controls are off while it shows (as with F10); use the
 mouse.
 
@@ -226,7 +226,7 @@ mouse.
 - **The room:** every member's slot, name, racer, and whether they are in the room or still racing.
   The host picks the course (in cup order, or random), the number of racers (players and CPUs: the
   rest are CPUs, at least the players, at most the build's limit) and the input delay, and presses
-  "Start the race". Laps, items, CPU difficulty and teams are the host's Local VS settings (F10),
+  "Start the race". Laps, items, CPU difficulty and teams are the host's settings (F10),
   which every game races with; a joiner gets its own back when it leaves.
 - **The race:** every game in the room starts it from its main menu (the host's race set up as the
   boot race sets it up, then the race section, as a menu page does), waits at the countdown for
@@ -415,6 +415,7 @@ same race frame (LocalVs::PollFinishNow, beside the 5:00 limit). `play-netplay-m
 | 08.12.2026 | Room page past 12: f10-room2, f1/a/room3 regressions | The room page's help bar shows the whole room's players past 12 for every game (host: "Players: 13   Racers: 16 (Left / Right)", joiner: "Players: 13 (12 on this page)"). 2 races of 16 (13 humans, joiner slot 12), agree. f1 kept (`CCDAFE0A0939547E`); a `e3cd9bc633793b17`; room3 same races |
 | 08.12.2026 | VR past 9999 merged (053d358): vrm-ww, vrm-gp2, server smoke test, f1/a/room3 regressions | Lobby version 5 (both branches had taken 4); the GP series in Start now follows the u32 VRs (`humans * 6`). vrm-ww: both games at 250,000 VR, the same changes on both (-302 / -279), `online_vr.txt` written. vrm-gp2: 3 games, one leaves after race 1, points carry through 4 races on both games. The server alone: VR through the lobby, pack refusal, room reopened. a `e3cd9bc633793b17`; room3 same races |
 | 08.12.2026 | Every course and arena (sweep), sw-coin0x22, coin22-a/hv/rng/dump/clip* | All 32 courses and 20 arena rounds kept the same race but the coin battle on 0x22 (frame 2520). View-dependent (with every game showing racer 0: in sync); not the random draws or the coin manager; a ClipInfo caller: object class 0x808DC774. Now out of view in netplay; all 10 coin arenas, balloon 0x22, VS 0x08 / 0x1C in sync again; a `e3cd9bc633793b17`; room3 same races |
+| 27.12.2026 | Shell warnings for a joiner (written, not built or tested) | the beep of a blue or red shell asks for the target racer's local player number, which only racer 0 has: a joiner heard the host's warnings and none of their own. `shell_warning.cpp` leaves out racer 0's on a joiner and plays the own racer's after the shell's update. Sound only |
 
 3-4 headless clients on one PC are slow (about 7 race frames/s here, 14.8 GB RAM and an integrated
 GPU: every client draws a 3-4 player split screen). `run-netplay.ps1 -Laps 1 -Render30 -FinishAt 4200`
@@ -685,7 +686,7 @@ friend room's page) until the race was over. Now it watches the race:
   live-m (frame 6720), join-cover-b (2040, before it caught up or switched racers) and joinlate-b
   (2400); other watch runs agreed at every check. Only the watcher's view of that race (and its
   results) are wrong; its next race starts from the host's Start and agreed every time.
-  19.12.2026: desyncs came on hazard courses (0x19 GBA Bowser Castle 3, 0x1B GCN Mario Circuit),
+  19.12.2026: desyncs came on hazard courses (0x19 SNES Ghost Valley 2, 0x1B N64 Sherbet Land),
   not on 0x09. course-1b (f3 with `MKW100_NETPLAY_TEST_COURSE=0x1B`, trace every 10 frames, joined
   at 255, caught up at 2577): the first difference was at frame 1940 and in one CPU only (racer 8,
   lap 1 at (-24366, 26234)), which slowed sharply in the racers' games as if hit, and drove on at
@@ -1072,7 +1073,7 @@ Steps, each with a headless test and a play-test:
        players), who join at the next vote. A friend room keeps status 3 while racing, so friends
        can still Join.
      - **Racer count:** the host's own Racers setting (the VS rules page's Racers row, or F10 >
-       Local VS), 2-100 and never fewer than the room's players; CPUs fill the rest. Every game
+       Race), 2-100 and never fewer than the room's players; CPUs fill the rest. Every game
        races with the count in the host's start. A control on the room page itself (the plan) is
        not there yet.
      - **Tests:** `MKW100_NETPLAY_WFC_TEST_FRIENDS=host` now also starts the room (VS) once the
@@ -1102,7 +1103,7 @@ Steps, each with a headless test and a play-test:
        the newcomer raced race 2 with the racers' grid (same grid hash), 3 races agree, a GP of 2
        (`-GpRaces 2`) over after race 2 on every game, races 3-4 the next GP.
      - **GP length (18.12.2026, user: "a setting to choose how many races"):** the host's
-       `[netplay] gp_races` (1-32, default 4; F10 > Local VS "Online friend room GP races"; the host's
+       `[netplay] gp_races` (1-32, default 4; F10 > Online > Advanced "Grand Prix races in a friend room"; the host's
        room page help bar shows "GP: N races"). Each GP takes the setting at its first race;
        the host's Start sends it with every race of the GP (`netplay:gp_races=N`), so every game,
        a newcomer's too, ends the GP after the same race (`Netplay::GpRaces`). A host without the
@@ -1204,7 +1205,7 @@ Steps, each with a headless test and a play-test:
      change N (D-pad Left/Right until 09.12, which the play-test found clashes with moving through
      the page's buttons)
      (held, it repeats after 18 frames, every 3) from the room's players (at least 2) to 100:
-     `LocalVs::SetDesiredCount`, the setting the VS rules page's Racers row and F10 > Local VS edit,
+     `LocalVs::SetDesiredCount`, the setting the VS rules page's Racers row and F10 > Race edit,
      which the host's Start takes (`FriendRoomRacers`). Joiners keep the stock help text.
      - **Input:** in the online menus the section's controller holder for player 0
        (`GetControllerHolder(0)` 0x805EEE0C) is 0 (f9-c), and the input manager's first holder

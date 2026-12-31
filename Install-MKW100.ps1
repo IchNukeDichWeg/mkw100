@@ -39,6 +39,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $Repo = $PSScriptRoot
+# Keeping the version that was there before, and version.txt (also used by Update-MKW100.ps1).
+. (Join-Path $Repo 'scripts\mkw100\stage-files.ps1')
 # Per-checkout choices (gitignored), so a double-click after git pull rebuilds the same products.
 $OptionsFile = Join-Path $Repo 'install-options.json'
 $saved = $null
@@ -53,6 +55,13 @@ if (!$InstallRoot) {
 $InstallRoot = (Resolve-Path -LiteralPath $InstallRoot.Trim('"')).Path
 $dvd = Join-Path $InstallRoot 'GameAssets\DATA'
 if (!(Test-Path -LiteralPath $dvd)) { throw "Missing game data: $dvd (is this the WiiCompiled installation folder?)" }
+# Another region is known from the disc's header, before any question or build step.
+. (Join-Path $Repo 'Launcher\NativeBuildFlags.ps1')
+$disc = Get-MkwDiscHeader $dvd
+if ($null -ne $disc -and $disc.GameId -cmatch '^RMC[A-Z]' -and $disc.GameId -cnotmatch '^RMCP') {
+    throw ("The game in this WiiCompiled folder is $(Get-MkwVersionName $disc.GameId). MKW100 only works with $(Get-MkwVersionName 'RMCP01'). " +
+        'Run the WiiCompiled installer again with an unmodified PAL disc image, then this one.')
+}
 
 # The Retro Rewind folder the WiiCompiled installer recorded, if any.
 function Get-RecordedRetroRewind {
@@ -186,10 +195,16 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
     if (!$StageName) { $StageName = $ExeName }
     Assert-NotRunning $Stage $StageName
     New-Item -ItemType Directory -Force $Stage | Out-Null
+    # The version that is there now goes to <Stage>\previous (Previous-Version.cmd brings it back).
+    # version.txt is missing while files are being replaced, so a half-done install shows.
+    Save-PreviousVersion $Stage $StageName (Join-Path $native $ExeName)
+    $versionFile = Join-Path $Stage 'version.txt'
+    # A virus scanner may be looking at the new game, or still at the old one: every step here waits for it.
+    Wait-FolderFree { if (Test-Path -LiteralPath $versionFile) { Remove-Item -LiteralPath $versionFile -Force -ErrorAction Stop } }
     # The install's Base DLLs (MSVC runtime and friends), then the DLLs this build linked against.
-    Get-ChildItem -LiteralPath (Join-Path $InstallRoot 'Base') -Filter '*.dll' -File | Copy-Item -Destination $Stage -Force
-    Get-ChildItem -LiteralPath $native -Filter '*.dll' -File | Copy-Item -Destination $Stage -Force
-    Copy-Item -LiteralPath (Join-Path $native $ExeName) -Destination (Join-Path $Stage $StageName) -Force
+    Wait-FolderFree { Get-ChildItem -LiteralPath (Join-Path $InstallRoot 'Base') -Filter '*.dll' -File | Copy-Item -Destination $Stage -Force -ErrorAction Stop }
+    Wait-FolderFree { Get-ChildItem -LiteralPath $native -Filter '*.dll' -File | Copy-Item -Destination $Stage -Force -ErrorAction Stop }
+    Wait-FolderFree { Copy-Item -LiteralPath (Join-Path $native $ExeName) -Destination (Join-Path $Stage $StageName) -Force -ErrorAction Stop }
     if ($StageName -ne $ExeName) {
         # An earlier install named it after the build target; drop that copy so only the current one is left.
         $old = Join-Path $Stage $ExeName
@@ -197,6 +212,8 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
     }
     $dsp = Join-Path $InstallRoot 'Base\dsp_coef.bin'
     if (Test-Path -LiteralPath $dsp) { Copy-Item -LiteralPath $dsp -Destination $Stage -Force }
+    # The shaders the game prepares at start. Without it a new install leaves out karts and drivers whose shader is not ready.
+    Wait-FolderFree { Copy-Item -LiteralPath (Join-Path $native 'initial_pipeline_cache.db') -Destination $Stage -Force -ErrorAction Stop }
     $icons = Join-Path $native 'rank_icons'
     if (Test-Path -LiteralPath $icons) {
         New-Item -ItemType Directory -Force (Join-Path $Stage 'rank_icons') | Out-Null
@@ -214,6 +231,8 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
         Get-ChildItem -LiteralPath $assets -File | Copy-Item -Destination $dest -Force
     }
     Set-Content -LiteralPath (Join-Path $Stage 'portable.txt') -Value ''
+    $builtVersion = Join-Path $native 'version.txt'
+    if (Test-Path -LiteralPath $builtVersion) { Copy-Item -LiteralPath $builtVersion -Destination $versionFile -Force }
 }
 
 function TomlPath([string]$Path) { return $Path.Replace('\', '/').Replace('"', '\"') }
@@ -240,7 +259,6 @@ enabled = false
 players = $Players
 unlock_all = true
 instant_boxes = true
-render_30fps = true
 "@
     # UTF-8 without a BOM (Windows PowerShell's Set-Content -Encoding UTF8 would add one).
     [IO.File]::WriteAllText($config, $text, (New-Object Text.UTF8Encoding $false))
@@ -346,4 +364,5 @@ $launchers = if ($RetroRewind -and $ItemFeverItems) { 'Play-MKW100.cmd or Play-R
              elseif ($ItemFever) { 'Play-MKW100.cmd or Play-ItemFever.cmd' }
              elseif ($SplitScreen8) { 'Play-MKW100.cmd or Play-SplitScreen8.cmd' }
              elseif ($GeckoCodes) { 'Play-MKW100.cmd or Play-GeckoCodes.cmd' } else { 'Play-MKW100.cmd' }
-Write-Host "Installed. Run $launchers. Settings and saves are kept on updates."
+Write-Host "Installed. Run $launchers. Settings and saves are kept on updates (Update-MKW100.cmd). Your own Mii: My-Mii.cmd."
+Get-RetiredNotes $Repo | ForEach-Object { Write-Host $_ }

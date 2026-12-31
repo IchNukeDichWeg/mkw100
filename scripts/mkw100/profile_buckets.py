@@ -24,11 +24,12 @@ BUCKETS = [
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('profile'); ap.add_argument('exe')
-    ap.add_argument('--nm', default='llvm-nm')
+    ap.add_argument('--nm', default=pr.default_nm())
     ap.add_argument('--map', default=os.path.join(os.path.dirname(__file__), '../../projects/mkwii/MAP.txt'))
     ap.add_argument('--thread', default='game')
     a = ap.parse_args()
     addrs, names = pr.load_nm(a.exe, a.nm)
+    linked_at = pr.image_base(addrs, names)
     gmap = pr.load_map(a.map)
     import bisect
     gkeys = sorted(gmap)
@@ -48,7 +49,7 @@ def main():
             i = bisect.bisect_right(ms, pc) - 1
             if i < 0 or pc >= mods[i][1]: r = '?'
             elif mods[i][0] == base:
-                j = bisect.bisect_right(addrs, pc - base + 0x140000000) - 1
+                j = bisect.bisect_right(addrs, pc - base + linked_at) - 1
                 r = names[j] if j >= 0 else '?'
                 g = pr.GUEST.search(r)
                 if g: r = gmap.get(int(g.group(1), 16), r)

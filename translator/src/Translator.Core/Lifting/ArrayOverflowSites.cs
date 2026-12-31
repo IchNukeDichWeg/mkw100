@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Globalization;
 using Translator.Core.Disassembly;
 using Translator.Core.Ir;
+using Translator.Core.IO;
 
 namespace Translator.Core.Lifting;
 
@@ -591,7 +592,7 @@ public sealed class ArrayOverflowSites
         var traceBytes = false;
         var traceWide = false;
         var traceTrunc = false;
-        foreach (var (raw, index) in File.ReadLines(path).Select((line, i) => (line, i)))
+        foreach (var (raw, index) in TrackedFs.ReadLines(path).Select((line, i) => (line, i)))
         {
             var text = raw.Split('#', 2)[0].Trim();
             if (text.Length == 0)

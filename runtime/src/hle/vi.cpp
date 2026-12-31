@@ -1,4 +1,5 @@
 #include "hle_stubs.h"
+#include "os/os_host_call.h"
 #include "memory.h"
 #include "abi_bridge.h"
 #include "guest_interrupt_context.h"
@@ -11,6 +12,7 @@
 #include "perf_stats.h"
 #include "race_recorder.h"
 #include "save_state.h"
+#include "late_tick_start.h"
 
 #include <dolphin/vi.h>
 
@@ -32,6 +34,7 @@
 #endif
 
 #include <aurora/aurora.h>
+#include <aurora/gfx.h>
 
 // Forward declaration for OSWakeupThread - used to wake threads on VI retrace queue
 extern "C" void OSWakeupThread_HLE_801aaaa4(CpuContext* ctx);
@@ -45,8 +48,10 @@ extern "C" int32_t OS__RestoreInterrupts_801a65d4(int32_t level);
 // Aurora frame cycle tracking - needs external linkage for the GX HLE
 // (declared in gx_internal.h, consumed by gx_frame.cpp). We need to call
 // aurora_begin_frame() before GX commands and aurora_end_frame() after.
-std::atomic_bool g_auroraFrameActive{false};
-std::atomic_bool g_auroraFrameHadWork{false};
+// Each flag gets its own cache line: the game thread reads g_auroraFrameActive on every FIFO write,
+// while the GX worker marks g_auroraFrameHadWork as it parses draws.
+alignas(64) std::atomic_bool g_auroraFrameActive{false};
+alignas(64) std::atomic_bool g_auroraFrameHadWork{false};
 
 namespace {
 
@@ -157,6 +162,7 @@ void PutViStateBack() {
     g_vi.lastRetrace = Clock::now();
 }
 MKW_SAVE_STATE(s_lockstepCredits);
+MKW_SAVE_STATE_KEPT(g_viKept);  // but for its time point, which a load sets anew, it is just bytes
 MKW_SAVE_STATE_PART("video timing", nullptr, KeepViState, PutViStateBack);
 
 
@@ -189,7 +195,7 @@ constexpr std::chrono::microseconds kFinalSpinWindow{500};
 
 void SleepPreciselyUntil(Clock::time_point deadline, bool finishWithSpin = false,
                          std::chrono::microseconds spinWindow = 750us) {
-    PerfStats::WaitScope wait;
+    PerfStats::WaitScope wait{PerfStats::WaitSite::VI};
     const auto now = Clock::now();
     if (now >= deadline) {
         return;
@@ -295,12 +301,17 @@ static std::atomic<bool> s_presentSequenceActive{false};
 // A guest thread may wait inside of both, see SwitchToThread.
 MKW_SAVE_STATE(s_inAdvanceRetrace, s_presentSequenceActive);
 
+// The next retrace is due as soon as the guest idles, see VI_HLE_RetraceWhenIdle. Game thread only.
+bool s_retraceWhenIdle = false;
+MKW_SAVE_STATE(s_retraceWhenIdle);
+
 void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool serviceAurora) {
     // Prevent re-entry - this can happen if OSWakeupThread triggers SelectThread
     // which goes idle and calls ProcessTimerEvents again
     if (s_inAdvanceRetrace.exchange(true)) {
         return;
     }
+    s_retraceWhenIdle = false;
     
     uint32_t preCb = 0;
     uint32_t postCb = 0;
@@ -357,10 +368,17 @@ void AdvanceRetrace(CpuContext* ctx, Clock::time_point retraceStamp, bool servic
         // Process window events (but don't present - that happens in GXCopyDisp)
         UpdateAuroraAndProcessEvents();
 
-        // Start a new Aurora frame if one isn't already active
+        // Start a new Aurora frame if one isn't already active. A begin deferred behind the worker
+        // only waits for it here when a black present needs the frame.
         if (!g_auroraFrameActive.load(std::memory_order_acquire)) {
-            if (BeginAuroraFrame()) {
-                g_auroraFrameActive.store(true, std::memory_order_release);
+            if (g_auroraFrameBeginDeferred) {
+                if (isBlack) {
+                    BeginDeferredAuroraFrame();
+                } else {
+                    BeginDeferredAuroraFrameIfCaughtUp();
+                }
+            } else {
+                BeginAuroraFrame();
             }
         }
     }
@@ -482,9 +500,23 @@ bool VI_HLE_LockstepEnabled() {
     return s_lockstep.load(std::memory_order_acquire);
 }
 
+// For a guest that is about to wait for a retrace though its frame is late already.
+void VI_HLE_RetraceWhenIdle() {
+    if (!s_lockstep.load(std::memory_order_acquire)) s_retraceWhenIdle = true;
+}
+
 void VI_HLE_IdlePollRetrace(CpuContext* ctx) {
     if (!s_lockstep.load(std::memory_order_acquire)) {
         VI_HLE_PollRetrace(ctx);
+        if (s_retraceWhenIdle) {
+            // The clock's own retraces stay where they are.
+            Clock::time_point last;
+            {
+                std::lock_guard<std::mutex> lock(g_viMutex);
+                last = g_vi.lastRetrace;
+            }
+            AdvanceRetrace(ctx, last, true);
+        }
         return;
     }
     Clock::time_point target;
@@ -518,6 +550,9 @@ bool VI_HLE_IsAdvancingRetrace() {
 // Advance every retrace whose interval has already elapsed. Safe to call from
 // busy loops (GX drawing, the scheduler's idle spin) to keep VBlank ticking.
 void VI_HLE_PollRetrace(CpuContext* ctx) {
+    // Idle time: begin a deferred frame as soon as the worker has finished the last one, so the
+    // worker's half of the begin overlaps the wait instead of the next draw.
+    BeginDeferredAuroraFrameIfCaughtUp();
     AdvanceDueRetraces(ctx, 8, true);
 }
 
@@ -547,6 +582,9 @@ void VI_HLE_ProcessRetracesDeferred(int maxToProcess) {
 }
 
 void VI_HLE_WaitForNextRetracePoll() {
+    if (OsHostCall::WaitForPendingCompletion()) {
+        return;
+    }
     Clock::time_point retraceDeadline;
     {
         std::lock_guard<std::mutex> lock(g_viMutex);
@@ -578,10 +616,12 @@ MKW_SAVE_STATE(s_lastPacedRetraceCount);
 // grid. Guarantees consecutive sealed frames never share an anchor (see the
 // comment at the stamping site). Producer-thread only, like the memo above.
 uint64_t s_lastPresentAnchorNanos = 0;
+thread_local Clock::time_point s_raceFrameStart{};
 
 // Sleeps to the same VI retrace boundary VIWaitForRetrace targets, servicing alarms every 1 ms so audio
 // DMA and timers keep running, then delivers that retrace so guest logic starts exactly on the grid.
-void PaceToRetraceBoundary(Clock::time_point deadline) {
+// Holds the producer until `deadline` while keeping alarms and audio serviced.
+void HoldUntil(Clock::time_point deadline) {
     constexpr auto kServiceSlice = 1ms;
     for (;;) {
         const auto now = Clock::now();
@@ -601,14 +641,91 @@ void PaceToRetraceBoundary(Clock::time_point deadline) {
         SleepPreciselyUntil(deadline, true, kFinalSpinWindow);
         break;
     }
+}
+
+void PaceToRetraceBoundary(Clock::time_point deadline) {
+    HoldUntil(deadline);
     VI_HLE_ProcessRetracesDeferred(1);
+}
+
+std::atomic<bool> s_lateTickStart{false};
+std::atomic<uint32_t> s_drawThread{0};
+std::mutex s_lateTickMutex;
+LateTickStart::WorkMeter s_lateTickWork;
+double s_lateTickMissPenaltyMs = 0.0;
+
+uint64_t SteadyNanos() {
+    return static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now().time_since_epoch()).count());
+}
+
+uint32_t CurrentGuestThread() {
+    return Fiber::GuestFiberManager::IsInitialized() ? Fiber::GuestFiberManager::GetCurrentGuestThread() : 0;
+}
+
+// Starts the next tick late enough that its controller read lands shortly before the retrace the
+// game will wait for. `retracesElapsed` describes the frame just sealed.
+void HoldForLateTickStart(uint32_t retracesElapsed) {
+    double workP99Ms = 0.0;
+    bool haveWork = false;
+    {
+        std::lock_guard<std::mutex> lock(s_lateTickMutex);
+        s_lateTickMissPenaltyMs = LateTickStart::NextMissPenalty(s_lateTickMissPenaltyMs, retracesElapsed >= 2);
+        haveWork = s_lateTickWork.P99(workP99Ms);
+    }
+    if (!haveWork) {
+        return;
+    }
+    // Read after pacing: it may just have committed a new interval (50/60 Hz switch).
+    Clock::time_point nextRetrace;
+    uint64_t intervalNanos = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_viMutex);
+        nextRetrace = g_vi.lastRetrace + g_vi.retraceInterval;
+        intervalNanos = static_cast<uint64_t>(
+            std::chrono::duration_cast<std::chrono::nanoseconds>(g_vi.retraceInterval).count());
+    }
+    const uint64_t lead = LateTickStart::LeadNanos(workP99Ms, s_lateTickMissPenaltyMs, intervalNanos);
+    if (lead == 0) {
+        return;
+    }
+    const auto holdUntil = nextRetrace - std::chrono::nanoseconds(lead);
+    if (holdUntil > Clock::now()) {
+        HoldUntil(holdUntil);
+    }
 }
 
 } // namespace
 
+// two game ticks share one display deadline. carry small overruns into the next frame.
+void VI_HLE_PaceLargeRace() {
+    static thread_local Clock::time_point deadline{};
+    const auto now = Clock::now();
+    Audio_HLE_PollDeferred();
+    if (now > deadline + 100ms) deadline = now;
+    HoldUntil(deadline);
+    s_raceFrameStart = deadline;
+    VI_HLE_ProcessRetracesDeferred(2);
+    std::lock_guard<std::mutex> lock(g_viMutex);
+    deadline += 2 * g_vi.retraceInterval;
+}
+
 // Single owner of the Aurora frame presentation sequence: seals the active frame, optionally paces the
 // producer to the VI retrace boundary, and pre-warms the next frame. Paced from GXCopyDisp; unpaced for
 // the retrace-context black/boot present path in AdvanceRetrace.
+void VI_HLE_SetLateTickStart(bool enabled) { s_lateTickStart.store(enabled, std::memory_order_relaxed); }
+
+void VI_HLE_NoteDrawThread() { s_drawThread.store(CurrentGuestThread(), std::memory_order_relaxed); }
+
+void VI_HLE_NoteGuestWait() {
+    const uint32_t thread = CurrentGuestThread();
+    if (thread == 0 || thread != s_drawThread.load(std::memory_order_relaxed)) {
+        return;
+    }
+    std::lock_guard<std::mutex> lock(s_lateTickMutex);
+    s_lateTickWork.OnWaitStart(SteadyNanos());
+}
+
 void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     if (s_presentSequenceActive.exchange(true, std::memory_order_acq_rel)) {
         return;
@@ -616,8 +733,12 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     struct SequenceGuard {
         ~SequenceGuard() { s_presentSequenceActive.store(false, std::memory_order_release); }
     } sequenceGuard;
+    OsHostCall::OnPresent();
+    const auto sequenceStart = Clock::now();
     Clock::time_point paceDeadline{};
     bool paceThisFrame = false;
+    PerfStats::FrameTiming timing;
+    uint32_t retracesElapsed = 0;
     if (paceToRetrace) {
         uint64_t baseNanos = 0;
         uint64_t intervalNanos = 0;
@@ -640,7 +761,7 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         // immediately: hardware would quantize down to the next vblank here,
         // but free-running late frames matches the previous pacer and keeps a
         // heavy scene at e.g. 50 fps instead of hard 30.
-        const uint32_t retracesElapsed = retraceCount - s_lastPacedRetraceCount;
+        retracesElapsed = retraceCount - s_lastPacedRetraceCount;
         paceThisFrame = retracesElapsed == 0;
         if (s_lockstep.load(std::memory_order_acquire)) {
             // The frame earns its retrace instead of sleeping to a wall-clock boundary: the guest
@@ -652,16 +773,20 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
         // aurora_report_producer_paced needs a different signal than the pace-wait above: the guest
         // self-paces via VIWaitForRetrace, so one retrace per produced frame is the healthy locked-60
         // cadence, and zero only happens when production outruns VI. "Kept up" means <=1 retrace
-        // elapsed; 2+ means a boundary was missed, so Aurora seals that frame without its interpolated
-        // slots (a windowed backstop lowers the slot target only under sustained overload).
-        aurora_report_producer_paced(retracesElapsed <= 1);
-        // Stamp the sealed frame's presentation schedule so Aurora paces interpolated slots against
-        // this same VI timeline. Anchor to the NEXT retrace boundary, not the period just produced,
-        // since slots anchored to the current period would already be expired by seal time. Encoding
-        // overruns are corrected by sliding the whole slot group forward onto a later boundary of this
-        // same grid, so this stays the single cadence authority. Anchors must also be strictly
-        // monotonic: two frames sealed before lastRetrace advances would collide on one boundary and
-        // burst-present, so a colliding anchor steps onto the next grid point instead of repeating it.
+        // elapsed; 2+ means a boundary was missed.
+        timing.missedRetrace = retracesElapsed > 1;
+        timing.retracesElapsed = retracesElapsed;
+        timing.slackMs = std::chrono::duration<float, std::milli>(paceDeadline - sequenceStart).count();
+        aurora_report_producer_paced(!timing.missedRetrace);
+        // give the render worker the same two-retrace grid as the simulation.
+        if (s_raceFrameStart != Clock::time_point{} && !aurora_get_frame_interpolation_fps()) {
+            intervalNanos *= 2;
+            baseNanos = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                s_raceFrameStart.time_since_epoch()).count();
+            s_lastPresentAnchorNanos = 0;
+        }
+        s_raceFrameStart = {};
+        // advance at least one tick even if two frames finish before the same retrace.
         uint64_t anchorNanos = baseNanos + intervalNanos;
         if (s_lastPresentAnchorNanos != 0 && anchorNanos <= s_lastPresentAnchorNanos) {
             anchorNanos = s_lastPresentAnchorNanos + intervalNanos;
@@ -678,27 +803,53 @@ void VI_HLE_PresentFrame(bool presentedXfb, bool paceToRetrace) {
     }
 
     RaceRecorder::BeforePresent(presentedXfb);
-    EndAuroraFrame();
+    const auto endFrameStart = Clock::now();
+    // A paced present is GXCopyDisp's: the guest's next GXDrawDone is where it waits for the GPU.
+    const bool beginDeferred = EndAuroraFrame(/*deferSync=*/paceToRetrace);
+    // Pacing can run guest callbacks that record the next frame.
+    g_auroraFrameActive.store(false, std::memory_order_release);
+    g_auroraFrameHadWork.store(false, std::memory_order_release);
+    if (beginDeferred) {
+        DeferAuroraFrameBegin();
+    }
+    timing.endFrameMs = std::chrono::duration<float, std::milli>(Clock::now() - endFrameStart).count();
+    timing.paced = paceThisFrame;
     if (paceThisFrame) {
         PaceToRetraceBoundary(paceDeadline);
+        timing.paceLateMs = std::chrono::duration<float, std::milli>(Clock::now() - paceDeadline).count();
         std::lock_guard<std::mutex> lock(g_viMutex);
         s_lastPacedRetraceCount = g_vi.retraceCount;
     }
+    if (paceToRetrace && s_lateTickStart.load(std::memory_order_relaxed)) {
+        HoldForLateTickStart(retracesElapsed);
+    }
+    {
+        std::lock_guard<std::mutex> lock(s_lateTickMutex);
+        if (paceToRetrace) {
+            // The next tick starts here.
+            s_lateTickWork.OnTickStart(SteadyNanos());
+        } else {
+            // A retrace-context present (VI black, boot) is not a tick boundary: drop the measurement
+            // instead of re-anchoring it, so the sample can be neither cut short nor stretched.
+            s_lateTickWork.Discard();
+        }
+    }
     settings_overlay::AdvancePresentedFrame();
-    PerfStats::OnFramePresented();
-    g_auroraFrameActive.store(false, std::memory_order_release);
-    g_auroraFrameHadWork.store(false, std::memory_order_release);
+    PerfStats::OnFramePresented(timing);
     if (presentedXfb) {
         std::lock_guard<std::mutex> lock(g_viMutex);
         g_vi.hasValidXfb = false;
         g_vi.readyXfb = 0;
     }
-    // Pre-warm the next frame so subsequent GX work has a valid frame context.
-    {
-        UpdateAuroraAndProcessEvents();
-        if (BeginAuroraFrame()) {
-            g_auroraFrameActive.store(true, std::memory_order_release);
-        }
+    // Pre-warm the next frame so subsequent GX work has a valid frame context. While the worker is
+    // still finishing this one, the begin waits for the next GX work instead, but the surface policy
+    // (guest writes and callbacks) still runs here, outside any GX call. Armed first, so GX work those
+    // callbacks record still begins the frame ahead of it.
+    UpdateAuroraAndProcessEvents();
+    if (beginDeferred) {
+        ApplyPendingMkwDynamicAspectSurface();
+    } else if (!g_auroraFrameActive.load(std::memory_order_acquire)) {
+        BeginAuroraFrame();
     }
 }
 

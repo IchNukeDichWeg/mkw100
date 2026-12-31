@@ -6,28 +6,28 @@ A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races:
 
 ## What it does
 
-- **VS race**: 1 to 255 racers. Set the count in the new **Racers** row on the VS rules page, or in F10 → Local VS. Both also go [past 255](#more-than-255-racers-experimental).
+- **VS race**: 1 to 255 racers. Set the count in the new **Racers** row on the VS rules page, or in F10 → Race. Both also go [past 255](#more-than-255-racers-experimental).
 - **Team VS**: 2 to 12 teams, chosen by team count, by team size, or with a custom size per colour. Races of more than 12 racers use MKW100's team colours, HUD tinting and team results.
 - **Balloon battle**: past 12 players, with red/blue team sizes and your team picked on the battle team screen.
 - **Grand Prix**: past 12 racers through the award ceremony, with points scaled to the field and a GP rank.
 - **Split screen**: 2 to 4 local players, with CPUs filling the rest of the field (5 to 8 with the [8 Player Splitscreen](#8-player-splitscreen) build).
-- **Laps**: 1 to 99 laps per race (F10 → Local VS → Laps). The lap counter shows up to 9.
-- **Place change sound**: it plays all the time in a big race. F10 → Local VS → **Play a sound when your place changes** turns it off.
+- **Laps**: 1 to 99 laps per race (F10 → Race → Laps). The lap counter shows up to 9.
+- **Place change sound**: it plays all the time in a big race. F10 → Screen and sound → **Sound when your place changes** turns it off.
 - **200cc** in place of Mirror (the class button reads 200cc), with Pulsar's brake drifting, fast falling and cannon cap. A 200cc Grand Prix has Very Hard CPUs.
-- **Harder CPUs**: the CPU row on the rules page offers Hard, Very Hard and Impossible. F10 → Local VS has a CPU difficulty slider and the speed boost of Very Hard and Impossible (+40 and +80 by default).
+- **Harder CPUs**: the CPU row on the rules page offers Hard, Very Hard and Impossible. F10 → Race has the CPU difficulty and, under Advanced, the speed of Very Hard and Impossible (+40 and +80 by default).
 - Position icons for every place past 12th, coloured by how far up the field you are, a speedometer in the race HUD (Pulsar's, as Retro Rewind shows it), instant item boxes, scoring and item-distribution options for big fields, all characters/vehicles/cups unlocked, and optional 30 FPS rendering.
-- **Several CPU cores** (F10 → Local VS, on by default): offline races of more than 12 racers update their karts on up to six cores, for a higher frame rate in big races (on an 8-core laptop 17% with 100 racers, 31% with 255; nothing up to 24). The race should come out the same. Not online, in team races, battles or split screen, or in the mods.
-- **Race recording** (off by default): F10 → Graphics → **Record races as video** saves every race as an MP4 file in `UserData/Recordings`. The video is smooth and at normal speed even when the race runs slower than that on your PC. See `docs/mkw100/race-recording.md`.
-- **Low-detail CPU racers** (F10 → Graphics, on by default): in races of more than 12 racers, CPUs use the game's split-screen models, for a higher frame rate. Never online.
-- **Every item can lie on the road** (on with more than 12 racers, offline): whoever is hit also drops a Golden Mushroom, a blue shell, a Bullet Bill and the like, and anybody can pick it up. F10 → Chaos turns it off, or on for 12 racers too.
+- **Several CPU cores** (F10 → Race → Advanced, on by default): offline races of more than 12 racers update their karts on up to six cores, for a higher frame rate in big races (on an 8-core laptop 17% with 100 racers, 31% with 255; nothing up to 24). The race should come out the same. Not online, in team races, battles or split screen, or in the mods.
+- **Race recording** (off by default): F10 → Recording → **Record races as video** saves every race as an MP4 file in `UserData/Recordings`. The video is smooth and at normal speed even when the race runs slower than that on your PC. See `docs/mkw100/race-recording.md`.
+- **Low-detail CPU racers** (F10 → Screen and sound, on by default): in races of more than 12 racers, CPUs use the game's split-screen models, for a higher frame rate. Never online.
+- **Every item can lie on the road** (on with more than 12 racers, offline): whoever is hit also drops a Golden Mushroom, a blue shell, a Bullet Bill and the like, and anybody can pick it up. F10 → Items turns it off, or on for 12 racers too.
 - **Debug item cycler**: a port of _Ro's code. In a race, hold Y and press D-pad left/right to pick an item. It is off by default.
-- **F10** opens the settings overlay. The Local VS tab holds the options above. They are saved to `UserData/Config.toml` in the play folder.
+- **F10** opens the settings, in eight groups with a search (`docs/mkw100/f10-menu.md` lists them all). They are saved to `UserData/Config.toml` in the play folder.
 
 **Online (being tested)**: MKW100's own online play, not Nintendo's or Wiimmfi's servers. One player hosts with **Host-OnlineServer.cmd**, the others start **Play-Online.cmd** with the host's address and use the game's own online pages: Worldwide rooms (24 racers, VR) and friend rooms (friend codes, up to 100 racers, the host picks the count). Every player needs the same version, built from their own game files as above. See `docs/mkw100/netplay-tester.md` (joining) and `docs/mkw100/netplay-server.md` (hosting). The mod versions (Retro Rewind, Item Fever and the others) stay offline.
 
 ### Retro Rewind
 
-The same checkout can also build a Retro Rewind version from your Retro Rewind 6 pack (offline, no Retro WFC). It runs up to **160 racers**. CPUs get varied skins up to racer 100; past that they keep the stock look, because every skin loads a large kart archive and 128 of them don't fit in memory. CPUs with the stock look use the low-detail models. Retro Rewind's Knockout, Lap Knockout and Royale modes work past 12 racers; Lap Knockout takes a fixed number of knockouts per lap (1 to 25, F10 → Local VS) over up to 50 laps.
+The same checkout can also build a Retro Rewind version from your Retro Rewind 6 pack (offline, no Retro WFC). It runs up to **160 racers**. CPUs get varied skins up to racer 100; past that they keep the stock look, because every skin loads a large kart archive and 128 of them don't fit in memory. CPUs with the stock look use the low-detail models. Retro Rewind's Knockout, Lap Knockout and Royale modes work past 12 racers; Lap Knockout takes a fixed number of knockouts per lap (1 to 25, F10 → Race → Advanced) over up to 50 laps.
 
 Character skin packs that install into the Retro Rewind folder, such as **Character Expansion** (YouthfulAngelF), need no installer option: install them into your `RetroRewind6` folder as their readme says, then run the installer with that folder. The game log lists how many skins it found per character. The racer fixes are measured on the WheelWizard RetroRewind6 `Code.pul`; with another build they switch themselves off (and the build warns).
 
@@ -41,8 +41,6 @@ You need:
 2. **A .NET SDK**, 8 or newer (`dotnet --list-sdks` must list one).
 3. **Git**.
 4. For Retro Rewind: a **Retro Rewind 6** folder, meaning the `RetroRewind6` folder that holds `Binaries\Code.pul`. If you let the WiiCompiled installer set up Retro Rewind, it already recorded that folder.
-
-> **Want the faster version?** 1.2.0-beta2 runs big races much faster than 1.1.0, but is less tested. How to get it is on the [release page](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.0-beta2).
 
 Then clone the repository with its submodule into any folder (spaces in the path are fine):
 
@@ -82,7 +80,7 @@ Each stage reads a `MyStuff\` folder next to its executable (`play\MyStuff\`, `p
 
 ### Updating
 
-Run `git pull` and `git submodule update --init`, then run **Install-MKW100.cmd** again. It remembers your choices, rebuilds what changed and keeps your settings and saves. Once you add Retro Rewind, keep building it in that checkout (the installer does this for you). Switching it off and on again forces a full rebuild. `-NoRetroRewind` turns it off.
+Run **Update-MKW100.cmd**. It shows what is new, asks, copies your settings and saves to `play\backups`, then downloads and builds the new version. **Previous-Version.cmd** brings back the one you had. (By hand: `git pull`, `git submodule update --init`, then **Install-MKW100.cmd**.) If your folder is on the old `racers-10k` branch, see [INSTALL.md](INSTALL.md#updating-later). The installer remembers your choices, rebuilds what changed and keeps your settings and saves. Once you add Retro Rewind, keep building it in that checkout (the installer does this for you). Switching it off and on again forces a full rebuild. `-NoRetroRewind` turns it off.
 
 ### Item Fever
 
@@ -130,7 +128,7 @@ Play with **Play-GeckoCodes.cmd**. It lives in `play-gecko\` with its own `UserD
 
 ## More than 255 racers (experimental)
 
-Offline VS races can have up to **10,240 racers** in the normal version; you no longer need the `racers-10k` branch. Set the count in F10 → Local VS or in the window of **Start-Race.cmd**, or in the Racers row on the game's own rules page. After raising it past what the game was started for, restart the game.
+Offline VS races can have up to **10,240 racers** in the normal version; you no longer need the `racers-10k` branch. Set the count in F10 → Race or in the window of **Start-Race.cmd**, or in the Racers row on the game's own rules page. After raising it past what the game was started for, restart the game.
 
 **What to expect**
 
@@ -141,11 +139,11 @@ Offline VS races can have up to **10,240 racers** in the normal version; you no 
 | 4,096 | whole races | 5.3 GB with full graphics memory |
 | 10,240 | whole 1-lap races (the last one took 59 minutes); all 32 tracks load | about 5 GB with the memory saving |
 
-- **Speed:** past 255 racers, races run in slow motion on most PCs. On the laptop used for testing, 1,024 ran at about 8 of 60 steps a second, 10,240 at about two.
-- **Memory:** a PC with 16 GB can run 10,240 with little else open. On PCs with less than 24 GB, the game saves graphics memory by itself past 2,048 racers (F10 → Local VS → Graphics memory).
-- **Crowds:** karts always bump, even in a jam. With 600 racers or more, only those near the camera do; far away they pass through each other. F10 → Local VS → "Karts in a crowd" has two other ways, in case jams hold you too long.
-- **Items:** up to 255 racers a race has the game's 30 items out at once, and more with a bigger field (F10 → Local VS → "Items out at once").
-- **Not tested past 255:** online, split screen, and macOS and Linux builds. The mod versions stop at 255 racers or lower.
+- **Speed:** the biggest races run in slow motion, on slower PCs from a few hundred racers on. On the laptop used for testing, 255 run at about 59 of 60 steps a second, 1,000 with a mix of characters at about 39 and 10,240 at about 7 (measured without drawing). The [release page of 1.2.0](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.0) compares more PCs.
+- **Memory:** a PC with 16 GB can run 10,240 with little else open. On PCs with less than 24 GB, the game saves graphics memory by itself past 2,048 racers (F10 → Screen and sound → Advanced → Graphics memory).
+- **Crowds:** karts always bump, even in a jam. With 600 racers or more, only those near the camera do; far away they pass through each other. F10 → Race → "Karts in a crowd" has two other ways, in case jams hold you too long.
+- **Items:** up to 255 racers a race has the game's 30 items out at once, and more with a bigger field (F10 → Items → "Items out at once").
+- **Past 255 racers:** battles and Linux builds are not tested there, split screen only with two players and 300 racers. Online races and the mod versions stop at 255 or lower.
 
 More: `docs/mkw100/racers-1024.md`.
 
@@ -153,11 +151,12 @@ More: `docs/mkw100/racers-1024.md`.
 
 For offline races of any size:
 
-- **Start-Race.cmd**: a window to pick the track, character, vehicle, racers, laps, start place and driver, then start the race straight away.
+- **Start-Race.cmd**: a window to pick the track, character, vehicle, racers, laps, start place and driver, then start the race straight away. Start the game once with **Play-MKW100.cmd** before you use it for the first time: a new version first prepares its shaders for a minute or two, and the race would already run behind that screen.
 - **Race controls (F9)**: give yourself items during a race, look back, let the computer drive, or turn bumping off. **V** switches the camera between you, the leader, the biggest crowd and a TV view.
 - **Save states (F5 and F8, Windows and Apple silicon Macs)**: **F5** saves an offline race while it runs, **F8** goes back to that moment, as often as you like. One save at a time, kept in memory until you leave the race, and not while a race is recorded.
+- **Saving to disk (F6, Windows only)**: keeps a race from **Start-Race.cmd** in a file. **Continue-Race.cmd** goes on with it after the game was closed or crashed, with the same version of the game. F10 → Recording can also save long races by itself every few minutes (off by default). More: `docs/mkw100/save-states.md`.
 - **Chaos options (F10 → Chaos)**: engine class up to 9999cc, kart sizes, gravity, handling, item rain, one item only and more, for VS, Grand Prix and battle. Extreme mixes can break a race.
-- **CPU racer draw distance (F10 → Graphics, off by default)**: leaves far CPU karts undrawn. 20,000 units made 1,024 racers about 8% faster.
+- **Draw distance of computer racers (F10 → Screen and sound → Advanced, off by default)**: leaves far CPU karts undrawn. 20,000 units made 1,024 racers about 8% faster.
 
 More: `docs/mkw100/race-studio.md`.
 
@@ -165,7 +164,6 @@ More: `docs/mkw100/race-studio.md`.
 
 - **Real online play.** Online works in tests on one PC and on a local network. Next are races between players on different internet connections, friend room modes, and fixes from those tests.
 - **Frame rate at big counts.** The game thread is the limit. Karts are already updated on several processor cores. Next is less waiting between those cores.
-- **Save states on disk.** Saving a race and going back to that moment works (F5 and F8, see above). Next is keeping saves on disk, so that a race can go on after the game was closed.
 - **Easier installing.** One simple installer for every version, with updates. It will still build on your own PC from your own files.
 
 ## Development

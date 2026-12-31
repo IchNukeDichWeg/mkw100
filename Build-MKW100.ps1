@@ -30,6 +30,7 @@ param(
 # Standalone, isolated Windows fork build. Never calls LocalBuild.ps1, never
 # modifies original Install\Base or the older R13/R23 build cache.
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'scripts\mkw100\stage-files.ps1')   # Wait-FolderFree, Rename-StageFolder
 Set-StrictMode -Version Latest
 if (@($RetroRewind, $ItemFever, $SplitScreen8, $GeckoCodes | Where-Object { $_ }).Count -gt 1) { throw 'Pass only one of -RetroRewind, -ItemFever, -SplitScreen8, -GeckoCodes.' }
 if ($ItemFeverItems -and -not $RetroRewind) { throw '-ItemFeverItems goes with -RetroRewind.' }
@@ -137,7 +138,7 @@ function SyncPatchedAurora([string]$Shared, [string]$Private, [object[]]$Patches
 }
 # aurora at the commit this MKW100 is made for (the aurora-main submodule's), for a checkout without the
 # submodule (a zip download) whose WiiCompiled install has a newer aurora the patches don't fit.
-$AuroraCommit = '5ba1388584fa9dc78f16208c7a9ae10802e14b1c'
+$AuroraCommit = 'd07b6c45a512601c0aab5712a08e4abbff10d8fb'
 function GetPinnedAurora([string]$Pinned) {
     $git = Get-Command git.exe -ErrorAction SilentlyContinue
     if (-not $git) { throw 'git.exe is needed to download aurora' }
@@ -149,9 +150,11 @@ function GetPinnedAurora([string]$Pinned) {
     if ($LASTEXITCODE -eq 0) { & $git.Source -C $temp fetch --quiet --depth 1 https://github.com/patchzyy/aurora-wiicompiled.git $AuroraCommit }
     if ($LASTEXITCODE -eq 0) { & $git.Source -C $temp -c advice.detachedHead=false checkout --quiet FETCH_HEAD }
     if ($LASTEXITCODE -ne 0) { throw 'Could not download the aurora graphics library from GitHub. Check the internet connection, then run Install-MKW100.cmd again.' }
-    Remove-Item -LiteralPath (Join-Path $temp '.git') -Recurse -Force
-    if (Test-Path -LiteralPath $Pinned) { Remove-Item -LiteralPath $Pinned -Recurse -Force }
-    Move-Item -LiteralPath $temp -Destination $Pinned
+    # A virus scanner may still be looking at the new files.
+    foreach ($folder in @((Join-Path $temp '.git'), $Pinned)) {
+        Wait-FolderFree { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force -ErrorAction Stop } }
+    }
+    Rename-StageFolder $temp (Split-Path -Leaf $Pinned)
 }
 # The install's SDL source must be the version aurora is made for: aurora patches it during configure and
 # stops with "SDL3 patch ... does not apply" on another one. WiiCompiled 0.2.x shipped an older SDL.
@@ -204,11 +207,22 @@ try {
     $rel = Join-Path $assets 'StaticR.rel'
     if (-not (Test-Path $dol)) { Copy-Item -LiteralPath (Join-Path $OriginalWorkspace 'Assets\main.dol') -Destination $dol }
     if (-not (Test-Path $rel)) { Copy-Item -LiteralPath (Join-Path $OriginalWorkspace 'Assets\StaticR.rel') -Destination $rel }
-    $expectedDol = '80d18895b39c63bd80f457398bfcbb91b7d16ac116a41a88967e954080155b05'
-    $expectedRel = '16d9d146112541fefea701ecb5bc1a496f9d50e4a752fbb5b6778e7c6399f67d'
-    if ((Get-FileHash $dol -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedDol -or
-        (Get-FileHash $rel -Algorithm SHA256).Hash.ToLowerInvariant() -ne $expectedRel) {
-        throw 'Clean PAL RMCP01 DOL/REL checksum mismatch; refusing translation.'
+    . (Join-Path $Repo 'Launcher\NativeBuildFlags.ps1')
+    $discData = Join-Path $InstallRoot 'GameAssets\DATA'
+    $problem = Get-MkwGameFilesProblem $Repo $assets $discData 'RMCP01'
+    $installAssets = Join-Path $OriginalWorkspace 'Assets'
+    if ($problem -and (Test-Path -LiteralPath (Join-Path $installAssets 'main.dol')) -and (Test-Path -LiteralPath (Join-Path $installAssets 'StaticR.rel'))) {
+        # The checkout's copies are from its first build. The install may have the right disc by now.
+        $installProblem = Get-MkwGameFilesProblem $Repo $installAssets $discData 'RMCP01'
+        if (-not $installProblem) {
+            Copy-Item -LiteralPath (Join-Path $installAssets 'main.dol') -Destination $dol -Force
+            Copy-Item -LiteralPath (Join-Path $installAssets 'StaticR.rel') -Destination $rel -Force
+            Record 'Assets: the old copies were not from a clean PAL disc; replaced with the WiiCompiled install''s, which are.'
+        }
+        $problem = $installProblem
+    }
+    if ($problem) {
+        throw ($problem + "`nMKW100 only works with the European (PAL) version, also where WiiCompiled itself accepts others. Run the WiiCompiled installer again with an unmodified PAL disc image, then this one.")
     }
     if ($useSubmodule) {
         Record 'Aurora: the repo''s aurora-main submodule'
@@ -298,7 +312,6 @@ try {
         exit 0
     }
     $bin = Join-Path $Toolkit 'llvm-mingw\bin'
-    . (Join-Path $Repo 'Launcher\NativeBuildFlags.ps1')
     $auroraDir = Join-Path $Repo 'aurora-main'
     $auroraPatches = @(Get-ChildItem -LiteralPath (Join-Path $Repo 'patches\aurora') -Filter '*.patch' -File -ErrorAction SilentlyContinue | Sort-Object Name)
     if ($auroraPatches.Count -gt 0) {
@@ -375,9 +388,9 @@ try {
     # exe files differ): git's ids of the folders that make the exe, so a docs-only commit keeps it.
     # A checkout with changes there (line endings aside) gets no id: netplay then compares the exe.
     $sourceId = ''
-    # The version shown in the log and F10: the number in VERSION.txt (a plain VERSION would be found as the C++ header <version>), and what git knows of the checkout.
+    # The version shown in the log and F10, and kept beside the staged game (play\version.txt): the number in VERSION.txt (a plain VERSION would be found as the C++ header <version>), and what git knows of the checkout.
     $versionName = [IO.File]::ReadAllText((Join-Path $Repo 'VERSION.txt')).Trim()
-    if ($versionName -notmatch '^\d+\.\d+\.\d+$') { throw "VERSION.txt must hold a number like 1.2.3, not '$versionName'." }
+    if ($versionName -notmatch '^\d+\.\d+\.\d+(-beta\d+)?$') { throw "VERSION.txt must hold a number like 1.2.3 or 1.2.3-beta1, not '$versionName'." }
     $codePaths = @('Build-MKW100.ps1','aurora-main','patches','projects','runtime','translator')
     $gitTool = Get-Command git.exe -ErrorAction SilentlyContinue
     if ($gitTool) {
@@ -413,6 +426,7 @@ try {
     $sha = (Get-FileHash -LiteralPath $builtExe -Algorithm SHA256).Hash.ToLowerInvariant()
     @('BUILD_SUCCESS',('Executable: '+$builtExe),('SHA256: '+$sha),'Build cache is retained for all future changes') |
         Set-Content -LiteralPath $BuildMarker -Encoding UTF8
+    [IO.File]::WriteAllText((Join-Path $NativeBuild 'version.txt'), $versionName)
     Record ('BUILD SUCCESS. New executable SHA256 ' + $sha)
     PackageBuildEvidence
     # The installer reads the exit code. Without this it would get the one left by the git check above,

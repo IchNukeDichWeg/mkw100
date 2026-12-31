@@ -6,7 +6,7 @@
 
 // mkw100: who the computer racers are. A mix of kinds, each a character (or any), a vehicle (or any that fits) and a share of the
 // field: all Funky Kongs on the Flame Runner, all on the Quacker, half Bowsers and half Daisies, 100 Bowsers against 100 Marios.
-// Offline Grand Prix, VS and battle: F10 VS ([local_vs] rivals in Config.toml) for races from the menus, --race-rivals= for a race
+// Offline Grand Prix, VS and battle: F10, Racers ([local_vs] rivals in Config.toml) for races from the menus, --race-rivals= for a race
 // started straight away (boot_race.cpp, scripts/mkw100/start-race.ps1). Off by default.
 //
 // Written as <character>:<vehicle>:<share>,... with the game's ids or the word any, and "together" as one more entry: each kind then
@@ -32,6 +32,6 @@ std::vector<Pick> DealForStartedRace(uint32_t racers, const std::vector<uint32_t
 std::vector<uint8_t> TeamColours(uint32_t racers, bool menu);
 bool TeamsInMenuRaces();  // F10
 
-void DrawSetting();  // F10, VS (local_vs.cpp)
+void BindSettings();  // for the F10 menu (settings_menu.h)
 
 } // namespace Rivals

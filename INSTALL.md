@@ -78,6 +78,7 @@ Your WiiCompiled folder is only read from; nothing in it is changed, and your no
 
 Double-click **Play-MKW100.cmd** in the `mkw100` folder.
 
+- The first start takes longer, once: a black screen says "Compiling shaders, please hold on" and counts down. Just wait, the game opens by itself after three minutes at most.
 - On the first launch, create a new licence in the game's menus.
 - Set the number of racers in **F10**, Race, or in the **Racers** row of the VS rules page.
 - Press **F10** in the game for MKW100's settings (racers, teams, items, chaos, picture, sound, controls and more). They are saved in `play\UserData\Config.toml`.

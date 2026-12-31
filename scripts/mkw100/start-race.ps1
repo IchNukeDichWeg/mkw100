@@ -162,7 +162,7 @@ function Get-LooksFolder([string]$which) {
         if (!$line) { continue }
         $base = $line.Matches[0].Groups[1].Value -replace '\\\\', '\'
         if (![IO.Path]::IsPathRooted($base)) { $base = Join-Path (Split-Path -Parent $path) $base }
-        foreach ($in in 'RetroRewind6\Character', 'Character', '') { $at = if ($in) { Join-Path $base $in } else { $base }; if (Test-Path $at -PathType Container) { return $at } }
+        foreach ($in in 'RetroRewind6\Character', 'Character', '') { $at = [IO.Path]::Combine($base, $in); if (Test-Path -LiteralPath $at -PathType Container) { return $at } }  # Join-Path stops at a drive that is not there
         return
     }
     foreach ($folder in @(Get-ChildItem (Split-Path -Parent $stage) -Directory -Filter "$name*" | Where-Object { $_.Name -eq $name -or $_.Name -like "$name-*" } | Sort-Object { $_.Name -ne $name }, Name)) {
@@ -548,8 +548,8 @@ function New-RivalsWindow {
             $r.busy = $true
             $r.look.Items.Clear(); [void]$r.look.Items.Add('Usual'); foreach ($one in $names) { [void]$r.look.Items.Add($one) }
             $r.look.SelectedIndex = [Math]::Max($r.look.Items.IndexOf($skin), 0)
-            $drives = if ($skin -and $r.there.ContainsKey($skin)) { $r.there[$skin] }
-            $r.ids = @(-1) + @(0..35 | Where-Object { ($size -lt 0 -or $_ % 3 -eq $size) -and (!$drives -or $drives.Contains($_)) }); $r.what.Items.Clear()
+            $drives = @(if ($skin -and $r.there.ContainsKey($skin)) { $r.there[$skin] })  # @(): one vehicle is a list too
+            $r.ids = @(-1) + @(0..35 | Where-Object { ($size -lt 0 -or $_ % 3 -eq $size) -and (!$drives.Count -or $drives -contains $_) }); $r.what.Items.Clear()
             foreach ($id in $r.ids) { [void]$r.what.Items.Add($(if ($id -lt 0) { 'Any vehicle' } else { $vehicleNames[$id] })) }
             $r.what.SelectedIndex = [Math]::Max([array]::IndexOf($r.ids, $pick), 0)
             $r.busy = $false

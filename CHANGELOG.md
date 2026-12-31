@@ -4,6 +4,10 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
+## 1.2.1 (not released yet)
+
+- **Fixed: after a new install, the first race from Start-Race.cmd or Continue-Race.cmd was already going on** behind the black "Compiling shaders" screen, for more than a minute. It waits until the screen is gone now, and so does the title.
+
 ## 1.2.0 (31 December 2026)
 
 The finished version of the two betas: everything under 1.2.0-beta2 below is in it. Races of more than 12 racers can end differently than in 1.1.0.

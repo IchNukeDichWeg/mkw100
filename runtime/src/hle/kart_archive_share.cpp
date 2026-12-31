@@ -399,6 +399,8 @@ void EndFrame() {
     frame.deferred.clear();
 }
 
+bool HasArchives() { return !frame.ranges.empty(); }
+
 bool CpuResource(uint32_t res) {
     if (!res || frame.ranges.empty()) return false;
     // Several threads ask at once (scene_groups.cpp); each entry is one word and either answer is right. Not std::atomic_ref: the
@@ -538,7 +540,7 @@ static void InParts(CpuContext* ctx, uint32_t count) {
     constexpr uint32_t kAtOnce = 8;
     static uint32_t all = 0;
     all = count;
-    if (!KartWorkers::ForEachIndex(ctx, (count + kAtOnce - 1) / kAtOnce, [](CpuContext*, uint32_t part) { work(part * kAtOnce, std::min(all, (part + 1) * kAtOnce)); })) work(0, count);
+    if (!KartWorkers::SharesWalks() || !KartWorkers::ForEachIndex(ctx, (count + kAtOnce - 1) / kAtOnce, [](CpuContext*, uint32_t part) { work(part * kAtOnce, std::min(all, (part + 1) * kAtOnce)); })) work(0, count);
 }
 
 // make the two guest comparators' priority and depth reads once per object.
@@ -546,7 +548,12 @@ static void InParts(CpuContext* ctx, uint32_t count) {
 static struct { uint32_t objects, pass; std::vector<uint32_t> before; std::vector<uint64_t> keys; } g_sort;
 static void SortKeys(uint32_t from, uint32_t to) {
     using namespace MemoryInline;
+    const bool ask = AsksAhead();
     for (uint32_t i = from; i < to; ++i) {
+        if (ask && i + 8 < g_sort.before.size()) {
+            const uint32_t next = FlatRead32(g_sort.objects + (i + 8) * 4);
+            for (const uint32_t at : {0x98u, 0xD0u}) __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + at);
+        }
         const uint32_t object = FlatRead32(g_sort.objects + i * 4);
         const float z = FlatReadFloat32(object + 0x98);
         const uint32_t bits = std::isfinite(z) && z != 0.0f ? std::bit_cast<uint32_t>(g_sort.pass ? z : -z) : 0;

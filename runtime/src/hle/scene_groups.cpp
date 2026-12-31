@@ -245,8 +245,7 @@ struct Directors {
 
     void Read(CpuContext* ctx, uint32_t list);
     // Asks `kind` about every model, on the karts' threads where the race has them. It may change nothing but its own model.
-    // On one thread `fetch` asks the memory early for what `kind` will read of the models after models[i]. With several each asks for the
-    // model alone.
+    // `fetch` asks the memory early for what `kind` will read of the models after models[i].
     template <uint8_t (*kind)(uint32_t model), void (*fetch)(const std::vector<uint32_t>& models, size_t i)>
     void Sort(CpuContext* ctx);
 };
@@ -259,7 +258,7 @@ void Directors::Read(CpuContext* ctx, uint32_t list) {
     using namespace MemoryInline;
     const uint32_t next = Memory::Read16(list + 0xA) + 4, first = Memory::Read32(list), parts = (uint32_t(models.size()) + kDirectorsAtOnce - 1) / kDirectorsAtOnce;
     g_directors = this, g_directorsNext = next;
-    g_directorsSame.store(!models.empty() && models[0] == first, std::memory_order_relaxed);
+    g_directorsSame.store(KartWorkers::SharesWalks() && !models.empty() && models[0] == first, std::memory_order_relaxed);
     if (g_directorsSame.load(std::memory_order_relaxed) && KartWorkers::ForEachIndex(ctx, parts, [](CpuContext*, uint32_t part) {
             const std::vector<uint32_t>& all = g_directors->models;
             const size_t end = std::min<size_t>(all.size(), size_t(part + 1) * kDirectorsAtOnce);
@@ -285,11 +284,11 @@ template <uint8_t (*kind)(uint32_t), void (*fetch)(const std::vector<uint32_t>&,
 void Directors::Sort(CpuContext* ctx) {
     kinds.resize(models.size());
     g_directors = this;
-    if (KartWorkers::ForEachIndex(ctx, (uint32_t(models.size()) + kDirectorsAtOnce - 1) / kDirectorsAtOnce, [](CpuContext*, uint32_t part) {
+    if (KartWorkers::SharesWalks() && KartWorkers::ForEachIndex(ctx, (uint32_t(models.size()) + kDirectorsAtOnce - 1) / kDirectorsAtOnce, [](CpuContext*, uint32_t part) {
             Directors& all = *g_directors;
             const size_t end = std::min<size_t>(all.models.size(), size_t(part + 1) * kDirectorsAtOnce);
             for (size_t i = size_t(part) * kDirectorsAtOnce; i < end; ++i) {
-                FetchDirector(all.models, i);
+                fetch(all.models, i);
                 all.kinds[i] = kind(all.models[i]);
             }
         })) return;
@@ -302,7 +301,17 @@ void Directors::Sort(CpuContext* ctx) {
 template <typename F>
 void ForEachDirector(uint32_t list, F visit) {
     const uint32_t next = Memory::Read16(list + 0xA) + 4;
-    for (uint32_t model = Memory::Read32(list); model; model = MemoryInline::FlatRead32(model + next)) visit(model);
+    // prefetch from the previous order, but always follow the current links
+    static thread_local std::vector<uint32_t> previous;
+    size_t i = 0;
+    for (uint32_t model = Memory::Read32(list); model; model = MemoryInline::FlatRead32(model + next)) {
+        if (i + 24 < previous.size()) AskForDirector(previous[i + 24]);
+        if (i < previous.size()) previous[i] = model;
+        else previous.push_back(model);
+        ++i;
+        visit(model);
+    }
+    previous.resize(i);
 }
 
 // match draw_distance.cpp: only the alternate low-poly copy is hidden
@@ -564,6 +573,8 @@ SharedStage* ShareStage(CpuContext* ctx, uint32_t group, uint32_t task, uint32_t
     const uint32_t count = FlatRead32(group + 0xE4);
     static const bool keep = std::getenv("MKW100_TEST_KEEP_SCENE") != nullptr;  // tests: all on one core
     if (keep || count < kSharedFewest || (task != kTaskWorld && task != kTaskView && task != kTaskUpdate)) return nullptr;
+    // With the smoother picture on, KartView leaves every kart and driver to the game: nothing to share out.
+    if (task != kTaskUpdate && !KartBatch::HasArchives()) return nullptr;
     if (g_sceneStages.empty()) g_sceneStages.push_back(new SharedStage);
     SharedStage* const stage = g_sceneStages.back();
     stage->task = task, stage->param = param, stage->info = info;
@@ -578,7 +589,7 @@ SharedStage* ShareStage(CpuContext* ctx, uint32_t group, uint32_t task, uint32_t
         if (i + 6 < all.size()) AskForModel(all[i + 6], matrices);
         if (matrices && i + 3 < all.size()) AskForBones(all[i + 3], g_sceneStage->task);
         g_sceneStage->done[i] = SharedModel(c, all[i], *g_sceneStage);
-    });
+    }, 64);
     if (!shared) return nullptr;
     g_sceneStages.pop_back();
     return stage;

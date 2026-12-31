@@ -372,7 +372,7 @@ bool FarCpu_MutedSound(uint32_t obj, uint32_t update, uint32_t kart, uint32_t ch
 bool FarCpu_LookAtSounds(CpuContext* ctx, uint32_t list, uint32_t next, uint32_t kart, uint32_t character, uint32_t item, bool scenery) {
     using MemoryInline::FlatRead32;
     const uint32_t count = uint32_t(g_soundsAhead.size());
-    if (!g_farCpuLimitSound || count < kSoundsFewest || FlatRead32(list) != g_soundsAhead[0].obj) return false;
+    if (!g_farCpuLimitSound || count < kSoundsFewest || !KartWorkers::SharesWalks() || FlatRead32(list) != g_soundsAhead[0].obj) return false;
     g_soundLook.next = next, g_soundLook.kart = kart, g_soundLook.character = character, g_soundLook.item = item, g_soundLook.scenery = scenery;
     g_soundLook.marks.assign(count, 0);
     // First only the links, from one source to the next. The list begins with the first of the last step, so if every link leads to the
@@ -381,7 +381,7 @@ bool FarCpu_LookAtSounds(CpuContext* ctx, uint32_t list, uint32_t next, uint32_t
             FarCpu_AskSoundAhead(i);
             const uint32_t obj = g_soundsAhead[i].obj, then = i + 1 < g_soundsAhead.size() ? g_soundsAhead[i + 1].obj : 0;
             if (!Memory::IsObjectRam(obj) || FlatRead32(obj + g_soundLook.next) != then) g_soundLook.marks[i] = kSoundOther;
-        })) return false;
+        }, 64)) return false;
     if (std::find(g_soundLook.marks.begin(), g_soundLook.marks.end(), kSoundOther) != g_soundLook.marks.end()) return false;
     return KartWorkers::ForEachIndex(ctx, count, [](CpuContext*, uint32_t i) {
         FarCpu_AskSoundAhead(i);
@@ -392,7 +392,7 @@ bool FarCpu_LookAtSounds(CpuContext* ctx, uint32_t list, uint32_t next, uint32_t
         else if (update == g_soundLook.item && FarCpu_UpdateItemSound(obj - 0x8C))
             mark = (FlatRead32(obj + 0xC) <= 2) == g_soundLook.scenery ? kSoundItem | kSoundListed : kSoundItem;
         g_soundLook.marks[i] = mark;
-    });
+    }, 64);
 }
 } // namespace
 

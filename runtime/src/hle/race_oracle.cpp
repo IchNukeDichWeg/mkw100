@@ -409,6 +409,7 @@ uint32_t g_sectorTurn = 0;  // whose turn it is
 void LookAtSectors(CpuContext* ctx, RaceUpdate& frame) {
     frame.looked = true;
     if (g_sectorsAhead.size() != frame.playerCount) g_sectorsAhead.assign(frame.playerCount, {});
+    if (!KartWorkers::SharesWalks()) return g_sectorTurns.clear();
     g_sectorTurns.assign(frame.playerCount, SectorTurn::Game);
     g_sectorsBefore.resize(frame.playerCount);
     g_sectorUpdate = &frame;
@@ -419,7 +420,7 @@ void LookAtSectors(CpuContext* ctx, RaceUpdate& frame) {
             g_sectorsBefore[i] = {player, FlatRead32(player + 0x10), FlatRead32(player + kPlayerCompletion), FlatRead32(player + 0x2C),
                                   FlatRead32(player + 0x30), FlatRead32(player + kPlayerStateFlags)};
             if (UpdateInSector(*g_sectorUpdate, player)) g_sectorTurns[i] = SectorTurn::Done;
-        })) g_sectorTurns.clear();
+        }, 64)) g_sectorTurns.clear();
 }
 }  // namespace
 

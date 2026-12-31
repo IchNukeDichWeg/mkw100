@@ -80,7 +80,13 @@ void SetAllowed(bool on);
 // the karts of this race run on one thread (see KartLoops_MayShare): nothing was called.
 bool ForEachObject(CpuContext* ctx, const uint32_t* objects, uint32_t count, void (*function)(CpuContext*));
 // The same for 0 .. count - 1 and a function of ours, which sets the registers it needs. The context is the thread's own.
-bool ForEachIndex(CpuContext* ctx, uint32_t count, void (*function)(CpuContext*, uint32_t index));
+// atOnce: so many in a row go to one thread. What that thread asks memory for early helps only within them: the next ones are another
+// core's.
+bool ForEachIndex(CpuContext* ctx, uint32_t count, void (*function)(CpuContext*, uint32_t index), uint32_t atOnce = 16);
+// Whether loops that mostly wait for memory (the scene's lists, the draw list, the sound sources, the lap update) go to the threads as
+// well, about 17 times a step. Handing out costs 1.5 us while the threads are awake and 14 us once they sleep (Ryzen 7 PRO 6850U).
+// Tests: MKW100_TEST_SHARE_WALKS=<racers>, only from so many on. The same results either way.
+bool SharesWalks();
 
 }  // namespace KartWorkers
 

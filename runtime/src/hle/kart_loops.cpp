@@ -320,7 +320,9 @@ bool KartLoops_RoutePlace(CpuContext* ctx) {
         return taken == kAll;
     };
     // With all twelve places taken the answer is the kart's own place, whoever else is there. In a large field that is so nearly always,
-    // and the karts after this one, or those before it that are done already, are enough to see it: then nobody waits.
+    // and the karts after this one, or those before it that are done already, are enough to see it: then the walk through the notes ends
+    // early. It saves no waiting: whoever asks for a place has drawn a random number just before (0x8073996C), and that draw has
+    // waited for all earlier karts (kart_gates.cpp).
     const auto later = [&] {
         for (uint32_t at = me + 1; at < count; ++at) if (look(r.before[at])) return true;
         return false;
@@ -720,9 +722,9 @@ struct KartLoops_Free {
     uint32_t count, hostFp;
     KartLoops_Guest call;
     void (*byIndex)(CpuContext*, uint32_t);
+    uint32_t atOnce;  // handing out each one alone costs about as much as the call
 };
 KartLoops_Free g_kartFree;
-constexpr uint32_t kFreeAtOnce = 16;  // handing out each one alone costs about as much as the call
 
 void KartLoops_FreeAround(void*, int thread, bool begin) {
     if (thread == 0) return;
@@ -737,28 +739,37 @@ void KartLoops_FreeAround(void*, int thread, bool begin) {
 
 void KartLoops_FreeSome(void*, int thread, uint32_t part) {
     CpuContext* const c = thread == 0 ? g_kartGameCtx : &g_kartHelpers[thread].ctx;
-    for (uint32_t i = part * kFreeAtOnce; i < std::min((part + 1) * kFreeAtOnce, g_kartFree.count); ++i) {
+    for (uint32_t i = part * g_kartFree.atOnce; i < std::min((part + 1) * g_kartFree.atOnce, g_kartFree.count); ++i) {
         if (g_kartFree.byIndex != nullptr) { g_kartFree.byIndex(c, i); continue; }
         c->gpr[3] = g_kartFree.objects[i];
         g_kartFree.call(c);
     }
 }
-bool KartLoops_FreeAll(CpuContext* ctx, const uint32_t* objects, uint32_t count, KartLoops_Guest call, void (*byIndex)(CpuContext*, uint32_t)) {
+bool KartLoops_FreeAll(CpuContext* ctx, const uint32_t* objects, uint32_t count, KartLoops_Guest call, void (*byIndex)(CpuContext*, uint32_t), uint32_t atOnce) {
     if (AccessTrace::kEnabled || !KartLoops_MayShare(count)) return false;
     KartWorkers::SetThreads(KartLoops_Threads());
     g_kartGameCtx = ctx;
-    g_kartFree = {*ctx, objects, count, MkwGetHostFpControl(), call, byIndex};
-    KartWorkers::RunFree((count + kFreeAtOnce - 1) / kFreeAtOnce, KartLoops_FreeSome, KartLoops_FreeAround, nullptr);
+    g_kartFree = {*ctx, objects, count, MkwGetHostFpControl(), call, byIndex, atOnce};
+    KartWorkers::RunFree((count + atOnce - 1) / atOnce, KartLoops_FreeSome, KartLoops_FreeAround, nullptr);
     *ctx = g_kartFree.start;
     return true;
 }
 }  // namespace
 
 bool KartWorkers::ForEachObject(CpuContext* ctx, const uint32_t* objects, uint32_t count, void (*function)(CpuContext*)) {
-    return KartLoops_FreeAll(ctx, objects, count, function, nullptr);
+    return KartLoops_FreeAll(ctx, objects, count, function, nullptr, 16);
 }
-bool KartWorkers::ForEachIndex(CpuContext* ctx, uint32_t count, void (*function)(CpuContext*, uint32_t)) {
-    return KartLoops_FreeAll(ctx, nullptr, count, nullptr, function);
+bool KartWorkers::ForEachIndex(CpuContext* ctx, uint32_t count, void (*function)(CpuContext*, uint32_t), uint32_t atOnce) {
+    return KartLoops_FreeAll(ctx, nullptr, count, nullptr, function, atOnce);
+}
+bool KartWorkers::SharesWalks() {
+    static const uint32_t from = [] {
+        const char* v = std::getenv("MKW100_TEST_SHARE_WALKS");
+        return v != nullptr ? uint32_t(std::max(std::atoi(v), 0)) : 0u;
+    }();
+    if (from == 0) return true;
+    const uint32_t race = Memory::Read32(0x809BD728);
+    return race != 0 && WideBytes::Read(race + 0x24) >= from;
 }
 
 // From far_cpu.cpp's wrapper. False: the caller runs the game's own function.

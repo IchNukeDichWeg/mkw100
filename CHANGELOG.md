@@ -4,7 +4,9 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
-## 1.2.0 (not out yet)
+## 1.2.0 (31 December 2026)
+
+The finished version of the two betas: everything under 1.2.0-beta2 below is in it. Races of more than 12 racers can end differently than in 1.1.0.
 
 ### New since 1.2.0-beta2
 - **Fixed: in a new install, vehicles and characters were missing** at the start of the first races on each track, until the countdown or longer. The list of shaders that the game prepares when it starts was out of date and was missing from the play folder. There is a new one, from all tracks, arenas and menus. The first start works through it in the background, about 100 seconds on our laptop; a race begun before that can still miss some.
@@ -13,7 +15,7 @@ Numbers: the middle one goes up with new features, the last one with fixes and s
 
 ## 1.2.0-beta2 (31 December 2026)
 
-**This is a beta**: less tested than a normal version. Keep your 1.1.0 folder and install the beta in a folder of its own; INSTALL.md, "Trying the beta", says how. **Update-MKW100.cmd** moves you on to 1.2.0 when it is out.
+**This is a beta**: less tested than a normal version. Keep your 1.1.0 folder and install the beta in a folder of its own. **Update-MKW100.cmd** moves you on to 1.2.0 when it is out.
 
 Built on the newest WiiCompiled. The big speedup for the largest races is by **patchzyy**, who makes WiiCompiled.
 

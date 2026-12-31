@@ -42,6 +42,8 @@ You need:
 3. **Git**.
 4. For Retro Rewind: a **Retro Rewind 6** folder, meaning the `RetroRewind6` folder that holds `Binaries\Code.pul`. If you let the WiiCompiled installer set up Retro Rewind, it already recorded that folder.
 
+> **Want the faster version?** 1.2.0-beta2 runs big races much faster than 1.1.0, but is less tested. How to get it is on the [release page](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.0-beta2).
+
 Then clone the repository with its submodule into any folder (spaces in the path are fine):
 
 ```

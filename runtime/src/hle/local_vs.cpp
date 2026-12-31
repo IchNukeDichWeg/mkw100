@@ -1985,7 +1985,7 @@ void PollFinishNow(CpuContext* ctx) {
 // Raceinfo's constructor gives every racer its start position as its place (GM player +0x20, from the race
 // scenario's +0xE1), seconds before the counters appear.
 void LocalVs::ExpectStartPlaces(uint32_t raceinfo) {
-    if (!raceinfo || !local_vs_detail::ExpandedOffline()) return;
+    if (!raceinfo || !ExpandedResults()) return;
     const uint32_t players=Memory::Read32(raceinfo+0xC), count=local_vs_detail::RaceCount();
     if (!players) return;
     const uint32_t scenario=Memory::Read32(MKW_GADDR(809BD728))+0x20;
@@ -2005,7 +2005,9 @@ static void LocalVsRank(CpuContext* ctx, bool placeSet) {
     const int shown=TvCamera::Shown();
     const uint32_t mine=shown>=0 ? uint32_t(shown) : local_vs_detail::OwnRacer();
     if (Memory::Read32(self+0x19C)==mine) LocalVsSampleSpeed();
-    if (!local_vs_detail::ExpandedOffline()) return;
+    // A stock battle has no such counter; Retro Rewind's battle without teams does, and everybody from 13th on was 12th there.
+    const bool battle=ExpandedOfflineBattle();
+    if (!battle && !local_vs_detail::ExpandedOffline()) return;
     const uint32_t id=Memory::Read32(self+0x19C);  // the counter's racer (each split-screen player)
     const uint32_t info=Memory::Read32(MKW_GADDR(809BD730));
     if (id>=local_vs_detail::RaceCount()) return;
@@ -2013,8 +2015,8 @@ static void LocalVsRank(CpuContext* ctx, bool placeSet) {
     const uint32_t rank=WideBytes::Read(player+0x20);
     if (!rank || rank>local_vs_detail::RaceCount()) return;
     const uint32_t count=local_vs_detail::RaceCount();
-    // The overlay has one player's digits, and a recorded video has none of the overlay.
-    const bool simple=local_vs_detail::simplePlace.load() && LocalVs::LocalPlayers()<=1 && !RaceRecorder::Enabled();
+    // The overlay has one player's digits, where a battle shows the score, and a recorded video has none of the overlay.
+    const bool simple=local_vs_detail::simplePlace.load() && !battle && LocalVs::LocalPlayers()<=1 && !RaceRecorder::Enabled();
     const RankIcons::Counter counter=simple ? RankIcons::Hide(self)
         : RankIcons::Show(ctx,self,rank,count,count>0xFF && local_vs_detail::racerTotal.load(),placeSet);
     // Without pictures in this race Show hid the counter, and the overlay draws player 1's number. Not while it only waits for one.

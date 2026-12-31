@@ -1321,6 +1321,29 @@ bool WayFree(CpuContext* ctx, const Place& from, const Place& to) {
     return GridWalk(ctx, from, to, 1.0e9f, true, floor) >= 1.0e9f && std::fabs(floor - to.y) < 400.0f;
 }
 
+bool Reach(CpuContext* ctx, const Place& from, float x, float z, float& floor) {
+    const CourseFloorOnly courseOnly(true);
+    return GridWalk(ctx, from, {x, from.y, z}, 1.0e9f, true, floor) >= 1.0e9f && FloorBelow(ctx, x, floor + 80.0f, z, 380.0f, floor);
+}
+
+bool CanStand(CpuContext* ctx, float x, float floor, float z, float edge) {
+    constexpr uint32_t kThrown = (7u << 0x06) | (1u << 0x13);  // boost panel, boost ramp, jump pad, half-pipe ramp
+    const CourseFloorOnly courseOnly(true);
+    if (InFallBoundary(ctx, x, floor + 50.0f, z) || Touches(ctx, x, floor, z, kGridFallTypes | kThrown, 100.0f)) return false;
+    if (Touches(ctx, x, floor + kGridWallHeight, z, kGridWalls, kGridWallRadius)) {  // under a bridge the wall above only pushes down
+        for (const auto& [ux, uz] : {std::pair{1.0f, 0.0f}, std::pair{-1.0f, 0.0f}, std::pair{0.0f, 1.0f}, std::pair{0.0f, -1.0f}})
+            if (WallAgainst(ctx, x, floor + kGridWallHeight, z, kGridWalls, kGridWallRadius, ux, uz)) return false;
+    }
+    for (const int dx : {-1, 0, 1}) {
+        for (const int dz : {-1, 0, 1}) {
+            float beside = 0;
+            if ((dx != 0 || dz != 0) && (!FloorBelow(ctx, x + float(dx) * edge, floor + 80.0f, z + float(dz) * edge, 160.0f, beside) ||
+                                         std::fabs(beside - floor) > 80.0f)) return false;
+        }
+    }
+    return true;
+}
+
 std::vector<Place> AcrossRoad(CpuContext* ctx, uint32_t rows, uint32_t across, std::vector<Place> taken) {
     constexpr float kEdge = 200.0f, kAway = 1500.0f, kLeast = 250.0f, kMost = 450.0f;  // kLeast, kMost: from one place to the next
     std::vector<Place> places;

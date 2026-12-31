@@ -181,7 +181,7 @@ std::atomic_bool g_strapInputAccepted = false;
 std::atomic_uint64_t g_startupDismissFrame = UINT64_MAX;
 constexpr uint64_t kStrapTransitionCoverFrames = 60;
 std::atomic_bool g_bootShadersReady = false;
-bool g_bootShaderNotice = false;
+std::atomic_bool g_bootShaderNotice = false;
 Clock::time_point g_bootShaderWaitStart{};
 constexpr uint32_t kBootShaderNoticeThreshold = 100;
 constexpr auto kBootShaderWaitLimit = std::chrono::minutes(3);
@@ -2065,7 +2065,9 @@ void UpdateBootShaderState() {
         g_bootShaderWaitStart = now;
     }
     const uint32_t queued = aurora_get_queued_pipeline_count();
-    g_bootShaderNotice |= queued > kBootShaderNoticeThreshold;
+    if (queued > kBootShaderNoticeThreshold) {
+        g_bootShaderNotice.store(true, std::memory_order_release);
+    }
     if (queued == 0 || now - g_bootShaderWaitStart > kBootShaderWaitLimit) {
         g_bootShadersReady.store(true, std::memory_order_release);
     }
@@ -2352,6 +2354,10 @@ bool StartupScreenVisible() noexcept {
     return !g_strapInputAccepted.load(std::memory_order_acquire) ||
            !g_bootShadersReady.load(std::memory_order_acquire) ||
            g_presentedFrame < g_startupDismissFrame.load(std::memory_order_relaxed);
+}
+
+bool PreparingShaders() noexcept {
+    return g_bootShaderNotice.load(std::memory_order_acquire) && !g_bootShadersReady.load(std::memory_order_acquire);
 }
 
 void NotifyStrapInputAccepted() noexcept {

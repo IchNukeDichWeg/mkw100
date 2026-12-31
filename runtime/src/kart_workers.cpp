@@ -49,11 +49,8 @@ struct Loop {
     void* user = nullptr;
     alignas(64) std::atomic<uint32_t> next{0};
     alignas(64) std::atomic<uint32_t> low{0};     // every kart below this one is done
-    // The loop's number << 8 | kClosed | helpers in it now. A helper goes in only while the loop is open, and the caller closes it once
-    // everything is handed out: then it waits for those that are in, not for one that Windows has yet to wake for nothing.
-    alignas(64) std::atomic<uint32_t> inside{0x80};
+    alignas(64) std::atomic<int> inside{0};       // helpers still in the loop
 };
-constexpr uint32_t kClosed = 0x80;  // kMaxThreads is far below
 
 Loop g_loop;
 std::unique_ptr<std::atomic<State>[]> g_state;
@@ -181,13 +178,9 @@ void Helper(int thread) {
             Pause();
             if (spins % 256 == 0 && Clock::now() - from > kSpinBetweenLoops) g_generation.wait(seen, std::memory_order_acquire);
         }
+        // A loop does not end before all its helpers left it, so only loops without this helper can be missed here.
         seen = g_generation.load(std::memory_order_acquire);
         if (thread > int(seen & 0xFF)) continue;
-        // Into this very loop, or not at all: nothing of g_loop may be read once the caller is free to set up the next one.
-        uint32_t now = g_loop.inside.load(std::memory_order_acquire);
-        const auto open = [&] { return now >> 8 == seen >> 8 && (now & kClosed) == 0; };
-        while (open() && !g_loop.inside.compare_exchange_weak(now, now + 1, std::memory_order_acquire)) {}
-        if (!open()) continue;
         TakeKarts(thread);
         g_loop.inside.fetch_sub(1, std::memory_order_release);
     }
@@ -200,17 +193,13 @@ void Start(int helpers, Work work, Around around, void* user) {
     g_loop.user = user;
     g_loop.next.store(0, std::memory_order_relaxed);
     g_loop.low.store(0, std::memory_order_relaxed);
+    g_loop.inside.store(helpers, std::memory_order_relaxed);
     if (helpers > 0) {
         const uint32_t number = (g_generation.load(std::memory_order_relaxed) >> 8) + 1;
-        g_loop.inside.store(number << 8, std::memory_order_release);
         g_generation.store(number << 8 | uint32_t(helpers), std::memory_order_release);
         g_generation.notify_all();
     }
 }
-
-// For the caller, with everything handed out: nobody else goes in. True once those inside have left, with all they wrote.
-void Close() { g_loop.inside.fetch_or(kClosed, std::memory_order_acq_rel); }
-bool Empty() { return (g_loop.inside.load(std::memory_order_acquire) & (kClosed - 1)) == 0; }
 
 }  // namespace
 
@@ -308,8 +297,7 @@ void Run(const Plan& plan, uint32_t count, Work work, Around around, void* user,
         if (around != nullptr) around(user, 0, false);
         t_thread = -1;
     }
-    Close();
-    WaitUntil(me, Empty);
+    WaitUntil(me, [&] { return g_loop.inside.load(std::memory_order_acquire) == 0; });
 
     ++g_stats.loops;
     g_stats.karts += count;
@@ -325,8 +313,7 @@ void RunFree(uint32_t count, Work work, Around around, void* user) {
     g_loop.count = g_loop.end = count;
     Start(helpers, work, around, user);
     TakeKarts(0);
-    Close();
-    for (int spins = 0; !Empty(); ++spins) {
+    for (int spins = 0; g_loop.inside.load(std::memory_order_acquire) != 0; ++spins) {
         if (spins < kSpinsBeforeYield) Pause(); else std::this_thread::yield();
     }
 }

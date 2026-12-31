@@ -10,6 +10,7 @@ Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay
 
 - **The start grid uses every road where the track splits.** On Wario's Gold Mine, Grumble Volcano and others everybody lined up on one road, and the other one was empty. Now there are racers on both, so the grid is shorter. Shortcuts that need an item stay empty.
 - **You start in the place that the counter shows.** Start places and place counter go by the same rule now: nearest to the line is 1st. Until now the counter could show another place than the one you started in, most of all in bends. (More than 12 racers)
+- **The very first start can be a race.** On a new installation `Start-Race.cmd` ended in the title screen instead of the race, because the game makes its save file first. (Found by IchNukeDichWeg)
 - **Fewer racers fall at the start of races of 13 to 255 racers.** Computer racers who started behind a bend drove straight across it and off the road. They follow the road now, as in the bigger races (by IchNukeDichWeg). Nobody starts right in front of a jump any more, and no kart slides off its place on a slope before GO.
 - **Start places come out the same on Windows and Mac** in the biggest races too. (By IchNukeDichWeg)
 - **A Golden Mushroom on the road is one long boost when your hands are full**: four seconds, until you are hit, instead of a short one. With an empty item slot you still get to keep it. (Only with F10, Items, "Every item can lie on the road")

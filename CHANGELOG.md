@@ -4,9 +4,19 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
+## 1.2.0 (31 December 2026)
+
+The finished version of the two betas: everything under 1.2.0-beta2 below is in it. Races of more than 12 racers can end differently than in 1.1.0.
+
+### New since 1.2.0-beta2
+- **Fixed: a rare crash in the middle of a race**, reported from an Item Fever race with a giant banana. Both betas have this fault, in every mode; 1.1.0 does not.
+- **Fixed: in a new install, vehicles and characters were missing** at the start of the first races on each track, until the countdown or longer. The list of shaders that the game prepares when it starts was out of date and was missing from the play folder. There is a new one, from all tracks, arenas and menus. The first start works through it on a black screen with a counter: about 90 seconds on our laptop, three minutes at most. If the game opens before the counter is at 0, some can still be missing in the first race. Use Play-MKW100.cmd for that first start: a race from Start-Race.cmd or Continue-Race.cmd would already run behind that screen.
+- **Fixed: the finish music started too early** in races of 256 racers and more when you were further back than 255th place: it came when one certain computer racer finished, not when you did.
+- **Fixed: installing or updating could stop with "Access to the path … is denied"** while another program, such as a virus scanner, was looking at the files. It waits up to ten seconds now, and an update then copies the files instead of moving the folder.
+
 ## 1.2.0-beta2 (31 December 2026)
 
-**This is a beta**: less tested than a normal version. Keep your 1.1.0 folder and install the beta in a folder of its own; INSTALL.md, "Trying the beta", says how. **Update-MKW100.cmd** moves you on to 1.2.0 when it is out.
+**This is a beta**: less tested than a normal version. Keep your 1.1.0 folder and install the beta in a folder of its own. **Update-MKW100.cmd** moves you on to 1.2.0 when it is out.
 
 Built on the newest WiiCompiled. The big speedup for the largest races is by **patchzyy**, who makes WiiCompiled.
 

@@ -78,6 +78,7 @@ Your WiiCompiled folder is only read from; nothing in it is changed, and your no
 
 Double-click **Play-MKW100.cmd** in the `mkw100` folder.
 
+- The first start takes longer, once: a black screen says "Compiling shaders, please hold on" and counts down. Just wait, the game opens by itself after three minutes at most. Use **Play-MKW100.cmd** for it: a race from **Start-Race.cmd** would already run behind that screen.
 - On the first launch, create a new licence in the game's menus.
 - Set the number of racers in **F10**, Race, or in the **Racers** row of the VS rules page.
 - Press **F10** in the game for MKW100's settings (racers, teams, items, chaos, picture, sound, controls and more). They are saved in `play\UserData\Config.toml`.
@@ -93,19 +94,9 @@ Close the game, then double-click **Update-MKW100.cmd**. It shows what is new an
 - Did you save a race to disk (F6)? Finish it first: only the version that saved it can go on with it.
 - F10 (at the top) and the first lines of the log say which version you have.
 
-### Trying the beta
+### You have the beta of 1.2.0
 
-A beta is less tested. Keep the folder you have and give the beta its own. In PowerShell, in the folder that holds `mkw100`:
-
-```powershell
-git clone --recurse-submodules -b 1.2.0-beta https://github.com/vinichenzo279-wq/mkw100 mkw100-beta
-```
-
-Then double-click **Install-MKW100.cmd** in `mkw100-beta`. It builds everything once more and needs its own 5 GB.
-
-- **Your saves:** start the beta once and close it, then copy the folder `mkw100\play\UserData\NAND` over `mkw100-beta\play\UserData\NAND`. Don't copy `Config.toml`: the folder of your saves is written in it, and the beta would use the saves of your old version.
-- **Later:** start **Update-MKW100.cmd** in `mkw100-beta` again. It gets newer betas, and 1.2.0 itself when it is out. Settings and saves stay.
-- **Problems:** say what you did and send `console.log` from the newest folder in `mkw100-beta\play\UserData\Logs`.
+Start **Update-MKW100.cmd** in `mkw100-beta`. It moves that folder to the finished 1.2.0; settings and saves stay. If it stops with "Access to the path … is denied", start it once more: another program, such as a virus scanner, was looking at the files. The updater of 1.2.0 waits for that by itself.
 
 ### Updating by hand
 

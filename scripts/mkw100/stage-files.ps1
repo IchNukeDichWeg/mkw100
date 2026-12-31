@@ -37,7 +37,7 @@ $VersionFolders = @('rank_icons', 'mkw100_assets', 'wii_bootstrap')
 
 function Get-VersionFiles([string]$Folder) {
     return @(Get-ChildItem -LiteralPath $Folder -File -Force | Where-Object {
-        $_.Extension -in @('.exe', '.dll') -or $_.Name -in @('dsp_coef.bin', 'version.txt') })
+        $_.Extension -in @('.exe', '.dll') -or $_.Name -in @('dsp_coef.bin', 'initial_pipeline_cache.db', 'version.txt') })
 }
 
 function Copy-Version([string]$From, [string]$To) {
@@ -48,11 +48,39 @@ function Copy-Version([string]$From, [string]$To) {
         if ($file.Extension -eq '.exe') {
             foreach ($name in $VersionFolders) {
                 $folder = Join-Path $From $name
-                if (Test-Path -LiteralPath $folder) { Copy-Item -LiteralPath $folder -Destination $To -Recurse -Force }
+                Wait-FolderFree { if (Test-Path -LiteralPath $folder) { Copy-Item -LiteralPath $folder -Destination $To -Recurse -Force -ErrorAction Stop } }
             }
         }
-        Copy-Item -LiteralPath $file.FullName -Destination $To -Force
+        Wait-FolderFree { Copy-Item -LiteralPath $file.FullName -Destination $To -Force -ErrorAction Stop }
     }
+}
+
+# Windows refuses to rename or delete a folder while any program has a file in it open: a virus scanner or
+# OneDrive looking at the new files, or an Explorer window. That is mostly over in a moment, so try for a while.
+$FolderWaitSeconds = 10
+function Wait-FolderFree([scriptblock]$Do) {
+    $until = [DateTime]::UtcNow.AddSeconds($FolderWaitSeconds)
+    while ($true) {
+        try { & $Do; return }
+        catch {
+            if ([DateTime]::UtcNow -ge $until) { throw }
+            Start-Sleep -Milliseconds 250
+        }
+    }
+}
+
+# Gives a folder inside a stage its final name. When it stays in use, its files are copied to that name instead.
+function Rename-StageFolder([string]$Folder, [string]$NewName) {
+    $target = Join-Path (Split-Path -Parent $Folder) $NewName
+    if (Test-Path -LiteralPath $target) { throw "$target is there already." }
+    try { Wait-FolderFree { Rename-Item -LiteralPath $Folder -NewName $NewName -ErrorAction Stop }; return } catch { }
+    try { Copy-Item -LiteralPath $Folder -Destination $target -Recurse -Force -ErrorAction Stop }
+    catch {
+        Remove-Item -LiteralPath $target -Recurse -Force -ErrorAction SilentlyContinue
+        throw "Another program is using the files in $Folder (a virus scanner, OneDrive or an open window?). Close it or wait a little, then try again. $($_.Exception.Message)"
+    }
+    # What can't be deleted now is deleted the next time.
+    Remove-Item -LiteralPath $Folder -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # Deletes one of our own folders inside a stage; refuses anything else.
@@ -61,7 +89,7 @@ function Remove-StageFolder([string]$Stage, [string]$Name) {
     $path = Join-Path $Stage $Name
     if (!(Test-Path -LiteralPath $path)) { return }
     if ((Get-Item -LiteralPath $path -Force).LinkType) { throw "$path is a link; not touching it." }
-    Remove-Item -LiteralPath $path -Recurse -Force
+    Wait-FolderFree { if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop } }
 }
 
 # Copies the game in $Stage to $Stage\previous before $NewExe replaces it. Installing the same exe
@@ -73,7 +101,7 @@ function Save-PreviousVersion([string]$Stage, [string]$ExeName, [string]$NewExe)
     Remove-StageFolder $Stage 'previous.new'
     Copy-Version $Stage (Join-Path $Stage 'previous.new')
     Remove-StageFolder $Stage 'previous'
-    Rename-Item -LiteralPath (Join-Path $Stage 'previous.new') -NewName 'previous'
+    Rename-StageFolder (Join-Path $Stage 'previous.new') 'previous'
 }
 
 # Swaps the game in $Stage with the one in $Stage\previous, so doing it twice changes nothing.
@@ -84,13 +112,13 @@ function Switch-Version([string]$Stage) {
     Copy-Version $Stage (Join-Path $Stage 'previous.new')
     # A version.txt or exe the earlier version does not have must not stay behind.
     foreach ($file in Get-VersionFiles $Stage) {
-        if ($file.Extension -ne '.dll') { Remove-Item -LiteralPath $file.FullName -Force }
+        if ($file.Extension -ne '.dll') { Wait-FolderFree { if (Test-Path -LiteralPath $file.FullName) { Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop } } }
     }
     Copy-Version $previous $Stage
     Remove-StageFolder $Stage 'previous.old'
-    Rename-Item -LiteralPath $previous -NewName 'previous.old'
-    Rename-Item -LiteralPath (Join-Path $Stage 'previous.new') -NewName 'previous'
-    Remove-StageFolder $Stage 'previous.old'
+    # Its files are in the stage now.
+    Remove-StageFolder $Stage 'previous'
+    Rename-StageFolder (Join-Path $Stage 'previous.new') 'previous'
 }
 
 function Get-StageVersion([string]$Folder) {
@@ -140,9 +168,9 @@ function Backup-Stage([string]$Stage, [int]$Keep = 3) {
     $items = @($items | Where-Object { Test-Path -LiteralPath (Join-Path $Stage $_) })
     if ($items.Count -eq 0) { return $null }
     $root = Join-Path $Stage 'backups'
-    # What a copy that was cut short left behind.
+    # What a copy that was cut short left behind. A leftover that is in use is no reason to stop: next time.
     foreach ($rest in @(Get-ChildItem -LiteralPath $root -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.partial$' -and !$_.LinkType })) {
-        Remove-Item -LiteralPath $rest.FullName -Recurse -Force
+        Remove-Item -LiteralPath $rest.FullName -Recurse -Force -ErrorAction SilentlyContinue
     }
     $name = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
     $partial = Join-Path $root "$name.partial"
@@ -151,9 +179,9 @@ function Backup-Stage([string]$Stage, [int]$Keep = 3) {
         New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
         Copy-Item -LiteralPath (Join-Path $Stage $item) -Destination $target -Recurse -Force
     }
-    Rename-Item -LiteralPath $partial -NewName $name
+    Rename-StageFolder $partial $name
     # Only folders with our own kind of name are ever deleted.
     $all = @(Get-ChildItem -LiteralPath $root -Directory | Where-Object { $_.Name -match '^\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d$' -and !$_.LinkType } | Sort-Object Name -Descending)
-    foreach ($old in @($all | Select-Object -Skip $Keep)) { Remove-Item -LiteralPath $old.FullName -Recurse -Force }
+    foreach ($old in @($all | Select-Object -Skip $Keep)) { Remove-Item -LiteralPath $old.FullName -Recurse -Force -ErrorAction SilentlyContinue }
     return (Join-Path $root $name)
 }

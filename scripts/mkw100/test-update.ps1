@@ -49,6 +49,7 @@ $new = Join-Path $PSScriptRoot '..\new.exe'
 New-Item -ItemType Directory -Force $play | Out-Null
 Save-PreviousVersion $play 'WiiCompiled.exe' $new
 Copy-Item $new (Join-Path $play 'WiiCompiled.exe') -Force
+Copy-Item (Join-Path $PSScriptRoot 'game.txt') (Join-Path $play 'initial_pipeline_cache.db') -Force
 [IO.File]::WriteAllText((Join-Path $play 'portable.txt'), '')
 # As Build-MKW100.ps1 names it.
 $number = Join-Path $PSScriptRoot 'VERSION.txt'
@@ -72,6 +73,7 @@ $play = Join-Path $player 'play'
 Put (Join-Path $play 'WiiCompiled.exe') 'zero'
 Put (Join-Path $play 'portable.txt') ''
 Put (Join-Path $play 'old.dll') 'dll'
+Put (Join-Path $play 'initial_pipeline_cache.db') 'zero'
 Put (Join-Path $play 'UserData\Config.toml') "[paths]`nnand_root = `"$($play.Replace('\','/'))/UserData/NAND`"`n"
 Put (Join-Path $play 'UserData\NAND\title\rksys.dat') 'save'
 Put (Join-Path $play 'riivolution\save\rr.dat') 'rrsave'
@@ -122,8 +124,10 @@ Check ($status -eq 0 -and $text -match 'You have the newest version') 'nothing n
 $swap = Join-Path $player 'scripts\mkw100\previous-version.ps1'
 Run $swap @('-Yes')
 Check ($status -eq 0 -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq 'zero' -and !(Test-Path (Join-Path $play 'version.txt'))) 'back to the earlier version'
+Check ([IO.File]::ReadAllText((Join-Path $play 'initial_pipeline_cache.db')) -eq 'zero') 'and its own shader list'
 Run $swap @('-Yes')
 Check ($status -eq 0 -and [IO.File]::ReadAllText((Join-Path $play 'WiiCompiled.exe')) -eq 'two' -and (Test-Path (Join-Path $play 'version.txt')) -and [IO.File]::ReadAllText((Join-Path $play 'previous\WiiCompiled.exe')) -eq 'zero') 'and forward again'
+Check ([IO.File]::ReadAllText((Join-Path $play 'initial_pipeline_cache.db')) -eq 'two') 'the shader list goes along'
 
 for ($i = 3; $i -le 6; ++$i) {
     Put (Join-Path $seed 'game.txt') "$i"
@@ -183,6 +187,55 @@ Copy-Item $update $zip
 Copy-Item (Join-Path $player 'scripts\mkw100\stage-files.ps1') (Join-Path $zip 'scripts\mkw100')
 Run (Join-Path $zip 'Update-MKW100.ps1') @('-Yes')
 Check ($status -eq 1 -and $text -match 'not made with git') 'ZIP folder: says how to get a real one'
+
+# A folder that another program is using, as a virus scanner or OneDrive does with new files.
+. (Join-Path $Source 'scripts\mkw100\stage-files.ps1')
+$busy = Join-Path $Work 'busy'
+function Hold([string]$File) { return [IO.File]::Open($File, 'Open', 'Read', 'ReadWrite') }
+Put (Join-Path $busy 'a.partial\in\x.bin') 'x'
+$held = Hold (Join-Path $busy 'a.partial\in\x.bin')
+$refused = $false
+try { Rename-Item -LiteralPath (Join-Path $busy 'a.partial') -NewName 'a' -ErrorAction Stop } catch { $refused = $_.FullyQualifiedErrorId -like 'RenameItemIOError*' }
+Check $refused 'folder in use: Windows refuses a plain rename'
+# Let go after a second, from another thread.
+$free = [PowerShell]::Create().AddScript('param($h) Start-Sleep -Milliseconds 1000; $h.Dispose()').AddArgument($held)
+$wait = $free.BeginInvoke()
+Rename-StageFolder (Join-Path $busy 'a.partial') 'a'
+$free.EndInvoke($wait) | Out-Null
+Check ((Test-Path (Join-Path $busy 'a\in\x.bin')) -and !(Test-Path (Join-Path $busy 'a.partial'))) 'folder in use for a moment: renamed'
+$FolderWaitSeconds = 1
+Put (Join-Path $busy 'b.partial\in\x.bin') 'x'
+Put (Join-Path $busy 'b.partial\y.bin') 'y'
+$held = Hold (Join-Path $busy 'b.partial\in\x.bin')
+try { Rename-StageFolder (Join-Path $busy 'b.partial') 'b' } finally { $held.Dispose() }
+Check ([IO.File]::ReadAllText((Join-Path $busy 'b\in\x.bin')) -eq 'x' -and [IO.File]::ReadAllText((Join-Path $busy 'b\y.bin')) -eq 'y') 'folder that stays in use: copied'
+Put (Join-Path $busy 'c.partial\in\x.bin') 'x'
+$held = [IO.File]::Open((Join-Path $busy 'c.partial\in\x.bin'), 'Open', 'ReadWrite', 'None')
+$said = ''
+try { Rename-StageFolder (Join-Path $busy 'c.partial') 'c' } catch { $said = $_.Exception.Message } finally { $held.Dispose() }
+Check ($said -match 'Another program is using' -and !(Test-Path (Join-Path $busy 'c')) -and (Test-Path (Join-Path $busy 'c.partial\in\x.bin'))) 'folder nobody may read: says so, no half copy'
+# The game itself, held for a moment while it is copied.
+Put (Join-Path $busy 'from\WiiCompiled.exe') 'new'
+Put (Join-Path $busy 'to\WiiCompiled.exe') 'old'
+$FolderWaitSeconds = 10
+$held = Hold (Join-Path $busy 'to\WiiCompiled.exe')
+$free = [PowerShell]::Create().AddScript('param($h) Start-Sleep -Milliseconds 1000; $h.Dispose()').AddArgument($held)
+$wait = $free.BeginInvoke()
+Copy-Version (Join-Path $busy 'from') (Join-Path $busy 'to')
+$free.EndInvoke($wait) | Out-Null
+Check ([IO.File]::ReadAllText((Join-Path $busy 'to\WiiCompiled.exe')) -eq 'new') 'old game in use for a moment: replaced'
+$FolderWaitSeconds = 1
+# A leftover in use, as after the error in beta1, must not stop the next backup.
+$stage = Join-Path $busy 'play'
+Put (Join-Path $stage 'UserData\Config.toml') 'config'
+Put (Join-Path $stage 'UserData\NAND\title\rksys.dat') 'save'
+Put (Join-Path $stage 'backups\2026-01-01_00-00-00.partial\UserData\Config.toml') 'config'
+$held = Hold (Join-Path $stage 'backups\2026-01-01_00-00-00.partial\UserData\Config.toml')
+try { $copy = Backup-Stage $stage } finally { $held.Dispose() }
+Check ([IO.File]::ReadAllText((Join-Path $copy 'UserData\NAND\title\rksys.dat')) -eq 'save' -and [IO.File]::ReadAllText((Join-Path $copy 'UserData\Config.toml')) -eq 'config') 'leftover in use: the saves are copied all the same'
+Start-Sleep -Milliseconds 1100
+Backup-Stage $stage | Out-Null
+Check (@(Get-ChildItem (Join-Path $stage 'backups') -Filter '*.partial').Count -eq 0) 'and it is gone after the next one'
 
 if ($failed) { Write-Host "$failed test(s) failed"; Write-Host $text; exit 1 }
 Write-Host 'All update tests passed.'

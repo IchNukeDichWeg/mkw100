@@ -139,11 +139,11 @@ Offline VS races can have up to **10,240 racers** in the normal version; you no 
 | 4,096 | whole races | 5.3 GB with full graphics memory |
 | 10,240 | whole 1-lap races (the last one took 59 minutes); all 32 tracks load | about 5 GB with the memory saving |
 
-- **Speed:** past 255 racers, races run in slow motion on most PCs. On the laptop used for testing, 1,024 ran at about 8 of 60 steps a second, 10,240 at about two.
+- **Speed:** the biggest races run in slow motion, on slower PCs from a few hundred racers on. On the laptop used for testing, 255 run at about 59 of 60 steps a second, 1,000 with a mix of characters at about 39 and 10,240 at about 7 (measured without drawing). The [release page of 1.2.0](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.0) compares more PCs.
 - **Memory:** a PC with 16 GB can run 10,240 with little else open. On PCs with less than 24 GB, the game saves graphics memory by itself past 2,048 racers (F10 → Screen and sound → Advanced → Graphics memory).
 - **Crowds:** karts always bump, even in a jam. With 600 racers or more, only those near the camera do; far away they pass through each other. F10 → Race → "Karts in a crowd" has two other ways, in case jams hold you too long.
 - **Items:** up to 255 racers a race has the game's 30 items out at once, and more with a bigger field (F10 → Items → "Items out at once").
-- **Not tested past 255:** online, split screen, and macOS and Linux builds. The mod versions stop at 255 racers or lower.
+- **Past 255 racers:** battles and Linux builds are not tested there, split screen only with two players and 300 racers. Online races and the mod versions stop at 255 or lower.
 
 More: `docs/mkw100/racers-1024.md`.
 
@@ -151,7 +151,7 @@ More: `docs/mkw100/racers-1024.md`.
 
 For offline races of any size:
 
-- **Start-Race.cmd**: a window to pick the track, character, vehicle, racers, laps, start place and driver, then start the race straight away.
+- **Start-Race.cmd**: a window to pick the track, character, vehicle, racers, laps, start place and driver, then start the race straight away. Start the game once with **Play-MKW100.cmd** before you use it for the first time: a new version first prepares its shaders for a minute or two, and the race would already run behind that screen.
 - **Race controls (F9)**: give yourself items during a race, look back, let the computer drive, or turn bumping off. **V** switches the camera between you, the leader, the biggest crowd and a TV view.
 - **Save states (F5 and F8, Windows and Apple silicon Macs)**: **F5** saves an offline race while it runs, **F8** goes back to that moment, as often as you like. One save at a time, kept in memory until you leave the race, and not while a race is recorded.
 - **Saving to disk (F6, Windows only)**: keeps a race from **Start-Race.cmd** in a file. **Continue-Race.cmd** goes on with it after the game was closed or crashed, with the same version of the game. F10 → Recording can also save long races by itself every few minutes (off by default). More: `docs/mkw100/save-states.md`.

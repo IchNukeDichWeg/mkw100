@@ -6,6 +6,9 @@ Numbers: the middle one goes up with new features, the last one with fixes and s
 
 ## 1.2.1 (not released yet)
 
+- **New: finish times in the results of VS races.** L or R switches the list after a race between names and times, and it stays that way for the next races. On a Wii Remote or Nunchuk it is the minus button. Racers who were still driving when the race ended have an estimated time, as in Grand Prix. (Retro Rewind keeps its own buttons; there your choice now stays for the next race too, except in its KO modes)
+- **F10: the Chaos page is three groups now.** Chaos keeps the karts: engine class, gravity, sizes, handling, weight, and what everybody starts with. **Elimination** is new and has everything about who goes out, also Retro Rewind's "Lap KO knockouts per lap" (was in Race, Advanced). **Items** now has item rain, and under "Extra items" lightning, blue shells, Bob-ombs and items for everybody and extra rows of item boxes; "Size of Bullet Bills", "Size of explosions" and "Lightning lasts" are under its Advanced. Your settings stay as they are, and searching for "chaos" still finds all of them.
+- **Fixed: Coin Runners could crash or never end with more than 12 racers.** It always has 12 now, and a sentence on the screen says so. Your racer count stays for all other modes. In a friend room of more than 12 people the round is a Balloon Battle instead.
 - **Fixed: foreign pictures on the sails of the windmill on Moo Moo Meadows.** The start banner and the trees there, and the trees on Mario Circuit, were drawn twice as well. It happened only with "Low-detail course" switched on (F10, off by default). In older versions, switching that setting off helps.
 - **Mac and Linux:** the build scripts can be started directly again.
 

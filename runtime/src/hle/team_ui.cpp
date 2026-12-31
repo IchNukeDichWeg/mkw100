@@ -433,7 +433,7 @@ uint32_t TeamUiSettingCount() {
 }
 
 std::string TeamUiBattleText(uint32_t setting) {
-    const uint32_t racers = uint32_t(LocalVs::DesiredCount());
+    const uint32_t racers = LocalVs::MenuRacers();
     switch (setting) {
     case kBattleSplit: return std::string("Teams: ") + (Teams::BattleRedSize() ? "Custom sizes" : "Even");
     case kBattleRed:
@@ -446,7 +446,7 @@ std::string TeamUiBattleText(uint32_t setting) {
 }
 
 void TeamUiBattleChange(uint32_t setting, int step) {
-    const uint32_t racers = uint32_t(LocalVs::DesiredCount());
+    const uint32_t racers = LocalVs::MenuRacers();
     switch (setting) {
     case kBattleSplit:
         Teams::SetBattleRedSize(Teams::BattleRedSize() ? 0 : (racers + 1) / 2);
@@ -463,7 +463,7 @@ void TeamUiBattleChange(uint32_t setting, int step) {
 
 TeamScreen TeamUiScreenKind() {
     const uint32_t rd = Memory::Read32(kRacedata);
-    const int racers = LocalVs::DesiredCount();
+    const uint32_t racers = LocalVs::MenuRacers();  // Coin Runners has 12: the game's own screen
     if (rd == 0 || racers <= 12 || (Memory::Read32(rd + kMenuFlags) & 2) == 0) return TeamScreen::kNone;
     const uint32_t mode = Memory::Read32(rd + kMenuGameMode);
     return mode == 1 ? TeamScreen::kVs : mode == 3 ? TeamScreen::kBattle : TeamScreen::kNone;
@@ -582,7 +582,7 @@ void TeamUiRenderLeft(CpuContext* ctx, const CpuContext& saved, uint32_t column)
 }
 
 void TeamUiRenderBattleRight(CpuContext* ctx, const CpuContext& saved, uint32_t column) {
-    const uint32_t racers = uint32_t(LocalVs::DesiredCount());
+    const uint32_t racers = LocalVs::MenuRacers();
     const uint32_t red = Teams::BattleRedFor(racers);
     const uint32_t choice = Teams::BattleTeamChoice();
     for (uint32_t k = 0; k < kConfirmRowCount; ++k) {
@@ -664,7 +664,7 @@ extern "C" void TeamUi_ConfirmTeamInit_807e9f5c(CpuContext* ctx) {
         WriteName(kBluePane, "blue_null");
     }
     gScreenKind = TeamUiScreenKind();
-    gScreenRacers = uint32_t(LocalVs::DesiredCount());
+    gScreenRacers = LocalVs::MenuRacers();
     if (gScreenKind == TeamScreen::kVs) Teams::DealForMenu(gScreenRacers);
     const uint32_t side = Memory::Read32(column + kConfirmTeam) == 0 ? 0 : 1;
     gScreenColumn[side] = column;

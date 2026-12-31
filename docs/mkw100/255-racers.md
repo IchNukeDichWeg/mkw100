@@ -185,5 +185,6 @@ Found on the way and not fixed here (none of them comes from this branch):
   survived. CPU-driven finals pass at 40, 128 and 255 racers.
 - Coin runners (`--race-battle=coin`) crashes at load with 13, 24 and 128 racers (12 works), on
   the executable from before this branch as well; with 24 racers in the code of the 0x8087B3DC
-  object (lr 0x8087C488).
+  object (lr 0x8087C488). Since 1.2.1 it always has 12 racers, whatever count is asked for
+  (`LocalVs::kCoinRacers`); the count itself stays for every other mode.
 - The four per-player-count battle parameters (see Battle length).

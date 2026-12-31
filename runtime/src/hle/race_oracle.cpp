@@ -20,6 +20,7 @@
 #include "guest_function_imports.h"
 #include "hle_stubs.h"
 #include "guest_abi/wide_bytes.h"
+#include "kart_workers.h"
 #include "memory.h"
 #include "places_ahead.h"
 #include "race_recorder.h"
@@ -280,11 +281,12 @@ struct CourseLength {
 };
 struct RaceUpdate {
     CourseLength length;
+    uint32_t raceinfo = 0;
+    bool looked = false;  // LookAtSectors ran
     uint32_t karts = 0;
     uint32_t playerCount = 0;
     uint32_t checkpoints = 0;
     uint32_t checkpointCount = 0;
-    uint32_t place = 0;  // racers updated so far
     bool checkDirection = false;
 
     void PrepareSectors() {
@@ -309,11 +311,31 @@ thread_local RaceUpdate* currentUpdate = nullptr;
 // one's are different pages, and with this many racers it has to look nearly each of them up again.
 float RaceinfoFloat(uint32_t address) { return std::bit_cast<float>(MemoryInline::FlatRead32(address)); }
 
+// What UpdateInSector read for each racer in the last step. The karts' threads wrote it last, so each racer waited for it to come
+// over from another core. Only a hint, to ask for it early.
+struct SectorAhead { uint32_t player, kart, pointers, state, body, holder, physics; };
+std::vector<SectorAhead> g_sectorsAhead;
+constexpr uint32_t kSectorsAhead = 12;
+
+void AskSectorAhead(uint32_t id) {
+#if defined(__clang__) || defined(__GNUC__)
+    if (id + kSectorsAhead >= g_sectorsAhead.size() || !AsksAhead()) return;
+    const SectorAhead& ahead = g_sectorsAhead[id + kSectorsAhead];
+    for (const uint32_t address : {ahead.player, ahead.player + 0x38, ahead.kart, ahead.pointers + 4, ahead.state + 4, ahead.body + 0x90,
+                                   ahead.holder + 4, ahead.holder + 0xA4, ahead.holder + 0xC4, ahead.physics + 0x68})
+        __builtin_prefetch(MKW_FLAT_GUEST_BASE + address);
+    // Past 255 the racer's number and place are kept elsewhere (guest_abi/wide_bytes.h).
+    WideBytes::Ask(ahead.player + 8);
+    WideBytes::Ask(ahead.player + kPlayerPosition);
+#endif
+}
+
 // most karts stay in the same sector. leave transitions, forks and respawns to the game.
 bool UpdateInSector(const RaceUpdate& frame, uint32_t player) {
     using namespace MemoryInline;
     const uint32_t id = MKW100_WideLoad(player, 8);
     if (!id || id >= frame.playerCount) return false;
+    AskSectorAhead(id);
     const uint32_t flags = FlatRead32(player + kPlayerStateFlags);
     const uint32_t index = FlatRead16(player + 0xA);
     const float factor = RaceinfoFloat(player + 0x14);
@@ -331,6 +353,7 @@ bool UpdateInSector(const RaceUpdate& frame, uint32_t player) {
     const uint32_t body = FlatRead32(pointers + 8);
     const uint32_t holder = FlatRead32(body + 0x90);
     const uint32_t physics = FlatRead32(holder + 4);
+    g_sectorsAhead[id] = {player, kart, pointers, state, body, holder, physics};
     const float x = RaceinfoFloat(physics + 0x68);
     const float z = RaceinfoFloat(physics + 0x70);
 
@@ -370,25 +393,61 @@ bool UpdateInSector(const RaceUpdate& frame, uint32_t player) {
 }
 }
 
+namespace {
+// UpdateInSector writes nothing but its own racer, so the karts' threads do it for all racers before the first one's turn. The others
+// (a new sector, a fork, a respawn) then follow one by one, as in the game. Only a finish looks at the other racers: the second to
+// last one's ends the race, and the last racer's time is estimated from how far it has come. SectorsAhead_TakeBack is for that.
+enum class SectorTurn : uint8_t { Game, Done, Open };  // the game's own update, done ahead, or still to do (taken back)
+struct SectorBefore {
+    uint32_t player = 0, best = 0, completion = 0, frames = 0, framesFirst = 0, flags = 0;
+};
+const RaceUpdate* g_sectorUpdate = nullptr;
+std::vector<SectorTurn> g_sectorTurns;  // by racer; empty: nothing was done ahead
+std::vector<SectorBefore> g_sectorsBefore;
+uint32_t g_sectorTurn = 0;  // whose turn it is
+
+void LookAtSectors(CpuContext* ctx, RaceUpdate& frame) {
+    frame.looked = true;
+    if (g_sectorsAhead.size() != frame.playerCount) g_sectorsAhead.assign(frame.playerCount, {});
+    if (!KartWorkers::SharesWalks()) return g_sectorTurns.clear();
+    g_sectorTurns.assign(frame.playerCount, SectorTurn::Game);
+    g_sectorsBefore.resize(frame.playerCount);
+    g_sectorUpdate = &frame;
+    if (!KartWorkers::ForEachIndex(ctx, frame.playerCount, [](CpuContext*, uint32_t i) {
+            using MemoryInline::FlatRead32;
+            const uint32_t player = FlatRead32(FlatRead32(g_sectorUpdate->raceinfo + kRaceinfoPlayers) + 4 * i);
+            if (MKW100_WideLoad(player, 8) != i) return;
+            g_sectorsBefore[i] = {player, FlatRead32(player + 0x10), FlatRead32(player + kPlayerCompletion), FlatRead32(player + 0x2C),
+                                  FlatRead32(player + 0x30), FlatRead32(player + kPlayerStateFlags)};
+            if (UpdateInSector(*g_sectorUpdate, player)) g_sectorTurns[i] = SectorTurn::Done;
+        }, 64)) g_sectorTurns.clear();
+}
+}  // namespace
+
+// The racers whose turn is still to come, as they were before it.
+void SectorsAhead_TakeBack() {
+    if (!currentUpdate || !currentUpdate->looked) return;
+    for (size_t i = size_t(g_sectorTurn) + 1; i < g_sectorTurns.size(); ++i) {
+        if (g_sectorTurns[i] != SectorTurn::Done) continue;
+        const SectorBefore& before = g_sectorsBefore[i];
+        Memory::Write32(before.player + 0x10, before.best);
+        Memory::Write32(before.player + kPlayerCompletion, before.completion);
+        Memory::Write32(before.player + 0x2C, before.frames);
+        Memory::Write32(before.player + 0x30, before.framesFirst);
+        Memory::Write32(before.player + kPlayerStateFlags, before.flags);
+        g_sectorTurns[i] = SectorTurn::Open;
+    }
+}
+
 extern "C" void RaceinfoPlayer_Update_80535304(CpuContext* ctx) {
-    if (!currentUpdate || !currentUpdate->karts) { MKW_GUEST_NEXT(80535304)(ctx); return; }
-    static PlacesAhead<12> ahead;
-    RaceUpdate& frame = *currentUpdate;
-    const uint32_t player = ctx->gpr[3], place = frame.place++;
-    ahead.Ask(place);
-    if (!UpdateInSector(frame, player)) MKW_GUEST_NEXT(80535304)(ctx);
-    ahead.Keep(place, [&](auto& reads) {
-        const uint32_t kart = Memory::Read32(frame.karts + 4 * WideBytes::Read(player + 8));
-        reads.AddNumber(player, 8);
-        reads.AddNumber(player, kPlayerPosition);
-        reads.Add(player, kPlayerStateFlags);
-        const uint32_t pointers = reads.Follow(kart, 0);
-        reads.Add(reads.Follow(pointers, 4), 4);
-        const uint32_t holder = reads.Follow(reads.Follow(pointers, 8), 0x90), physics = reads.Follow(holder, 4);
-        reads.Add(physics, 0x68, 12);
-        reads.Add(holder, 0xA4);
-        reads.Add(holder, 0xC4);
-    });
+    if (currentUpdate && currentUpdate->karts) {
+        const uint32_t player = ctx->gpr[3], id = WideBytes::Read(player + 8);
+        if (!currentUpdate->looked) LookAtSectors(ctx, *currentUpdate);
+        g_sectorTurn = id;
+        const SectorTurn turn = id < g_sectorTurns.size() ? g_sectorTurns[id] : SectorTurn::Open;
+        if (turn == SectorTurn::Done || (turn == SectorTurn::Open && UpdateInSector(*currentUpdate, player))) return;
+    }
+    MKW_GUEST_NEXT(80535304)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80535304, RaceinfoPlayer_Update_80535304, "RaceinfoPlayer_Update_80535304");
 
@@ -423,6 +482,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     }
     static const bool fastSectors = std::getenv("MKW100_TEST_PLAIN_RACEINFO") == nullptr;
     RaceUpdate frame;
+    frame.raceinfo = raceinfo;
     const bool large = LocalVs::LargeField();
     if (large) Audio_HLE_PollDeferred();
     currentUpdate = large ? &frame : nullptr;

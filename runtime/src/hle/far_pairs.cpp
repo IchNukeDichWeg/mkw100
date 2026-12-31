@@ -90,6 +90,7 @@ float Pair_Distance(uint32_t racers) {
 // (entity_manager.cpp), which its pointers have at +0x4C.
 std::vector<uint8_t> g_farUnits(65536);
 std::vector<uint32_t> g_farSet;  // the units set in it
+uint32_t g_farVersion = 0;       // counts the changes
 MKW_SAVE_STATE(g_farUnits, g_farSet);
 std::atomic<uint64_t> g_pairCalls{0}, g_pairSkipped{0}, g_pairLeftOut{0};  // karts may run on several threads
 
@@ -341,6 +342,7 @@ bool FarPairs_SameInEveryView() { return g_sameInEveryView; }
 void FarPairs_Reset() {
     for (const uint32_t unit : g_farSet) g_farUnits[unit] = 0;
     g_farSet.clear();
+    ++g_farVersion;
 }
 
 // For a new EntityManager, whose units start over.
@@ -404,6 +406,7 @@ void FarPairs_Frame(CpuContext* ctx, uint32_t mgr) {
     const auto passThrough = [](uint32_t unit) {
         g_farSet.push_back(unit);
         g_farUnits[unit] = 1;
+        ++g_farVersion;
     };
     g_near.clear();
     g_crowdNow = 0;
@@ -489,6 +492,9 @@ void FarPairs_Frame(CpuContext* ctx, uint32_t mgr) {
 // For the search from a kart's unit: 1 by unit number for the karts that pass through others, null if this kart is not one (it
 // gets all of them then).
 const uint8_t* FarPairs_Units(uint32_t unit) { return unit < g_farUnits.size() && g_farUnits[unit] ? g_farUnits.data() : nullptr; }
+
+// Another number whenever the karts in it are others.
+uint32_t FarPairs_Version() { return g_farVersion; }
 
 void FarPairs_LeftOut(uint32_t pairs) { g_pairLeftOut.fetch_add(pairs, std::memory_order_relaxed); }
 

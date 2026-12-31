@@ -1985,9 +1985,11 @@ struct NetplayCanonicalScreen {
 }  // namespace
 
 void RaceLaps_EndRace(CpuContext* ctx, void (*next)(CpuContext*));  // race_laps.cpp: with a set lap count
+void SectorsAhead_TakeBack();  // race_oracle.cpp: a finish looks at the other racers
 
 // RaceinfoPlayer::EndRace(this, timer, ...): this +0x8 is the racer.
 extern "C" void Netplay_EndRace_805347f4(CpuContext* ctx) {
+    SectorsAhead_TakeBack();
     NetplayCanonicalScreen screen(Memory::Read8(ctx->gpr[3] + 0x8));
     RaceLaps_EndRace(ctx, MKW_GUEST_NEXT(805347F4));
 }
@@ -1995,6 +1997,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x805347F4, Netplay_EndRace_805347f4, "Netplay_EndRac
 
 // Raceinfo::EndPlayerRace(this, racer).
 extern "C" void Netplay_EndPlayerRace_80533c6c(CpuContext* ctx) {
+    SectorsAhead_TakeBack();
     NetplayCanonicalScreen screen(ctx->gpr[4] & 0xFF);
     MKW_GUEST_NEXT(80533C6C)(ctx);
 }

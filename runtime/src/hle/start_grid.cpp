@@ -65,6 +65,15 @@ constexpr uint32_t kCkptRight = 0x8;          // CKPT: Vec2 left (x, z), Vec2 ri
 constexpr uint32_t kCkptNext = 0x13;          // u8, 0xFF on the last checkpoint
 constexpr float kGridPi = 3.14159265358979f;
 
+// The maths library's float functions differ in the last bit between systems: at 2,500 racers on Luigi Circuit the Mac's grid was not
+// the one of Windows (30.12.2026). GridHypot uses only operations that every system rounds the same way. The other three in double and
+// rounded to float at the end agree too, except when a result lies almost exactly between two floats. Use these in this file
+// instead of std::hypot, std::atan2, std::sin and std::cos.
+float GridHypot(float a, float b) { return float(std::sqrt(double(a) * double(a) + double(b) * double(b))); }
+float GridAtan2(float a, float b) { return float(std::atan2(double(a), double(b))); }
+float GridSin(float a) { return float(std::sin(double(a))); }
+float GridCos(float a) { return float(std::cos(double(a))); }
+
 using GridVec = std::array<float, 3>;
 
 GridVec ReadVec(uint32_t address) {
@@ -383,7 +392,7 @@ bool WallAgainst(CpuContext* ctx, float x, float y, float z, uint32_t types, flo
     const bool hit = (ctx->gpr[3] & 0xFF) != 0;
     const float px = Memory::ReadFloat32(info) + Memory::ReadFloat32(info + 0xC), pz = Memory::ReadFloat32(info + 8) + Memory::ReadFloat32(info + 0x14);
     *ctx = entry;
-    const float push = std::hypot(px, pz);
+    const float push = GridHypot(px, pz);
     return hit && push > 1.0f && -(px * ux + pz * uz) > 0.3f * push;
 }
 
@@ -745,7 +754,7 @@ void RoadRows::Lay(uint32_t karts, float maxWalk) {
         const float spacing = lanes > 1 ? width / float(lanes - 1) : 0;
         const float first = lanes > 1 ? lo + edgeLo : (lo + hi) / 2;
         const float shift = lanes > 1 ? (row % 2 ? 0.25f : -0.25f) * spacing : 0;
-        const float heading = std::atan2(dx, dz) * 180.0f / kGridPi;
+        const float heading = GridAtan2(dx, dz) * 180.0f / kGridPi;
         for (uint32_t lane = 0; lane < lanes && slots.size() < karts; ++lane) {
             float lateral = first + spacing * float(lane) + shift;
             lateral = std::clamp(lateral, lo + edgeLo, hi - edgeHi);
@@ -957,7 +966,7 @@ public:
         const uint32_t section = Memory::Read32(Memory::Read32(kKmpManager) + 0x10);
         const uint32_t raw = Memory::Read32(Memory::Read32(Memory::Read32(section) + 4 * index) + 4);
         const GridVec at = ReadVec(raw);
-        const float along = points_.empty() ? 0 : points_.back().along + std::hypot(at[0] - points_.back().at[0], at[2] - points_.back().at[2]);
+        const float along = points_.empty() ? 0 : points_.back().along + GridHypot(at[0] - points_.back().at[0], at[2] - points_.back().at[2]);
         points_.push_back({index, at, Memory::ReadFloat32(raw + 0xC) * kRouteWidth, along});
     }
     size_t Size() const { return points_.size(); }
@@ -984,10 +993,10 @@ public:
         float best = 1.0e30f;
         for (size_t i = 0; i + 1 < points_.size() && i < segments; ++i) {
             const Point &a = points_[i], &b = points_[i + 1];
-            const float dx = b.at[0] - a.at[0], dz = b.at[2] - a.at[2], length = std::hypot(dx, dz);
+            const float dx = b.at[0] - a.at[0], dz = b.at[2] - a.at[2], length = GridHypot(dx, dz);
             if (length < 1) continue;
             const float px = x - a.at[0], pz = z - a.at[2], t = std::clamp((px * dx + pz * dz) / (length * length), 0.0f, 1.0f);
-            const float off = std::hypot(px - t * dx, pz - t * dz);
+            const float off = GridHypot(px - t * dx, pz - t * dz);
             if (off >= best || std::fabs(a.at[1] + t * (b.at[1] - a.at[1]) - y) > 1200.0f) continue;
             best = off;
             along = a.along + t * length;
@@ -1114,7 +1123,7 @@ void SetGoals(CpuContext* ctx, std::vector<RoadSlot>& slots) {
 // Along the straight way in steps of 60 units, on the floor: how far until a wall, or until the floor ends if `needFloor` (else a
 // kart in the air keeps its height); `most` at the end. floor: its height there.
 float GridWalk(CpuContext* ctx, const StartGrid::Place& from, const StartGrid::Place& to, float most, bool needFloor, float& floor) {
-    const float dx = to.x - from.x, dz = to.z - from.z, length = std::max(1.0f, std::hypot(dx, dz)), end = std::min(length, most);
+    const float dx = to.x - from.x, dz = to.z - from.z, length = std::max(1.0f, GridHypot(dx, dz)), end = std::min(length, most);
     floor = from.y;
     if (!StartGrid::FloorBelow(ctx, from.x, from.y + 50.0f, from.z, 700.0f, floor) && needFloor) return 0;
     for (float d = 60.0f; d < end; d += 60.0f) {
@@ -1139,7 +1148,7 @@ void TurnFromWalls(CpuContext* ctx, std::vector<RoadSlot>& slots, uint32_t field
     const auto free = [&](const RoadSlot& slot, float degrees, float most, bool needFloor) {
         const float turn = degrees * kGridPi / 180.0f;
         float floor = 0;
-        return GridWalk(ctx, {slot.x, slot.y, slot.z}, {slot.x + 9000.0f * std::sin(turn), slot.y, slot.z + 9000.0f * std::cos(turn)}, most, needFloor, floor);
+        return GridWalk(ctx, {slot.x, slot.y, slot.z}, {slot.x + 9000.0f * GridSin(turn), slot.y, slot.z + 9000.0f * GridCos(turn)}, most, needFloor, floor);
     };
     const auto between = [](float a, float b) { return std::remainder(a - b, 360.0f); };
     uint32_t facing = 0, turned = 0, left = 0, at = 0, told = 0, boxed = 0;
@@ -1156,7 +1165,7 @@ void TurnFromWalls(CpuContext* ctx, std::vector<RoadSlot>& slots, uint32_t field
                 for (const float share : {1.0f, 0.5f, 0.0f}) {
                     size_t unused = 0;
                     const GridVec to = on.At(along + distance, share * side, unused);
-                    ways.push_back(std::atan2(to[0] - slot.x, to[2] - slot.z) * 180.0f / kGridPi);
+                    ways.push_back(GridAtan2(to[0] - slot.x, to[2] - slot.z) * 180.0f / kGridPi);
                 }
             }
         };
@@ -1492,8 +1501,8 @@ extern "C" void KTPT_CalcCoordinates_80514b24(CpuContext* ctx) {
 
     const uint32_t ktpt = Memory::Read32(holder);
     const float heading = Memory::ReadFloat32(ktpt + kKtptRotation + 4) * kGridPi / 180.0f;
-    const float fx = std::sin(heading);
-    const float fz = std::cos(heading);
+    const float fx = GridSin(heading);
+    const float fz = GridCos(heading);
     grid.sideX = fz;
     grid.sideZ = -fx;
     float least = 0.0f;
@@ -1596,7 +1605,7 @@ std::vector<Place> AcrossRoad(CpuContext* ctx, uint32_t rows, uint32_t across, s
         const GridVec from = pointAt(before);
         GridVec to = pointAt(at);
         if (guard == 0) for (int k = 0; k < 3; ++k) to[k] = from[k] + way.startFraction * (to[k] - from[k]);
-        const float length = std::hypot(to[0] - from[0], to[2] - from[2]);
+        const float length = GridHypot(to[0] - from[0], to[2] - from[2]);
         if (length > 1) lap.push_back({from, to, all, length});
         all += length;
         if ((at = before) == way.startEnd) break;
@@ -1609,7 +1618,7 @@ std::vector<Place> AcrossRoad(CpuContext* ctx, uint32_t rows, uint32_t across, s
         const Stretch& s = *it;
         const float dx = s.to[0] - s.from[0], dy = s.to[1] - s.from[1], dz = s.to[2] - s.from[2], t = 1.0f - (back - s.back) / s.length;
         const float cx = s.from[0] + t * dx, cy = s.from[1] + t * dy + 50.0f, cz = s.from[2] + t * dz, nx = dz / s.length, nz = -dx / s.length;
-        const auto beside = std::find_if(taken.begin(), taken.end(), [&](const Place& p) { return std::hypot(p.x - cx, p.z - cz) < kAway && std::fabs(p.y - cy) < 1500.0f; });
+        const auto beside = std::find_if(taken.begin(), taken.end(), [&](const Place& p) { return GridHypot(p.x - cx, p.z - cz) < kAway && std::fabs(p.y - cy) < 1500.0f; });
         float middle = cy;
         const auto bad = [&](float x, float y, float z) { return WallAt(ctx, x, y, z) || (!grass && Touches(ctx, x, y, z, kGridOffRoad)); };
         if (beside != taken.end() || std::fabs(dy) > kGridMaxSlope * s.length || !RoadOk(ctx, course, cx, cy, cz, &middle) || bad(cx, middle, cz)) return false;
@@ -1695,7 +1704,7 @@ std::vector<Place> RespawnPlaces(CpuContext* ctx, const Place& at, float backX, 
     constexpr float kApart = 300.0f, kSide = 200.0f, kDrop = 750.0f;
     std::vector<Place> places;
     const uint32_t manager = Memory::Read32(kKmpManager);
-    const float length = std::hypot(backX, backZ);
+    const float length = GridHypot(backX, backZ);
     if (manager == 0 || length < 0.01f || Memory::Read32(kGridCourseColl) == 0) return places;
     backX /= length;
     backZ /= length;
@@ -1744,7 +1753,7 @@ float ClearAhead(uint32_t slot) { return g_roadOk && slot != 0 && slot <= g_road
 uint32_t CheckpointAt(uint32_t slot, float x, float z) {
     if (!g_roadOk || slot == 0 || slot > g_roadSlots.size()) return kNoCheckpoint;
     const RoadSlot& own = g_roadSlots[slot - 1];
-    return std::hypot(own.x - x, own.z - z) < 50.0f ? own.checkpoint : kNoCheckpoint;
+    return GridHypot(own.x - x, own.z - z) < 50.0f ? own.checkpoint : kNoCheckpoint;
 }
 
 // On Rainbow Road the back of the grid lies under the start line, and the nearest route point in 3D
@@ -1756,7 +1765,7 @@ bool FirstGoalAt(uint32_t slot, float x, float y, float z, FirstGoal& goal) {
     // every update until GO, was 105 million distances an update at 10240 racers.
     if (slot != 0 && slot <= g_roadSlots.size()) {
         const RoadSlot& own = g_roadSlots[slot - 1];
-        if (std::hypot(own.x - x, own.z - z) < 50.0f && std::fabs(own.y - y) < 600.0f) on = &own;
+        if (GridHypot(own.x - x, own.z - z) < 50.0f && std::fabs(own.y - y) < 600.0f) on = &own;
     }
     if (on == nullptr) {
         float best = 400.0f * 400.0f;

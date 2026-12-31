@@ -50,6 +50,7 @@
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
+#include "guest_function_imports.h"
 #include "kart_workers.h"
 #include "local_vs.h"
 #include "memory.h"
@@ -497,6 +498,22 @@ const uint8_t* FarPairs_Units(uint32_t unit) { return unit < g_farUnits.size() &
 uint32_t FarPairs_Version() { return g_farVersion; }
 
 void FarPairs_LeftOut(uint32_t pairs) { g_pairLeftOut.fetch_add(pairs, std::memory_order_relaxed); }
+
+// ScnMgrRace::CalcSelf, after a step: the game leaves ClipInfoMgr::Update out when the step gets no picture (30 FPS rendering), and
+// the camera distances stay those of the step before. Karts near the border were solid or not one step late then, so a race of
+// kCrowdRacers and more went another way than with every step drawn, and a third way when the first picture was the other one.
+// Where the distances decide that, they are brought up to date on every step.
+extern "C" void FarPairs_CameraDistances_805b1c78(CpuContext* ctx) {
+    MKW_GUEST_NEXT(805B1C78)(ctx);
+    if (!LocalVs::SimulationOnlyTick() || g_sameInEveryView || RaceStudio::NoBumps()) return;
+    const uint32_t rd = Memory::Read32(0x809BD728), clips = Memory::Read32(0x809C2EF8);
+    if (!Pair_InRam(rd) || !Pair_InRam(clips) || Pair_Distance(WideBytes::Read(rd + 0x24)) <= 0) return;
+    const CpuContext saved = *ctx;
+    ctx->gpr[3] = clips;
+    InvokeIndirectCpu(0x80787774, ctx);
+    *ctx = saved;
+}
+REGISTER_NATIVE_WRAPPER_AS(0x805B1C78, FarPairs_CameraDistances_805b1c78, "FarPairs_CameraDistances_805b1c78");
 
 // From teams.cpp's CheckKartCollision wrapper: r3 Kart::Collision (own kart pointers +4), r4 the
 // other kart (its pointers +0). True: skip the check.

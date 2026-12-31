@@ -161,8 +161,8 @@ function Show-Rows {
             $hay = "$($code.name) $($code.listed_name) $($code.source) $($code.does)".ToLowerInvariant()
             if (@($words | Where-Object { !$hay.Contains($_) }).Count) { continue }
             $works = if (!$code.works) { 'no' } elseif ($code.other_region) { 'other region?' } elseif ($code.clash) { 'not with all' } else { 'yes' }
-            $about = if (!$code.works) { $code.why } elseif ($code.other_region) { 'looks like a code for another region' }
-                elseif ($code.clash) { $code.clash } elseif ($code.does) { $code.does } else { '' }
+            $about = if (!$code.works) { $code.plain } elseif ($code.other_region) { 'looks like a code for another region' }
+                elseif ($code.clash) { 'clashes with another code in the list' } elseif ($code.does) { $code.does_short } else { '' }
             [void](Add-Row $code $code.name $works $about $code.source $code.works ([bool]$state.Ticked[$code.id]))
         }
         foreach ($file in @($(if ($state.List) { $state.List.gct }))) {
@@ -277,7 +277,12 @@ $view.Add_SelectedIndexChanged({
     if ($code.name -ne $code.listed_name) { $text += "Your own name. In the list: $($code.listed_name)" }
     if ($code.nameless) { $text += 'A part of a file without names. It can be half of a code: ticked alone it may do nothing, or harm.' }
     if ($code.does) { $text += "As far as its lines tell, it $($code.does)." }
-    if (!$code.works) { $text += "Can't be used: $($code.why)" }
+    if (!$code.works) {
+        $text += "Can't be used: it $($code.plain)."
+        if (@($code.blanks).Count) { $text += 'The list says about it:'; $text += @($code.blanks | ForEach-Object { "    $_" }) }
+        elseif ($code.plain -like '*blanks*') { $text += "The list doesn't say what belongs there." }
+        $text += "For people who write codes: $($code.why)"
+    }
     if ($code.other_region) { $text += 'This looks like a code for another region. It would change the wrong places; get the one for RMCP01.' }
     if ($code.clash) { $text += "It $($code.clash)." }
     foreach ($note in @($code.notes)) { $text += "Note: $note" }

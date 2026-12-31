@@ -13,7 +13,8 @@ the same codes are ticked again. The picked codes are kept in `GeckoCodes\picked
 - **Search** finds a code by its name. **Tick all** and **Tick none** go for the rows you see, so after a
   search they take only what was found.
 - **Double-click** a code to give it your own name. It is remembered; an empty name brings the old one back.
-- A code that can't be used is grey, with the reason next to it. **Only codes that work** hides those.
+- A code that can't be used is grey, with a short reason next to it. Click it for the exact one, and for what
+  the list says about blanks to fill in. **Only codes that work** hides those codes.
 
 **A `.gct` file holds no names**, only the lines of all its codes one after the other. The `.txt` or Dolphin
 `.ini` of the same list shows them: open the `.gct`, then choose that list with **Get names from a list**.

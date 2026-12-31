@@ -93,6 +93,7 @@ class Code:
     lines: list = field(default_factory=list)  # (word, word)
     problem: str | None = None
     nameless: bool = False  # a piece of a .gct, which holds no names
+    remarks: list = field(default_factory=list)  # the list's own text about the code
     shape: list = field(default_factory=list)  # the lines as written, blanks included ("2834XXXX YYYY0000")
 
 
@@ -175,14 +176,19 @@ def parse_dollar(lines, source, enabled=None) -> list[Code]:
         if text.startswith("$") or text.startswith("+$"):
             codes.append(Code(text.lstrip("+$").strip() or f"code at line {number}", source))
         elif not text or text[0] in "*#;[" or not codes:
+            if codes and text.startswith("*"):
+                codes[-1].remarks.append(text.lstrip("* "))
             continue
         elif parsed := code_line(text):
             add_line(codes[-1], parsed, number)
+            continue
         elif codes[-1].lines and codes[-1].problem is None:
             codes[-1].problem = broken_line(text, number) or (
                 f'line {number} ("{text[:40]}") is neither a code line nor a note (notes start with *)')
         elif codes[-1].problem is None:
             codes[-1].problem = broken_line(text, number)  # before the first good line: a description, or damage
+        if codes and text and text[0] not in "$+*#;[":
+            codes[-1].remarks.append(text)
     if enabled is not None:
         codes = [c for c in codes if c.name in enabled]
     return [c for c in codes if c.lines or c.problem]
@@ -228,6 +234,7 @@ def parse_blocks(lines, source) -> list[Code]:
                 if not ended:  # right after the code lines; further down, notes may name an address
                     code.problem = code.problem or broken_line(text, number)
                 ended = True
+                code.remarks.append(text)
             elif ended:
                 # Often "to turn it off use these lines instead": joining them would be wrong.
                 code.problem = code.problem or (f"line {number}: more code lines after a note in the same block; "

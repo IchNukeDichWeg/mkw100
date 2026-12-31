@@ -244,22 +244,79 @@ def what_it_changes(plan: gecko.Plan, functions: tuple[list[int], list[str]]) ->
     return text
 
 
+# --- why a code can't be used, for players ----------------------------------------------------------------
+
+# The converter's exact reason -> a few words that fit the window's column. The first match counts.
+# test_gecko_pick.py checks that every reason of gecko_to_kamek.py has one.
+PLAIN = (
+    ("blanks to fill in", "has blanks to fill in first"),
+    ("neither a code line nor a note|more code lines after a note", "has a line that can't be read"),
+    ("cut off or damaged|incomplete|is empty|searches for nothing|past its own end|in the middle of the code"
+     "|already run on some console|far too long|absurd amount", "is damaged or incomplete"),
+    ("another version of the game|the PAL game doesn't have|not the start of a function",
+     "is made for another version of the game"),
+    ("needs the game files", "can't be checked without your game files"),
+    ("an instruction MKW100 itself changes", "clashes with more than 12 racers"),
+    ("function MKW100 replaces", "changes a part that MKW100 replaced"),
+    ("MKW100 never runs", "changes a part that MKW100 doesn't use"),
+    ("hardware register|start-up code|code handler doesn't have", "needs a part of the console that's missing"),
+    ("keeps data of its own", "uses memory that MKW100 needs itself"),
+    ("not memory of the game", "uses memory the game doesn't have"),
+    ("stores into game code|writes new code", "rewrites the game while it runs"),
+    ("not game code", "needs code from outside the game"),
+    ("can't translate|can translate", "changes something MKW100 can't change"),
+    ("only known while|may have changed|bytes outside|is too far|depends on where|across the border"
+     "|conditional branch|inside a condition", "works in a way MKW100 can't follow"),
+)
+
+
+def plain_reason(why: str) -> str:
+    return next((text for pattern, text in PLAIN if re.search(pattern, why)), "can't be used by MKW100")
+
+
+def about_blanks(code: gecko.Code) -> list[str]:
+    """What the list says about the letters of a code with blanks: the lines that name them, and the values
+    listed under such a line. If none does, the start of what the list says about the code."""
+    words = {w for line in code.shape for w in line.split() if re.search("[^0-9A-F]", w)}
+    letters = {c for w in words for c in w if c not in "0123456789ABCDEF"}
+
+    def names_a_blank(token: str) -> bool:
+        token = token.upper() if len(token) > 1 else token
+        return bool(set(token) & letters) and (set(token) <= letters or any(token in w for w in words))
+
+    found, under = [], False
+    for remark in code.remarks:
+        if any(names_a_blank(t) for t in re.findall("[0-9A-Za-z]+", remark)):
+            under = True
+        elif not (under and re.match(r"^(0x)?[0-9A-Fa-f]{1,8}\s*[-=:]", remark)):
+            under = False
+            continue
+        found.append(remark)
+    return [gecko.printable(r) for r in (found or code.remarks)[:12]]
+
+
 def describe(codes: list[gecko.Code], game: gecko.Game, functions=((), ())) -> list[dict]:
     rows, plans = [], []
     for code in codes:
         row = {"id": code_id(code.lines), "name": gecko.printable(code.name), "source": gecko.printable(code.source),
                "listed_name": gecko.printable(getattr(code, "listed_name", code.name)), "nameless": code.nameless,
                "piece": bool(MADE_UP.match(getattr(code, "listed_name", code.name))),
-               "works": True, "why": "", "does": "", "notes": [], "other_region": False, "clash": ""}
+               "works": True, "why": "", "plain": "", "blanks": [], "does": "", "does_short": "", "notes": [], "other_region": False, "clash": ""}
         try:
             plan = gecko.analyse(gecko.Code(code.name, code.source, list(code.lines), code.problem), game)
             row["notes"] = [gecko.printable(n) for n in plan.notes]
             row["other_region"] = plan.fits is False
             if code.nameless:
                 row["does"] = what_it_changes(plan, functions)
+                row["does_short"] = re.sub(r" \(at \w+\)|, with a button$", "", row["does"])
+                if "," in row["does_short"]:
+                    row["does_short"] = row["does_short"].split(",")[0] + " and more"
             plans.append((plan, row))
         except gecko.CodeError as error:
             row["works"], row["why"] = False, gecko.printable(str(error))
+            row["plain"] = plain_reason(row["why"])
+            if "blanks to fill in" in row["why"]:
+                row["blanks"] = about_blanks(code)
         rows.append(row)
     # Codes that exclude each other can both be shown; the build keeps the first of the picked ones.
     clashes: list = []

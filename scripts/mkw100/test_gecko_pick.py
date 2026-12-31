@@ -1,5 +1,7 @@
 """Tests of gecko_pick.py with made-up codes: python -m unittest test_gecko_pick (in this folder)."""
 
+import ast
+import re
 import sys
 import tempfile
 import unittest
@@ -169,6 +171,59 @@ class GctTest(unittest.TestCase):
         self.assertEqual(tell("283457E2 00000400\n04009010 60000000\nE0000000 80008000"), "changes items, with a button")
         self.assertEqual(tell("04009110 60000000"), "changes the game's code (at 80009110)")
         self.assertEqual(tell("04001900 00000001"), "changes values while the game runs")
+
+
+def reasons():
+    """Every reason in gecko_to_kamek.py that can refuse a single code, with "1" for each filled-in value."""
+    text = Path(gecko.__file__).read_text(encoding="utf-8")
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call) and node.exc.func.id == "CodeError":
+            node = node.exc.args[0]
+        elif isinstance(node, ast.Assign) and getattr(node.targets[0], "attr", "") == "problem":
+            node = node.value
+        elif isinstance(node, ast.Return) and isinstance(node.value, ast.JoinedStr) and "looks like" in ast.unparse(node):
+            node = node.value
+        else:
+            continue
+        for part in [node] + (node.values if isinstance(node, ast.BoolOp) else []):
+            if isinstance(part, ast.JoinedStr):
+                yield "".join(v.value if isinstance(v, ast.Constant) else "1" for v in part.values)
+            elif isinstance(part, ast.Constant) and isinstance(part.value, str):
+                yield part.value
+
+
+class PlainTest(unittest.TestCase):
+    def test_every_reason_has_a_plain_one(self):
+        whole_file = re.compile(r"StaticR|\.gct file|too big|not for the PAL game")
+        found = [r for r in reasons() if not whole_file.search(r)]
+        self.assertGreater(len(found), 35)
+        self.assertEqual([r for r in found if pick.plain_reason(r) == "can't be used by MKW100"], [])
+
+    def test_plain_reasons_are_short_and_plain(self):
+        for _, text in pick.PLAIN:
+            self.assertLessEqual(len(text), 44, text)
+            self.assertIsNone(re.search(r"0x|line \d|[0-9A-F]{8}", text))
+
+    def row(self, text):
+        return pick.describe(gecko.parse_text(text, "x"), gecko.load_game(None, None, []))[0]
+
+    def test_both_reasons_are_in_the_row(self):
+        row = self.row("$x\nC2000000 00000001\n60000000 00000000\n")
+        self.assertEqual(row["plain"], "needs code from outside the game")
+        self.assertIn("C2000000", row["why"])
+
+    def test_blanks_with_stars(self):
+        row = self.row("$x\n2834XXXX YYYYZZZZ\n04009000 60000000\n*Makes a sound\n*XYZ-activator\n")
+        self.assertEqual((row["plain"], row["blanks"]), ("has blanks to fill in first", ["XYZ-activator"]))
+
+    def test_blanks_with_values_below(self):
+        row = self.row("My code\n04009000 0000VVVV\n28001800 0000MODE\nV Placeholder\n00 -your first Mii\n4A - your second\n"
+                       "A code by someone\nMODE is 1 or 2\n\nOther\n04009100 60000000\n")
+        self.assertEqual(row["blanks"], ["V Placeholder", "00 -your first Mii", "4A - your second", "MODE is 1 or 2"])
+
+    def test_blanks_nobody_explains(self):
+        self.assertEqual(self.row("$x\n0400900X 60000000\n*By someone\n")["blanks"], ["By someone"])
+        self.assertEqual(self.row("$x\n0400900X 60000000\n")["blanks"], [])
 
 
 if __name__ == "__main__":

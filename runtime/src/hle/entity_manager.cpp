@@ -112,7 +112,7 @@ struct SolidPoints {
     std::atomic<uint64_t> made{0};  // for which index and which karts
     std::mutex making;
 };
-SolidPoints g_solid;
+SolidPoints g_solid, g_others;
 MKW_SAVE_STATE_PART(.name = "entity order", .load = [] { ++g_indexVersion; });  // another order than the list was made for
 
 // What a helper thread's last search found. Null: this thread is the game's, whose results live in the guest object.
@@ -167,6 +167,23 @@ const std::vector<int>& SolidLowPoints(const uint8_t* through) {
         }
     }
     return g_solid.low;
+}
+
+// The same for all that are not karts, a few dozen among thousands of racers. What kind a unit is stays as it was added.
+const std::vector<int>& OtherLowPoints() {
+    const uint64_t now = g_indexVersion.load(std::memory_order_relaxed);
+    if (g_others.made.load(std::memory_order_acquire) != now) {
+        std::lock_guard lock(g_others.making);
+        if (g_others.made.load(std::memory_order_relaxed) != now) {
+            g_others.low.clear();
+            for (int i = 0; i < g_mgr.count; ++i) {
+                const uint32_t kind = Memory::Read32(kPool + uint32_t(g_mgr.low[size_t(i)].unitId) * kUnitSize + kUFlag) & 0xFF;
+                if (kind != kIteratorFlags[0]) g_others.low.push_back(i);
+            }
+            g_others.made.store(now, std::memory_order_release);
+        }
+    }
+    return g_others.low;
 }
 
 // By its bits: this file is built with -ffast-math, where std::isnan may always be false.
@@ -536,18 +553,26 @@ void SearchSphere(float radius, uint32_t posAddr, uint32_t flag) {
         i = (i + 1) / 2;
     }
     const int minLow = m.high[highIdx].minLowPoint;
-    for (; lowIdx >= minLow; --lowIdx) {
-        const LowPoint& l = m.low[lowIdx];
-        if (l.highPoint >= highIdx) {
-            const uint32_t unit = Unit(l.unitId);
-            if (RF(unit + kUXMax) < xLow || RF(unit + kUXMin) > xHigh) continue;
-            const uint32_t uflag = R32(unit + kUFlag);
-            if ((uflag & flag) == 0 || (uflag & kFlagIntangible) != 0) continue;
-            AddResult(unit);
-            if (ResultCount() == int(kMaxUnits)) break;
-        }
-        if (lowIdx == 0) break;
+    // False: enough.
+    const auto look = [&](const LowPoint& l) {
+        if (l.highPoint < highIdx) return true;
+        const uint32_t unit = Unit(l.unitId);
+        if (RF(unit + kUXMax) < xLow || RF(unit + kUXMin) > xHigh) return true;
+        const uint32_t uflag = R32(unit + kUFlag);
+        if ((uflag & flag) == 0 || (uflag & kFlagIntangible) != 0) return true;
+        AddResult(unit);
+        return ResultCount() != int(kMaxUnits);
+    };
+    // The computer drivers look for items and course objects round them, each several times a step: past all the karts.
+    // A flag of more than the kinds may still mean a kart, and past the last point lies one that was left there: as the game has it.
+    if ((flag & (0xFFFFFF00u | kIteratorFlags[0])) == 0 && m.count > 64) {
+        const std::vector<int>& others = OtherLowPoints();
+        if (lowIdx == m.count && lowIdx >= minLow && !look(m.low[size_t(lowIdx)])) return;
+        for (size_t at = size_t(std::upper_bound(others.begin(), others.end(), lowIdx) - others.begin()); at > 0 && others[at - 1] >= minLow; --at)
+            if (!look(m.low[size_t(others[at - 1])])) break;
+        return;
     }
+    for (; lowIdx >= minLow && look(m.low[lowIdx]); --lowIdx) {}
 }
 
 } // namespace

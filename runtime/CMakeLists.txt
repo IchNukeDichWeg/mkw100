@@ -267,6 +267,11 @@ set_source_files_properties(
     SKIP_UNITY_BUILD_INCLUSION ON
     SKIP_PRECOMPILE_HEADERS ON
     COMPILE_OPTIONS "${MKW_TRANSLATED_PPC_FP_OPTIONS}")
+# Works out the game's collision tests again and must round as they do.
+set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/hle/kcl_prisms.cpp" PROPERTIES
+    SKIP_UNITY_BUILD_INCLUSION ON
+    SKIP_PRECOMPILE_HEADERS ON
+    COMPILE_OPTIONS "${MKW_TRANSLATED_PPC_FP_OPTIONS}")
 # netplay.cpp includes winsock2.h, which must come before any windows.h in its translation unit.
 set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/hle/netplay.cpp" PROPERTIES
     SKIP_UNITY_BUILD_INCLUSION ON

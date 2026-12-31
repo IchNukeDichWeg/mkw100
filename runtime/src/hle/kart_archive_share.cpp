@@ -50,6 +50,7 @@
 #include "kart_workers.h"
 #include "light_pool.h"
 #include "memory.h"
+#include "places_ahead.h"
 #include "runtime_log.h"
 #include "save_state.h"
 
@@ -425,6 +426,12 @@ static void EnsureMaterial(CpuContext* ctx, void (*draw)(CpuContext*)) {
     *ctx = saved;
 }
 
+// Of the view matrices of a model, the ones made for this picture: one for each of `count` bones.
+static uint32_t ViewMatrices(uint32_t object, uint32_t count) {
+    using namespace MemoryInline;
+    return FlatRead32(object + 0xF4) + FlatRead8(object + 0x101) * ((count * 48 + 31) & ~31u);
+}
+
 bool Draw(CpuContext* ctx, bool simple, void (*draw)(CpuContext*)) {
     const uint32_t object = ctx->gpr[3], task = ctx->gpr[4];
     if (task == 2 && !simple) return DeferMaterial(object);
@@ -448,7 +455,7 @@ bool Draw(CpuContext* ctx, bool simple, void (*draw)(CpuContext*)) {
     // A _4 kart and its driver are one solid part each (kart_lod.cpp): the one matrix below is all that differs between two of a kind.
     frame.jointed += count > 1;
     if (!Memory::IsObjectRam(base) || !count || slot >= MemoryInline::FlatRead8(object + 0x100)) return original();
-    const uint32_t pos = base + slot * ((count * 48 + 31) & ~31u);
+    const uint32_t pos = ViewMatrices(object, count);
     std::array<float, 12> view;
     for (uint32_t i = 0; i < view.size(); ++i) {
         view[i] = MemoryInline::FlatReadFloat32(pos + i * 4);
@@ -522,6 +529,21 @@ REGISTER_NATIVE_WRAPPER_AS(0x8006FFF0, KartBatch_ZSort_8006fff0, "KartBatch_ZSor
 extern "C" void RaceHeap_ScnMdlG3dProc_80074770(CpuContext*);
 extern "C" void LightPool_SimpleG3dProc_800714b0(CpuContext*);
 
+// Asks early for what Draw reads of the models after the one at place i (places_ahead.h). They are sorted by depth, so they come from
+// all over the memory: first the model itself, then its view matrix.
+static void AskForModels(uint32_t objects, uint32_t count, uint32_t i) {
+    if (i + 12 < count) {
+        const uint32_t object = MemoryInline::FlatRead32(objects + (i + 12) * 4);
+        for (const uint32_t at : {0u, 0xCCu, 0x110u, kModelTevColours}) __builtin_prefetch(MKW_FLAT_GUEST_BASE + object + at);
+    }
+    if (i + 6 < count) {
+        const uint32_t object = MemoryInline::FlatRead32(objects + (i + 6) * 4);
+        const uint32_t pos = ViewMatrices(object, MemoryInline::FlatRead16(object + 0x102));
+        __builtin_prefetch(MKW_FLAT_GUEST_BASE + pos);
+        __builtin_prefetch(MKW_FLAT_GUEST_BASE + pos + 47);
+    }
+}
+
 static void DrawList(CpuContext* ctx, uint32_t pass) {
     const uint32_t gather = ctx->gpr[3], mode = ctx->gpr[4], sp = ctx->gpr[1], lr = ctx->lr;
     const uint32_t objects = MemoryInline::FlatRead32(gather + 4 + pass * 4);
@@ -529,7 +551,9 @@ static void DrawList(CpuContext* ctx, uint32_t pass) {
     Memory::Write32(sp + 4, lr);
     Memory::Write32(sp - 0x20, sp);
     ctx->gpr[1] = sp - 0x20;
+    const bool ask = AsksAhead();
     for (uint32_t i = 0; i < count; ++i) {
+        if (ask) AskForModels(objects, count, i);
         const uint32_t object = MemoryInline::FlatRead32(objects + i * 4);
         const uint32_t proc = MemoryInline::FlatRead32(MemoryInline::FlatRead32(object) + 0xC);
         ctx->lr = pass ? 0x80070BAC : 0x80070B1C;

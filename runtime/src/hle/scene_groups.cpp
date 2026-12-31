@@ -25,6 +25,7 @@
 #include "local_vs.h"
 #include "memory.h"
 #include "model_lists.h"
+#include "places_ahead.h"
 #include "runtime_log.h"
 #include "save_state.h"
 
@@ -223,6 +224,13 @@ bool NothingInSharedGroup(uint32_t group, uint32_t task) {
     }
 }
 
+// Asks early for a ModelDirector up to +0x4C, the last field that the loops here read. They start anywhere in a cache line.
+void AskForDirector(uint32_t model) {
+#if defined(__clang__) || defined(__GNUC__)
+    for (const uint32_t at : {0u, 0x30u, 0x48u}) __builtin_prefetch(MKW_FLAT_GUEST_BASE + model + at);
+#endif
+}
+
 template <typename F>
 void ForEachDirector(uint32_t list, F visit) {
     const uint32_t next = Memory::Read16(list + 0xA) + 4;
@@ -230,13 +238,7 @@ void ForEachDirector(uint32_t list, F visit) {
     static thread_local std::vector<uint32_t> previous;
     size_t i = 0;
     for (uint32_t model = Memory::Read32(list); model; model = MemoryInline::FlatRead32(model + next)) {
-#if defined(__clang__) || defined(__GNUC__)
-        if (i + 24 < previous.size()) {
-            const uint32_t ahead = previous[i + 24];
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead);
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead + next);
-        }
-#endif
+        if (i + 24 < previous.size()) AskForDirector(previous[i + 24]);
         if (i < previous.size()) previous[i] = model;
         else previous.push_back(model);
         ++i;
@@ -266,6 +268,26 @@ bool CameraZeroUnchanged(uint32_t model) {
         if ((MemoryInline::FlatRead32(object + 0xCC) & 0x70) != (hidden ? 0x70 : 0)) return false;
     }
     return true;
+}
+
+// Asks early for what CameraZeroUnchanged reads of the directors after models[i] (places_ahead.h). The whole scene was updated since they
+// were last looked at, so hardly any of it is in the cache: first a director, then its clip and its two copies, then the copies' objects.
+void AskForDirectors(const std::vector<uint32_t>& models, size_t i) {
+#if defined(__clang__) || defined(__GNUC__)
+    using MemoryInline::FlatRead32;
+    if (i + 24 < models.size()) AskForDirector(models[i + 24]);
+    if (i + 16 < models.size()) {
+        const uint32_t model = models[i + 16];
+        __builtin_prefetch(MKW_FLAT_GUEST_BASE + FlatRead32(model + 0x44) + 0x20);
+        for (uint32_t slot = 0x14; slot <= 0x18; slot += 4) __builtin_prefetch(MKW_FLAT_GUEST_BASE + FlatRead32(model + slot));
+    }
+    if (i + 8 < models.size()) {
+        for (uint32_t slot = 0x14; slot <= 0x18; slot += 4) {
+            const uint32_t copy = FlatRead32(models[i + 8] + slot);
+            if (copy != 0) __builtin_prefetch(MKW_FLAT_GUEST_BASE + FlatRead32(copy) + 0xCC);
+        }
+    }
+#endif
 }
 
 struct ScnCallFrame {
@@ -476,6 +498,7 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
         }
     }
 
+    const bool matrices = (task == 1 || task == 4) && AsksAhead();
     for (uint32_t i = 0; i < FlatRead32(group + 0xE4); ++i) {
         const uint32_t children = FlatRead32(group + 0xDC);
 #if defined(__clang__) || defined(__GNUC__)
@@ -485,6 +508,17 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
             if (!sorted) {
                 __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0xCC);
                 __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0x110);
+            }
+            if (matrices) {  // the model's own
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0x40);
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0x80);
+            }
+        }
+        if (matrices && i + 6 < FlatRead32(group + 0xE4)) {
+            const uint32_t next = FlatRead32(children + 4 * (i + 6));
+            if (!(FlatRead32(next + 0xCC) & (1u << (task - 1)))) {  // not skipped below: its bones' matrices, and what is known of them
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + FlatRead32(next + 0xEC));
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + FlatRead32(next + 0xF0));
             }
         }
 #endif
@@ -623,9 +657,11 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     const uint32_t camera = MemoryInline::FlatRead32(MemoryInline::FlatRead32(0x809C1870));
     frame.Call(MemoryInline::FlatRead32(MemoryInline::FlatRead32(mgr) + 0x3C), 0x80562A54, mgr, camera);
     const uint32_t screen = MemoryInline::FlatRead32(camera + 0x68);
-    for (const uint32_t model : visible) {
-        if (screen == 0 && CameraZeroUnchanged(model)) continue;
-        frame.Call(0x8055D554, 0x80562A80, model, screen);
+    const bool ask = AsksAhead();
+    for (size_t i = 0; i < visible.size(); ++i) {
+        if (ask) AskForDirectors(visible, i);
+        if (screen == 0 && CameraZeroUnchanged(visible[i])) continue;
+        frame.Call(0x8055D554, 0x80562A80, visible[i], screen);
     }
     ForEachDirector(mgr + 0x64, [&](uint32_t model) { frame.Call(0x8055CC0C, 0x80562AAC, model, screen); });
     frame.Call(0x8023CE28, 0x80562ACC, renderer);

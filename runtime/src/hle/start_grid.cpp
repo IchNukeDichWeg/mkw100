@@ -577,11 +577,11 @@ bool FindRouteWay(uint32_t section, uint32_t paths, const GridVec& start, RouteW
 RouteWay g_roadWay;  // the last grid's
 
 // A kart cannot make a jump from a standing start: on Rainbow Road the ones on the ramp before the hairpin fell into the gap
-// behind it, from up to 2,500 units before its edge and though it is a boost ramp (23.12.2026). Past 255 racers the rows keep that
-// far from a gap in the road ahead; a jump pad needs no speed.
+// behind it, from up to 2,500 units before its edge and though it is a boost ramp (23.12.2026). From 13 racers on (until 1.2.0 past
+// 255) the rows keep that far from a gap in the road ahead; a jump pad needs no speed.
 constexpr float kGridRunUp = 3000.0f, kGridJump = 300.0f;
 constexpr uint32_t kGridJumpPad = 1u << 0x08;
-bool g_gridRunUp = false;  // past 255 racers
+bool g_gridRunUp = false;
 
 // Where the road splits behind the start line the grid uses the other roads too (the user's wish, 31.12.2026: Wario's Gold Mine, Grumble
 // Volcano): 20 of the 32 courses have one within the field of 2,500 racers, 11 within that of 1,000. All that need no item; the field is
@@ -1239,7 +1239,7 @@ bool ClearAround(std::vector<RoadSlot>& slots, uint32_t karts, uint32_t place, f
     size_t at = place - 1;
     RoadSlot mine = middle(at);
     const auto inTheWay = [&](const RoadSlot& s) {
-        if (s.road != mine.road) return std::hypot(s.x - mine.x, s.z - mine.z) < reach * kGridRowDepth && std::fabs(s.y - mine.y) < 1000.0f;
+        if (s.road != mine.road) return GridHypot(s.x - mine.x, s.z - mine.z) < reach * kGridRowDepth && std::fabs(s.y - mine.y) < 1000.0f;
         return std::fabs(s.back - mine.back) < reach * kGridRowDepth && std::fabs(s.side - mine.side) < reach * kGridLaneSpacing;
     };
     for (uint32_t tries = 0; tries < 8; ++tries) {  // the slots that go ahead of it move it back
@@ -1264,8 +1264,8 @@ uint32_t OwnPlace(uint32_t racers) {
     return StartGrid::SlotOf(WideBytes::Read(own + 0x20), racers);
 }
 
-// From how many racers on the CPUs' first route point and goal come from their slot (SetGoals, start_route.cpp).
-bool GuidedStart(uint32_t racers) { return racers > 255; }
+// The CPUs' first route point and goal come from their slot (SetGoals, start_route.cpp).
+bool GuidedStart(uint32_t racers) { return racers > kGridKarts; }
 
 // Karts of other sizes (chaos.h). 2 to 12 racers take the game's own grid unless one of them is bigger than usual.
 constexpr float kGridGiant = 1.2f;  // a kart this much bigger than the grid's distances are for gets room of its own
@@ -1375,7 +1375,7 @@ bool PlaceRoadGrid(CpuContext* ctx, uint32_t ktpt, uint32_t rank, uint32_t racer
         }
         // MKW100_TEST_START_STRAIGHT: every CPU straight for the route point ahead, to compare
         // (MKW100_TEST_START_COLUMNS, start_route.cpp, too).
-        if (builtOk && racers > kGridKarts && std::getenv("MKW100_TEST_START_STRAIGHT") == nullptr &&
+        if (builtOk && GuidedStart(racers) && std::getenv("MKW100_TEST_START_STRAIGHT") == nullptr &&
             std::getenv("MKW100_TEST_START_COLUMNS") == nullptr) {
             SetGoals(ctx, slots);
         }

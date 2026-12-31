@@ -50,7 +50,6 @@
 namespace start_route {
 
 constexpr uint32_t kRacedata = 0x809BD728;     // scenario at +0x20: count (wbyte) at +0x24
-constexpr uint32_t kGameMode = 0xB70;          // Racedata: this race's mode
 constexpr uint32_t kKartManager = 0x809C18F8;  // Kart::Manager*: KartPlayer** at +0x20
 constexpr uint32_t kKmpManager = 0x809BD6E8;   // KMP::Manager*: ENPH at +0xC, ENPT at +0x10
 constexpr uint32_t kTrackerPoint = 0x8;        // u8: the ENPT point the CPU drives to
@@ -197,13 +196,10 @@ void RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
     const uint32_t racedata = Memory::Read32(sr::kRacedata);
     if (!sr::Ram(racedata)) return;
     const uint32_t racers = WideBytes::Read(racedata + 0x24);
-    if (racers <= 12) return;
-    if (racers <= 0xFF) {
-        // A battle has no road grid, but OnRoad still tells of the last race that had one.
-        const uint32_t mode = Memory::Read32(racedata + sr::kGameMode);
-        const bool battle = mode == 3 || mode == 9 || mode == 10;  // offline, public, private
-        if (battle || !StartGrid::OnRoad()) return;
-    }
+    // In a battle the game takes the route point that belongs to the racer's start point (0x80536828), and OnRoad still tells of the
+    // last race that had a road grid.
+    if (racers <= 12 || BattleGrid::IsBattle(racedata)) return;
+    if (racers <= 0xFF && !StartGrid::OnRoad()) return;
     if (sr::g_setFor != raceinfo) {
         sr::g_route = sr::Route{};
         if (!sr::LoadRoute(sr::g_route)) return;
@@ -351,11 +347,12 @@ MKW_SAVE_STATE(g_waiting, g_placed);
 
 // A kart put down on a banked stretch of the road can get a push from the slope, and until GO a kart falls at only 1.3 units a
 // frame: on DS Yoshi Falls four light bikes of 512 floated off the inner edge of a bend at 15 units a frame and dropped at GO
-// (23.12.2026). The game's own grids are 12 places on a straight. On the road grid of a field past 255 racers a kart
-// stays within kHold of its place until GO. MKW100_TEST_START_SLIDE lets them go.
+// (23.12.2026). The game's own grids are 12 places on a straight. On the road grid a kart stays within kHold of its place until GO,
+// from 13 racers on; until 1.2.0 past 255, and of 255 racers 79 moved more than 100 units on all 32 courses together, up to 1,865 on
+// Wario's Gold Mine. MKW100_TEST_START_SLIDE lets them go.
 constexpr float kHold = 60.0f;
 
-void BeforeGo(uint32_t racers) {
+void BeforeGo(uint32_t racers, bool battle) {
     namespace sr = start_route;
     if (!g_waiting || g_placed.size() != racers) {
         g_waiting = true;
@@ -364,12 +361,12 @@ void BeforeGo(uint32_t racers) {
         return;
     }
     static const bool slide = std::getenv("MKW100_TEST_START_SLIDE") != nullptr;
-    if (slide || racers <= 0xFF || !StartGrid::OnRoad()) return;
+    if (slide || battle || !StartGrid::OnRoad()) return;
     for (uint32_t r = 0; r < racers; ++r) {
         const uint32_t physics = sr::KartPhysics(r);
         if (physics == 0) continue;
         const float dx = Memory::ReadFloat32(physics + 0x68) - g_placed[r][0], dz = Memory::ReadFloat32(physics + 0x70) - g_placed[r][2];
-        const float moved = std::hypot(dx, dz);
+        const float moved = float(std::sqrt(double(dx) * double(dx) + double(dz) * double(dz)));  // the same on every system, as GridHypot
         if (moved <= kHold) continue;
         Memory::WriteFloat32(physics + 0x68, g_placed[r][0] + dx * kHold / moved);
         Memory::WriteFloat32(physics + 0x70, g_placed[r][2] + dz * kHold / moved);
@@ -441,7 +438,7 @@ void RaceFrame(uint32_t raceinfo) {
     if (racers <= 12 || racers > PlayerSlots::kMaxPlayers) return;
     if (stage < 2) {
         sc::g_raceinfo = 0;
-        sc::BeforeGo(racers);
+        sc::BeforeGo(racers, BattleGrid::IsBattle(racedata));
         sc::Trace(racers, stage, frame);
     } else if (sc::g_waiting) {
         sc::g_waiting = false;

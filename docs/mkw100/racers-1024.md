@@ -496,7 +496,8 @@ across the course and left holes in the grid.
 kart falls at only 1.3 units a frame. On DS Yoshi Falls four light bikes of 512 floated off the inner edge of the first bend at
 15 units a frame, up to 6,500 units away, and dropped at GO. The checks above missed them: their roster has other
 vehicles there. Until GO a kart stays within 60 units of its place now (`BeforeGo`, `start_route.cpp`), on the road
-grid past 255 racers only. `[start-check] before GO` logs how many karts moved and how many are off the road:
+grid from 13 racers on. (Until 1.2.0 past 255 only: of 255 racers 79 moved more than 100 units before GO on all 32 courses
+together, up to 1,865 on Wario's Gold Mine.) `[start-check] before GO` logs how many karts moved and how many are off the road:
 
 | 512 racers on the grid of 10240, DS Yoshi Falls, mixed roster | Moved more than 100 units | Off the road at GO |
 |---|---|---|
@@ -572,12 +573,13 @@ memory while loading (build x25: "out of memory: size=124" with the arenas full,
 first 4096 have them (`EffectPlayer_FewerSplashes_8059092c`, `effect_groups.cpp`). Now all 32 load, in 30 to 54 s, with 4.6 GB at most for the whole game. Checked up to the race scene's first update (`MKW100_TEST_LOAD_ONLY`), not raced.
 
 **Every road, and the counter's order (31.12.2026, for 1.2.1).** Where the road splits behind the start line the rows stood on one branch
-only. Past 255 racers the other roads get rows too, all that need no item (`BuildRoadGrid`, `RoadRows`): the grid's own way first, then each
-other road from where it joins, as far back as the own way goes, but not within 400 units of a place that is there already, as many a path of
-the route is only another lane of the same road. The field is that much shorter. Not in a field that its own road holds in 3500 units, and
-not up to 255 racers: there a CPU drives straight for the route's first point, whatever road it stands on (`GuidedStart`). Read from the track
-files, 11 of the 32 courses have a second road within the field of 1,000 racers and 20 within that of 2,500. Wario's Gold Mine has one 1,100
-units behind the line, Grumble Volcano 15,200.
+only. Now the other roads get rows too, all that need no item (`BuildRoadGrid`, `RoadRows`): the grid's own way first, then each other road
+from where it joins, as far back as the own way goes, but not within 400 units of a place that is there already, as many a path of the route
+is only another lane of the same road. The field is that much shorter. Not in a field that its own road holds in 3500 units, and only with
+the first goals from the slot (`GuidedStart`, from 13 racers on, see "Smaller fields" above): without them a CPU drives straight for the
+route's first point, whatever road it stands on. Read from the track files, Wario's Gold Mine has a second road 1,100 units behind the line,
+within the field of 100 racers; 11 of the 32 courses have one within that of 1,000 and 20 within that of 2,500 (Grumble Volcano 15,200 units
+back).
 
 All places are then given out by the game's own lap progress, which the place counter goes by (`Checkpoints::Progress`, in the game's single
 precision): every depth of checkpoint groups has the same share of the lap, every checkpoint of a group the same share of that, however long
@@ -586,7 +588,9 @@ neighbours in a row, or rows in a bend, are often the other way round for the ga
 were more than 50 places off, at most 241. This order counts from 13 racers on.
 
 `[start-check] places at the countdown` says how many are off at all, by more than 5 and by more than 50 places. To compare:
-`MKW100_TEST_GRID_ONE_ROAD` (no other roads) and `MKW100_TEST_GRID_ROW_ORDER` (places by row and lane); both together lay the grid of 1.2.0.
+`MKW100_TEST_GRID_ONE_ROAD` (no other roads) and `MKW100_TEST_GRID_ROW_ORDER` (places by row and lane); both together lay the grid of 1.2.0
+past 255 racers. For 13 to 255 it takes `MKW100_TEST_START_NO_RUN_UP`, `MKW100_TEST_START_SLIDE`, `MKW100_TEST_START_STRAIGHT` and
+`MKW100_TEST_NO_START_ROUTE` as well.
 
 Test switches: `MKW100_TEST_START_STRAIGHT` (no first goals), `MKW100_TEST_START_COLUMNS` (the start as before: the game's
 offsets, no first goals), `MKW100_TEST_GRID_SQUEEZE`, `MKW100_TEST_START_SLIDE`, `MKW100_START_TRACE=<racers>` (their

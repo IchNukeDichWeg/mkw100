@@ -792,10 +792,19 @@ bool KartLoops_Update(CpuContext* ctx) {
     if (drive) KartLoops_RunParallel(ctx, mgr, plans->drive, 0x80590084u, sub, 0, record);
     else KartLoops_ForEach(ctx, mgr, record, 0, 0x80590084u, sub);
     KartSums_Note(0, players, count);
+    // The sound wants a new block every 3 ms, and one can only be mixed when the one before is done. After both loops of a big field two or
+    // three are due at once and the game's thread waits in between, about 0.24 ms a step at 1,024 racers (31.12.2026). Here the first one
+    // goes off early. Same sound. MKW100_TEST_SOUND_BETWEEN=0 leaves this out.
+    static const bool soundBetween = [] {
+        const char* v = std::getenv("MKW100_TEST_SOUND_BETWEEN");
+        return v == nullptr || *v != '0';
+    }();
+    const bool large = count >= LocalVs::LargeFieldFrom() && LocalVs::LargeField();
+    if (large && soundBetween) Audio_HLE_PollDeferred();
     if (plans != nullptr && KartLoops_Parallel(1)) KartLoops_RunParallel(ctx, mgr, plans->physics, 0x805900B0u, update2, 1, record);
     else KartLoops_ForEach(ctx, mgr, record, 1, 0x805900B0u, update2);
     KartSums_Note(1, players, count);
-    if (count >= LocalVs::LargeFieldFrom() && LocalVs::LargeField()) Audio_HLE_PollDeferred();
+    if (large) Audio_HLE_PollDeferred();
     ScnGroups_Check();
     if (plans != nullptr) KartLoops_Report(*plans, count, planSeconds);
 

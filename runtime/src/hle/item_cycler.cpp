@@ -175,10 +175,17 @@ bool SameItemPoint(uint32_t point, float x, float y, float z) {
     return farther == all;
 }
 
-bool UpdateIdleItemPlayer(uint32_t player) {
+// LocalVs::LargeField, asked once a step: Item::Manager::Update starts with the first racer.
+bool LargeFieldThisStep(uint32_t player) {
+    static bool large = false;
+    if (player == MemoryInline::FlatRead32(MemoryInline::FlatRead32(0x809C3618) + 0x14)) large = LocalVs::LargeField();
+    return large;
+}
+
+bool UpdateIdleItemPlayer(uint32_t player, bool largeField) {
     using namespace MemoryInline;
     static const bool enabled = std::getenv("MKW100_TEST_PLAIN_ITEM_PLAYER") == nullptr;
-    if (!enabled || !LocalVs::LargeField() || FlatRead32(player + kSlotItem) != 0x14 ||
+    if (!enabled || !largeField || FlatRead32(player + kSlotItem) != 0x14 ||
         FlatRead32(player + 0xC8) != 0x10 || FlatRead32(player + kRoulette) ||
         FlatRead8(player + 0x1A) || FlatRead32(0x809C38C0) == 60) return false;
     const uint32_t parts = FlatRead32(player), state = FlatRead32(parts + 4);
@@ -279,7 +286,8 @@ extern "C" void ItemCycler_PlayerUpdate_80797928(CpuContext* ctx) {
     static const bool enabled = std::getenv("MKW100_TEST_PLAIN_ITEM_PLAYER") == nullptr;
     if (enabled) FetchItemPlayers(player);
     RaceStudio::BeforeItems(ctx, player);
-    if (!Knockout::GoneKart(player) && !UpdateIdleItemPlayer(player)) MKW_GUEST_NEXT(80797928)(ctx);
+    const bool largeField = LargeFieldThisStep(player);
+    if (!Knockout::GoneKart(player) && !UpdateIdleItemPlayer(player, largeField)) MKW_GUEST_NEXT(80797928)(ctx);
     RaceStudio::AfterItems(ctx, player);
     Chaos::RacerFrame(ctx, player);
     const LocalVs::ItemCycler mode = LocalVs::CurrentItemCycler();

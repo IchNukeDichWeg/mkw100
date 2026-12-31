@@ -213,7 +213,7 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
     $dsp = Join-Path $InstallRoot 'Base\dsp_coef.bin'
     if (Test-Path -LiteralPath $dsp) { Copy-Item -LiteralPath $dsp -Destination $Stage -Force }
     # The shaders the game prepares at start. Without it a new install leaves out karts and drivers whose shader is not ready.
-    Copy-Item -LiteralPath (Join-Path $native 'initial_pipeline_cache.db') -Destination $Stage -Force
+    Wait-FolderFree { Copy-Item -LiteralPath (Join-Path $native 'initial_pipeline_cache.db') -Destination $Stage -Force -ErrorAction Stop }
     $icons = Join-Path $native 'rank_icons'
     if (Test-Path -LiteralPath $icons) {
         New-Item -ItemType Directory -Force (Join-Path $Stage 'rank_icons') | Out-Null

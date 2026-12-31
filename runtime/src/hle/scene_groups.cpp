@@ -190,6 +190,39 @@ bool FastRaceScene(uint32_t mgr) {
     return enabled && Memory::Read32(mgr) == 0x808B70B0 && LocalVs::LargeField();
 }
 
+// The game makes one more scene group (ScnGroupEx, two with the second screen buffer) for every model file that two or more
+// racers share (ScnMgr::CreateScnGroupEx 0x805638FC), to draw such models in one go. Only specially marked models move in
+// (0x80563A78), and none of the racers' were seen in one, so the groups are empty. Yet every step they went through each part of the update, and for each
+// picture ScnObjGatherExScnMdl::DrawLoop (0x80075BE0) read the model file's whole draw list to draw none of its models: 0.04 ms
+// a step with 12 kinds of racers, 1 ms with 307 (31.12.2026). An empty group's update only touches the group itself (its own
+// matrices, its own place on the draw list), so nothing misses it. MKW100_TEST_SKIP_EMPTY_GROUPS=0 is the game's own way.
+constexpr uint32_t kSharedGroupProc = 0x80076250;  // ScnGroupEx::G3dProc
+uint32_t gSharedGroups = 0, gSharedGroupsEmpty = 0;  // game thread only, for the log
+
+// group: a ScnGroupEx. Whether `task` does nothing for it that anybody sees.
+bool NothingInSharedGroup(uint32_t group, uint32_t task) {
+    using namespace MemoryInline;
+    static const bool enabled = [] {
+        const char* value = std::getenv("MKW100_TEST_SKIP_EMPTY_GROUPS");
+        return !value || std::strcmp(value, "0") != 0;
+    }();
+    if (!enabled || FlatRead32(group + 0xD4)) return false;  // +0xD4: a callback
+    switch (task) {
+    case 1: case 2: case 3: case 4: case 5: case 8: {  // the update, and joining the draw list
+        const bool empty = FlatRead32(group + 0xE4) == 0;
+        if (task == 1) {
+            ++gSharedGroups;
+            gSharedGroupsEmpty += empty;
+        }
+        return empty;
+    }
+    case 6: case 7:  // drawing, opaque and translucent: the models it collected for itself
+        return FlatRead32(FlatRead32(group + 0xE8) + 0x10 + 4 * (task - 6)) == 0;
+    default:  // joining or leaving another group
+        return false;
+    }
+}
+
 template <typename F>
 void ForEachDirector(uint32_t list, F visit) {
     const uint32_t next = Memory::Read16(list + 0xA) + 4;
@@ -456,6 +489,8 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
             if (task == 8 && !(FlatRead32(object + 0x124) | FlatRead32(object + 0x128) |
                 FlatRead32(object + 0x12C) | FlatRead32(object + 0x130) | FlatRead32(object + 0x134)) &&
                 (simple || !FlatRead32(object + 0x138))) continue;
+        } else if (proc == kSharedGroupProc && NothingInSharedGroup(object, task)) {
+            continue;
         }
         ctx->lr = ret;
         ctx->gpr[3] = object;
@@ -469,6 +504,13 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
     if (frustum) FlatWrite32(ctx->gpr[13] - 0x6AA0, frustum);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8006E6F0, ScnGroup_DefG3dProc_8006e6f0, "ScnGroup_DefG3dProc_8006e6f0");
+
+// The same groups from the draw list, and from a group with few children (which the game's own loop goes through).
+extern "C" void ScnGroupEx_G3dProc_80076250(CpuContext* ctx) {
+    if (LocalVs::LargeField() && NothingInSharedGroup(ctx->gpr[3], ctx->gpr[4])) return;
+    MKW_GUEST_NEXT(80076250)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80076250, ScnGroupEx_G3dProc_80076250, "ScnGroupEx_G3dProc_80076250");
 
 extern "C" void ShadowModels_Draw_805b8e70(CpuContext* ctx) {
     if (const float limit = FarCpu::ShadowsLimit(); limit > 0.0f || LocalVs::LargeField()) DrawShadows(ctx, 0x14, 0x805B8E70, limit);
@@ -577,6 +619,11 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     }
     frame.Call(0x8023CA88, 0x80562B0C, renderer);
     frame.Call(0x8023CAA0, 0x80562B14, renderer);
+    static bool loggedShared = false;
+    if (!loggedShared && gSharedGroups != 0) {
+        RT_LOGF("scene", "groups for shared models: updated %u, of them empty and skipped %u\n", gSharedGroups, gSharedGroupsEmpty);
+        loggedShared = true;
+    }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80562888, ScnMgr_UpdateScnRoot_80562888, "ScnMgr_UpdateScnRoot_80562888");
 

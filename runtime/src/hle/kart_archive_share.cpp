@@ -494,6 +494,7 @@ static void Sort(uint32_t gather, uint32_t pass) {
     struct Entry {
         uint32_t object, priority;
         float z;
+        uint32_t place;  // equals keep the list's order, whatever else is on it
     };
     static thread_local std::vector<Entry> order;
     order.clear();
@@ -501,11 +502,12 @@ static void Sort(uint32_t gather, uint32_t pass) {
     for (uint32_t i = 0; i < count; ++i) {
         const uint32_t object = MemoryInline::FlatRead32(objects + i * 4);
         const float z = MemoryInline::FlatReadFloat32(object + 0x98);
-        order.push_back({object, MemoryInline::FlatRead8(object + 0xD0 + pass), std::isfinite(z) ? (pass ? z : -z) : 0.f});
+        order.push_back({object, MemoryInline::FlatRead8(object + 0xD0 + pass), std::isfinite(z) ? (pass ? z : -z) : 0.f, i});
     }
     std::sort(order.begin(), order.end(), [](const Entry& a, const Entry& b) {
         if (a.priority != b.priority) return a.priority < b.priority;
-        return a.z < b.z;
+        if (a.z != b.z) return a.z < b.z;
+        return a.place < b.place;
     });
     for (uint32_t i = 0; i < count; ++i) MemoryInline::FlatWrite32(objects + i * 4, order[i].object);
 }

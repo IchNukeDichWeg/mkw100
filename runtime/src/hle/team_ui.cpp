@@ -13,6 +13,7 @@
 // PlayAnimationAtFrameAndDisable only deactivates the group, as RR does at those call sites.
 
 #include "teams.h"
+#include "hle/base_skins.h"
 #include "hle/knockout.h"
 #include "hle/race_display.h"
 #include "save_state.h"
@@ -345,7 +346,9 @@ extern "C" void TeamUi_MapCharacterUpdate_807eb250(CpuContext* ctx) {
     bool local = false;
     for (uint32_t p = 0, humans = std::min<uint32_t>(std::max<uint32_t>(LocalVs::LocalPlayers(), 1), 4); p < humans; ++p)
         local = local || team == Teams::TeamOf(p);
-    if (!local) return;
+    // With skins of their own (rivals.h) the heads no longer say who is on which side: every team shows its colour then.
+    const bool all = BaseSkins::SkinsChosen();
+    if (!local && !all) return;
     const Teams::Colour& c = Teams::ColourOf(team);
     const CpuContext saved = *ctx;
     TeamUiCall(ctx, saved, kSetPaneVisibility, marker, kShadow0, 1);
@@ -356,9 +359,11 @@ extern "C" void TeamUi_MapCharacterUpdate_807eb250(CpuContext* ctx) {
         Memory::Write8(pane + kPaneAlpha, 255);
         if (i > 0) TeamUiTint(ctx, saved, pane, c, 0, 1, 255);
     }
-    Memory::Write32(marker + kZIndex, 20);  // over the other markers
-    const uint32_t root = Memory::Read32(marker + kRootPane);
-    if (TeamUiInRam(root)) Memory::WriteFloat32(root + kPaneTransZ, 20.0f);
+    if (!all || player < std::max<uint32_t>(LocalVs::LocalPlayers(), 1)) {
+        Memory::Write32(marker + kZIndex, 20);  // over the other markers
+        const uint32_t root = Memory::Read32(marker + kRootPane);
+        if (TeamUiInRam(root)) Memory::WriteFloat32(root + kPaneTransZ, 20.0f);
+    }
     *ctx = saved;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807EB250, TeamUi_MapCharacterUpdate_807eb250, "TeamUi_MapCharacterUpdate_807eb250");

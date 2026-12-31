@@ -4,6 +4,10 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
+## 1.2.1 (not released yet)
+
+- **New: skin against skin.** Each team, and each kind of computer racer, can wear one certain skin from your own Retro Rewind or Character Expansion folder: 500 of one against 500 of another. (F10, Racers, "Choose who the computer racers are" or "Team against team"; or `Start-Race.cmd -Racers 1001 -Rivals "500 fk-23 for red, 500 mr-5 for blue"`) The list in F10 shows each skin's head and only what is in your folder. Skins have no team colours, so with them every team has a rim in its colour on the minimap, and the name tags have it as always. Without the folder or the skin the racers have their normal look. No skins come with the game.
+
 ## 1.2.0 (31 December 2026)
 
 The finished version of the two betas: everything under 1.2.0-beta2 below is in it. Races of more than 12 racers can end differently than in 1.1.0.

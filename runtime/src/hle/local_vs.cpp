@@ -163,7 +163,7 @@ void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
         seriesCharacter[i] = bag[--left];
         seriesVehicle[i] = uint8_t(random() % 12);
     }
-    const std::vector<Rivals::Pick> rivals = Rivals::DealForMenuRace(racers > firstCpu ? racers - firstCpu : 0, uint32_t(random()), LocalVs::PlayerCharacters());
+    const std::vector<Rivals::Pick> rivals = Rivals::DealForMenuRace(racers > firstCpu ? racers - firstCpu : 0, uint32_t(random()), LocalVs::PlayerCharacters(), firstCpu);
     seriesRivals = !rivals.empty();
     for (uint32_t i = 0; i < rivals.size() && firstCpu + i < seriesCharacter.size(); ++i) {
         seriesCharacter[firstCpu + i] = uint8_t(rivals[i].character);

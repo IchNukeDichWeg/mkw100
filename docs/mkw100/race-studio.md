@@ -45,6 +45,16 @@ colour by itself. You are in the team with your character, else in the first. It
 "Each has a team" under the same setting, for Team VS from the menus; there the colour you chose for yourself counts first. The game's own option is a fourth part, the colour's
 number: `--race-teams --race-rivals=0:any:1000:1,7:22:1000:4` (1 red, 2 orange, 3 yellow, 4 green, 5 blue, 6 purple, 7 pink, 8 cyan, 9 lime, 10 brown, 11 white, 12 magenta).
 
+**Skin against skin.** Instead of a character, a kind can have one certain skin from your Retro Rewind or Character Expansion folder:
+`-Racers 1001 -Rivals "500 fk-23 for red, 500 mr-5 for blue"`. The name is that of its files, character and number: `ma_bike-mr-5.szs` is Mario's skin 5 on
+the Mach Bike (`ma-5` is taken for `mr-5` too). In the window it is the column behind the vehicle. They drive the vehicles the skin is there for, or the one you
+name (`fk-23 on Flame Runner`). The folder is found as for "Their looks" below, whose setting can stay on `usual`; then Character Expansion counts if both are
+there. Without the folder, the skin or the vehicle these racers have the character's normal look; Start-Race and the log (`rivals`, `base-skins`) say why. Skins have
+no team colours: every team has a rim in its colour on the minimap then, and its colour on the name tags. Up to 255 racers they have the full models. In a bigger
+race everybody with the same skin shares one file and has its simple driver model. In about 100 of the 389 Character Expansion skins that model is another
+character's: up to 1,024 racers of a race get the full one instead, and in races of more than 4,096 those skins are left out. Split screen has the normal looks
+only. The game's own option: `--race-rivals=fk-23:any:500:1,mr-5:any:500:5`. In F10 it is the list beside the character.
+
 **Their looks** (`-Looks`): `usual`, `cx` (Character Expansion) or `rr` (Retro Rewind). The other racers then wear custom characters from the folder of that mod,
 which has to be there: a `play-rr-cx` or `play-rr` folder next to the game's, or `skins_character_expansion` / `skins_retro_rewind` under `[paths]` in Config.toml. Off
 unless you ask for it, as these files have no simple models for racers far away: they cost frame rate. Past 255 racers, 255 of them get one, spread

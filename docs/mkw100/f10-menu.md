@@ -44,6 +44,7 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 | Who you race against | Varied characters, karts and bikes | `[local_vs] diverse_roster` | Local VS | next series |
 | Who you race against | Choose who the computer racers are | `[local_vs] rivals` | Local VS | next series |
 | Who you race against | its list | `[local_vs] rivals` | Local VS | next series |
+| Who you race against, Teams | the skin of a kind, in both lists | `[local_vs] rivals` (`fk-23` instead of the character) | new in 1.2.1 | next series; the first one after a restart, if "Custom characters" was off; not in Retro Rewind |
 | Who you race against | Computer racers as Miis | `[local_vs] cpu_miis` | Local VS | next series; not in Retro Rewind |
 | Who you race against | Read the Miis folder again | none | Local VS | next race |
 | Who you race against | Custom characters | `[local_vs] cpu_skins` | Local VS | after a restart; not in Retro Rewind |
@@ -266,6 +267,7 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Racers | Varied characters, karts and bikes | `false` | on: the field is mixed again in the next series |
 | Racers | Choose who the computer racers are | - | switch it on: one line of any character; the next series has them |
 | Racers | the list of who they are | - | Funky Kong on the Flame Runner: all computer racers are; a second line and "starts together" work |
+| Racers | the skin of a kind | `rivals = "fk-23:any:100:1,mr-5:any:100:5"` | with a skins folder: the list shows heads, only vehicles the skin has; the next race has them. Without one: a sentence below says why they look normal |
 | Racers | Computer racers as Miis | `"some"` | All of them: Miis drive in the next series |
 | Racers | Read the Miis folder again | - | put a Mii file in UserData/Miis, press it: the count in the help bar is right after the next race |
 | Racers | Custom characters | `"retro_rewind"` | the help bar counts the skins or names the missing folder; Off counts after a restart |

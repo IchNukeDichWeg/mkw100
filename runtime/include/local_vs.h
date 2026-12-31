@@ -38,8 +38,8 @@ inline uint32_t DrawTogetherFrom() {
 }
 bool DrawsTogether();
 bool SharesKarts();  // the same for a race that is still loading: Raceinfo does not have to be there yet
-// Whether a race of so many needs racer numbers past a byte (guest_abi/wide_bytes.h). The shared kart archives, without which karts
-// cannot be drawn together, come with them, so a lower start needs them too.
+// Whether a race of so many needs racer numbers past a byte (guest_abi/wide_bytes.h). LargeField asks for them, so a lower start of it
+// needs them too. Shared kart archives, without which karts cannot be drawn together, do not: SharesKarts.
 inline bool NeedsWideBytes(uint32_t racers) { return racers > 0xFF || (LargeFieldFrom() <= 0xFF && racers >= LargeFieldFrom()); }
 bool HideNames();  // no names above the racers in this race ([local_vs] big_race_names)
 bool SimulationOnlyTick();

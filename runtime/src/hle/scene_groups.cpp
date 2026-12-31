@@ -404,7 +404,9 @@ struct RacerVisibility {
             const uint32_t clip = Memory::Read32(player + 0x6C);
             if (!Memory::IsObjectRam(clip)) continue;
             const uint8_t flags = Memory::Read8(clip + 0x20);
-            if ((flags & 0xA1) != 1) continue;
+            // ClipInfoMgr::Update sets 1 for a kart out of view and 3 for one past its far distance: that one stays hidden, for the draw
+            // distance of computer racers and for full frame buffers (far_cpu.cpp).
+            if ((flags & 0xA3) != 1) continue;
             saved.emplace_back(clip + 0x20, flags);
             Memory::Write8(clip + 0x20, flags & ~1u);
         }

@@ -92,11 +92,13 @@ class Code:
     source: str
     lines: list = field(default_factory=list)  # (word, word)
     problem: str | None = None
+    nameless: bool = False  # a piece of a .gct, which holds no names
+    shape: list = field(default_factory=list)  # the lines as written, blanks included ("2834XXXX YYYY0000")
 
 
 HEX8 = re.compile(r"^[0-9A-Fa-f]{8}$")
 TOKEN8 = re.compile(r"^[0-9A-Za-z?]{8}$")
-GAME_ID_LINE = re.compile(r"^R[A-Z0-9]{2}[A-Z][0-9A-Z]{2}$")
+GAME_ID_LINE = re.compile(r"^R[A-Z0-9]{2}[A-Z](?=.?\d)[0-9A-Z]{2}$")  # RMCP01, but not README
 
 
 def code_line(text: str):
@@ -157,6 +159,7 @@ def parse_text(text: str, source: str) -> list[Code]:
 
 def add_line(code: Code, parsed, number: int) -> None:
     words, blank = parsed
+    code.shape.append(blank.upper() if blank else "%08X %08X" % words)
     if blank:
         code.problem = code.problem or (f'line {number} ("{blank}") has blanks to fill in: replace the letters '
                                         "with the values the code's notes ask for")
@@ -270,10 +273,10 @@ def parse_gct(data: bytes, source: str) -> list[Code]:
             depth = max(0, depth - (a & 0x1F))
         i += size
         if clean and depth == 0:
-            codes.append(Code(f"code at line {start + 1}", source, current))
+            codes.append(Code(f"code at line {start + 1}", source, current, nameless=True))
             current, start = [], i
     if current:
-        codes.append(Code(f"code at line {start + 1}", source, current))
+        codes.append(Code(f"code at line {start + 1}", source, current, nameless=True))
     return codes
 
 

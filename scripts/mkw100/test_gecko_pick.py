@@ -59,5 +59,117 @@ class PickTest(unittest.TestCase):
         self.assertEqual(len(pick.read([Path(self.folder.name)], lambda _: None)), 4)
 
 
+# The same codes as a text list and, without names, as a .gct. "Two writes" is cut into two pieces there;
+# "No end" has no end mark, so it and what follows come out as one piece.
+NAMED = """$Two writes
+04009000 60000000
+04009100 60000000
+$No end
+28001800 00000001
+04009200 60000000
+$After it
+04009300 60000000
+E0000000 80008000
+$With a blank
+2800XXXX 00000002
+04001900 00000001
+E0000000 80008000
+"""
+LINES = """04009000 60000000 04009100 60000000
+28001800 00000001 04009200 60000000 04009300 60000000 E0000000 80008000
+28001804 00000002 04001900 00000001 E0000000 80008000
+04001A00 00000001"""
+
+
+class GctTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.gct = self.folder / "list.gct"
+        self.write(LINES)
+        self.named = gecko.parse_text(NAMED, "names.txt")
+
+    def write(self, lines):
+        self.gct.write_bytes(bytes.fromhex("00D0C0DE00D0C0DE" + "".join(lines.split()) + "F000000000000000"))
+
+    def read(self, names=()):
+        return pick.read([self.gct], self.fail, names)
+
+    def test_without_names(self):
+        codes = self.read()
+        self.assertEqual([len(c.lines) for c in codes], [1, 1, 4, 3, 1])
+        self.assertTrue(all(c.nameless for c in codes))
+        self.assertEqual(codes[2].name, "part 3 of list.gct")
+
+    def test_names_join_the_pieces(self):
+        codes = self.read(self.named)
+        self.assertEqual([(c.name, len(c.lines), c.nameless) for c in codes], [
+            ("Two writes", 2, False), ("No end", 2, False), ("After it", 2, False), ("With a blank", 3, False),
+            ("part 5 of list.gct", 1, True)])
+        self.assertEqual(codes[3].lines[0], (0x28001804, 2))  # the player's value, not the blank
+
+    def test_nothing_is_lost_or_moved(self):
+        whole = [line for c in self.read() for line in c.lines]
+        self.assertEqual([line for c in self.read(self.named) for line in c.lines], whole)
+
+    def test_a_piece_is_not_cut_for_half_a_match(self):
+        codes = self.read([c for c in self.named if c.name == "No end"])  # what follows it has no name
+        self.assertEqual([len(c.lines) for c in codes], [1, 1, 4, 3, 1])
+        self.assertTrue(all(c.nameless for c in codes))
+
+    def test_end_marks_do_not_matter(self):
+        self.write(LINES.replace("04009100 60000000", "04009100 60000000 E0000000 80008000"))
+        self.assertEqual([c.name for c in self.read(self.named)][:2], ["Two writes", "No end"])
+        self.write(LINES.replace("04001900 00000001 E0000000 80008000\n04001A00 00000001", "04001900 00000001"))
+        self.assertEqual([c.name for c in self.read(self.named)][-1], "With a blank")
+
+    def test_text_list_in_the_same_folder(self):
+        (self.folder / "names.txt").write_text(NAMED, encoding="utf-8")
+        codes = pick.read([self.folder], self.fail)
+        self.assertEqual(sum(c.nameless for c in codes), 1)
+        self.assertEqual(sum(c.name == "Two writes" for c in codes), 1)
+
+    def test_damaged_or_tiny_codes_give_no_name(self):
+        self.assertEqual(pick.patterns(gecko.parse_text("$Cut off\n04009000 60000000\n04009100\n$All blank\nXXXXXXXX YYYYYYY1\n", "x")), [])
+
+    def test_one_line_with_a_blank_value(self):
+        self.write("04009000 12345678 28001800 00000001 04009200 60000000")
+        names = gecko.parse_text("$Size\n04009000 XXXXXXXX\n$Button\n28001800 YYYYZZZZ\n", "x")
+        self.assertEqual([c.name for c in self.read(names)], ["Size", "part 2 of list.gct"])
+
+    def test_ticks_survive_the_names(self):
+        pieces = self.read()
+        joined = self.read(self.named)
+        self.assertEqual(pick.ticked(joined, pieces), {n: "yes" for n in range(5)})
+        self.assertEqual(pick.ticked(joined, [pieces[1], pieces[4]]), {0: "part", 4: "yes"})
+        self.assertEqual(pick.ticked(pieces, joined), {n: "yes" for n in range(5)})  # and without names again
+        self.assertEqual(pick.ticked(joined, [gecko.Code("Mine", "x", pieces[1].lines, nameless=True)]), {0: "part"})
+        self.assertEqual(pick.ticked(joined, [gecko.Code("Mine", "x", [(0x04009000, 0x60000000)])]), {})
+
+    def test_ticks_of_the_older_window(self):
+        old = [gecko.Code(f"code at line {n}", "my-codes.txt", c.lines) for n, c in enumerate(self.read())]
+        self.assertEqual(len(pick.ticked(self.read(), old)), 5)
+        self.assertTrue(all(c.nameless for c in self.read(old)))  # such a name is none
+
+    def test_own_names(self):
+        codes = self.read(self.named)
+        pick.give_own_names(codes, {pick.code_id(codes[0].lines): "Mine", pick.code_id(codes[4].lines): " "})
+        self.assertEqual((codes[0].name, codes[0].listed_name), ("Mine", "Two writes"))
+        self.assertTrue(codes[4].nameless)
+        out = self.folder / "picked" / "my-codes.txt"
+        pick.write_list(codes, {pick.code_id(codes[0].lines)}, out)
+        self.assertIn("$Mine", out.read_text(encoding="utf-8"))
+
+    def test_what_a_piece_changes(self):
+        game = gecko.load_game(None, None, [])
+        tell = lambda text: pick.what_it_changes(gecko.analyse(gecko.parse_text("$x\n" + text, "x")[0], game),
+                                                 ([0x80009000, 0x80009100], ["Item::Manager::Update", "zz"]))
+        self.assertEqual(tell("04009010 60000000"), "changes items")
+        self.assertEqual(tell("283457E2 00000400\n04009010 60000000\nE0000000 80008000"), "changes items, with a button")
+        self.assertEqual(tell("04009110 60000000"), "changes the game's code (at 80009110)")
+        self.assertEqual(tell("04001900 00000001"), "changes values while the game runs")
+
+
 if __name__ == "__main__":
     unittest.main()

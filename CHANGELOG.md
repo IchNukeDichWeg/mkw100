@@ -4,6 +4,10 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
+## 1.2.1 (not released yet)
+
+- **The window for picking Gecko codes is easier to use.** A `.gct` file holds no names, so its codes showed up as rows like "code at line 185", some of them only half a code. The window now says so, takes the names from the text list of the same codes if you have it, and puts each code together again. Without names you take the file as a whole. New for every list: a search box, "Only codes that work", tick all or none, your own names with a double-click, and the reason next to each code that can't be used. The codes you had ticked stay ticked.
+
 ## 1.2.0 (31 December 2026)
 
 The finished version of the two betas: everything under 1.2.0-beta2 below is in it. Races of more than 12 racers can end differently than in 1.1.0.

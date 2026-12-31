@@ -23,6 +23,7 @@
 #include "local_vs.h"
 #include "hle/mod_build.h"
 #include "memory.h"
+#include "places_ahead.h"
 #include "hle/race_studio.h"
 #include "recomp_mod_loader.h"
 #include "save_state.h"
@@ -48,6 +49,8 @@ constexpr uint32_t kControllerType = 0xC8;             // ControllerHolder, 0 = 
 constexpr uint32_t kButtons = 0x2C;                    // inputStates[0] actions << 16 | raw
 constexpr uint32_t kPreviousButtons = 0x44;            // inputStates[1]
 constexpr uint32_t kNetController = 0x809C20D8;        // RKNet::Controller*: roomType at +0xE8
+constexpr uint32_t kItemPlayers = 0x809C3618;          // Item::Manager*: Item::Player array at +0x14
+constexpr uint32_t kItemPlayerBytes = 0x248;
 
 // Item ids in cycle order; index 0 (0x14) is the empty slot.
 constexpr std::array<uint8_t, 41> kCycleIds{{0x14, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08,
@@ -175,10 +178,11 @@ bool SameItemPoint(uint32_t point, float x, float y, float z) {
     return farther == all;
 }
 
+// In a race past LocalVs::LargeFieldFrom() racers.
 bool UpdateIdleItemPlayer(uint32_t player) {
     using namespace MemoryInline;
     static const bool enabled = std::getenv("MKW100_TEST_PLAIN_ITEM_PLAYER") == nullptr;
-    if (!enabled || !LocalVs::LargeField() || FlatRead32(player + kSlotItem) != 0x14 ||
+    if (!enabled || FlatRead32(player + kSlotItem) != 0x14 ||
         FlatRead32(player + 0xC8) != 0x10 || FlatRead32(player + kRoulette) ||
         FlatRead8(player + 0x1A) || FlatRead32(0x809C38C0) == 60) return false;
     const uint32_t parts = FlatRead32(player), state = FlatRead32(parts + 4);
@@ -186,7 +190,7 @@ bool UpdateIdleItemPlayer(uint32_t player) {
     const uint32_t state0 = FlatRead32(state + 4), state1 = FlatRead32(state + 8);
     if ((flags & 0x1500) || (state0 & 0x10) || (state1 & 0x1B) ||
         (FlatRead32(state + 0xC) & 0x020C0100) || (FlatRead32(state + 0x14) & 0x74E80)) return false;
-    const uint32_t id = WideBytes::Read(FlatRead32(parts) + 0x10);
+    const uint32_t id = MKW100_WideLoad(FlatRead32(parts), 0x10);
     if (!id) return false;
     const uint32_t racers = FlatRead32(FlatRead32(0x809BD730) + 0xC);
     const uint32_t input = FlatRead32(FlatRead32(racers + 4 * id) + 0x48);
@@ -228,6 +232,25 @@ bool UpdateIdleItemPlayer(uint32_t player) {
     return true;
 }
 
+// All that UpdateIdleItemPlayer reads.
+template <typename Reads>
+void IdleItemPlayerReads(Reads& reads, uint32_t player) {
+    reads.Add(player, 0, 0x5C);
+    reads.Add(player, kSlotItem);
+    reads.Add(player, 0xC8);
+    reads.Add(player, 0x238, 12);
+    const uint32_t parts = reads.Follow(player, 0), link = reads.Follow(parts, 0);
+    reads.AddNumber(link, 0x10);
+    reads.Add(reads.Follow(parts, 4), 4, 0x14);
+    const uint32_t body = reads.Follow(reads.Follow(parts, 8), 0x90);
+    reads.Add(reads.Follow(body, 4), 0x68, 12);
+    reads.Add(body, 0xE8);
+    reads.Add(reads.Follow(parts, 0x28), 0xB0);
+    if (link == 0) return;
+    const uint32_t racers = Memory::Read32(Memory::Read32(0x809BD730) + 0xC);
+    reads.Add(reads.Follow(Memory::Read32(racers + 4 * WideBytes::Read(link + 0x10)), 0x48), kButtons, 12);
+}
+
 } // namespace
 
 // The items of a new race are set up (item_limits.cpp): perhaps another course at the same address.
@@ -236,8 +259,13 @@ void ItemCycler_NewRace() { g_itemPoints.section = 0; }
 // Item::Player::Update(this)
 extern "C" void ItemCycler_PlayerUpdate_80797928(CpuContext* ctx) {
     const uint32_t player = ctx->gpr[3];
+    static PlacesAhead<28> ahead;
+    const bool large = LocalVs::LargeField();
+    const uint32_t place = large ? (player - Memory::Read32(Memory::Read32(kItemPlayers) + 0x14)) / kItemPlayerBytes : 0;
+    if (large) ahead.Ask(place);
     RaceStudio::BeforeItems(ctx, player);
-    if (!Knockout::GoneKart(player) && !UpdateIdleItemPlayer(player)) MKW_GUEST_NEXT(80797928)(ctx);
+    if (!Knockout::GoneKart(player) && !(large && UpdateIdleItemPlayer(player))) MKW_GUEST_NEXT(80797928)(ctx);
+    if (large) ahead.Keep(place, [&](auto& reads) { IdleItemPlayerReads(reads, player); });
     RaceStudio::AfterItems(ctx, player);
     Chaos::RacerFrame(ctx, player);
     const LocalVs::ItemCycler mode = LocalVs::CurrentItemCycler();

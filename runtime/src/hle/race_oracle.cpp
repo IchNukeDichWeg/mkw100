@@ -21,6 +21,7 @@
 #include "hle_stubs.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
+#include "places_ahead.h"
 #include "race_recorder.h"
 #include "recomp_mod_loader.h"
 #include "runtime_exit.h"
@@ -41,6 +42,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -282,6 +284,7 @@ struct RaceUpdate {
     uint32_t playerCount = 0;
     uint32_t checkpoints = 0;
     uint32_t checkpointCount = 0;
+    uint32_t place = 0;  // racers updated so far
     bool checkDirection = false;
 
     void PrepareSectors() {
@@ -302,60 +305,65 @@ struct RaceUpdate {
 };
 thread_local RaceUpdate* currentUpdate = nullptr;
 
+// Guest memory is mapped twice (guest_flat_memory.h). This loop reads the one that the game's own code reads: for a processor the other
+// one's are different pages, and with this many racers it has to look nearly each of them up again.
+float RaceinfoFloat(uint32_t address) { return std::bit_cast<float>(MemoryInline::FlatRead32(address)); }
+
 // most karts stay in the same sector. leave transitions, forks and respawns to the game.
 bool UpdateInSector(const RaceUpdate& frame, uint32_t player) {
-    const uint32_t id = WideBytes::Read(player + 8);
+    using namespace MemoryInline;
+    const uint32_t id = MKW100_WideLoad(player, 8);
     if (!id || id >= frame.playerCount) return false;
-    const uint32_t flags = Memory::Read32(player + kPlayerStateFlags);
-    const uint32_t index = Memory::Read16(player + 0xA);
-    const float factor = Memory::ReadFloat32(player + 0x14);
+    const uint32_t flags = FlatRead32(player + kPlayerStateFlags);
+    const uint32_t index = FlatRead16(player + 0xA);
+    const float factor = RaceinfoFloat(player + 0x14);
     if ((flags & 3) != 1 || index >= frame.checkpointCount || !(factor >= 0)) return false;
-    const uint32_t cp = Memory::Read32(frame.checkpoints + 4 * index);
-    if (!cp || Memory::Read16(cp + 4) != 1) return false;
-    const uint32_t next = Memory::Read32(cp + 0x38);
+    const uint32_t cp = FlatRead32(frame.checkpoints + 4 * index);
+    if (!cp || FlatRead16(cp + 4) != 1) return false;
+    const uint32_t next = FlatRead32(cp + 0x38);
     if (!next) return false;
 
-    const uint32_t kart = Memory::Read32(frame.karts + 4 * id);
+    const uint32_t kart = FlatRead32(frame.karts + 4 * id);
     if (!kart) return false;
-    const uint32_t pointers = Memory::Read32(kart);
-    const uint32_t state = Memory::Read32(pointers + 4);
-    if (Memory::Read32(state + 4) & 0x10) return false;
-    const uint32_t body = Memory::Read32(pointers + 8);
-    const uint32_t holder = Memory::Read32(body + 0x90);
-    const uint32_t physics = Memory::Read32(holder + 4);
-    const float x = Memory::ReadFloat32(physics + 0x68);
-    const float z = Memory::ReadFloat32(physics + 0x70);
+    const uint32_t pointers = FlatRead32(kart);
+    const uint32_t state = FlatRead32(pointers + 4);
+    if (FlatRead32(state + 4) & 0x10) return false;
+    const uint32_t body = FlatRead32(pointers + 8);
+    const uint32_t holder = FlatRead32(body + 0x90);
+    const uint32_t physics = FlatRead32(holder + 4);
+    const float x = RaceinfoFloat(physics + 0x68);
+    const float z = RaceinfoFloat(physics + 0x70);
 
     // the two side tests and distance ratio from 80510d7c, before any search scratch is needed
-    const uint32_t start = Memory::Read32(cp);
-    const uint32_t end = Memory::Read32(next);
-    const float dx = x - Memory::ReadFloat32(start + 8);
-    const float dz = z - Memory::ReadFloat32(start + 0xC);
-    const float nx = x - Memory::ReadFloat32(end);
-    const float nz = z - Memory::ReadFloat32(end + 4);
-    if (Memory::ReadFloat32(cp + 0x3C) * nz < Memory::ReadFloat32(cp + 0x40) * nx ||
-        Memory::ReadFloat32(cp + 0x48) * dx < Memory::ReadFloat32(cp + 0x44) * dz) return false;
-    const float dirX = Memory::ReadFloat32(cp + 0x10);
-    const float dirZ = Memory::ReadFloat32(cp + 0x14);
+    const uint32_t start = FlatRead32(cp);
+    const uint32_t end = FlatRead32(next);
+    const float dx = x - RaceinfoFloat(start + 8);
+    const float dz = z - RaceinfoFloat(start + 0xC);
+    const float nx = x - RaceinfoFloat(end);
+    const float nz = z - RaceinfoFloat(end + 4);
+    if (RaceinfoFloat(cp + 0x3C) * nz < RaceinfoFloat(cp + 0x40) * nx ||
+        RaceinfoFloat(cp + 0x48) * dx < RaceinfoFloat(cp + 0x44) * dz) return false;
+    const float dirX = RaceinfoFloat(cp + 0x10);
+    const float dirZ = RaceinfoFloat(cp + 0x14);
     const float from = dirX * dx + dirZ * dz;
-    const float to = Memory::ReadFloat32(next + 0x10) * nx + Memory::ReadFloat32(next + 0x14) * nz;
+    const float to = RaceinfoFloat(next + 0x10) * nx + RaceinfoFloat(next + 0x14) * nz;
     const float ratio = from / (from - to);
     if (!(ratio > 0 && ratio < 1)) return false;
 
-    if (WideBytes::Read(player + kPlayerPosition) == 1)
-        Memory::Write32(player + 0x30, Memory::Read32(player + 0x30) + 1);
-    Memory::Write32(player + 0x2C, Memory::Read32(player + 0x2C) + 1);
-    const float lap = static_cast<int16_t>(Memory::Read16(player + kPlayerLap));
-    const float progress = std::min(lap + (Memory::ReadFloat32(player + 0x18) + factor * ratio), lap + 0.99999f);
-    Memory::WriteFloat32(player + kPlayerCompletion, progress);
-    if (progress > Memory::ReadFloat32(player + 0x10)) Memory::WriteFloat32(player + 0x10, progress);
+    if (MKW100_WideLoad(player, kPlayerPosition) == 1)
+        FlatWrite32(player + 0x30, FlatRead32(player + 0x30) + 1);
+    FlatWrite32(player + 0x2C, FlatRead32(player + 0x2C) + 1);
+    const float lap = static_cast<int16_t>(FlatRead16(player + kPlayerLap));
+    const float progress = std::min(lap + (RaceinfoFloat(player + 0x18) + factor * ratio), lap + 0.99999f);
+    FlatWriteFloat32Native(player + kPlayerCompletion, progress);
+    if (progress > RaceinfoFloat(player + 0x10)) FlatWriteFloat32Native(player + 0x10, progress);
     if (frame.checkDirection) {
-        const float fx = Memory::ReadFloat32(holder + 0xA4);
-        const float fz = Memory::ReadFloat32(holder + 0xC4);
+        const float fx = RaceinfoFloat(holder + 0xA4);
+        const float fz = RaceinfoFloat(holder + 0xC4);
         if (fx != 0 || fz != 0) {
             const bool wrongWay = dirX * fx + dirZ * fz <= -0.5f * std::sqrt(fx * fx + fz * fz);
             const uint32_t updated = wrongWay ? flags | 4u : flags & ~4u;
-            if (updated != flags) Memory::Write32(player + kPlayerStateFlags, updated);
+            if (updated != flags) FlatWrite32(player + kPlayerStateFlags, updated);
         }
     }
     return true;
@@ -363,8 +371,24 @@ bool UpdateInSector(const RaceUpdate& frame, uint32_t player) {
 }
 
 extern "C" void RaceinfoPlayer_Update_80535304(CpuContext* ctx) {
-    if (currentUpdate && currentUpdate->karts && UpdateInSector(*currentUpdate, ctx->gpr[3])) return;
-    MKW_GUEST_NEXT(80535304)(ctx);
+    if (!currentUpdate || !currentUpdate->karts) { MKW_GUEST_NEXT(80535304)(ctx); return; }
+    static PlacesAhead<12> ahead;
+    RaceUpdate& frame = *currentUpdate;
+    const uint32_t player = ctx->gpr[3], place = frame.place++;
+    ahead.Ask(place);
+    if (!UpdateInSector(frame, player)) MKW_GUEST_NEXT(80535304)(ctx);
+    ahead.Keep(place, [&](auto& reads) {
+        const uint32_t kart = Memory::Read32(frame.karts + 4 * WideBytes::Read(player + 8));
+        reads.AddNumber(player, 8);
+        reads.AddNumber(player, kPlayerPosition);
+        reads.Add(player, kPlayerStateFlags);
+        const uint32_t pointers = reads.Follow(kart, 0);
+        reads.Add(reads.Follow(pointers, 4), 4);
+        const uint32_t holder = reads.Follow(reads.Follow(pointers, 8), 0x90), physics = reads.Follow(holder, 4);
+        reads.Add(physics, 0x68, 12);
+        reads.Add(holder, 0xA4);
+        reads.Add(holder, 0xC4);
+    });
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80535304, RaceinfoPlayer_Update_80535304, "RaceinfoPlayer_Update_80535304");
 

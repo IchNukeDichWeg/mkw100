@@ -25,6 +25,7 @@
 #include "local_vs.h"
 #include "memory.h"
 #include "model_lists.h"
+#include "places_ahead.h"
 #include "runtime_log.h"
 #include "save_state.h"
 
@@ -190,6 +191,46 @@ bool FastRaceScene(uint32_t mgr) {
     return enabled && Memory::Read32(mgr) == 0x808B70B0 && LocalVs::LargeField();
 }
 
+// The game makes one more scene group (ScnGroupEx, two with the second screen buffer) for every model file that two or more
+// racers share (ScnMgr::CreateScnGroupEx 0x805638FC), to draw such models in one go. Only specially marked models move in
+// (0x80563A78), and none of the racers' were seen in one, so the groups are empty. Yet every step they went through each part of the update, and for each
+// picture ScnObjGatherExScnMdl::DrawLoop (0x80075BE0) read the model file's whole draw list to draw none of its models: 0.04 ms
+// a step with 12 kinds of racers, 1 ms with 307 (31.12.2026). An empty group's update only touches the group itself (its own
+// matrices, its own place on the draw list), so nothing misses it. MKW100_TEST_SKIP_EMPTY_GROUPS=0 is the game's own way.
+constexpr uint32_t kSharedGroupProc = 0x80076250;  // ScnGroupEx::G3dProc
+uint32_t gSharedGroups = 0, gSharedGroupsEmpty = 0;  // game thread only, for the log
+
+// group: a ScnGroupEx. Whether `task` does nothing for it that anybody sees.
+bool NothingInSharedGroup(uint32_t group, uint32_t task) {
+    using namespace MemoryInline;
+    static const bool enabled = [] {
+        const char* value = std::getenv("MKW100_TEST_SKIP_EMPTY_GROUPS");
+        return !value || std::strcmp(value, "0") != 0;
+    }();
+    if (!enabled || FlatRead32(group + 0xD4)) return false;  // +0xD4: a callback
+    switch (task) {
+    case 1: case 2: case 3: case 4: case 5: case 8: {  // the update, and joining the draw list
+        const bool empty = FlatRead32(group + 0xE4) == 0;
+        if (task == 1) {
+            ++gSharedGroups;
+            gSharedGroupsEmpty += empty;
+        }
+        return empty;
+    }
+    case 6: case 7:  // drawing, opaque and translucent: the models it collected for itself
+        return FlatRead32(FlatRead32(group + 0xE8) + 0x10 + 4 * (task - 6)) == 0;
+    default:  // joining or leaving another group
+        return false;
+    }
+}
+
+// Asks early for a ModelDirector up to +0x4C, the last field that the loops here read. They start anywhere in a cache line.
+void AskForDirector(uint32_t model) {
+#if defined(__clang__) || defined(__GNUC__)
+    for (const uint32_t at : {0u, 0x30u, 0x48u}) __builtin_prefetch(MKW_FLAT_GUEST_BASE + model + at);
+#endif
+}
+
 template <typename F>
 void ForEachDirector(uint32_t list, F visit) {
     const uint32_t next = Memory::Read16(list + 0xA) + 4;
@@ -197,13 +238,7 @@ void ForEachDirector(uint32_t list, F visit) {
     static thread_local std::vector<uint32_t> previous;
     size_t i = 0;
     for (uint32_t model = Memory::Read32(list); model; model = MemoryInline::FlatRead32(model + next)) {
-#if defined(__clang__) || defined(__GNUC__)
-        if (i + 24 < previous.size()) {
-            const uint32_t ahead = previous[i + 24];
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead);
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + ahead + next);
-        }
-#endif
+        if (i + 24 < previous.size()) AskForDirector(previous[i + 24]);
         if (i < previous.size()) previous[i] = model;
         else previous.push_back(model);
         ++i;
@@ -233,6 +268,26 @@ bool CameraZeroUnchanged(uint32_t model) {
         if ((MemoryInline::FlatRead32(object + 0xCC) & 0x70) != (hidden ? 0x70 : 0)) return false;
     }
     return true;
+}
+
+// Asks early for what CameraZeroUnchanged reads of the directors after models[i] (places_ahead.h). The whole scene was updated since they
+// were last looked at, so hardly any of it is in the cache: first a director, then its clip and its two copies, then the copies' objects.
+void AskForDirectors(const std::vector<uint32_t>& models, size_t i) {
+#if defined(__clang__) || defined(__GNUC__)
+    using MemoryInline::FlatRead32;
+    if (i + 24 < models.size()) AskForDirector(models[i + 24]);
+    if (i + 16 < models.size()) {
+        const uint32_t model = models[i + 16];
+        __builtin_prefetch(MKW_FLAT_GUEST_BASE + FlatRead32(model + 0x44) + 0x20);
+        for (uint32_t slot = 0x14; slot <= 0x18; slot += 4) __builtin_prefetch(MKW_FLAT_GUEST_BASE + FlatRead32(model + slot));
+    }
+    if (i + 8 < models.size()) {
+        for (uint32_t slot = 0x14; slot <= 0x18; slot += 4) {
+            const uint32_t copy = FlatRead32(models[i + 8] + slot);
+            if (copy != 0) __builtin_prefetch(MKW_FLAT_GUEST_BASE + FlatRead32(copy) + 0xCC);
+        }
+    }
+#endif
 }
 
 struct ScnCallFrame {
@@ -386,10 +441,25 @@ void DrawShadows(CpuContext* ctx, uint32_t listOffset, uint32_t base, float limi
 extern "C" void RaceHeap_ScnMdlG3dProc_80074770(CpuContext*);
 extern "C" void LightPool_SimpleG3dProc_800714b0(CpuContext*);
 
+// Once the draw list is sorted, ScnRoot::ZSort (0x8006FBC0) sends this task to every model too. It is for the groups that have a list of
+// their own to sort: each of the three kinds of models hands it on to ScnObj::DefG3dProc (0x8006E0B0), which does nothing with it. Going
+// to all of them for that was 0.27 ms a step at 1,024 racers (31.12.2026). MKW100_TEST_SKIP_SORTED_TASK=0 is the game's own way.
+constexpr uint32_t kSortedTask = 0x10004;
+constexpr uint32_t kOneShapeProc = 0x800768E0;  // ScnMdl1Mat1Shp::G3dProc
+
+static bool SkipSortedTask() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("MKW100_TEST_SKIP_SORTED_TASK");
+        return !value || std::strcmp(value, "0") != 0;
+    }();
+    return enabled;
+}
+
 extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
     using namespace MemoryInline;
     const uint32_t group = ctx->gpr[3], task = ctx->gpr[4];
-    if (!gFastRaceSceneTasks || (task - 1 >= 5 && task != 8) || FlatRead32(group + 0xD4) ||
+    const bool sorted = task == kSortedTask && SkipSortedTask();
+    if (!gFastRaceSceneTasks || (task - 1 >= 5 && task != 8 && !sorted) || FlatRead32(group + 0xD4) ||
         FlatRead32(group + 0xE4) < 16) {
         MKW_GUEST_NEXT(8006E6F0)(ctx);
         return;
@@ -428,19 +498,34 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
         }
     }
 
+    const bool matrices = (task == 1 || task == 4) && AsksAhead();
     for (uint32_t i = 0; i < FlatRead32(group + 0xE4); ++i) {
         const uint32_t children = FlatRead32(group + 0xDC);
 #if defined(__clang__) || defined(__GNUC__)
         if (i + 12 < FlatRead32(group + 0xE4)) {
             const uint32_t next = FlatRead32(children + 4 * (i + 12));
             __builtin_prefetch(MKW_FLAT_GUEST_BASE + next);
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0xCC);
-            __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0x110);
+            if (!sorted) {
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0xCC);
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0x110);
+            }
+            if (matrices) {  // the model's own
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0x40);
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + next + 0x80);
+            }
+        }
+        if (matrices && i + 6 < FlatRead32(group + 0xE4)) {
+            const uint32_t next = FlatRead32(children + 4 * (i + 6));
+            if (!(FlatRead32(next + 0xCC) & (1u << (task - 1)))) {  // not skipped below: its bones' matrices, and what is known of them
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + FlatRead32(next + 0xEC));
+                __builtin_prefetch(MKW_FLAT_GUEST_BASE + FlatRead32(next + 0xF0));
+            }
         }
 #endif
         const uint32_t object = FlatRead32(children + 4 * i);
         const uint32_t proc = FlatRead32(FlatRead32(object) + 0xC);
         const bool simple = proc == 0x800714B0;
+        if (sorted && (simple || proc == 0x80074770 || proc == kOneShapeProc)) continue;
         if (simple || proc == 0x80074770) {
             const uint32_t flags = FlatRead32(object + 0xCC);
             if (flags & (1u << (task - 1))) continue;
@@ -456,6 +541,8 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
             if (task == 8 && !(FlatRead32(object + 0x124) | FlatRead32(object + 0x128) |
                 FlatRead32(object + 0x12C) | FlatRead32(object + 0x130) | FlatRead32(object + 0x134)) &&
                 (simple || !FlatRead32(object + 0x138))) continue;
+        } else if (proc == kSharedGroupProc && NothingInSharedGroup(object, task)) {
+            continue;
         }
         ctx->lr = ret;
         ctx->gpr[3] = object;
@@ -469,6 +556,13 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
     if (frustum) FlatWrite32(ctx->gpr[13] - 0x6AA0, frustum);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8006E6F0, ScnGroup_DefG3dProc_8006e6f0, "ScnGroup_DefG3dProc_8006e6f0");
+
+// The same groups from the draw list, and from a group with few children (which the game's own loop goes through).
+extern "C" void ScnGroupEx_G3dProc_80076250(CpuContext* ctx) {
+    if (LocalVs::LargeField() && NothingInSharedGroup(ctx->gpr[3], ctx->gpr[4])) return;
+    MKW_GUEST_NEXT(80076250)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80076250, ScnGroupEx_G3dProc_80076250, "ScnGroupEx_G3dProc_80076250");
 
 extern "C" void ShadowModels_Draw_805b8e70(CpuContext* ctx) {
     if (const float limit = FarCpu::ShadowsLimit(); limit > 0.0f || LocalVs::LargeField()) DrawShadows(ctx, 0x14, 0x805B8E70, limit);
@@ -563,9 +657,11 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     const uint32_t camera = MemoryInline::FlatRead32(MemoryInline::FlatRead32(0x809C1870));
     frame.Call(MemoryInline::FlatRead32(MemoryInline::FlatRead32(mgr) + 0x3C), 0x80562A54, mgr, camera);
     const uint32_t screen = MemoryInline::FlatRead32(camera + 0x68);
-    for (const uint32_t model : visible) {
-        if (screen == 0 && CameraZeroUnchanged(model)) continue;
-        frame.Call(0x8055D554, 0x80562A80, model, screen);
+    const bool ask = AsksAhead();
+    for (size_t i = 0; i < visible.size(); ++i) {
+        if (ask) AskForDirectors(visible, i);
+        if (screen == 0 && CameraZeroUnchanged(visible[i])) continue;
+        frame.Call(0x8055D554, 0x80562A80, visible[i], screen);
     }
     ForEachDirector(mgr + 0x64, [&](uint32_t model) { frame.Call(0x8055CC0C, 0x80562AAC, model, screen); });
     frame.Call(0x8023CE28, 0x80562ACC, renderer);
@@ -577,6 +673,11 @@ extern "C" void ScnMgr_UpdateScnRoot_80562888(CpuContext* ctx) {
     }
     frame.Call(0x8023CA88, 0x80562B0C, renderer);
     frame.Call(0x8023CAA0, 0x80562B14, renderer);
+    static bool loggedShared = false;
+    if (!loggedShared && gSharedGroups != 0) {
+        RT_LOGF("scene", "groups for shared models: updated %u, of them empty and skipped %u\n", gSharedGroups, gSharedGroupsEmpty);
+        loggedShared = true;
+    }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80562888, ScnMgr_UpdateScnRoot_80562888, "ScnMgr_UpdateScnRoot_80562888");
 

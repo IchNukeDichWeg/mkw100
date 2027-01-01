@@ -35,6 +35,7 @@ Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay
 - **Fixed: a recorded team race ended without the team averages.** The list went up to 1st place and the video stopped there. It now stays on for the page with the average of every team, about five seconds.
 - **Fixed: continuing the same saved race a second time replaced the finished video of the first time.** The second one gets a name of its own now, "... (whole race) (2).mp4".
 - **Fixed: after a new install, the first race from Start-Race.cmd or Continue-Race.cmd was already going on** behind the black "Compiling shaders" screen, for more than a minute. It waits until the screen is gone now, and so does the title.
+- **Fixed: on a new installation, the very first start with Start-Race.cmd ended in the title screen** instead of the race, because the game makes its save file first. (Found by IchNukeDichWeg)
 - **103 more shaders are prepared at the first start**, most of them for the award ceremony. Without them, parts of its scenery and some cups' trophies could show up late the first time.
 - **The text while the game prepares its shaders is big enough to read.**
 - **Start places come out the same on Windows and Mac** in the biggest races too. (By IchNukeDichWeg)

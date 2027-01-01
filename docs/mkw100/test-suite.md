@@ -9,8 +9,8 @@ python scripts/mkw100/run_tests.py quick
 
 | Round | For | Time on a laptop with 8 cores |
 |---|---|---|
-| `quick` | every change | about QUICKTIME |
-| `full` | a release, overnight | about FULLTIME |
+| `quick` | every change | 10 minutes |
+| `full` | a release, overnight | a night (not measured yet) |
 
 `--list` shows every case, `--only lap-100 online-settings` runs just those, `--only lap-1000-*` all that begin like that.
 
@@ -19,8 +19,14 @@ python scripts/mkw100/run_tests.py quick
 - **A built game.** By default the folder `play` of the checkout, on a Mac `build-macos`. Another one: `--game <folder>`. If you give only the program
   (`--game some.exe`), `--files <play folder>` names the folder with the files that belong next to it.
 - **The files of your own disc.** It takes the folder that the game's own settings name, or `--data <folder>`. Nothing of them is in the repository.
+- **Memory:** two games run side by side. With less than 12 GB it is one at a time, or as you say with `--jobs`.
 - **Optional:** `--rr`, `--if`, `--rr-if` for Retro Rewind, Item Fever, and both together. Without them their cases are *skipped*, which the
   report says.
+
+For the case that installs everything anew (only in `full`, Windows, a quarter of an hour): `--install-root <WiiCompiled folder>` and `--if-pack <Item Fever download>`.
+It installs the last commit, not changes you have not committed.
+
+The suite waits while another copy of the game is running. `--beside-others` starts anyway.
 
 Your settings, saves, videos and the play folder are only read. Everything happens in copies in `build-tests/`, which you can delete at any time.
 The game gets the suite's own settings, always the same ones, because settings can change a race with more than 12 racers.

@@ -971,6 +971,16 @@ Two runs of the same case differ by up to 3%, so main and 1.1.0 are level at 255
 measured. Item rain makes a race of 255 about 30% slower and one of 504 about 15%; with 100 this laptop still has time to spare, so that row
 says nothing about the cost there. Always solid instead of Drive through (Crowds) costs about 5% at 1,024.
 
+Different characters and vehicles (01.01.2027, 1.2.1, the same laptop, Luigi Circuit, real grid, every picture drawn, the same held view in
+every run). "Varied characters, karts and bikes" off is 24 kinds, one vehicle for each character:
+
+| Racers | | Up to 288 kinds | 24 kinds |
+|---|---|---|---|
+| 250 | countdown | 79.7 | 97.3 |
+| 250 | after GO | 77.9 | 106.4 |
+| 1,024 | countdown | 68.5 | 77.8 |
+| 1,024 | after GO | 66.3 | 74.0 |
+
 ## Known limits and open points
 
 - Racer 255 is the game's "none" (0xFF) and stays a plain byte, so it can read as "no racer"

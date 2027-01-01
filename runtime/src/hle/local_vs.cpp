@@ -140,19 +140,25 @@ std::mutex standingsMutex;
 std::vector<Entry> standings;
 MKW_SAVE_STATE(seriesCount, standings);
 constexpr std::array<uint32_t,24> weights{{1,0,2,2,0,0,0,1,0,2,1,2,0,0,0,1,1,1,1,2,1,2,2,2}};
-// CPU characters and vehicles of the current menu series (racers 12+, and all CPUs with the varied
-// roster): dealt at random when a series starts and kept for its races, so every series brings a
-// new field. Characters come from a shuffled set of all 24, each once before any repeats; a vehicle
-// is one of the 12 of the character's weight class. Direct-boot races (tests) never come here and
-// keep their fixed roster. seriesId counts the deals (0: none yet), for rr_skins.cpp.
+// CPU characters and vehicles of the current menu series (all CPUs, but those of a field of up to 12
+// that is not varied keep the game's own): dealt at random when a series starts and kept for its
+// races, so every series brings a new field. Characters come from a shuffled set of all 24, each once
+// before any repeats; a vehicle is one of the 12 of the character's weight class. With "Varied
+// characters, karts and bikes" off (F10) a character has the same vehicle every time it repeats: 24
+// kinds at most instead of 288, and fewer kinds are faster to draw. Direct-boot races (tests) never
+// come here and keep their fixed roster. seriesId counts the deals (0: none yet), for rr_skins.cpp.
 std::array<uint8_t, PlayerSlots::kMaxPlayers> seriesCharacter{};
 std::array<uint8_t, PlayerSlots::kMaxPlayers> seriesVehicle{};
 std::atomic<uint32_t> seriesId{0};
 bool seriesRivals = false;  // the player chose who they are (rivals.h): counts for racers 2-12 too
+bool seriesAll = true;      // racers 2-12 have the series' deal too, also after a knockout left only them
 // firstCpu, racers: the slots of the series' computer racers.
 void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
     std::mt19937 random(uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) ^ (seriesId.load() * 0x9E3779B9u));
-    std::array<uint8_t, 24> bag{};
+    std::array<uint8_t, 24> bag{}, own{};
+    for (uint8_t& vehicle : own) vehicle = uint8_t(random() % 12);
+    const bool varied = diversity.load();
+    seriesAll = varied || racers > 12;
     uint32_t left = 0;
     for (uint32_t i = 0; i < seriesCharacter.size(); ++i) {
         if (left == 0) {
@@ -161,7 +167,7 @@ void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
             left = uint32_t(bag.size());
         }
         seriesCharacter[i] = bag[--left];
-        seriesVehicle[i] = uint8_t(random() % 12);
+        seriesVehicle[i] = varied ? uint8_t(random() % 12) : own[seriesCharacter[i]];
     }
     const std::vector<Rivals::Pick> rivals = Rivals::DealForMenuRace(racers > firstCpu ? racers - firstCpu : 0, uint32_t(random()), LocalVs::PlayerCharacters(), firstCpu);
     seriesRivals = !rivals.empty();
@@ -1133,16 +1139,21 @@ void PrepareRace(uint32_t rd) {
         if (!rosterDealtInPreview || preview) DealSeriesRoster(locals, seriesCount);
         rosterDealtInPreview = preview;
     }
+    std::array<bool, 24 * 36> kinds{};  // for the log: how many different racers there are to draw
     for (uint32_t i=0;i<PlayerSlots::Capacity();++i) {
         const uint32_t p=Player(menu,i);
         Memory::Write32(p+0x10, i>=seriesCount ? 5 : i==0 ? firstType : i<locals ? Memory::Read32(p+0x10) : 1);
-        if (i>=locals && i<seriesCount && (diversity.load() || seriesRivals || i>=12)) {
+        if (i>=locals && i<seriesCount && (seriesAll || seriesRivals || i>=12)) {
             // The series' deal (DealSeriesRoster); any vehicle of the character's weight, battles
             // too: a vehicle without team-coloured archives loads its normal one there
             // (LocalVs_BattleKartArchive below).
             const uint32_t character=seriesCharacter[i];
             const uint32_t vehicle = weights[character]+3*seriesVehicle[i];
             Memory::Write32(p+0xC,character); Memory::Write32(p+8,vehicle);
+        }
+        if (i<seriesCount) {
+            const uint32_t character=Memory::Read32(p+0xC), vehicle=Memory::Read32(p+8);
+            if (character<24 && vehicle<36) kinds[character*36+vehicle]=true;
         }
         if (first) {
             Memory::Write16(p+0xD8,0); Memory::Write16(p+0xDA,0);
@@ -1193,9 +1204,9 @@ void PrepareRace(uint32_t rd) {
         }
         RT_LOGF("local-vs", "team vs: red %u blue %u\n", size[0], size[1]);
     }
-    RT_LOGF("local-vs", "menu race: course=0x%02X racers=%u raceNumber=%u humanCharacter=%u series=%u\n",
+    RT_LOGF("local-vs", "menu race: course=0x%02X racers=%u raceNumber=%u humanCharacter=%u series=%u kinds=%u\n",
             Memory::Read32(menu+0xB48),seriesCount,Memory::Read8(menu+0xB6C),Memory::Read32(Player(menu,0)+0xC),
-            seriesId.load());
+            seriesId.load(),unsigned(std::count(kinds.begin(),kinds.end(),true)));
 }
 }
 

@@ -879,8 +879,10 @@ uint32_t NetplayHolderOf(uint32_t raceinfo, uint32_t slot) {
     if (!NetplayGuestRam(players)) return 0;
     const uint32_t player = Memory::Read32(players + slot * 4);
     if (!NetplayGuestRam(player)) return 0;
+    // Not NetplayGuestRam: from racer 12 on the holder lies in the overflow windows (guest_abi/array_overflow.h), outside the
+    // game's own memory. Until 1.2.1 they got no input there: the 13th person of a room and everyone after stood still.
     const uint32_t holder = Memory::Read32(player + kNetplayPlayerHolder);
-    return NetplayGuestRam(holder) ? holder : 0;
+    return holder != 0 && Memory::Contains(holder + kNetplayHolderState, kNetplayHolderPrevState + kNetplayStateBytes - kNetplayHolderState) ? holder : 0;
 }
 
 // The human whose racer's input holder is `holder`, or UINT32_MAX.

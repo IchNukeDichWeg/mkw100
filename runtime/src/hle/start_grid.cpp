@@ -30,6 +30,7 @@
 #include "memory.h"
 #include "boot_race.h"
 #include "hle/chaos.h"
+#include "hle/netplay.h"
 
 #include <array>
 #include <algorithm>
@@ -1691,7 +1692,7 @@ std::vector<Place> AcrossRoad(CpuContext* ctx, uint32_t rows, uint32_t across, s
 // slots with that place, so a test's camera starts inside the field. --race-start=<place> does the same.
 uint32_t PlaceOf(uint32_t place, uint32_t racers) {
     static const uint32_t testPlace = [] { const char* t = std::getenv("MKW100_TEST_START_PLACE"); return t ? uint32_t(std::atoi(t)) : BootRace::StartPlace(); }();
-    if (testPlace == 0 || testPlace >= racers) return place;
+    if (testPlace == 0 || testPlace >= racers || Netplay::Active()) return place;  // online only this game would have it
     return place == racers ? testPlace : place == testPlace ? racers : place;
 }
 

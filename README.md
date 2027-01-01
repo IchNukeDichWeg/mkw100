@@ -25,7 +25,7 @@ How fast 1,000 racers run in each version:
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/mkw100/pictures/speed-by-version-dark.svg">
-<img src="docs/mkw100/pictures/speed-by-version-light.svg" width="660" alt="FPS with about 1,000 racers on a Ryzen 7 PRO 6850U laptop: 13 in version 1.1.0, 41 in 1.2.0 and 56 in 1.2.1. Full speed is 60.">
+<img src="docs/mkw100/pictures/speed-by-version-light.svg" width="660" alt="FPS with about 1,000 racers, measured without the limit of 60. Apple M5 Pro: 100 in version 1.2.0 and 152 in 1.2.1. Ryzen 7 PRO 6850U laptop: 13 in 1.1.0, 41 in 1.2.0 and 56 in 1.2.1. Full speed is 60.">
 </picture>
 
 ## What it does

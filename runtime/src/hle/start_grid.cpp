@@ -342,6 +342,27 @@ constexpr uint32_t kGridOffRoad = 7u << 0x02;
 constexpr float kGridColumnTop = 800.0f, kGridColumnBottom = 3000.0f, kGridColumnStep = 150.0f;
 constexpr float kGridProbeRadius = 150.0f;
 
+// The sea of GCN Peach Beach goes up and down (Psea, 20 s), the only race course with one. A kart whose lowest wheel is more than 260
+// units under it is out of the course (Kart::Movement::UpdateFromPseaVenice, 0x8058677C), which no collision shows: of 2,500 racers
+// 100 were off the road at GO and 108 put back, on the beach that is dry only at low tide (1.1.2027).
+// The least height for a place there, at the highest tide; false without a sea. The floors found can be kGridProbeRadius too high.
+constexpr uint32_t kGridObjectsMgr = 0x809C4330, kGridObjectsSea = 0x50;
+constexpr uint32_t kSeaLevelPart = 0xC0, kSeaRise = 0xC8;  // Psea: the part its own height follows, how far it goes up and down
+constexpr uint32_t kSeaPartMiddle = 0xB0, kSeaAbovePart = 0x808D8220;  // f32 9590.4: Psea::Update (0x8082C634) adds it to the part's height
+constexpr float kSeaDeep = 260.0f;
+
+bool LowestGround(float& lowest) {
+    const auto ram = [](uint32_t at) { return at >= 0x80000000u && at < 0xA0000000u; };
+    const uint32_t objects = Memory::Read32(kGridObjectsMgr), sea = ram(objects) ? Memory::Read32(objects + kGridObjectsSea) : 0;
+    const uint32_t part = ram(sea) ? Memory::Read32(sea + kSeaLevelPart) : 0;
+    if (!ram(part)) return false;
+    const float middle = Memory::ReadFloat32(part + kSeaPartMiddle) + Memory::ReadFloat32(kSeaAbovePart);
+    const float rise = std::fabs(Memory::ReadFloat32(sea + kSeaRise));
+    lowest = middle + rise - kSeaDeep + kGridProbeRadius;
+    RT_LOGF("start-grid", "the sea here is at %.0f, up and down %.0f: no places below %.0f\n", middle, rise, lowest);
+    return true;
+}
+
 bool Touches(CpuContext* ctx, float x, float y, float z, uint32_t types, float radius = kGridProbeRadius) {
     const uint32_t course = Memory::Read32(kGridCourseColl);
     if (course == 0) return false;
@@ -651,7 +672,9 @@ void RoadRows::Lay(uint32_t karts, float maxWalk) {
     const uint32_t holders = Memory::Read32(section);
     auto pointAt = [&](uint32_t i) { return ReadVec(Memory::Read32(Memory::Read32(holders + 4*i)+4)); };
     auto previous = [&](uint32_t i) { return Previous(i); };
-    auto offRoad = [&](float x, float y, float z) { return roadOnly && Touches(ctx, x, y, z, kGridOffRoad); };
+    float lowest = 0;
+    const bool sea = LowestGround(lowest);
+    auto offRoad = [&](float x, float y, float z) { return (sea && y < lowest) || (roadOnly && Touches(ctx, x, y, z, kGridOffRoad)); };
     static const bool noRunUp = std::getenv("MKW100_TEST_START_NO_RUN_UP") != nullptr;  // to compare
     const TakenGround taken(road == 0 ? std::vector<RoadSlot>() : slots, kGridTaken * squeeze);
     float progress = progressThere, progressAt = walked;  // the game's at the last row, and where that was

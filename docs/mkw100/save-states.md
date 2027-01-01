@@ -12,7 +12,7 @@ For offline races on Windows and on Macs with Apple silicon. Two kinds:
 
 ## On disk
 
-`Continue-Race.cmd` goes on from the newest saved race. `Continue-Race.cmd -File "<file>"` takes another one. The game first sets the race up
+`Continue-Race.cmd` goes on from the newest saved race. `.\Continue-Race.cmd -File "<file>"` takes another one. The game first sets the race up
 as it did the first time, which takes as long as then, and then goes on from the saved moment.
 
 - **Only the build of the game that saved a race can go on with it.** After an update the game says so and does nothing to the file. Finish a

@@ -9,15 +9,15 @@ game plays. Everything here is off unless you ask for it.
 or the computer), the other racers and their looks, the camera, recording, and the chaos options below. "Copy as command" gives the same race as one line:
 
 ```
-Start-Race.cmd -Track "Rainbow Road" -Character "Dry Bowser" -Vehicle "Piranha Prowler" -Racers 1024 -Driver computer -Record
-Start-Race.cmd -Racers 1024 -Chaos "size:50,cc:400"
-Start-Race.cmd -Racers 255 -GiveMe bulletfirst -FromLap 1
-Start-Race.cmd -Racers 255 -Laps 12 -Chaos "knockout:30" -Camera tv -Driver computer
-Start-Race.cmd -Racers 1024 -Chaos "size:300" -Save Giants
-Start-Race.cmd -Setup Giants
-Start-Race.cmd -Racers 1000 -Rivals "500 Bowser on Bowser Bike, 500 Wario on Wario Bike"
-Start-Race.cmd -Surprise
-Start-Race.cmd -List
+.\Start-Race.cmd -Track "Rainbow Road" -Character "Dry Bowser" -Vehicle "Piranha Prowler" -Racers 1024 -Driver computer -Record
+.\Start-Race.cmd -Racers 1024 -Chaos "size:50,cc:400"
+.\Start-Race.cmd -Racers 255 -GiveMe bulletfirst -FromLap 1
+.\Start-Race.cmd -Racers 255 -Laps 12 -Chaos "knockout:30" -Camera tv -Driver computer
+.\Start-Race.cmd -Racers 1024 -Chaos "size:300" -Save Giants
+.\Start-Race.cmd -Setup Giants
+.\Start-Race.cmd -Racers 1000 -Rivals "500 Bowser on Bowser Bike, 500 Wario on Wario Bike"
+.\Start-Race.cmd -Surprise
+.\Start-Race.cmd -List
 ```
 
 Names may be shortened as long as one entry fits. `-List` shows every track, character, vehicle and chaos option. `-Start` is a place, `first`

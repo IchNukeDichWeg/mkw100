@@ -59,6 +59,17 @@ the transport, room setup and test harness built here.
     same (effects only). Until 1.2.1 the mark +0x69 was cleared instead, taken for an ink flag. It is
     the mark of the put-back, and every computer racer lost it, offline too: the fire of its fall
     burned on for the rest of the race.
+  - The Blooper's clock (01.01.2027, `blooper_places.cpp`): `Item::GessoMgr::Update` stops it once
+    racers 0 to 11 had their turn and no screen of its own shows ink. Racers from number 12 on whose
+    turn comes later are then never inked, and until it stops, another Blooper does nothing. Who has a
+    screen is another racer in every game, so the races came apart (a room of 16 or 20 with the second
+    game's racer ahead of slot 0's Blooper, at race frame 2098 and 2122). Online the clock runs 215
+    frames in every game now. `MKW100_TEST_BLOOPER=1` logs it, `MKW100_TEST_BLOOPER_CLOCK=0` is the
+    game's own. Offline it is still the game's own: with the player not inked, some racers from
+    number 12 on are left out.
+  - Input from slot 12 on (01.01.2027, `NetplayHolderOf`): these racers' input holders lie in the
+    overflow windows, outside the game's memory. Since 22.12.2026 a check refused them, so the
+    people there got no input at all and their karts stopped after the start.
   - `Kart::Link::IsCPU` reports them as not CPU for its Kart callers only (return address
     0x80570000-0x805A0000: Kart::Move 0x8057A8B4, where a CPU's boost speed factor jumps to its
     target and a human's ramps up; 0x8057B9BC, 0x80587D68, Kart::Status 0x805959D4, 0x80597A88).

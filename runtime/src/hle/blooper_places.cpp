@@ -13,6 +13,11 @@
 // The ink reaches the karts in Item::GessoMgr::Update (0x807A92B0): a few frames after the Blooper's start, another number for
 // each racer, it calls Kart::Movement::ApplyInk and clears the strength. That loop ends at racer 11, so all others were marked and
 // never inked. BlooperInkRest does it for them, right after Item::Manager::Update.
+//
+// Online (01.01.2027) the Blooper's clock (+8) must not ask whose screen is inked. The game stops it once racers 0 to 11 had
+// their turn and no screen of its own shows ink; racers from number 12 on whose turn comes later are then never inked, and while it
+// runs, another Blooper does nothing. A player's own racer has a camera only in its own game: with a friend ahead of whoever used the
+// Blooper, the friend's game inked racers the others left alone, and the races came apart. So every game online keeps it equally long.
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
@@ -22,9 +27,12 @@
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
 #include "guest_abi/wide_bytes.h"
+#include "hle/netplay.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 
 namespace {
 
@@ -168,3 +176,65 @@ uint32_t BlooperTimer() {
     const uint32_t mgr = Memory::Read32(kGessoManager);
     return mgr == 0 ? 0 : Memory::Read32(mgr + 8);
 }
+
+namespace {
+
+// Item::GessoScreen: what it does (0 waits, 1 ink, 2 fades early, 3 nothing) and the racer whose ink it shows, 12 for nobody.
+constexpr uint32_t kScreenDoes = 0, kScreenRacer = 0xE, kScreenNobody = 12, kScreenDone = 3;
+// Frames from the ink on until the next Blooper may start. The last racer's turn comes after 33, and its ink stays 177 on a screen.
+constexpr uint32_t kOnlineClock = 215;
+
+// The screen's racer is also an index into twelve delays and twelve item players, and 12 is nobody: an own racer from number 12 on
+// stands there as the one of the first twelve with its delay. Only the picture's place (UpdateModel) needs the racer itself.
+uint32_t OwnStandIn() { return Netplay::LocalSlot() % ArrayOverflow::kInlineSlots; }
+
+// Tests: MKW100_TEST_BLOOPER=1 says who used a Blooper, whose ink the screen shows and when the game stops its clock.
+// MKW100_TEST_BLOOPER_CLOCK=0 leaves clock and screen as the game has them (until 1.2.1).
+bool TestLog() {
+    static const bool log = std::getenv("MKW100_TEST_BLOOPER") != nullptr;
+    return log;
+}
+bool OwnClock() {
+    static const bool own = [] { const char* e = std::getenv("MKW100_TEST_BLOOPER_CLOCK"); return !e || std::atoi(e) != 0; }();
+    return own && Netplay::Active();
+}
+
+} // namespace
+
+// Online, after ApplyBlooper: this game's one screen shows its own racer's ink, whatever its number and place, and nobody else's.
+void BlooperOwnScreen(CpuContext* ctx, uint32_t mgr) {
+    if (!Netplay::Active() || mgr == 0 || Memory::Read32(mgr) == 0) return;
+    const uint32_t screen = Memory::Read32(mgr + 0x44), own = Netplay::LocalSlot();
+    const bool inked = Memory::Read32(InkAddress(mgr, own)) != 0;
+    if (TestLog()) {
+        RT_LOGF("blooper", "used by racer %u; own racer %u %s, screen had racer %u doing %u\n", Memory::Read16(mgr + 4), own,
+                inked ? "inked" : "not inked", Memory::Read16(screen + kScreenRacer), Memory::Read32(screen + kScreenDoes));
+    }
+    if (!OwnClock()) return;
+    if (inked) {
+        PointScreen(ctx, mgr, own);
+        Memory::Write32(screen + kScreenDoes, 0);
+    }
+    Memory::Write16(screen + kScreenRacer, static_cast<uint16_t>(inked ? OwnStandIn() : kScreenNobody));
+    if (!inked) Memory::Write32(screen + kScreenDoes, kScreenDone);
+}
+
+// Item::GessoScreen::UpdateModel(screen)
+extern "C" void GessoScreen_UpdateModel_807a8750(CpuContext* ctx) {
+    const uint32_t screen = ctx->gpr[3], own = OwnClock() ? Netplay::LocalSlot() : 0;
+    const bool standIn = own >= ArrayOverflow::kInlineSlots && Memory::Read16(screen + kScreenRacer) == OwnStandIn();
+    if (standIn) Memory::Write16(screen + kScreenRacer, static_cast<uint16_t>(own));
+    MKW_GUEST_NEXT(807A8750)(ctx);
+    if (standIn) Memory::Write16(screen + kScreenRacer, static_cast<uint16_t>(OwnStandIn()));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807A8750, GessoScreen_UpdateModel_807a8750, "GessoScreen_UpdateModel_807a8750");
+
+// Item::GessoMgr::Update(mgr)
+extern "C" void GessoMgr_Update_807a92b0(CpuContext* ctx) {
+    const uint32_t mgr = ctx->gpr[3], clock = Memory::Read32(mgr + 8), start = Memory::Read32(mgr + 0xC);
+    MKW_GUEST_NEXT(807A92B0)(ctx);
+    if (!Netplay::Active() || static_cast<int32_t>(clock) <= 0 || clock < start) return;  // none, or still on its way: the same everywhere
+    if (TestLog() && Memory::Read32(mgr + 8) == 0) RT_LOGF("blooper", "the game stops its clock %u frames after the ink\n", clock - start);
+    if (OwnClock()) Memory::Write32(mgr + 8, clock - start + 1 < kOnlineClock ? clock + 1 : 0);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807A92B0, GessoMgr_Update_807a92b0, "GessoMgr_Update_807a92b0");

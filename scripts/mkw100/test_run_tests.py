@@ -24,8 +24,10 @@ import os, sys, time
 from pathlib import Path
 starts = Path(os.environ["FAKE_COUNT"]); n = int(starts.read_text()) + 1 if starts.exists() else 1; starts.write_text(str(n))
 players = int(next((a.split("=")[1] for a in sys.argv if a.startswith("--race-players=")), 12))
-nand = Path("UserData/NAND/title/rksys.dat"); nand.parent.mkdir(parents=True, exist_ok=True); nand.write_text("save")
 what = os.environ.get("FAKE", "")
+nand = Path("UserData/NAND/title/rksys.dat"); nand.parent.mkdir(parents=True, exist_ok=True)
+if Path("ItemFever.exe").exists() or Path("ItemFever").is_file(): nand.with_name("other.dat").write_text("save")  # as the real one
+else: nand.write_text("save")
 print("[runtime-config]", Path("UserData/Config.toml").resolve(), "loaded", flush=True)
 if "MKW100_TEST_FRAME_LIMIT" in os.environ and os.environ["MKW100_TEST_FRAME_LIMIT"] == "60":
     print("[race-oracle] FAIL: no finish after 60 frames, stage 2"); sys.exit(2)
@@ -71,9 +73,14 @@ class SuiteTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def go(self, *cases, values=None, jobs=1, patience="1"):
+    def go(self, *cases, values=None, jobs=1, patience="1", games=("base",)):
         options = run_tests.options_of(["--work", str(self.root / "work"), "--patience", patience])
-        builds = {"base": run_tests.find_build("base", self.root / "play", None, self.root / "DATA")}
+        builds = {}
+        for kind in games:
+            play = self.root / ("play" if kind == "base" else f"play-{kind}")
+            play.mkdir(exist_ok=True)
+            (play / (run_tests.PROGRAMS[kind][0] + self.program.suffix)).write_text("program"), (play / "dsp_coef.bin").write_text("x")
+            builds[kind] = run_tests.find_build(kind, play, None, self.root / "DATA")
         out = self.root / "work" / "runs" / str(time.monotonic_ns())
         out.mkdir(parents=True)
         suite = run_tests.Suite(options, builds, {"good": {"all": {"race 1": GOOD}}} if values is None else values, out)
@@ -241,6 +248,14 @@ class SuiteTest(unittest.TestCase):
         (a,), text = self.go({"name": "a", "game": "rr"})
         self.assertEqual(a.verdict.status, kinds.SKIPPED)
         self.assertIn("no build of Retro Rewind given (--rr)", text)
+
+    def test_save_of_a_game_that_makes_none(self):
+        results, _ = self.go({"name": "a", "game": "if"}, {"name": "b", "game": "if"}, games=("if",))
+        self.assertEqual({(r.verdict.status, r.verdict.why) for r in results}, {(kinds.SKIPPED, kinds.NO_SAVE)})
+        self.assertEqual((self.root / "starts").read_text(), "1")
+        (a,), _ = self.go({"name": "a", "game": "if"}, games=("if", "base"))
+        self.assertEqual(a.verdict.status, kinds.PASSED)
+        self.assertTrue((self.root / "work" / "save" / "title" / "rksys.dat").is_file())
 
     def test_two_at_once_in_folders_of_their_own(self):
         results, _ = self.go(*[{"name": f"c{i}", "env": {"FAKE": "late"}} for i in range(4)], jobs=2)

@@ -28,6 +28,9 @@ It installs the last commit, not changes you have not committed.
 
 The suite waits while another copy of the game is running. `--beside-others` starts anyway.
 
+The suite starts from a save of its own, which the normal game makes in the first round. Item Fever makes none: for a first round of only `--if`, give `--game`
+as well, or a save with `--save`.
+
 Your settings, saves, videos and the play folder are only read. Everything happens in copies in `build-tests/`, which you can delete at any time.
 The game gets the suite's own settings, always the same ones, because settings can change a race with more than 12 racers.
 

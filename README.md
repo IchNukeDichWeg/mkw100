@@ -59,20 +59,21 @@ Character skin packs that install into the Retro Rewind folder, such as **Charac
 
 Step by step for a new PC: [INSTALL.md](INSTALL.md).
 
-You need two things first:
+You need **WiiCompiled** first, installed and run once with the full build kit: the folder with `Base`, `Toolkit`, `BuildWorkspace` (including `Assets` with the clean PAL `main.dol`/`StaticR.rel`, and `Dependencies`) and `GameAssets\DATA`. A copy that only has the executable is not enough.
 
-1. **WiiCompiled**, installed and run once with the full build kit: the folder with `Base`, `Toolkit`, `BuildWorkspace` (including `Assets` with the clean PAL `main.dol`/`StaticR.rel`, and `Dependencies`) and `GameAssets\DATA`. A copy that only has the executable is not enough.
-2. **Git**. In PowerShell: `winget install Git.Git`, then open a new PowerShell.
+### The easy way: one file
 
-Then download MKW100 into any folder (spaces in the path are fine):
+Download **MKW100-Setup.exe** from [the newest release](https://github.com/vinichenzo279-wq/mkw100/releases/latest) and double-click it (Windows; for a Mac see [INSTALL.md](INSTALL.md#installing-on-a-mac)). It asks where MKW100 should go, gets it and opens its window. Windows warns about the file, because it has no paid signature: **More info**, then **Run anyway**. There is no game in it; MKW100 is still built on your PC from your own files.
+
+Or get the folder yourself, with **Git** (`winget install Git.Git`, then a new PowerShell), and double-click **MKW100.cmd** in it. Spaces in the path are fine:
 
 ```
 git clone --recurse-submodules https://github.com/vinichenzo279-wq/mkw100
 ```
 
-### The easy way: MKW100.cmd
+You have 1.2.0 or 1.2.1, and there is no MKW100.cmd? Double-click **Update-MKW100.cmd** once, then it is there. With 1.1.0 or older see [Updating by hand](INSTALL.md#updating-by-hand).
 
-Double-click **MKW100.cmd** in that folder (Windows; for a Mac see [INSTALL.md](INSTALL.md#installing-on-a-mac)). You have 1.2.0 or 1.2.1, and there is no MKW100.cmd? Double-click **Update-MKW100.cmd** once, then it is there. With 1.1.0 or older see [Updating by hand](INSTALL.md#updating-by-hand). A window opens that installs, plays and updates MKW100:
+The window of **MKW100.cmd** installs, plays and updates MKW100:
 
 - It finds your WiiCompiled folder or asks for it, and installs what is missing (.NET, and Python for some versions) when you press the button.
 - You click what you want to play: the normal game, Retro Rewind, Item Fever and the others. All of them fit into this one folder. Press **Install**, then **Play**.

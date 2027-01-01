@@ -26,30 +26,18 @@ Use a current WiiCompiled: 0.9 or newer. Older ones (0.2.x) do not fit, and the 
 
 Remember where that folder is. MKW100 finds it by itself when it is in the usual place, and asks for it otherwise.
 
-## Step 2: Install Git
+## Step 2: Get MKW100
 
-Open **PowerShell** (Start menu, type `PowerShell`) and run:
+1. Download **MKW100-Setup.exe** from [the newest release](https://github.com/vinichenzo279-wq/mkw100/releases/latest). It is under **Assets**. The file is small: it holds no game, it only gets MKW100 and opens its window.
+2. Double-click it. Windows probably says "Windows protected your PC", because the file has no paid signature. Click **More info**, then **Run anyway**. Do that only with the file from this page.
+3. Choose where MKW100 should go. If **Git** is missing, press **Install it**: that is the free program that downloads MKW100.
+4. Press **Get MKW100**. When the download is done, the window of your new folder opens by itself.
 
-```powershell
-winget install Git.Git
-```
+You don't want that file, or Windows does not let it start? Then take [the way with PowerShell](#get-mkw100-with-powershell) instead. It ends at the same window.
 
-Close PowerShell and open a new one so `git` is found. (Without winget: https://git-scm.com/download/win, default options are fine.)
+## Step 3: Install
 
-## Step 3: Download MKW100
-
-In PowerShell, go to the folder that should hold MKW100 (spaces in the path are fine) and download it:
-
-```powershell
-cd D:\Games
-git clone --recurse-submodules https://github.com/vinichenzo279-wq/mkw100
-```
-
-This makes a folder `D:\Games\mkw100`. Don't forget `--recurse-submodules`: it also downloads the graphics library the build needs.
-
-## Step 4: Open MKW100
-
-Open the `mkw100` folder in Explorer and double-click **MKW100.cmd**. A window opens. It shows what your PC has and what is missing:
+The window shows what your PC has and what is missing:
 
 1. **WiiCompiled**: if it was not found, press **Choose folder** and take the folder from step 1.
 2. **.NET**: if it is missing, press **Install it**. That is a free Microsoft program that the build needs.
@@ -62,9 +50,9 @@ Your WiiCompiled folder is only read from; nothing in it is changed, and your no
 
 Does no window open? Look in **Windows Security**, App & browser control. If **Smart App Control** is on there, Windows blocks programs that are built on your own PC, and MKW100 is one: it can't run on this PC while that is on. Otherwise take the other way: [Without the window](#without-the-window).
 
-## Step 5: Play
+## Step 4: Play
 
-Press **Play** in the window. Next time, double-click **MKW100.cmd** again.
+Press **Play** in the window. Next time, double-click **MKW100.cmd** in your MKW100 folder.
 
 - The first start takes longer, once: a black screen says "Compiling shaders, please hold on" and counts down. Just wait, the game opens by itself after three minutes at most.
 - On the first launch, create a new licence in the game's menus.
@@ -92,7 +80,7 @@ Start **Update-MKW100.cmd** in `mkw100-beta`. It moves that folder to the newest
 
 ### Updating by hand
 
-**Is there no Update-MKW100.cmd in your folder?** Then you have 1.1.0 or older. Open PowerShell in the `mkw100` folder once and run these two, then double-click **Install-MKW100.cmd**:
+**Is there no Update-MKW100.cmd in your folder?** Then you have 1.1.0 or older. Get **MKW100-Setup.exe** ([step 2](#step-2-get-mkw100)), choose your old `mkw100` folder in it and press **Use this folder**: it brings that folder up to date, and your settings and saves stay. Or open PowerShell in the `mkw100` folder once and run these two, then double-click **Install-MKW100.cmd**:
 
 ```powershell
 git pull
@@ -108,9 +96,32 @@ git switch main
 
 Then double-click **Update-MKW100.cmd**. Settings and saves stay.
 
+## Get MKW100 with PowerShell
+
+This does the same as MKW100-Setup.exe.
+
+**Install Git.** Open **PowerShell** (Start menu, type `PowerShell`) and run:
+
+```powershell
+winget install Git.Git
+```
+
+Close PowerShell and open a new one so `git` is found. (Without winget: https://git-scm.com/download/win, default options are fine.)
+
+**Download MKW100.** In PowerShell, go to the folder that should hold MKW100 (spaces in the path are fine) and download it:
+
+```powershell
+cd D:\Games
+git clone --recurse-submodules https://github.com/vinichenzo279-wq/mkw100
+```
+
+This makes a folder `D:\Games\mkw100`. Don't forget `--recurse-submodules`: it also downloads the graphics library the build needs.
+
+**Open it.** Open the `mkw100` folder in Explorer and double-click **MKW100.cmd**. The window opens; go on with [step 3](#step-3-install).
+
 ## Without the window
 
-Everything the window does can also be done with the `.cmd` files in the folder. They work as before. You need steps 1 to 3 from above, and then:
+Everything the window does can also be done with the `.cmd` files in the folder. They work as before. You need [step 1](#step-1-check-your-wiicompiled-folder) and an MKW100 folder ([with PowerShell](#get-mkw100-with-powershell)), and then:
 
 **Install the .NET SDK (version 8 or newer).** Open PowerShell and run:
 
@@ -159,7 +170,7 @@ Press **My Mii** in the window and then **Choose a Mii**, or double-click **My-M
 | `The game files are not the ones needed` or `The game in this WiiCompiled folder is ...` | The message says what was found: another region, another revision, or a changed or damaged file. MKW100 only works with an unmodified European (PAL) disc, `RMCP01`, although WiiCompiled itself also accepts the American and Japanese ones. Run the WiiCompiled installer again with a PAL disc image, then this one. |
 | `dotnet.exe not on PATH`, `no SDK installed` or `The .NET SDK on this PC is too old` | Install the .NET SDK as in [Without the window](#without-the-window), then open a **new** window and rerun. |
 | `Python is needed` | Only for Item Fever's items in Retro Rewind, Gecko codes and 8P Splitscreen: install Python from python.org with "Add python.exe to PATH" ticked, then open a **new** window and rerun. |
-| `git.exe is needed` | Do step 2 again, then open a new window and rerun. |
+| `git.exe is needed` | Install Git ([how](#get-mkw100-with-powershell)), then open a new window and rerun. |
 | `Aurora source (run "git submodule update --init" ...)` | You cloned without `--recurse-submodules`, or downloaded the code as a ZIP (a ZIP has no submodule). Run `git submodule update --init` in the `mkw100` folder, or clone as in step 3, then rerun. |
 | `error NU1100: Unable to resolve 'YamlDotNet'` (or `Tomlyn`) | The .NET SDK could not download its packages. Check that you are online, update to the latest `mkw100` (it brings its own package source), then rerun. |
 | `Your WiiCompiled is newer than this MKW100 knows` | Double-click **Update-MKW100.cmd**. If there is no newer MKW100 yet, one will follow. |

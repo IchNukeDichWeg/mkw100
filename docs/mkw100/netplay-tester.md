@@ -17,7 +17,7 @@ git pull
 git submodule update --init
 ```
 
-Then double-click **Install-MKW100.cmd** (INSTALL.md step 5) and wait for `Installed.`
+Then double-click **Install-MKW100.cmd** (INSTALL.md, "Without the window") and wait for `Installed.`
 
 Don't change any files in the folder. Both players need **exactly the same version**: the game
 checks it when you join, and a build with local changes never matches. When the host updates,

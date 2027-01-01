@@ -276,7 +276,8 @@ function Invoke-Script([string]$Script, [hashtable]$With, [scriptblock]$OnText =
 
 # A program installed while the window was open is not in the window's PATH: read the PATH of now, and the usual folders.
 function Update-ToolPath {
-    if ($env:MKW100_WINDOW_TEST) { $env:PATH = "$env:MKW100_WINDOW_TEST;$env:SystemRoot\System32;$env:SystemRoot"; return }
+    # Without the Windows folder itself: Python's py.exe is there when it was installed for everybody, as on GitHub's machines.
+    if ($env:MKW100_WINDOW_TEST) { $env:PATH = "$env:MKW100_WINDOW_TEST;$env:SystemRoot\System32"; return }
     $folders = @($env:PATH -split ';')
     foreach ($scope in @('Machine', 'User')) { $folders += @([string][Environment]::GetEnvironmentVariable('Path', $scope) -split ';') }
     $folders += @("$env:ProgramFiles\Git\cmd", "$env:LOCALAPPDATA\Programs\Git\cmd", "$env:ProgramFiles\dotnet", "$env:LOCALAPPDATA\Microsoft\dotnet", "$env:LOCALAPPDATA\Programs\Python\Launcher")

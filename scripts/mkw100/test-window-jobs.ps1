@@ -528,7 +528,7 @@ Part 'the real installer' {
     $install = {
         $ErrorActionPreference = 'Continue'
         $before = $env:PATH
-        $env:PATH = "$Tools;$GitFolder;$env:SystemRoot\System32;$env:SystemRoot"
+        $env:PATH = "$Tools;$GitFolder;$env:SystemRoot\System32"
         try { $script:said = & (Join-Path $PSHOME 'powershell.exe') -NoProfile -NonInteractive -ExecutionPolicy Bypass -File (Join-Path $repo 'Install-MKW100.ps1') @args 2>&1 | Out-String; $script:code = $LASTEXITCODE } finally { $env:PATH = $before }
     }
     & $install -RetroRewind $Mods -PreflightOnly -InstallRoot "$real\"

@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: WheelWizard problem (launcher UI, mod downloads, Mii/save management)
-    url: https://github.com/TeamWheelWizard/WheelWizard/issues
-    about: If the problem is in the WheelWizard app itself rather than the game runtime, report it there instead.
-  - name: Retro Rewind / track questions
-    url: https://wiki.tockdom.com/wiki/Retro_Rewind
-    about: Questions about Retro Rewind content (tracks, unlocks, online events) that also happen on Dolphin or console belong with the Retro Rewind project, not here.
+  - name: "The same happens in WiiCompiled without MKW100"
+    url: "https://github.com/patchzyy/Wiicompiled/issues"
+    about: "MKW100 is built on WiiCompiled. Problems of WiiCompiled itself, such as its installer, belong there."
+  - name: "WheelWizard"
+    url: "https://github.com/TeamWheelWizard/WheelWizard/issues"
+    about: "Problems of the WheelWizard app: downloading mods, its settings, its Miis."
+  - name: "Retro Rewind: tracks, unlocks, online events"
+    url: "https://wiki.tockdom.com/wiki/Retro_Rewind"
+    about: "Questions about Retro Rewind that also come up on a Wii or in Dolphin."

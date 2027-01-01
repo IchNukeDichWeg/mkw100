@@ -95,6 +95,7 @@ bool ChangesRaces(const std::string& discPath) {
     const std::string extension = dot == std::string::npos ? std::string() : name.substr(dot);
     if (extension != ".szs" && extension != ".arc" && extension != ".bin" && extension != ".rel") return false;
     if (discPath.starts_with("/mkw100/")) return false;  // the skins of computer racers, each player's own choice
+    if (discPath.starts_with("/scene/model/")) return false;  // the karts and drivers in the menus
     static constexpr std::array<std::string_view, 12> kPictures = {"race",  "title", "menusingle", "menumulti", "menuother", "channel",
                                                                    "event", "globe", "present",    "award",     "font",      "competition"};
     name = name.substr(0, dot);
@@ -130,8 +131,8 @@ uint64_t MyStuff::RaceFilesHash() {
     return hash != 0 ? hash : 1;
 }
 
-void MyStuff::SetReplaced(std::map<std::string, std::filesystem::path> files, unsigned unmatched) {
-    g_replaced = unsigned(files.size());
+void MyStuff::SetReplaced(unsigned replaced, unsigned unmatched, std::map<std::string, std::filesystem::path> files) {
+    g_replaced = replaced;
     g_unmatched = unmatched;
     g_files = std::move(files);
     g_listed = true;

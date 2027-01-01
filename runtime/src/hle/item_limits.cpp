@@ -137,13 +137,15 @@ uint32_t ItemHolderLimit(uint32_t object) {
 }
 
 // For the time of one racer's roll: the limits are without the places for items on the road, and for a computer racer without the human
-// racers' places. A human racer's roll sees the human racers' timers.
+// racers' places. A human racer's roll sees the human racers' timers, and what lies on the road takes no place of theirs: the game counts
+// it against the limit as well.
 class RollOdds {
 public:
     RollOdds(uint32_t slots, bool human) : slots_(slots), human_(human), on_(gHumanRacers != 0 || LandingItems::Extra() != 0) {
         if (!on_) return;
-        const uint32_t others = LandingItems::Extra() + (human_ ? 0 : gHumanRacers);
+        const uint32_t extra = LandingItems::Extra();
         for (size_t i = 0; i < limits_.size(); ++i) {
+            const uint32_t others = human_ ? extra - std::min(extra, LandingItems::OnRoad(kFieldItemTimers[i].object)) : extra + gHumanRacers;
             limits_[i] = Memory::Read32(ItemHolderLimit(kFieldItemTimers[i].object));
             Memory::Write32(ItemHolderLimit(kFieldItemTimers[i].object), limits_[i] > others ? limits_[i] - others : 0);
             if (!human_) continue;

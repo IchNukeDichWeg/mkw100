@@ -792,7 +792,8 @@ static void ApplyMyStuff(const fs::path& folder) {
     unsigned addedCount = 0;
     std::map<std::string, fs::path> files;  // two for one disc path: the game takes the last one too
     for (const Replacement& r : replacements) {
-        if (r.oldSize == 0 && !DvdEntryExists(r.dvdPath)) {
+        const bool added = r.oldSize == 0 && !DvdEntryExists(r.dvdPath);
+        if (added) {
             ++addedCount;
             RT_LOG("my-stuff") << r.dvdPath << " <- " << HostPathText(r.hostPath) << " (added, "
                                << r.newSize << " bytes)" << std::endl;
@@ -802,13 +803,14 @@ static void ApplyMyStuff(const fs::path& folder) {
         }
         RegisterFileEntry(r.dvdPath, r.hostPath, r.newSize);
         g_fileEntries.back().myStuff = true;
+        if (added && !RuntimeProduct::IsRetroRewind()) continue;  // the disc's own game asks for no new names, a pack's code can
         std::string discPath = g_fileEntries.back().dvdPath;
         RuntimeHle::LowerInPlace(discPath);
         files[std::move(discPath)] = r.hostPath;
     }
     RT_LOG("my-stuff") << HostPathText(folder) << ": " << replacements.size() << " file(s) loaded ("
                        << addedCount << " added); " << unmatched << " file(s) matched nothing" << std::endl;
-    MyStuff::SetReplaced(std::move(files), unmatched);
+    MyStuff::SetReplaced(static_cast<unsigned>(replacements.size()), unmatched, std::move(files));
 }
 
 static fs::path ResolveDvdMappedHostPath(const std::string& dvdPath, const fs::path& fallbackHostPath) {
@@ -1012,7 +1014,7 @@ static size_t ScanGameFiles()
 void MyStuff::ListReplaced()
 {
     const auto folder = g_fileEntries.empty() ? MyStuff::ActiveFolder() : std::nullopt;
-    if (!folder) return MyStuff::SetReplaced({}, 0);
+    if (!folder) return MyStuff::SetReplaced(0, 0, {});
     ScanGameFiles();
     ApplyMyStuff(*folder);
     g_fileEntries.clear();

@@ -208,6 +208,18 @@ std::string LandingCounts(const std::array<uint32_t, 15>& counts) {
 bool LandingItems::On() { return g_landingOn; }
 uint32_t LandingItems::Extra() { return g_landingOn ? kLandingExtra : 0; }
 
+uint32_t LandingItems::OnRoad(uint32_t kind) {
+    const uint32_t manager = Memory::Read32(kLandingItemManager);
+    if (!g_landingOn || !Memory::IsObjectRam(manager)) return 0;
+    const uint32_t holder = manager + 0x48 + kind * kLandingHolderSize, list = Memory::Read32(holder + 0x4), out = Memory::Read32(holder + 0x10);
+    uint32_t count = 0;
+    for (uint32_t i = 0; i < out; ++i) {
+        const uint32_t object = Memory::Read32(list + 4 * i);
+        count += Memory::IsObjectRam(object) && LandingDropped(object);
+    }
+    return count;
+}
+
 // Retro Rewind and Item Fever have their own way with items on the road.
 static bool LandingWanted(uint32_t racers) {
     const int wanted = Chaos::Value(Chaos::kAllLand);  // -1: nothing chosen

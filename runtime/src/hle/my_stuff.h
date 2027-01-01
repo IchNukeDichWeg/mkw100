@@ -21,8 +21,9 @@ uint64_t RaceFilesHash();
 // "My Stuff folder" in the F10 menu (settings_menu.h).
 void BindSettings();
 
-// dvd.cpp reports what it replaced (by disc path in small letters): for the settings page and RaceFilesHash.
-void SetReplaced(std::map<std::string, std::filesystem::path> files, unsigned unmatched);
+// dvd.cpp reports what it replaced: how many files, for the settings page, and those the game can load, for RaceFilesHash (by disc
+// path in small letters).
+void SetReplaced(unsigned replaced, unsigned unmatched, std::map<std::string, std::filesystem::path> files);
 // dvd.cpp: reports it now, before the disc is set up. A room from the command line opens that early.
 void ListReplaced();
 

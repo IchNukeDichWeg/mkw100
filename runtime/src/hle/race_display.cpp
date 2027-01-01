@@ -125,7 +125,7 @@ void DisplayPanelUpright(uint32_t control, uint32_t racer) {
     const uint32_t panel = Memory::Read32(control + kDisplayWindowPanel);
     if (!DisplayRam(players) || !DisplayRam(panel) || Memory::Read32(players + racer * kDisplayItemPlayerBytes + kDisplayItemSpins) != 0) return;
     const float turn = Memory::ReadFloat32(panel + kDisplayPaneTurn);
-    if (turn == 0.0f) return;
+    if (turn > -12.0f && turn < 12.0f) return;  // the game leaves up to 9 when a spin ends by itself
     if (turn > 30.0f || turn < -30.0f) RT_LOGF("race-display", "the item window stood at %.0f degrees after a spin that was cut off: upright again\n", turn);
     for (uint32_t i = 0; i < 3; ++i) {
         Memory::WriteFloat32(panel + kDisplayPanePlace + 4 * i, 0.0f);

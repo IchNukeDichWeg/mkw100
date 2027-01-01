@@ -10,6 +10,7 @@ namespace LandingItems {
 
 bool On();                                             // in this race
 uint32_t Extra();                                      // places more of each of these kinds in this race, for those on the road
+uint32_t OnRoad(uint32_t kind);                        // dropped ones of this kind (ItemObjId) that are out now
 void OnItemProperties(uint32_t properties, uint32_t racers);  // the race's Item::ObjProperties[15], fresh, before anything reads them (item_limits.cpp)
 void Frame(CpuContext* ctx, uint32_t manager);         // once a race step, before the racers' items (chaos.cpp)
 void CloudFrom(CpuContext* ctx, uint32_t manager, uint32_t racers, float x, float z);  // item rain: a Thunder Cloud for the racer closest to there

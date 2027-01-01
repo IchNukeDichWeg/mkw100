@@ -65,10 +65,11 @@ The host sets the laps, the CPU racers and the items in F10 before the start. Du
 can change them.
 
 **The picture stands still?** Then the game waits for another player. The title of the window says for
-whom and for how long (in fullscreen there is no title: press Alt+Enter to see it). Don't close the
-game: at the start it can take up to two minutes, in the race a few seconds. Whoever does not answer
-for five seconds in the race is out of it, and can drive in the next one. For the host it takes
-longer: 15 seconds when their game is gone, up to a minute when it only hangs.
+whom and for how long. In fullscreen there is no title; switch to a window before the race, with
+Alt+Enter in the main menu or the room, if you want to see it. Don't close the game: at the start it
+can take up to two minutes, in the race a few seconds. Whoever does not answer for five seconds in the
+race is out of it, and can drive in the next one. For the host it takes longer: 15 seconds when their
+game is gone, up to a minute when it only hangs.
 
 ## 3b. Or: the game's own online pages (Worldwide), through the host's server
 

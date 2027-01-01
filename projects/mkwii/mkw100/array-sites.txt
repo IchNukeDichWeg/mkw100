@@ -4200,11 +4200,13 @@
 0x807A1460  0  wbyte  0  0x0  # id lbz 0x6c 0x807A139C (item against item, team)
 0x807A1468  0  wbyte  0  0x0  # id lbz 0x6c 0x807A139C (item against item, team)
 0x807A341C  0  wbyte  0  0x0  # id lbz 0x6c 0x807A33E0 (item against racer, team)
-# The computer drivers: which of the two lists is the other team (0x80728A18) and which the own (0x80728A58).
+# The computer drivers: which of the two lists is the own team (0x80728A18) and which the other (0x80728A58).
 0x80728A18  0  wtrunc  0  0x0  # racer rlwinm 0x80728A18
 0x80728A58  0  wtrunc  0  0x0  # racer rlwinm 0x80728A58
 # Found with a tracing build and a second reading: the look and the sounds of a team, and the results.
 0x80553FB8  0  wtrunc  0  0x0  # racer rlwinm RaceScene::OnEnter (team: which colours the kart gets)
+0x80553FD8  0  wtrunc  0  0x0  # racer rlwinm RaceScene::OnEnter (two local players: who is one of them)
+0x80554014  0  wtrunc  0  0x0  # racer rlwinm RaceScene::OnEnter (the same with three or four)
 0x807EB8D0  0  wbyte  0  0x0  # id lbz 0x1b4 CtrlRace2DMapCharacter::CalculatePosition (team: colour on the minimap)
 0x80863D2C  0  wbyte  0  0x0  # id lbz 0x6ec Audio::CharacterActor::Link (team)
 0x8079DB94  0  wbyte  0  0x0  # id lbz 0x6c Item::Obj::PrepareLight (light of a Bob-omb)
@@ -4224,3 +4226,6 @@
 0x807ECC6C  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceBattleAddPoint::OnUpdate (display, team)
 0x807ED168  0  wtrunc  0  0x0  # racer scale2 CtrlRaceBattlePoint::OnUpdate (display)
 0x807ED1A0  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceBattlePoint::OnUpdate (display, team)
+0x807ECA58  0  wtrunc  0  0x0  # racer scale2 CtrlRaceBattleAddPoint (display, start value)
+0x807ED0B4  0  wtrunc  0  0x0  # racer scale2 CtrlRaceBattlePoint (display, start value)
+0x807ED0E4  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceBattlePoint (display, team)

@@ -51,6 +51,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <chrono>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -182,6 +183,58 @@ uint32_t SeriesLimit() {
 uint32_t PlayerCount() {
     const uint32_t racedata = Memory::Read32(MKW_GADDR(809BD728));
     return racedata ? WideBytes::Read(racedata + kRacedataRaceScenarioPlayerCount) : 0;
+}
+
+// How fast the two parts of a race outside countdown and race run: the flight over the course, and the first 900 steps after the finish (300 at a time).
+struct PartTimes {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point start, before, mark;
+    uint32_t steps = 0, longestAt = 0;
+    double longest = 0.0;
+    std::string rates;  // steps a second, one number for each 60
+
+    static double Seconds(Clock::time_point from, Clock::time_point to) { return std::chrono::duration<double>(to - from).count(); }
+    void Step() {
+        const auto now = Clock::now();
+        if (steps == 0) {  // its length is the loading's, or that of the race's last step
+            *this = {};
+            start = mark = now;
+        } else {
+            if (const double took = Seconds(before, now); took > longest) { longest = took; longestAt = steps; }
+            if (steps % 60 == 0) {
+                char text[16];
+                std::snprintf(text, sizeof text, " %.1f", 60.0 / std::max(Seconds(mark, now), 1e-6));
+                rates += text;
+                mark = now;
+            }
+        }
+        before = now;
+        ++steps;
+    }
+    void Log(const char* part) {
+        if (steps > 1) {
+            const double took = Seconds(start, before);
+            RT_LOGF("race-oracle", "%s: %u steps in %.2f s, %.1f a second (each 60:%s); longest step %.0f ms, number %u\n", part, steps - 1, took,
+                    (steps - 1) / std::max(took, 1e-6), rates.c_str(), longest * 1000.0, longestAt);
+        }
+        steps = 0;
+    }
+};
+
+void RaceEnds(uint32_t raceinfo) {
+    static PartTimes flight, after;
+    static uint32_t race = 0;
+    static uint32_t told = 0;
+    const uint32_t stage = Memory::Read32(raceinfo + kRaceinfoStage);
+    if (raceinfo != race || stage < kStageRace) told = 0;
+    if (raceinfo != race) flight.steps = after.steps = 0;
+    race = raceinfo;
+    if (stage == 0) flight.Step();
+    else if (flight.steps != 0) flight.Log("flight before the countdown");
+    if (stage <= kStageRace) { after.steps = 0; return; }
+    if (told == 3) return;
+    after.Step();
+    if (after.steps > 300) { ++told; after.Log(told == 1 ? "after the finish" : "after the finish, later"); }
 }
 
 void Finish(uint32_t raceinfo, uint32_t playerCount) {
@@ -556,6 +609,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
                     introStage, Memory::Read32(raceinfo + kRaceinfoFrames));
         }
     }
+    RaceEnds(raceinfo);
     // How long the countdown's 240 steps took: a second each 60, whatever the number of racers and pictures.
     {
         using Clock = std::chrono::steady_clock;

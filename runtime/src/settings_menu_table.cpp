@@ -47,7 +47,8 @@ const std::vector<SettingsMenu::Row>& SettingsMenu::Table() {
 
         // ---- Racers
         {.group = Racers, .section = "Who you race against", .key = "local_vs.diverse_roster", .label = "Varied characters, karts and bikes",
-         .help = "Off: the computer racers repeat the usual few.", .words = "cpu roster"},
+         .help = "Off: every character comes with one vehicle only, 24 kinds of racers instead of up to 288. That is faster with many racers. "
+                 "From the next series.", .words = "cpu roster fewer different kinds performance fps"},
         {.group = Racers, .section = "Who you race against", .key = "local_vs.rivals", .label = "Choose who the computer racers are",
          .help = "Pick characters, vehicles and how many of each, such as only Funky Kongs. A list opens here when it is on. Offline, from the next series.",
          .words = "cpu rivals character vehicle"},

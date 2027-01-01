@@ -260,8 +260,8 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
 
 function TomlPath([string]$Path) { return $Path.Replace('\', '/').Replace('"', '\"') }
 
-# A first-run Config.toml; an existing one (your settings) is never overwritten. Only when WiiCompiled was moved, so that the
-# game data it names is gone, that one line gets the new place.
+# A first-run Config.toml; an existing one (your settings) is never overwritten. It only gets the place of the game data when
+# WiiCompiled was moved, or when it names none: that is how the game's own file looks after the old one was deleted.
 function Write-DefaultConfig([string]$Stage, [int]$Players, [string]$ExtraPaths) {
     $userData = Join-Path $Stage 'UserData'
     New-Item -ItemType Directory -Force $userData | Out-Null
@@ -276,6 +276,15 @@ function Write-DefaultConfig([string]$Stage, [int]$Players, [string]$ExtraPaths)
             $own = $own.Substring(0, $line.Index) + "dvd_root = `"$(TomlPath $dvd)`"" + $own.Substring($line.Index + $line.Length)
             [IO.File]::WriteAllText($config, $own, (New-Object Text.UTF8Encoding $false))
             Write-Host "$config now names the new place of WiiCompiled."
+        } elseif ($own -notmatch '(?m)^[ \t]*(?:paths[ \t]*\.[ \t]*)?dvd_root[ \t]*=') {
+            $new = @("dvd_root = `"$(TomlPath $dvd)`"", "nand_root = `"$(TomlPath $nand)`"") + @($ExtraPaths -split "`r?`n") |
+                Where-Object { $_ -and $own -notmatch "(?m)^[ \t]*$([regex]::Escape(($_ -split ' ')[0]))[ \t]*=" }
+            $head = [regex]::Match($own, '(?m)^[ \t]*\[[ \t]*paths[ \t]*\][^\r\n]*')
+            if ($head.Success) { $own = $own.Insert($head.Index + $head.Length, "`r`n" + ($new -join "`r`n")) }
+            else { $own = $own.TrimEnd() + "`r`n`r`n[paths]`r`n" + ($new -join "`r`n") + "`r`n" }
+            if ($own -notmatch '(?m)^[ \t]*\[[ \t]*local_vs[ \t]*\]') { $own = $own.TrimEnd() + "`r`n`r`n[local_vs]`r`nplayers = $Players`r`nunlock_all = true`r`ninstant_boxes = true`r`n" }
+            [IO.File]::WriteAllText($config, $own, (New-Object Text.UTF8Encoding $false))
+            Write-Host "$config names your game files again."
         }
         return
     }

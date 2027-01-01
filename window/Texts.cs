@@ -44,6 +44,15 @@ namespace Mkw100.Window
             return (hours == 1 ? "1 hour" : hours + " hours") + (rest == 0 ? "" : " " + rest + " minutes");
         }
 
+        // " today at 14:32", " on 28 December", or nothing.
+        public static string When(DateTime? then, DateTime now)
+        {
+            if (!then.HasValue) return "";
+            int days = (now.Date - then.Value.Date).Days;
+            if (days == 0 || days == 1) return (days == 0 ? " today at " : " yesterday at ") + then.Value.ToString("HH:mm", English);
+            return " on " + then.Value.ToString("d MMMM", English);
+        }
+
         public static string WithStop(string sentence)
         {
             if (string.IsNullOrEmpty(sentence)) return "";

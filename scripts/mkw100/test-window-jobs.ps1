@@ -411,6 +411,39 @@ Part 'report and open' {
     Check ((& $open 'saves' 'base').path -eq (Join-Path $repo 'play\UserData\NAND')) 'open: saves'
 }
 
+Part 'the last crash' {
+    $repo = Join-Path $Work 'crash'
+    New-Repo $repo
+    Put (Join-Path $repo 'play\WiiCompiled.exe') 'game'; Put (Join-Path $repo 'play\version.txt') '1.3.0'
+    Put (Join-Path $repo 'play-rr\RetroRewind.exe') 'game'; Put (Join-Path $repo 'play-rr\version.txt') '1.3.0'
+    foreach ($exe in 'play\WiiCompiled.exe', 'play-rr\RetroRewind.exe') { (Get-Item -LiteralPath (Join-Path $repo $exe)).LastWriteTime = (Get-Date).AddDays(-20) }
+    # One run of the game: its folder, how long ago it was, and its crash, if it had one.
+    $run = { param($Name, $Hours, $Said)
+        $folder = Join-Path $repo $Name
+        Put (Join-Path $folder 'console.log') 'a line'
+        $when = (Get-Date).AddHours(-$Hours)
+        if ($Said) { $file = Join-Path $folder 'crash_summary.json'; Put $file $Said; (Get-Item -LiteralPath $file).LastWriteTime = $when }
+        (Get-Item -LiteralPath $folder).LastWriteTime = $when }
+    $crash = { (Get-Event (Invoke-Job $repo 'state') 'state').crash }
+    Check ($null -eq (& $crash)) 'no game has run yet'
+    & $run 'play\UserData\Logs\base_1' 200 '{ "schema": 1, "category": "x" }'
+    Check ($null -eq (& $crash)) 'eight days ago is no news'
+    & $run 'play-rr\UserData\Logs\rr_1' 30 '{ "schema": 1, "category": "a native crash occurred", "kind": "drive", "happened": "The drive.", "advice": "Check it." }'
+    $seen = & $crash
+    Check ($seen -and $seen.id -eq 'rr/rr_1' -and $seen.edition -eq 'rr' -and $seen.kind -eq 'drive' -and $seen.happened -eq 'The drive.' -and $seen.advice -eq 'Check it.' -and [Math]::Abs(((Get-Date).AddHours(-30) - [DateTime]$seen.at).TotalMinutes) -lt 5) 'a crash yesterday, with its words' ($seen | ConvertTo-Json)
+    & $run 'play\UserData\Logs\base_2' 3 '{ "schema": 1, "category": "from before 1.3" }'
+    $seen = & $crash
+    Check ($seen -and $seen.id -eq 'base/base_2' -and $seen.kind -eq '' -and $seen.happened -eq '') 'a crash of an older game has no words' ($seen | ConvertTo-Json)
+    & $run 'play\UserData\Logs\base_3' 2 '{ "schema": 1, "categ'
+    Check ((& $crash).id -eq 'base/base_3') 'a summary that is cut off'
+    & $run 'play-rr\UserData\Logs\rr_2' 1 $null
+    Check ($null -eq (& $crash)) 'the newest game was all right'
+    & $run 'play\UserData\Logs\base_4' 0.5 '{ "kind": "graphics" }'
+    Check ((& $crash).kind -eq 'graphics') 'and the next one was not'
+    (Get-Item -LiteralPath (Join-Path $repo 'play\WiiCompiled.exe')).LastWriteTime = Get-Date
+    Check ($null -eq (& $crash)) 'installed anew since'
+}
+
 # --- the sentences ----------------------------------------------------------------------------------
 
 Part 'every stop of the scripts is known' {
@@ -517,6 +550,32 @@ exit 0
     Check ((Get-Text (Join-Path $repo 'play-rr\RetroRewind6\Binaries\Code.pul')) -eq 'rr' -and (Get-Item -LiteralPath (Join-Path $repo 'play-rr\RetroRewind6\Binaries')).LinkType -eq 'Junction') '... the mod''s folders are links'
     Check (@($options.Editions).Count -eq 2 -and $options.Folders.rr -eq (Join-Path $Mods 'RetroRewind6') -and $options.Built.if.if -eq (Get-Sha 'if') -and $options.Built.rr.rr -eq (Get-Sha 'rr')) '... and the window''s choices stay in install-options.json' ($options | ConvertTo-Json -Depth 5)
     Check ((Get-Text (Join-Path $repo 'play\UserData\Config.toml')) -eq "# mine`r`n[paths]`r`ndvd_root = `"$($moved.Replace('\', '/'))/GameAssets/DATA`"`r`nnand_root = `"x`"`r`n") 'the settings name the new place of the game files, and nothing else is new' (Get-Text (Join-Path $repo 'play\UserData\Config.toml'))
+    # "Repair", with what the game says about its own settings and saves. What is in the files afterwards, and the text beside it.
+    $config = Join-Path $repo 'play\UserData\Config.toml'
+    $names = "dvd_root = `"$($moved.Replace('\', '/'))/GameAssets/DATA`"`r`nnand_root = `"$($repo.Replace('\', '/'))/play/UserData/NAND`""
+    $ended = { param($Kind) $file = Join-Path $repo "play\UserData\Logs\$Kind\crash_summary.json"; Put $file "{ `"kind`": `"$Kind`" }"; (Get-Item -LiteralPath $file).LastWriteTime = (Get-Date).AddSeconds(2) }
+    $repair = { param($Kind) Invoke-Job $repo 'install' @{ wiicompiled = $moved; editions = @('base'); repair = $Kind } }
+    Put $config "# WiiCompiled user configuration`n[video]`nvsync = false`n`n[paths]`n# dvd_root = `"D:\\MarioKartWii\\DATA`"`n# nand_root = `"D:\\WiiNand`"`n"
+    $ran = & $repair
+    Check ($ran.code -eq 0 -and (Get-Text $config) -eq "# WiiCompiled user configuration`n[video]`nvsync = false`n`n[paths]`r`n$names`n# dvd_root = `"D:\\MarioKartWii\\DATA`"`n# nand_root = `"D:\\WiiNand`"`r`n`r`n[local_vs]`r`nplayers = 100`r`nunlock_all = true`r`ninstant_boxes = true`r`n") 'repair: settings that the game made itself get the place of the game files' (Get-Text $config)
+    Put $config "[video]`r`nvsync = false`r`n[local_vs]`r`nplayers = 7`r`n"
+    $ran = & $repair
+    Check ($ran.code -eq 0 -and (Get-Text $config) -eq "[video]`r`nvsync = false`r`n[local_vs]`r`nplayers = 7`r`n`r`n[paths]`r`n$names`r`n") '... also without that section, and the rest stays' (Get-Text $config)
+    Put $config "paths.dvd_root = `"somewhere`"`r`n"
+    $ran = & $repair
+    Check ((Get-Text $config) -eq "paths.dvd_root = `"somewhere`"`r`n") '... and a place written in another way is left alone' (Get-Text $config)
+    Put $config ([string][char]0 * 40); & $ended 'settings'
+    $ran = & $repair ''
+    Check ($ran.code -eq 0 -and (Get-Text $config).StartsWith([string][char]0 * 40) -and !(Test-Path -LiteralPath (Join-Path $repo 'play\UserData\Config.damaged.toml'))) 'without the question for new settings, none are put aside' (Show-Ran $ran)
+    Put $config ([string][char]0 * 40); & $ended 'settings'
+    $ran = & $repair 'settings'
+    Check ($ran.code -eq 0 -and (Get-Text $config) -match 'players = 100' -and (Get-Text (Join-Path $repo 'play\UserData\Config.damaged.toml')) -eq [string][char]0 * 40) 'repair: settings that can''t be read go aside, and there are new ones' (Show-Ran $ran)
+    Put $config "[paths]`r`ndvd_root = `"x`"`r`nnand_root = `"$($Work.Replace('\', '\\'))\\my saves [6]\\NAND`"`r`n"; & $ended 'saves'
+    $ran = & $repair 'saves'
+    Check ($ran.code -eq 0 -and (Test-Path -LiteralPath (Join-Path $Work 'my saves [6]\NAND')) -and (Get-Text $config) -match 'my saves') 'repair: a folder for the saves that is gone is made again' (Show-Ran $ran)
+    & $ended 'settings'; Put $config "[paths]`r`ndvd_root = `"corrected`"`r`n"; (Get-Item -LiteralPath $config).LastWriteTime = (Get-Date).AddMinutes(5)
+    $ran = & $repair 'settings'
+    Check ($ran.code -eq 0 -and (Get-Text $config) -match 'corrected') 'repair: settings that were corrected since are left alone' (Show-Ran $ran)
     $ran = Invoke-Job $repo 'install' @{ wiicompiled = $null; editions = @('rr'); folders = @{} }
     Check ($ran.code -eq 0 -and (Test-Path -LiteralPath (Join-Path $Mods 'RetroRewind6\Binaries\Code.pul'))) 'again, with the folders it remembers; the mod is untouched' (Show-Ran $ran)
     # Links go first, so that whoever deletes the work folder can't reach through them.

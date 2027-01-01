@@ -141,6 +141,7 @@ jobs:
             mkw_nand_commit_tests \
             mkw_nand_guest_path_tests \
             mkw_log_paths_tests \
+            mkw_crash_text_tests \
             mkw_host_file_tests \
             mkw_system_bridge_tests \
             mkw_u8_archive_tests \

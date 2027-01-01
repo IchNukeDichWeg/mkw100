@@ -103,6 +103,11 @@ namespace Mkw100.Window
             try
             {
                 // With a folder: the story of SelfTest.Story.cs, which scripts\mkw100\test-window.ps1 prepares.
+                if (arguments[0] == "--self-test" && arguments.Length == 3 && arguments[1] == "--part")
+                {
+                    int[] part = Array.ConvertAll(arguments[2].Split('/'), number => int.Parse(number, CultureInfo.InvariantCulture));
+                    return new SelfTest(output, part[0], part[1]).Run();
+                }
                 if (arguments[0] == "--self-test") return arguments.Length == 1 ? new SelfTest(output).Run() : new SelfTest(output).RunStory(Path.GetFullPath(arguments[1]), arguments.Length > 2);
                 if (arguments[0] == "--start-test") return StartTest(output, arguments.Length > 1 ? int.Parse(arguments[1], CultureInfo.InvariantCulture) : 0);
                 double scale = 1;

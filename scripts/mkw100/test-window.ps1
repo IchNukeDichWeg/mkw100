@@ -110,10 +110,10 @@ try {
 
     # --- the tests ----------------------------------------------------------------------------------
 
-    # Two programs that mostly wait for PowerShell, so they run side by side.
-    $madeUp = Start-Window $program '--self-test'
+    # Programs that mostly wait for PowerShell, so they run side by side.
+    $madeUp = @(1..3 | ForEach-Object { Start-Window $program "--self-test --part $_/3" })
     $story = Start-Window $single "--self-test `"$Work`""
-    Add-Tests (Wait-Window $madeUp 600) 'The buttons, with made-up jobs'
+    for ($i = 0; $i -lt 3; ++$i) { Add-Tests (Wait-Window $madeUp[$i] 600) "The buttons, with made-up jobs, part $($i + 1) of 3" }
     Add-Tests (Wait-Window $story 600) 'From the program alone to the newest version, with the real jobs'
 
     Write-Host "`nStarting, ending and the pictures"

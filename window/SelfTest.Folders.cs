@@ -30,7 +30,7 @@ namespace Mkw100.Window
                 Commit(git, source);
                 Places.Repository = source;
             });
-            Test("the program alone gets MKW100 and opens its window", delegate
+            Then("the program alone gets MKW100 and opens its window", delegate
             {
                 OpenAlone(target);
                 Shows("Where should MKW100 go?", target);
@@ -42,7 +42,7 @@ namespace Mkw100.Window
                 Must(File.Exists(Path.Combine(target, @"library\library.txt")), "the library is missing");
                 Same(target, Places.Remembered(), "remembered folder");
             });
-            Test("a folder that is there already is only opened", delegate
+            Then("a folder that is there already is only opened", delegate
             {
                 OpenAlone(target);
                 Shows("MKW100 is there already.");
@@ -50,7 +50,7 @@ namespace Mkw100.Window
                 Settle();
                 Must(host.Closed && host.Started.Count == 1, Now);
             });
-            Test("a folder from before 1.3 is brought up to date", delegate
+            Then("a folder from before 1.3 is brought up to date", delegate
             {
                 OpenAlone(old);
                 Must(!Places.HasWindow(old), "it must be old");
@@ -58,7 +58,7 @@ namespace Mkw100.Window
                 Settle();
                 Must(host.Closed && Places.HasWindow(old), Now + shell.Work.Log.All);
             });
-            Test("foreign files are refused, and a new folder inside is offered", delegate
+            Then("foreign files are refused, and a new folder inside is offered", delegate
             {
                 string full = Path.Combine(scratch, @"places\full");
                 OpenAlone(full);
@@ -72,7 +72,7 @@ namespace Mkw100.Window
                 Settle();
                 Shows("MKW100 is there already.");
             });
-            Test("a download that fails or is stopped leaves nothing behind", delegate
+            Then("a download that fails or is stopped leaves nothing behind", delegate
             {
                 string place = Path.Combine(scratch, "stopped");
                 Places.Repository = Path.Combine(scratch, "no such source");
@@ -89,7 +89,7 @@ namespace Mkw100.Window
                 Wait(() => running.IsCompleted, "the download to stop");
                 Must(running.Result.Cancelled && running.Result.Failure == null && !Directory.Exists(place), "stopped");
             });
-            Test("a file of the player that gets into the folder meanwhile stays", delegate
+            Then("a file of the player that gets into the folder meanwhile stays", delegate
             {
                 string place = Path.Combine(scratch, "meanwhile"), disc = Path.Combine(place, "my disc.iso"), readme = Path.Combine(place, "Install-MKW100.ps1");
                 Target empty = Places.CheckTarget(place);
@@ -118,7 +118,7 @@ namespace Mkw100.Window
                     File.Delete(file);
                 }
             });
-            Test("an old folder from a ZIP file is not updated by the git folder around it", delegate
+            Then("an old folder from a ZIP file is not updated by the git folder around it", delegate
             {
                 string inside = Path.Combine(source, "unzipped");
                 Directory.CreateDirectory(inside);
@@ -129,7 +129,7 @@ namespace Mkw100.Window
                 Shows("it was downloaded as a ZIP", "Download MKW100 again");
                 Directory.Delete(inside, true);
             });
-            Test("after an update a newer window takes over", delegate
+            Then("after an update a newer window takes over", delegate
             {
                 Open("installed");
                 host = new TestHost();

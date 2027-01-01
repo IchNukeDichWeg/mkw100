@@ -553,15 +553,46 @@ function Get-Mods($Saved, [string]$WiiCompiled, $Chosen = $null) {
     }
     return $mods
 }
+# A text in the settings of a play folder, or ''.
+function Get-Setting([string]$Stage, [string]$Section, [string]$Name) {
+    $config = Join-Path $Stage 'UserData\Config.toml'
+    if (!(Test-Path -LiteralPath $config)) { return '' }
+    $own = [regex]::Match([IO.File]::ReadAllText($config), ('(?ms)^\s*\[' + $Section + '\][^\[]*?^\s*' + $Name + '\s*=\s*(?:"((?:[^"\\]|\\.)*)"|''([^'']*)'')'))
+    if ($own.Groups[1].Success) { return $own.Groups[1].Value -replace '\\(.)', '$1' }
+    return $own.Groups[2].Value
+}
 # The folder a stage keeps its races in that were saved to disk.
 function Get-SavedRaces([string]$Stage) {
-    $folder = Join-Path $Stage 'UserData\SaveStates'
-    $config = Join-Path $Stage 'UserData\Config.toml'
-    if (Test-Path -LiteralPath $config) {
-        $own = [regex]::Match([IO.File]::ReadAllText($config), '(?ms)^\s*\[save_states\][^\[]*?^\s*folder\s*=\s*(?:"((?:[^"\\]|\\.)*)"|''([^'']*)'')')
-        if ($own.Success) { $value = if ($own.Groups[1].Success) { $own.Groups[1].Value -replace '\\(.)', '$1' } else { $own.Groups[2].Value }; if ($value) { $folder = $value } }
-    }
+    $folder = Get-Setting $Stage 'save_states' 'folder'
+    if (!$folder) { $folder = Join-Path $Stage 'UserData\SaveStates' }
     return @(Get-ChildItem -LiteralPath $folder -Filter '*.mkwstate' -File -ErrorAction SilentlyContinue)
+}
+# The logs of the last game that ran, of all versions: @{ id; folder }, or $null.
+function Get-LastRun {
+    $newest = $null
+    foreach ($edition in $Editions) {
+        foreach ($folder in Get-ChildItem -LiteralPath (Join-Path (Get-StagePath $edition.id) 'UserData\Logs') -Directory -ErrorAction SilentlyContinue) {
+            if (!$newest -or $folder.LastWriteTime -gt $newest.folder.LastWriteTime) { $newest = @{ id = $edition.id; folder = $folder } }
+        }
+    }
+    return $newest
+}
+# What the last game said when it had to close (runtime/include/crash_text.h). Old news after a week, or once that version was
+# installed anew.
+function Get-LastCrash {
+    $run = Get-LastRun
+    if (!$run) { return $null }
+    $file = Get-Item -LiteralPath (Join-Path $run.folder.FullName 'crash_summary.json') -ErrorAction SilentlyContinue
+    $exe = Get-GameExe $run.id
+    if (!$file -or !$exe -or $file.LastWriteTime -lt (Get-Date).AddDays(-7)) { return $null }
+    if ($file.LastWriteTime -lt (Get-Item -LiteralPath (Join-Path (Get-StagePath $run.id) $exe)).LastWriteTime) { return $null }
+    # The games of 1.2 and before have no such words in it.
+    $said = $null
+    try { $said = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { }
+    return [ordered]@{
+        id = "$($run.id)/$($run.folder.Name)"; edition = $run.id; at = $file.LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss')
+        kind = "$(Get-Value $said 'kind')"; happened = "$(Get-Value $said 'happened')"; advice = "$(Get-Value $said 'advice')"
+    }
 }
 # Like Get-RunningGames, which asks every program on the PC where it is from and takes longer.
 function Test-GameRunning([string[]]$Ids) {
@@ -616,7 +647,7 @@ function Get-State {
         disk = [ordered]@{ free_gb = $free; need_gb = $need; ok = $null -eq $free -or $free -ge $need }
         cpu_ok = !(Get-CpuProblem); smart_app_control = [bool](Test-SmartAppControl)
         editions = @($list); saved_races = @(Get-SavedRaces (Get-StagePath 'base')).Count
-        game_running = Test-GameRunning @($Editions | ForEach-Object { $_.id })
+        game_running = Test-GameRunning @($Editions | ForEach-Object { $_.id }); crash = Get-LastCrash
         previous = @($previous); install_minutes = $(if ([Environment]::ProcessorCount -lt 8) { 40 } elseif ([Environment]::ProcessorCount -lt 16) { 20 } else { 12 })
     }
 }
@@ -835,6 +866,22 @@ function Get-AskedEditions($Asked, [string[]]$Default) {
 }
 function Get-InstalledEditions { return @($Editions | ForEach-Object { $_.id } | Where-Object { Get-GameExe $_ }) }
 
+# "Repair", after the game could not read its settings or find its saves ($Kind, as the window was told it by Get-LastCrash): the
+# damaged file goes aside, and the installer makes a new one. What was changed since then is left alone.
+function Start-Afresh([string[]]$Ids, [string]$Kind) {
+    $crash = if ($Kind) { Get-LastCrash } else { $null }
+    if (!$crash -or $crash.kind -ne $Kind -or $crash.edition -notin $Ids) { return }
+    $userData = Join-Path (Get-StagePath $crash.edition) 'UserData'
+    if ($crash.kind -eq 'settings') {
+        $file = Get-Item -LiteralPath (Join-Path $userData 'Config.toml') -ErrorAction SilentlyContinue
+        if (!$file -or $file.LastWriteTime -gt [DateTime]$crash.at) { return }
+        Move-Item -LiteralPath $file.FullName -Destination (Join-Path $userData 'Config.damaged.toml') -Force
+        Write-Log 'The game could not read its settings: they are in Config.damaged.toml now, and new ones are made.'
+    } elseif ($crash.kind -eq 'saves') {
+        $folder = Get-Setting (Get-StagePath $crash.edition) 'paths' 'nand_root'
+        if ($folder) { New-Item -ItemType Directory -Force -Path ([IO.Path]::Combine($userData, $folder)) -ErrorAction SilentlyContinue | Out-Null }
+    }
+}
 function Start-Install($Asked) {
     $saved = Get-Saved
     $ids = @(Get-AskedEditions $Asked @(Get-KeptEditions $saved))
@@ -859,6 +906,7 @@ function Start-Install($Asked) {
         Get-Library $ready.tools
     }
     Save-Folders $ready $ids @($Editions | ForEach-Object { $_.id } | Where-Object { $_ -in $ids -or ($_ -in @(Get-KeptEditions $saved) -and (Get-GameExe $_)) })
+    Start-Afresh $ids ([string](Get-Value $Asked 'repair'))
     Invoke-Runs $runs $ready 0.02
     $names = Join-Words @($Editions | Where-Object { $_.id -in $ids } | ForEach-Object { $_.title })
     Complete-Job "$names $(Get-SourceNumber) $(if ($ids.Count -gt 1) { 'are' } else { 'is' }) ready."
@@ -1094,12 +1142,12 @@ function Start-Report {
     $parts = New-Object 'Collections.Generic.List[string]'
     $parts.Add($lines -join "`r`n")
     $files = @(@('What went wrong last', $FailureFile, 3KB), @('build_failure.txt', (Join-Path $Logs 'build_failure.txt'), 14KB), @('End of build_steps.txt', (Join-Path $Logs 'build_steps.txt'), 10KB))
-    $run = @($Editions | ForEach-Object { Get-ChildItem -LiteralPath (Join-Path (Get-StagePath $_.id) 'UserData\Logs') -Directory -ErrorAction SilentlyContinue } | Sort-Object LastWriteTime -Descending | Select-Object -First 1)
-    if ($run.Count -gt 0) {
-        $named = "$(Split-Path -Leaf (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $run[0].FullName)))) of $($run[0].LastWriteTime.ToString('yyyy-MM-dd HH:mm'))"
-        $crash = Join-Path $run[0].FullName 'crash_summary.json'
-        if (Test-Path -LiteralPath $crash) { $files += , @("Crash of the game, $named", $crash, 5KB) }
-        $files += , @("End of the game's newest log, $named", (Join-Path $run[0].FullName 'console.log'), 24KB)
+    $run = Get-LastRun
+    if ($run) {
+        $named = "$(Split-Path -Leaf (Get-StagePath $run.id)) of $($run.folder.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))"
+        $crash = Join-Path $run.folder.FullName 'crash_summary.json'
+        if (Test-Path -LiteralPath $crash) { $files += , @("Crash of the game, $named", $crash, 8KB) }
+        $files += , @("End of the game's newest log, $named", (Join-Path $run.folder.FullName 'console.log'), 24KB)
     }
     foreach ($file in $files) {
         if (!(Test-Path -LiteralPath $file[1])) { continue }

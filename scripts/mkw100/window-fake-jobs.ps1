@@ -5,6 +5,7 @@
 #
 #   MKW100_FAKE        words with spaces between them:
 #       installed      the normal game and Retro Rewind are there, and an older Item Fever
+#       crash  crash:<kind>   the last game had to close (the kinds of runtime/include/crash_text.h)
 #       no-wii  half-wii  newer-wii  wrong-disc  no-python  full-disk  saved-race  unknown-version  wrong-folder  no-folder
 #       update         a newer version is out        offline   looking for one fails
 #       fail:<action>  installing and updating fail with this action of the contract; game-broken: and the game with it
@@ -74,7 +75,19 @@ function Send-State {
     if (Test-Word 'newer-wii') { $wii.problem = 'Your WiiCompiled is newer than this MKW100.' }
     $disc = @{ ok = !(Test-Word 'no-wii') -and !(Test-Word 'half-wii'); problem = $null }
     if (Test-Word 'wrong-disc') { $disc = @{ ok = $false; problem = 'Your disc is the American version. MKW100 needs the European one (PAL, RMCP01).' } }
+    $crash = $null
+    foreach ($word in @($words | Where-Object { $_ -match '^crash(:|$)' })) {
+        $said = switch (($word -split ':')[1]) {
+            'graphics' { 'The graphics card stopped answering.', "Start the game again. If that does not help, install the newest driver of your graphics card, and don't overclock it." }
+            'game-files' { "The game can't find the files of your Mario Kart Wii disc.", 'x' }
+            'settings' { "There is a mistake in the game's settings file.", 'x' }
+            'saves' { "The game can't open the folder with your saves.", 'x' }
+            default { '', 'Start it again.' }
+        }
+        $crash = @{ id = 'base/run-1'; edition = 'base'; at = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); kind = "$(($word -split ':')[1])"; happened = $said[0]; advice = $said[1] }
+    }
     Send @{
+        crash = $crash
         event = 'state'; version = $version; repo = (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)); is_git = $true; branch = 'main'; wiicompiled = $wii; disc = $disc
         tools = @{ git = @{ ok = ($known.tools -contains 'git'); path = $null }; dotnet = @{ ok = ($known.tools -contains 'dotnet'); version = $null }
             python = @{ ok = (($known.tools -contains 'python') -and !(Test-Word 'no-python')) }; winget = @{ ok = $true } }

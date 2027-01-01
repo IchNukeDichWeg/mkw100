@@ -80,6 +80,11 @@ namespace Mkw100.Window
             Picture("16-ready-update", delegate(Shell s) { s.News = Newer(); s.Pose(View.Ready, Made("installed saved-race")); });
             Picture("17-ready-alone-first-start", s => s.Pose(View.Ready, Made("only-base")));
             Picture("18-ready-after-install", delegate(Shell s) { s.Notice = "*MKW100 1.3 is ready.* The first start takes one to three minutes. In the game, first create a licence."; s.Pose(View.Ready, Made("only-base")); });
+            Picture("18-ready-crash", s => s.Pose(View.Ready, Made("installed crash")));
+            Picture("18-ready-crash-graphics-smallest", s => s.Pose(View.Ready, Made("installed crash:graphics")), Smallest);
+            Picture("18-ready-crash-game-files", s => s.Pose(View.Ready, Made("installed crash:game-files")));
+            Picture("18-ready-crash-game-files-smallest", s => s.Pose(View.Ready, Made("installed crash:game-files")), Smallest);
+            Picture("18-ready-crash-settings", s => s.Pose(View.Ready, Made("installed crash:settings")));
             Picture("19-ready-everything", delegate(Shell s) { s.News = new News { Notes = new List<string>() }; s.Pose(View.Ready, Made("everything")); });
             Picture("20-ready-smallest", delegate(Shell s) { s.News = Newer(); s.Pose(View.Ready, Made("installed saved-race")); }, Smallest);
             Picture("21-ready-no-picture", s => s.Pose(View.Ready, Made("installed")), Normal, false);
@@ -225,8 +230,12 @@ namespace Mkw100.Window
             editions.Add(Edition("rrif", "Retro Rewind + Item Fever", 160, every ? "1.3" : null, true, false, null));
             editions.Add(Edition("ss8", "8 players on one screen", 255, every ? "1.3" : null, true, false, null));
             editions.Add(Edition("gecko", "Gecko codes", 160, every ? "1.3" : null, true, false, null));
+            string kind = words.Split(' ').Where(w => w.StartsWith("crash", StringComparison.Ordinal)).Select(w => w.Substring(Math.Min(6, w.Length))).FirstOrDefault();
+            string[] said = kind == "graphics" ? new[] { "The graphics card stopped answering.", "Start the game again. If that does not help, install the newest driver of your graphics card, and don't overclock it." }
+                : kind == "game-files" ? new[] { "The game can't find the files of your Mario Kart Wii disc.", "" } : kind == "settings" ? new[] { "There is a mistake in the game's settings file.", "" } : new[] { "", "" };
             string text = Json.Write(new Dictionary<string, object>
             {
+                { "crash", kind == null ? null : new { id = "base/run-1", edition = "base", kind = kind, happened = said[0], advice = said[1], at = DateTime.Today.ToString("yyyy-MM-dd") + "T14:32:10" } },
                 { "version", "1.3" }, { "is_git", true },
                 { "wiicompiled", new { found = wii, path = wii ? @"D:\Games\WiiCompiled" : null, problem = half ? "Your WiiCompiled is not complete." : null } },
                 { "disc", new { ok = wii && !half && !wrong, problem = wrong ? "Your disc is the American version. MKW100 needs the European one (PAL, RMCP01)." : null } },

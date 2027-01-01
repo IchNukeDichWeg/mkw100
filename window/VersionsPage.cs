@@ -63,7 +63,8 @@ namespace Mkw100.Window
             Shell.State.Previous.TryGetValue(one.Id, out before);
             return Ui.Row(Mark.None, one.Title, one.About, Ui.Tag(one.Current ? "up to date" : "older version", one.Current),
                 before == null ? null : Ui.Button("LineButton", before.Length == 0 ? "Version before" : "Back to " + before, delegate { Shell.Go("main", () => Shell.GoBack(one.Id)); }, "Go back to the version of " + one.Title + " before this one"),
-                one.Current ? null : Ui.Button("LineButton", "Update", delegate { Shell.Go("main", () => Shell.Update(new[] { one.Id })); }, "Update " + one.Title),
+                one.Current ? Ui.Button("LineButton", "Repair", delegate { Shell.Go("main", () => Shell.Repair(one.Id)); }, "Repair " + one.Title)
+                    : Ui.Button("LineButton", "Update", delegate { Shell.Go("main", () => Shell.Update(new[] { one.Id })); }, "Update " + one.Title),
                 Ui.Button("Button", "Play", delegate { Shell.Go("play", () => Shell.Play(one, false)); }, "Play " + one.Title));
         }
     }

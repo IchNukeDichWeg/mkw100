@@ -49,7 +49,7 @@ namespace Mkw100.Window
                 Shows("Both are there", "About 20 minutes.");
                 Must(Find("Install").IsEnabled, "Install must be on");
             });
-            Test("the tiles", delegate
+            Then("the tiles", delegate
             {
                 Tile("base");
                 Must(IsOn("base"), "the normal game always stays on");
@@ -88,7 +88,7 @@ namespace Mkw100.Window
                 Must(work.Log.All.Contains("\"editions\":[\"base\",\"rr\"]"), "options: " + work.Log.All);
                 Must(Directory.GetFiles(Path.GetTempPath(), "mkw100-????????????????????????????????.json").Length == 0, "a file with options was left behind");
             });
-            Test("playing: one game for two clicks, and the note about the first start", delegate
+            Then("playing: one game for two clicks, and the note about the first start", delegate
             {
                 Button play = Find("Play MKW100");
                 play.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -127,6 +127,79 @@ namespace Mkw100.Window
                 Press("OK");
                 Settle();
             });
+            Test("the game had to close: the report, and the note is closed for good", delegate
+            {
+                Open("installed crash:graphics");
+                Same(View.Ready, shell.View, "page");
+                Shows("MKW100 had to close today at ", "The graphics card stopped answering. Start the game again.");
+                Press("Copy report");
+                Wait(() => !shell.IsBusy("report"), "the report");
+                Same("Help", shell.PageName, "page");
+                Must(host.Copied != null && host.Copied.Contains("made up"), "nothing was copied");
+                Shows("Copied.");
+                GoTo("Play");
+                ShowsNot("had to close");
+                Open("installed crash:graphics");
+                ShowsNot("had to close");
+                File.Delete(Places.SettingsFile);
+                Open("installed crash");
+                Shows("MKW100 had to close today at ", "Press Copy report and send it to us");
+                Press("Close this note");
+                Wait(() => !shell.IsBusy("crash"), "the note");
+                ShowsNot("had to close");
+                Same("base/run-1", Places.SeenCrash(), "what is remembered");
+                File.Delete(Places.SettingsFile);
+                Open("installed crash");
+                Press("Play MKW100");
+                Wait(() => host.Started.Count == 1 && !shell.IsBusy("play"), "the game");
+                ShowsNot("had to close");
+            });
+            Test("repair: asked first, and it is an installation of that version alone", delegate
+            {
+                foreach (string kind in new[] { "game-files", "saves", "settings" })
+                {
+                    Open("installed crash:" + kind);
+                    Shows("had to close today at ", kind == "game-files" ? "can't find the files of your Mario Kart Wii disc" : kind == "saves" ? "the folder with your saves" : "a mistake in the game's settings file");
+                    Press("Repair MKW100");
+                    Wait(() => shell.IsAsking, "the question");
+                    Shows(kind == "settings" ? "you get new settings" : "Your saves and settings stay.");
+                    Press("Cancel");
+                    Wait(() => !shell.IsBusy("main"), "no repair");
+                    Shows("had to close");
+                }
+                Press("Repair MKW100");
+                Wait(() => shell.IsAsking, "the question");
+                Press("Repair");
+                Wait(() => shell.View == View.Working, "the working page");
+                Work work = shell.Work;
+                Wait(() => !shell.IsBusy("main"), "the repair");
+                Same(View.Ready, shell.View, "page");
+                Shows("MKW100 1.3 is ready.");
+                Must(work.Log.All.Contains("\"editions\":[\"base\"]") && work.Log.All.Contains("\"repair\":\"settings\""), "options: " + work.Log.All);
+                Press("Close this note");
+                ShowsNot("had to close");                       // the made-up jobs still tell of it, like a game whose files kept their dates
+                Open("installed crash:settings");
+                ShowsNot("had to close");
+                GoTo("Versions");
+                Press("Repair Retro Rewind");
+                Wait(() => shell.IsAsking, "the question");
+                Shows("Repair Retro Rewind?", "Your saves and settings stay.");
+                Press("Repair");
+                Wait(() => shell.View == View.Working, "the working page");
+                work = shell.Work;
+                Wait(() => !shell.IsBusy("main"), "the repair");
+                Must(work.Log.All.Contains("\"editions\":[\"rr\"]") && !work.Log.All.Contains("\"repair\""), "options: " + work.Log.All);
+                File.Delete(Places.SettingsFile);
+                Open("installed crash:settings");
+                GoTo("Versions");
+                Press("Repair Retro Rewind");
+                Wait(() => shell.IsAsking, "the question");
+                Press("Repair");
+                Wait(() => shell.View == View.Working, "the working page");
+                Wait(() => !shell.IsBusy("main"), "the repair");
+                Press("Close this note");
+                Shows("MKW100 had to close today at ");        // another version was repaired, not this one
+            });
             Test("news, a question about the saved race, and the update", delegate
             {
                 Open("installed update saved-race");
@@ -152,7 +225,7 @@ namespace Mkw100.Window
                 Shows("MKW100 is up to date.", "Version 1.3.1");
                 Must(shell.Work.Log.All.Contains("\"editions\":[\"base\",\"rr\"]"), "only what was up to date is updated: " + shell.Work.Log.All);
             });
-            Test("the version before", delegate
+            Then("the version before", delegate
             {
                 GoTo("Versions");
                 Press("Go back to the version of MKW100 before this one");

@@ -19,6 +19,7 @@ namespace Mkw100.Window
         const string InstallNote = "You can keep using your PC, it is only a bit slower.\nThe very first start of the game takes one to three minutes. That happens only once.";
         readonly List<JobRun> quiet = new List<JobRun>();
         DateTime lastLook = DateTime.MinValue;
+        string seenCrash;           // null: not looked up yet
         ICollection<string> lastEditions = new string[0];   // of the last installation or update
         bool lastWasUpdate;
         Action cancelWork;          // ends the job of the working page; null when there is none
@@ -106,7 +107,10 @@ namespace Mkw100.Window
             lastLook = DateTime.UtcNow;
             if (!result.Ok || result.State == null)
                 return result.Failure ?? new Failure { Id = "no-state", Title = "The MKW100 folder gave no answer.", Hint = "Try again. If it happens again, press Copy report.", Action = "retry" };
-            State = AppState.From(result.State);
+            AppState found = AppState.From(result.State);
+            if (found.Crash != null && seenCrash == null) seenCrash = await Task.Run(() => Places.SeenCrash()) ?? "";
+            if (found.Crash != null && found.Crash.Id == seenCrash) found.Crash = null;
+            State = found;
             Choice.Fill(State);
             return null;
         }
@@ -213,7 +217,8 @@ namespace Mkw100.Window
             return State.InstallMinutes > 0 ? "About " + Texts.Minutes(State.InstallMinutes * runs) + "." : "This takes a while.";
         }
 
-        public async Task Install(List<string> editions)
+        // repair: the kind of the crash this is the answer to, if any. Then also settings that can't be read are replaced.
+        public async Task Install(List<string> editions, string repair = "")
         {
             lastEditions = editions;
             lastWasUpdate = false;
@@ -221,11 +226,27 @@ namespace Mkw100.Window
             foreach (string kind in editions.SelectMany(Edition.Folders).Distinct()) if (Choice.Folders.ContainsKey(kind)) folders[kind] = Choice.Folders[kind].Folder;
             if (editions.Contains("gecko")) folders["gecko"] = PickedCodes;
             var options = new Dictionary<string, object> { { "wiicompiled", Choice.WiiCompiled }, { "editions", editions }, { "folders", folders } };
+            if (repair.Length > 0) options["repair"] = repair;
             string what = editions.Count == 1 && editions[0] != "base" ? State.Title(editions[0]) : "MKW100 " + Texts.Version(State.Version);
             bool first = State.Main == null;
             JobResult result = await RunMain("install", options, "Installing " + what, "installing", InstallNote);
-            await After(result, "The installation stopped", () => Install(editions),
+            await Replaced(result, editions);
+            await After(result, "The installation stopped", () => Install(editions, repair),
                 "*" + what + " is ready.* " + (first ? "The first start takes one to three minutes. In the game, first create a licence." : "The first start takes one to three minutes."));
+        }
+
+        // The same version once more, for files that are gone or damaged. What the build has already is not made again.
+        public async Task Repair(string id)
+        {
+            string kind = State.Crash != null && State.Crash.Edition == id ? State.Crash.Kind : "";
+            string text = "MKW100 checks your game files, then builds and copies this version again. Your saves " + (kind == "settings" ? "stay, and you get new settings." : "and settings stay.") + " You can keep using your PC.";
+            if (await Ask("Repair " + State.Title(id) + "?", text, "Repair", "Cancel") == 0) await Install(new List<string> { id }, kind);
+        }
+
+        // The last crash of a game that was replaced is no news any more. Its files can't tell: what was not built again keeps its date.
+        async Task Replaced(JobResult result, IList<string> editions)
+        {
+            if (result.Ok && State.Crash != null && editions.Contains(State.Crash.Edition)) await ForgetCrash();
         }
 
         // What all long jobs have in common when they end.
@@ -360,6 +381,7 @@ namespace Mkw100.Window
             if (folders.Count > 0) options["folders"] = folders;
             JobResult result = await RunMain("update", options, "Updating to MKW100 " + newest, "updating",
                 "You can keep using your PC, it is only a bit slower.\nSettings and saves are copied first. The version you have now is kept, and you can go back to it.");
+            await Replaced(result, editions);
             await After(result, "The update stopped", () => Update(editions), "*MKW100 is up to date.* The first start after an update can take a little longer.");
             if (result.Ok) await TryNewWindow();
         }
@@ -372,6 +394,7 @@ namespace Mkw100.Window
             if (await Ask("Go back to " + (string.IsNullOrEmpty(before) ? "the version before" : before) + "?", State.Title(id) + " gets the version it had before. Settings and saves stay. Doing it again brings back the version you have now.",
                 "Go back", "Cancel") != 0) return;
             JobResult result = await RunMain("previous", new Dictionary<string, object> { { "edition", id } }, "Going back to " + name, Swapping, "This takes only a moment.");
+            await Replaced(result, new[] { id });
             await After(result, "The version was not changed", () => GoBack(id), "*" + name + " is back.* Settings and saves stayed.");
         }
 
@@ -421,6 +444,30 @@ namespace Mkw100.Window
 
         public void CloseNotice() { Notice = null; Refresh(); }
 
+        // The note about the last crash is not shown again, also not by the next window.
+        public async Task CloseCrash()
+        {
+            if (State.Crash == null) return;
+            Task kept = ForgetCrash();
+            Refresh();
+            await kept;
+        }
+
+        async Task ForgetCrash()
+        {
+            string id = seenCrash = State.Crash.Id;
+            State.Crash = null;
+            await Task.Run(() => Places.SawCrash(id));
+        }
+
+        // The Help page says what comes next, and has the button to the page for it.
+        public async Task ReportCrash()
+        {
+            ShowPage("Help");
+            await CopyReport();
+            await CloseCrash();
+        }
+
         // ---- playing
 
         public async Task Play(Edition edition, bool savedRace)
@@ -440,6 +487,7 @@ namespace Mkw100.Window
             }
             if (problem != null) { await Ask(edition.Title + " did not start", problem, "OK"); return; }
             Notice = edition.FirstStart ? FirstStartText : null;
+            State.Crash = null;                 // there is a newer game now
             ShowPage("Play");
             await Task.Delay(PlayPause);        // the game's window needs a moment; no second game by a double click
             lastLook = DateTime.MinValue;

@@ -17,8 +17,8 @@ using System.Windows.Threading;
 
 namespace Mkw100.Window
 {
-    // --self-test: the real pages and sequences against window-fake-jobs.ps1, without a window. Buttons are pressed the way
-    // a screen reader does it, so a button that is off or hidden can't be pressed here either.
+    // --self-test [--part 2/3]: the real pages and sequences against window-fake-jobs.ps1, without a window. Buttons are pressed the
+    // way a screen reader does it, so a button that is off or hidden can't be pressed here either. The parts can run side by side.
     sealed partial class SelfTest
     {
         sealed class Failed : Exception { public Failed(string message) : base(message) { } }
@@ -50,11 +50,12 @@ namespace Mkw100.Window
         readonly TextWriter output;
         readonly Stopwatch clock = Stopwatch.StartNew();
         string scratch, fake, repo;
-        int passed, failed, windows;
+        readonly int part, parts;
+        int passed, failed, windows, seen;
         TestHost host;
         Shell shell;
 
-        public SelfTest(TextWriter output) { this.output = output; }
+        public SelfTest(TextWriter output, int part = 1, int parts = 1) { this.output = output; this.part = part; this.parts = parts; }
 
         public int Run()
         {
@@ -80,6 +81,7 @@ namespace Mkw100.Window
 
         void Test(string name, Action body)
         {
+            if (++seen % parts != part % parts) return;
             string problem = null;
             var watch = Stopwatch.StartNew();
             try { body(); }
@@ -88,6 +90,9 @@ namespace Mkw100.Window
             if (problem == null) { passed++; output.WriteLine("ok      " + name + "  (" + watch.Elapsed.TotalSeconds.ToString("0.0") + " s)"); }
             else { failed++; output.WriteLine("FAILED  " + name + "\n        " + problem); }
         }
+
+        // It goes on where the test before it ended, so the two are always in the same part.
+        void Then(string name, Action body) { --seen; Test(name, body); }
 
         static void Must(bool good, string what) { if (!good) throw new Failed(what); }
 
@@ -209,6 +214,8 @@ namespace Mkw100.Window
                 Same("Less than a minute left.|About 1 minute left.|About 4 minutes left.|About 1 hour 30 minutes left.", string.Join("|", new double?[] { 20, 55, 240, 5400 }.Select(Texts.TimeLeft).ToArray()), "times");
                 Same("Git, .NET and Python", Texts.List(new[] { "Git", ".NET", "Python" }), "list");
                 Same("10,240", Texts.Racers("10240"), "racers");
+                var noon = new DateTime(2027, 1, 1, 12, 0, 0);
+                Same(" today at 09:05| yesterday at 23:59| on 30 December|", string.Join("|", new DateTime?[] { new DateTime(2027, 1, 1, 9, 5, 0), new DateTime(2026, 12, 31, 23, 59, 0), new DateTime(2026, 12, 30, 14, 0, 0), null }.Select(at => Texts.When(at, noon)).ToArray()), "when");
             });
             Test("a folder for MKW100 is checked", delegate
             {
@@ -229,7 +236,7 @@ namespace Mkw100.Window
                 Must(Places.CheckTarget(Path.Combine(place, @"OneDrive\MKW100")).Warnings.Any(w => w.Contains("OneDrive")), "OneDrive needs a warning");
                 Must(Places.CheckTarget(@"\\no-such-pc\share\MKW100").Problem != null, "a network folder that is not there");
             });
-            Test("window.json may be missing, broken or out of date", delegate
+            Then("window.json may be missing, broken or out of date", delegate
             {
                 string ours = Path.Combine(scratch, @"places\ours");
                 Same(null, Places.Remembered(), "missing");

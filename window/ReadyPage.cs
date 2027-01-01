@@ -95,7 +95,7 @@ namespace Mkw100.Window
             Ui.Name(play, "Play " + main.Title);
             saved.Visibility = Shell.State.SavedRaces > 0 ? Visibility.Visible : Visibility.Collapsed;
             // Only built anew when something changed, so the keyboard keeps its place.
-            string now = Json.Write(new object[] { Shell.Notice, Shell.News == null ? null : Shell.News.Newest, Shell.News != null && Shell.News.Available,
+            string now = Json.Write(new object[] { Shell.Notice, Shell.State.Crash == null ? null : Shell.State.Crash.Id, Shell.News == null ? null : Shell.News.Newest, Shell.News != null && Shell.News.Available,
                 Shell.State.Editions.Select(e => e.Id + e.Title + e.Version + e.Current + e.Installed + e.FirstStart).ToArray() });
             if (now == shown) return;
             shown = now;
@@ -111,6 +111,14 @@ namespace Mkw100.Window
             {
                 Ui.Write(noteText, Shell.Notice);
                 AddToNote(Ui.Button("Button", "OK", Shell.CloseNotice, "Close this note"));
+            }
+            else if (Shell.State.Crash != null)
+            {
+                Crash crash = Shell.State.Crash;
+                Ui.Write(noteText, crash.Note(Shell.State.Title(crash.Edition), DateTime.Now));
+                if (crash.CanRepair) AddToNote(Ui.Button("YellowButton", "Repair", delegate { Shell.Go("main", () => Shell.Repair(crash.Edition)); }, "Repair " + Shell.State.Title(crash.Edition)));
+                else AddToNote(Ui.Button("YellowButton", "Copy report", delegate { Shell.Go("report", Shell.ReportCrash); }));
+                AddToNote(Ui.Button("Button", "OK", delegate { Shell.Go("crash", Shell.CloseCrash); }, "Close this note"));
             }
             else if (Shell.News != null && Shell.News.Available)
             {

@@ -61,21 +61,34 @@ namespace Mkw100.Window
         {
             try
             {
-                string folder = Json.Text(Json.Read(File.ReadAllText(SettingsFile, Encoding.UTF8)), "folder");
+                string folder = Kept("folder");
                 return folder != null && Path.IsPathRooted(folder) && IsMkw100(folder) ? folder : null;
             }
             catch (Exception e) { if (!IsDiskTrouble(e)) throw; return null; }
         }
 
-        // Not being able to remember it is no reason to stop: the player is asked again next time.
-        public static void Remember(string folder)
+        public static void Remember(string folder) { Keep("folder", folder); }
+
+        // The note about this crash was closed.
+        public static string SeenCrash()
+        {
+            try { return Kept("seen_crash"); }
+            catch (Exception e) { if (!IsDiskTrouble(e)) throw; return null; }
+        }
+
+        public static void SawCrash(string id) { Keep("seen_crash", id); }
+
+        static string Kept(string name) { return Json.Text(Json.Read(File.ReadAllText(SettingsFile, Encoding.UTF8)), name); }
+
+        // Not being able to remember something is no reason to stop: the player is asked again next time.
+        static void Keep(string name, string value)
         {
             try
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(SettingsFile));
                 var all = File.Exists(SettingsFile) ? Json.Read(File.ReadAllText(SettingsFile, Encoding.UTF8)) : null;
                 if (all == null) all = new Dictionary<string, object>();
-                all["folder"] = folder;
+                all[name] = value;
                 File.WriteAllText(SettingsFile, Json.Write(all), new UTF8Encoding(false));
             }
             catch (Exception e) { if (!IsDiskTrouble(e)) throw; }

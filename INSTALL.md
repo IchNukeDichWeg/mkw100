@@ -145,6 +145,8 @@ Press **My Mii** in the window, or double-click **My-Mii.cmd**. Choose your Mii 
 
 **In the MKW100 window:** it says what happened and has a button for what to do. If it happens again, press **Copy report** and paste it into your message to us. It has the version, the reason and the end of the log, but not your user name.
 
+**When the game closes with an error:** its window says what happened and what helps, and the MKW100 window shows it as well. **Repair** there, or under **Versions**, checks your game files and installs the same version again, for files that are gone or damaged. Your saves and settings stay. If the game can't read its settings file, Repair puts that file aside as `Config.damaged.toml` and makes a new one.
+
 **With the .cmd files:** the black window shows an error and stops. The common ones:
 
 | Error says | What to do |

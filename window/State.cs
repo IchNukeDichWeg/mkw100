@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 
@@ -47,6 +48,38 @@ namespace Mkw100.Window
         }
     }
 
+    // The last game had to close, and the player has not seen the note about it yet.
+    sealed class Crash
+    {
+        public string Id, Edition, Kind, Happened, Advice;
+        public DateTime? At;
+
+        public static Crash From(Dictionary<string, object> from)
+        {
+            string id = Json.Text(from, "id");
+            if (string.IsNullOrEmpty(id)) return null;
+            DateTime at;
+            return new Crash
+            {
+                Id = id, Edition = Json.Text(from, "edition") ?? "base", Kind = Json.Text(from, "kind") ?? "", Happened = Json.Text(from, "happened") ?? "", Advice = Json.Text(from, "advice") ?? "",
+                At = DateTime.TryParse(Json.Text(from, "at"), CultureInfo.InvariantCulture, DateTimeStyles.None, out at) ? at : (DateTime?)null
+            };
+        }
+
+        // Something is missing or damaged, and installing the same version again puts it right.
+        public bool CanRepair { get { return Kind == "game-files" || Kind == "saves" || Kind == "settings"; } }
+
+        public string Note(string game, DateTime now)
+        {
+            string what = "*" + game + " had to close" + Texts.When(At, now) + ".* ";
+            if (Kind == "settings") return what + Happened + " Repair gives you new settings, and your saves stay.";
+            if (Kind == "saves") return what + Happened + " If it is on a drive that is not connected, connect it. Repair makes a new, empty one.";
+            if (CanRepair) return what + Happened + " If they are on a drive that is not connected, connect it. Otherwise press Repair: your saves and settings stay.";
+            if (Happened.Length > 0 && Kind != "start") return what + Happened + " " + Advice;
+            return what + "Press Copy report and send it to us, please, so that we can repair it.";
+        }
+    }
+
     // What the job "state" found on this PC.
     sealed class AppState
     {
@@ -56,6 +89,7 @@ namespace Mkw100.Window
         public int SavedRaces, InstallMinutes;
         public List<Edition> Editions = new List<Edition>();
         public Dictionary<string, string> Previous = new Dictionary<string, string>();
+        public Crash Crash;
 
         public static AppState From(Dictionary<string, object> from)
         {
@@ -75,7 +109,7 @@ namespace Mkw100.Window
                 CpuOk = Json.Flag(from, "cpu_ok", true),
                 // Only when it really blocks: "evaluation" means that Windows is still watching.
                 SmartAppControl = Json.Flag(from, "smart_app_control", false) && smart != "2",
-                GameRunning = Json.Flag(from, "game_running", false),
+                GameRunning = Json.Flag(from, "game_running", false), Crash = Crash.From(Json.Part(from, "crash")),
                 SavedRaces = Json.Count(from, "saved_races"), InstallMinutes = (int)(Json.Number(from, "install_minutes") ?? 0)
             };
             foreach (var part in Json.Parts(from, "editions")) state.Editions.Add(Edition.From(part));

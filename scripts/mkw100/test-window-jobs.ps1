@@ -689,3 +689,4 @@ Part 'folders and links' {
 Write-Host ''
 if ($script:failed) { Write-Host "$($script:failed) window job tests failed." -ForegroundColor Red; exit 1 }
 Write-Host 'All window job tests passed.'
+exit 0   # GitHub's step would otherwise end with the code of the last program, which failed on purpose

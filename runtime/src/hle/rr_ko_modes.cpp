@@ -716,6 +716,17 @@ extern "C" void RrKoModes_KoUpdate_8180d710(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8180D710, RrKoModes_KoUpdate_8180d710, "RrKoModes_KoUpdate_8180d710");
 
+// MKW100_TEST_KO_ROSTER=1: who is left after a knockout, before anybody is moved. LocalVs::PrepareRace lists who starts next.
+static void LogKoSurvivors(const std::vector<uint32_t>& left) {
+    using namespace rr_ko_detail;
+    static const bool on = std::getenv("MKW100_TEST_KO_ROSTER") != nullptr;
+    if (!on) return;
+    for (const uint32_t id : left) {
+        const uint32_t p = SlotOf(kMenuScenario, id);
+        RT_LOGF("ko-roster", "left: racer %u character %u vehicle %u points %u\n", id, Memory::Read32(p + 0xC), Memory::Read32(p + 8), Memory::Read16(p + 0xDA));
+    }
+}
+
 // KO::Mgr::PrepareOfflineVSNextRace (scene enter of each race): drops the knocked-out racers from
 // the menu scenario. Past 12 for every slot, and the series roster of local_vs.cpp with it.
 extern "C" void RrKoModes_KoPrepareNextRace_8180c794(CpuContext* ctx) {
@@ -725,7 +736,15 @@ extern "C" void RrKoModes_KoPrepareNextRace_8180c794(CpuContext* ctx) {
     const uint32_t menu = rd + kMenuScenario;
     const uint32_t count = rd ? std::min<uint32_t>(Memory::Read8(menu + 4), PlayerSlots::kMaxPlayers) : 0;
     if (!KnownOffline() || count <= 12 || !Memory::Read8(mgr + ko::kOffline) || Memory::Read8(mgr + ko::kWinner) != 0xFF) {
+        // Up to 12 its own code drops them and moves the others up, and the series roster has to go along: until 1.2.1
+        // LocalVs::PrepareRace, which comes after this, put them all back.
+        std::vector<uint32_t> left;
+        if (KnownOffline() && count <= 12 && mgr != 0) {
+            for (uint32_t id = 0; id < count; ++id) if (Memory::Read8(mgr + ko::kStatus + 2 * id) != ko::kKod) left.push_back(id);
+        }
+        if (!left.empty() && left.size() < count) LogKoSurvivors(left);
         MKW_GUEST_NEXT(8180C794)(ctx);
+        if (!left.empty() && left.size() < count && Memory::Read8(menu + 4) == left.size()) LocalVs::KoKeep(left);
         return;
     }
     const CpuContext saved = *ctx;
@@ -735,6 +754,7 @@ extern "C" void RrKoModes_KoPrepareNextRace_8180c794(CpuContext* ctx) {
         if (ko::status[id] != ko::kKod) kept.push_back(id);
     }
     if (kept.size() != count) {
+        LogKoSurvivors(kept);
         for (uint32_t k = 0; k < kept.size(); ++k) {
             if (kept[k] == k) continue;
             const uint32_t from = SlotOf(kMenuScenario, kept[k]), to = SlotOf(kMenuScenario, k);

@@ -90,11 +90,20 @@ constexpr auto kDropStall = std::chrono::seconds(5);       // MKW100_NETPLAY_DRO
 // long while another is ready (it crashed or closed while loading) is dropped from race frame 0.
 // Longer than kDropStall: loading can hold the game thread for seconds.
 constexpr auto kDropLoading = std::chrono::seconds(15);
-constexpr auto kDropRepeat = std::chrono::seconds(1);     // Drop again, for a lost datagram
+constexpr auto kDropRepeat = std::chrono::seconds(1);     // Drop and Desync again, for a lost datagram
+constexpr uint32_t kDesyncTells = 5;                      // how often a game hears that the races differ
+// A small room's games get every human's last frames again with each new one (Flush): a lost datagram then costs nothing. Without
+// it the race stood still until the relay noticed (kStall) and one round trip more. 20 bytes a frame: two players, 140 bytes more.
+constexpr uint32_t kRepeatHumans = 4;
+constexpr uint32_t kRepeatFrames = 7;
 // Auto input delay (NetplayRelay::SetMaxDelay): every client but tools and watchers gets an Echo this
 // often; its round trip is the lowest of the last kEchoSamples (a game busy loading answers late).
 constexpr auto kEchoInterval = std::chrono::seconds(1);
 constexpr size_t kEchoSamples = 8;
+// The start waits for a newcomer's first round trips, at most this long after it joined: a host that starts at once (the command
+// line) otherwise raced with a delay too short for the other computer.
+constexpr size_t kEchoStart = 2;
+constexpr auto kEchoStartWait = std::chrono::seconds(4);
 constexpr uint32_t kDelayMarginMs = 25;  // a frame's phase and some jitter, past the two half round trips
 constexpr uint32_t kDefaultMaxDelay = 12;
 
@@ -120,7 +129,7 @@ struct Client {
     std::deque<uint32_t> rttMs;     // its last Echo round trips
     Clock::time_point lastEcho{};
     Where where = Where::Room;
-    Clock::time_point lastHeard{};
+    Clock::time_point lastHeard{}, joined{};
     uint64_t bytesIn = 0, bytesOut = 0;  // since the last traffic line
 };
 
@@ -215,6 +224,8 @@ uint32_t EnvNumber(const char* name) {
     const char* text = std::getenv(name);
     return text ? uint32_t(std::max(std::atol(text), 0L)) : 0u;
 }
+
+std::atomic<int64_t> g_otherVersionAt{0};  // NetplayRelay::OtherVersionTried: when (steady clock, ms), 0 never
 
 // NetplayRelay::SetWatching, or MKW100_NETPLAY_ROOM_WATCH until it is called.
 std::atomic<bool> g_roomWatching{true};
@@ -407,7 +418,8 @@ private:
         Header header{};
         if (!ParseHeader(data, size, header)) {
             if (size >= 5 && std::memcmp(data, &kMagic, 4) == 0 && data[4] != kVersion) {
-                Refuse(from, false, "this game's netplay version differs from the host's: both need the same MKW100 build");
+                g_otherVersionAt = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+                Refuse(from, false, "Your MKW100 is another version than the host's. Compare \"Online version\" (F10, Online) and update both games.");
             }
             return;
         }
@@ -573,6 +585,7 @@ private:
         started_ = false;
         raceStarted_ = false;
         reopenAsked_ = {};
+        startAsked_ = {};
         humans_ = 0;
         if (++race_ == 0) race_ = 1;
         for (auto& slot : ring_) std::vector<Entry>().swap(slot);
@@ -584,6 +597,7 @@ private:
         std::fill(ready_.begin(), ready_.end(), false);
         std::fill(desynced_.begin(), desynced_.end(), false);
         checks_.clear();
+        desyncTells_ = 0;
         fresh_.clear();
         statsFrame_ = 0;
         for (Client& client : clients_) {
@@ -644,6 +658,10 @@ private:
     // racer goes in, and the room closes.
     void HandleStart(const uint8_t* data, size_t size) {
         if (started_ || reopenAsked_ != Clock::time_point{} || size < sizeof(Header) + sizeof(StartBody)) return;
+        if (!RoundTripsKnown()) {  // the host repeats its Start
+            startAsked_ = Clock::now();
+            return;
+        }
         StartBody body{};
         std::memcpy(&body, data + sizeof(Header), sizeof(body));
         const size_t text = std::min<size_t>(body.textLength, size - sizeof(Header) - sizeof(body));
@@ -720,6 +738,14 @@ private:
     static uint32_t RoundTrip(const Client& client) {
         if (client.rttMs.empty()) return kNoFrame;
         return *std::min_element(client.rttMs.begin(), client.rttMs.end());
+    }
+
+    bool RoundTripsKnown() const {
+        if (!maxDelay_) return true;
+        const auto now = Clock::now();
+        return std::all_of(clients_.begin(), clients_.end(), [&](const Client& client) {
+            return client.tool || client.watcher || client.left || client.rttMs.size() >= kEchoStart || now - client.joined > kEchoStartWait;
+        });
     }
 
     // The input delay for this race (HandleStart, the slots already closed up): a human's input for
@@ -809,12 +835,16 @@ private:
         }
         if (body.build != 0 && body.build != options_.build) {
             RT_LOGF("netplay-relay", "refused %s: a different exe\n", Describe(from).c_str());
-            Refuse(from, lagged, "this game's MKW100 build differs from the host's: both need the same version of the online-lockstep branch, built with no local changes");
+            g_otherVersionAt = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+            Refuse(from, lagged, "Your MKW100 is another version than the host's. Compare \"Online version\" (F10, Online) and update both games. "
+                                 "It has to be built without changes of your own.");
             return;
         }
         if (body.build != 0 && body.pack != options_.pack) {
             RT_LOGF("netplay-relay", "refused %s: a different pack\n", Describe(from).c_str());
-            Refuse(from, lagged, "this game runs a different pack than the host's (" + options_.packName + ")");
+            Refuse(from, lagged, "Your game is not the same as the host's, who plays " + options_.packName + ". It is another game or another version "
+                                 "of it, or the files in your My Stuff folders are not the same. Take the folders away on both sides, or use the same files. "
+                                 "Then start the game again.");
             return;
         }
         if (started_) {
@@ -824,6 +854,9 @@ private:
             Refuse(from, lagged, "the race has already started");
             return;
         }
+        // The host's Start waits for the round trips. It was made for the players who were here when the host pressed the button, so
+        // nobody comes in now: no answer, the newcomer asks again and hears that the race has started.
+        if (startAsked_ != Clock::time_point{} && Clock::now() - startAsked_ < std::chrono::seconds(1)) return;
         const uint32_t count = std::max<uint32_t>(header.count, 1);
         uint32_t first = kNoFrame;
         if (header.slot == kAnySlot) {
@@ -850,7 +883,7 @@ private:
         client.first = first;
         client.count = count;
         client.ackChanged = Clock::now();
-        client.lastHeard = client.ackChanged;
+        client.lastHeard = client.joined = client.ackChanged;
         client.lagged = lagged;
         client.tool = body.build == 0;
         for (uint32_t slot = first; slot < first + count; ++slot) {
@@ -990,6 +1023,7 @@ private:
     // unless it is a lobby room, so its slot 0 is only dropped there.
     void DropStalled(Clock::time_point now) {
         if (!started_) return;
+        SendDesync(now);
         if (!raceStarted_) {
             DropLoading(now);
             SendDrops(now);
@@ -1004,7 +1038,7 @@ private:
         for (uint32_t slot = 0; slot < humans_; ++slot) {
             if (dropFrom_[slot] != kNoFrame || owner_[slot] < 0 || (slot == 0 && !options_.lobbyRoom)) continue;
             const uint32_t reach = Reach(slot);
-            if (reach >= ahead || now - advanced_[slot] < dropStall_) continue;
+            if (reach >= ahead || (now - advanced_[slot] < dropStall_ && !clients_[size_t(owner_[slot])].left)) continue;
             // The first frame missing from the ring (a run lost before the game went quiet), or the next one.
             uint32_t from = reach;
             const uint32_t low = lowest_[slot] == kNoFrame ? reach : std::max(lowest_[slot], reach > kRing ? reach - kRing : 0u);
@@ -1105,13 +1139,26 @@ private:
         for (uint32_t slot = 0; slot < humans_; ++slot) {
             if (ready_[slot] || dropFrom_[slot] != kNoFrame || owner_[slot] < 0 || (slot == 0 && !options_.lobbyRoom)) continue;
             const Client& client = clients_[size_t(owner_[slot])];
-            if (now - client.lastHeard < kDropLoading) continue;
+            if (now - client.lastHeard < kDropLoading && !client.left) continue;
             dropFrom_[slot] = 0;
             ready_[slot] = true;
             RT_LOGF("netplay-relay", "slot %u (%s): nothing heard for %lld s while loading; dropped from the start (its racer gets no input)\n",
                     slot, members_[slot].name.data(),
                     (long long)std::chrono::duration_cast<std::chrono::seconds>(now - client.lastHeard).count());
             lastDrop_ = {};
+        }
+    }
+
+    void SendDesync(Clock::time_point now) {
+        if (desyncTells_ == 0 || now - lastDesync_ < kDropRepeat) return;
+        lastDesync_ = now;
+        --desyncTells_;
+        std::array<uint8_t, sizeof(Header) + sizeof(DesyncBody)> datagram{};
+        std::memcpy(datagram.data() + sizeof(Header), &desync_, sizeof(desync_));
+        for (Client& client : clients_) {
+            const Header header = MakeHeader(Kind::Desync, kAnySlot, 0, desync_.frame, kNoFrame, client.token, race_);
+            std::memcpy(datagram.data(), &header, sizeof(header));
+            Send(client, datagram.data(), datagram.size());
         }
     }
 
@@ -1182,7 +1229,9 @@ private:
                 const uint32_t slot = fresh_[i].first;
                 size_t j = i;
                 while (j + 1 < fresh_.size() && fresh_[j + 1].first == slot && fresh_[j + 1].second == fresh_[j].second + 1) ++j;
-                if (!Owns(client, slot)) packer.Add(slot, fresh_[i].second, fresh_[j].second);
+                uint32_t from = fresh_[i].second;
+                for (uint32_t k = 0; humans_ <= kRepeatHumans && k < kRepeatFrames && from > lowest_[slot] && Has(slot, from - 1); ++k) --from;
+                if (!Owns(client, slot)) packer.Add(slot, from, fresh_[j].second);
                 i = j + 1;
             }
             packer.Finish();
@@ -1247,14 +1296,9 @@ private:
                 desynced_[client.first] = true;
                 RT_LOGF("netplay-relay", "DESYNC at race frame %u: slot %u's race (%016llx) differs from slot %u's (%016llx)\n", frame,
                         client.first, (unsigned long long)hash, entry.slot, (unsigned long long)entry.hash);
-                std::array<uint8_t, sizeof(Header) + sizeof(DesyncBody)> datagram{};
-                DesyncBody body{frame, uint8_t(client.first), entry.slot, 0, hash, entry.hash};
-                std::memcpy(datagram.data() + sizeof(Header), &body, sizeof(body));
-                for (Client& other : clients_) {
-                    const Header header = MakeHeader(Kind::Desync, kAnySlot, 0, frame, kNoFrame, other.token, race_);
-                    std::memcpy(datagram.data(), &header, sizeof(header));
-                    Send(other, datagram.data(), datagram.size());
-                }
+                if (desyncTells_ == 0) desync_ = DesyncBody{frame, uint8_t(client.first), entry.slot, 0, hash, entry.hash};
+                desyncTells_ = kDesyncTells;
+                lastDesync_ = {};
             }
         }
         // Frames everyone has reported long ago: a line now and then that the races agree.
@@ -1276,6 +1320,9 @@ private:
     std::vector<uint32_t> dropFrom_;            // a dropped human's first race frame with no input (kNoFrame: racing)
     std::vector<Clock::time_point> advanced_;   // when each human's newest race frame last moved on
     Clock::time_point lastDrop_{};              // the last Drop round
+    DesyncBody desync_{};                       // the race's first difference, told desyncTells_ times more
+    uint32_t desyncTells_ = 0;
+    Clock::time_point lastDesync_{};
     std::vector<bool> ready_, desynced_;
     std::vector<Member> members_;
     bool roomDirty_ = false, started_ = false;
@@ -1283,6 +1330,7 @@ private:
     std::atomic<bool> ended_{false};      // Run has returned
     std::atomic<uint32_t> known_{0};      // NetplayRelay::ClientsKnowUpTo, written by the relay thread
     uint8_t race_ = 1;                    // the race the room is in (or opens for next)
+    Clock::time_point startAsked_{};      // the host's Start came last, and RoundTripsKnown() held it back
     Clock::time_point reopenAsked_{};     // the host's Reopen, waiting for racing games
     uint32_t humans_ = 0;  // set at the start
     uint32_t lastRaceHumans_ = 0;  // the last start's (the series' slots), kept when the room reopens
@@ -1370,6 +1418,13 @@ void NetplayRelay::SetSlowKick(uint32_t percent, uint32_t seconds) {
     NetplayRelayDetail::g_slowPercent.store(std::min(percent, 100u));
     NetplayRelayDetail::g_slowSeconds.store(std::max(seconds, 5u));
     NetplayRelayDetail::g_slowSet.store(true);
+}
+
+int NetplayRelay::OtherVersionTried() {
+    const int64_t at = NetplayRelayDetail::g_otherVersionAt.load();
+    if (at == 0) return -1;
+    using namespace std::chrono;
+    return int((duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count() - at) / 1000);
 }
 
 uint32_t NetplayRelay::ClientsKnowUpTo() {

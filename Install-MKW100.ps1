@@ -9,8 +9,8 @@ param(
     [string]$RetroRewind,
     [switch]$NoRetroRewind,
     # Or build Item Fever and stage it into play-if\: the unzipped Item Fever download (the folder
-    # holding ItemFever\ and riivolution\) or its ItemFever folder. One checkout builds one mod
-    # (both use the mod executable); remembered like -RetroRewind, -NoItemFever turns it off.
+    # holding ItemFever\ and riivolution\) or its ItemFever folder. One run builds one mod, and each has its
+    # own play folder; remembered like -RetroRewind, -NoItemFever turns it off.
     [string]$ItemFever,
     [switch]$NoItemFever,
     # Experimental, with -RetroRewind: an Item Fever download (as for -ItemFever) whose items join
@@ -31,6 +31,8 @@ param(
     # again after changing a list. Remembered like -ItemFever; -NoGeckoCodes turns it off.
     [string]$GeckoCodes,
     [switch]$NoGeckoCodes,
+    # The mod is the one its installed game was built from (the MKW100 window knows that): the version before it stays.
+    [switch]$SameMod,
     [switch]$AllowSourceDependencies,
     [switch]$PreflightOnly
 )
@@ -54,9 +56,22 @@ if (!$InstallRoot) {
     $InstallRoot = Read-Host 'WiiCompiled installation folder (contains Base, Toolkit, BuildWorkspace, GameAssets)'
     $interactive = $true
 }
-$InstallRoot = (Resolve-Path -LiteralPath $InstallRoot.Trim('"')).Path
+$InstallRoot = $InstallRoot.Trim().Trim('"')
+if ($saved -and $InstallRoot -eq $saved.InstallRoot -and !(Test-Path -LiteralPath $InstallRoot)) {
+    Write-Host "WiiCompiled is not in the folder $InstallRoot any more."
+    $answer = Read-Host 'Where is it now? Its new folder'
+    if ($answer -and $answer.Trim().Trim('"')) { $InstallRoot = $answer.Trim().Trim('"') }
+}
+if (!$InstallRoot) { throw 'MKW100 needs the folder where WiiCompiled is installed. Nothing was changed.' }
+if (!(Test-Path -LiteralPath $InstallRoot -PathType Container)) { throw "There is no folder $InstallRoot. MKW100 needs the folder where WiiCompiled is installed. Nothing was changed." }
+$InstallRoot = (Resolve-Path -LiteralPath $InstallRoot).ProviderPath
+if ($InstallRoot -ne [IO.Path]::GetPathRoot($InstallRoot)) { $InstallRoot = $InstallRoot.TrimEnd('\') }
 $dvd = Join-Path $InstallRoot 'GameAssets\DATA'
 if (!(Test-Path -LiteralPath $dvd)) { throw "Missing game data: $dvd (is this the WiiCompiled installation folder?)" }
+# The build needs only the two program files, but the game stops at its start without these.
+foreach ($part in @('files', 'sys\fst.bin')) {
+    if (!(Test-Path -LiteralPath (Join-Path $dvd $part))) { throw "The game files are not the ones needed. Damaged: $dvd has no $part. Run the WiiCompiled installer again with an unmodified PAL disc image, then this one." }
+}
 # Another region is known from the disc's header, before any question or build step.
 . (Join-Path $Repo 'Launcher\NativeBuildFlags.ps1')
 $disc = Get-MkwDiscHeader $dvd
@@ -65,22 +80,6 @@ if ($null -ne $disc -and $disc.GameId -cmatch '^RMC[A-Z]' -and $disc.GameId -cno
         'Run the WiiCompiled installer again with an unmodified PAL disc image, then this one.')
 }
 
-# The Retro Rewind folder the WiiCompiled installer recorded, if any.
-function Get-RecordedRetroRewind {
-    $state = Join-Path $InstallRoot 'install-state.json'
-    if (!(Test-Path -LiteralPath $state)) { return $null }
-    $json = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
-    if ($json.PSObject.Properties['RetroRewindRoot'] -and $json.RetroRewindRoot) { return [string]$json.RetroRewindRoot }
-    return $null
-}
-# Accepts the RetroRewind6 folder itself or the folder holding it; returns the RetroRewind6 path.
-function Resolve-RetroRewindPack([string]$Path) {
-    $Path = Get-TypedPath $Path
-    foreach ($candidate in @($Path, (Join-Path $Path 'RetroRewind6'))) {
-        if (Test-Path -LiteralPath (Join-Path $candidate 'Binaries\Code.pul')) { return $candidate }
-    }
-    throw "Not a Retro Rewind folder (no Binaries\Code.pul): $Path"
-}
 # Asks for a folder until $Resolve accepts it. Enter alone gives nothing.
 function Read-Folder([string]$Question, [scriptblock]$Resolve) {
     while ($true) {
@@ -97,7 +96,7 @@ if ($AskItemFeverItems) {
     Write-Host 'This folder then builds that version instead of plain Retro Rewind or another mod. What is installed now stays, but gets no more updates.'
     $NoRetroRewind = $NoItemFeverItems = $false
     if (!$RetroRewind -and $saved -and $saved.PSObject.Properties['RetroRewind']) { $RetroRewind = $saved.RetroRewind }
-    if (!$RetroRewind) { $RetroRewind = Get-RecordedRetroRewind }
+    if (!$RetroRewind) { $RetroRewind = Get-RecordedRetroRewind $InstallRoot }
     if ($RetroRewind -and $RetroRewind -ne 'auto') {
         try { $RetroRewind = Resolve-RetroRewindPack $RetroRewind; Write-Host "Retro Rewind: $RetroRewind" } catch { $RetroRewind = '' }
     }
@@ -109,7 +108,7 @@ if ($NoRetroRewind) {
 } elseif (!$RetroRewind -and !$ItemFever -and !$SplitScreen8 -and !$GeckoCodes -and $saved -and $saved.PSObject.Properties['RetroRewind'] -and $saved.RetroRewind) {
     $RetroRewind = $saved.RetroRewind
 } elseif (!$RetroRewind -and !$SplitScreen8 -and !$GeckoCodes -and $interactive) {
-    $recorded = Get-RecordedRetroRewind
+    $recorded = Get-RecordedRetroRewind $InstallRoot
     if ($recorded) {
         $answer = Read-Host "Also build Retro Rewind from $recorded ? [y/N]"
         if ($answer -match '^(y|yes)$') { $RetroRewind = $recorded }
@@ -117,20 +116,6 @@ if ($NoRetroRewind) {
         $RetroRewind = Read-Host 'Retro Rewind folder (RetroRewind6) to also build it, or Enter to skip'
     }
 }
-# Item Fever: the folder holding ItemFever\ and riivolution\, or ItemFever\ itself; returns ItemFever\.
-# A ZIP is often unpacked into a folder of its own, so one folder further down is looked at too.
-function Resolve-ItemFeverPack([string]$Path) {
-    $Path = Get-TypedPath $Path
-    $below = @(Get-ChildItem -LiteralPath $Path -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'ItemFever' })
-    foreach ($candidate in @((Join-Path $Path 'ItemFever'), $Path) + $below) {
-        $xml = Join-Path (Split-Path -Parent $candidate) 'riivolution\ItemFever.xml'
-        if ((Test-Path -LiteralPath (Join-Path $candidate 'Binaries\Code.pul')) -and (Test-Path -LiteralPath $xml)) {
-            return $candidate
-        }
-    }
-    throw "Not an Item Fever download (needs ItemFever\Binaries\Code.pul and riivolution\ItemFever.xml beside it): $Path"
-}
-
 if ($NoItemFever) {
     $ItemFever = ''
 } elseif (!$ItemFever -and !$RetroRewind -and !$SplitScreen8 -and !$GeckoCodes -and $saved -and $saved.PSObject.Properties['ItemFever'] -and $saved.ItemFever) {
@@ -139,20 +124,9 @@ if ($NoItemFever) {
     $ItemFever = Read-Host 'Item Fever folder (the unzipped download) to build it instead, or Enter to skip'
 }
 if ($ItemFever -and $RetroRewind) {
-    throw 'One checkout builds one mod: pass -RetroRewind or -ItemFever (use a second clone for the other, or -NoRetroRewind / -NoItemFever).'
+    throw 'One run builds one mod: pass -RetroRewind or -ItemFever. For both, run it once for each, or use MKW100.cmd.'
 }
 if ($ItemFever) { $ItemFever = Resolve-ItemFeverPack $ItemFever }
-
-# MKWii 8P Splitscreen: the unzipped release folder (holding payload\mkw\Code.pul), or the folder above it.
-function Resolve-SplitScreen8Release([string]$Path) {
-    $Path = Get-TypedPath $Path
-    $candidates = @($Path) + @(Get-ChildItem -LiteralPath $Path -Directory -Filter 'mkwii-8p-splitscreen-*' -ErrorAction SilentlyContinue |
-        ForEach-Object { $_.FullName })
-    foreach ($candidate in $candidates) {
-        if (Test-Path -LiteralPath (Join-Path $candidate 'payload\mkw\Code.pul')) { return $candidate }
-    }
-    throw "Not an MKWii 8P Splitscreen release (needs payload\mkw\Code.pul): $Path"
-}
 
 if ($NoSplitScreen8) {
     $SplitScreen8 = ''
@@ -162,7 +136,7 @@ if ($NoSplitScreen8) {
     $SplitScreen8 = Read-Host 'MKWii 8P Splitscreen release folder (the unzipped mkwii-8p-splitscreen-1.2.0) to build it instead, or Enter to skip'
 }
 if ($SplitScreen8 -and ($RetroRewind -or $ItemFever)) {
-    throw 'One checkout builds one mod: pass only one of -RetroRewind, -ItemFever, -SplitScreen8 (use a second clone for another, or -NoRetroRewind / -NoItemFever / -NoSplitScreen8).'
+    throw 'One run builds one mod: pass only one of -RetroRewind, -ItemFever, -SplitScreen8. For more, run it once for each, or use MKW100.cmd.'
 }
 if ($SplitScreen8) { $SplitScreen8 = Resolve-SplitScreen8Release $SplitScreen8 }
 
@@ -172,7 +146,7 @@ if ($NoGeckoCodes) {
     $GeckoCodes = $saved.GeckoCodes
 }
 if ($GeckoCodes -and ($RetroRewind -or $ItemFever -or $SplitScreen8)) {
-    throw 'One checkout builds one mod: -GeckoCodes goes with none of -RetroRewind, -ItemFever, -SplitScreen8 (use a second clone, or -NoRetroRewind and the like).'
+    throw 'One run builds one mod: -GeckoCodes goes with none of -RetroRewind, -ItemFever, -SplitScreen8. For more, run it once for each, or use MKW100.cmd.'
 }
 if ($GeckoCodes) {
     $GeckoCodes = Get-TypedPath $GeckoCodes
@@ -180,7 +154,7 @@ if ($GeckoCodes) {
 }
 
 if ($RetroRewind -eq 'auto') {
-    $RetroRewind = Get-RecordedRetroRewind
+    $RetroRewind = Get-RecordedRetroRewind $InstallRoot
     if (!$RetroRewind) { throw 'No Retro Rewind folder recorded in install-state.json; pass -RetroRewind <RetroRewind6 folder>.' }
 }
 if ($RetroRewind) { $RetroRewind = Resolve-RetroRewindPack $RetroRewind }
@@ -212,8 +186,19 @@ if ($ItemFeverItems) {
     }
 }
 
-[pscustomobject]@{ InstallRoot = $InstallRoot; RetroRewind = $RetroRewind; ItemFever = $ItemFever; ItemFeverItems = $ItemFeverItems; SplitScreen8 = $SplitScreen8; GeckoCodes = $GeckoCodes } |
-    ConvertTo-Json | Set-Content -LiteralPath $OptionsFile -Encoding UTF8
+if (!$PreflightOnly) {
+    # Said now, not after the whole build.
+    $targets = @('play') + @(if ($ItemFeverItems) { 'play-rr-if' } elseif ($RetroRewind) { 'play-rr' } elseif ($ItemFever) { 'play-if' } elseif ($SplitScreen8) { 'play-ss8' } elseif ($GeckoCodes) { 'play-gecko' })
+    $running = @(Get-RunningGames @($targets | ForEach-Object { Join-Path $Repo $_ }))
+    if ($running.Count -gt 0) { throw "Close $($running[0].Path), then rerun the installer. Nothing was changed." }
+    foreach ($problem in @((Get-CpuProblem), (Get-SpaceProblem $Repo (Get-NeededSpace $Repo)))) { if ($problem) { throw "$problem Nothing was changed." } }
+    if (Test-SmartAppControl) { Write-Warning $SmartAppControlText }
+}
+
+$chosen = [ordered]@{ InstallRoot = $InstallRoot; RetroRewind = $RetroRewind; ItemFever = $ItemFever; ItemFeverItems = $ItemFeverItems; SplitScreen8 = $SplitScreen8; GeckoCodes = $GeckoCodes }
+# The window (scripts\mkw100\window.ps1) notes its own choices in the same file; they stay.
+foreach ($name in @('Editions', 'Folders', 'Built')) { if ($saved -and $saved.PSObject.Properties[$name]) { $chosen[$name] = $saved.$name } }
+[pscustomobject]$chosen | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $OptionsFile -Encoding UTF8
 
 $buildArgs = @{ InstallRoot = $InstallRoot; Jobs = $Jobs; AllowSourceDependencies = $AllowSourceDependencies; PreflightOnly = $PreflightOnly }
 if ($RetroRewind) { $buildArgs.RetroRewind = $RetroRewind }
@@ -242,7 +227,7 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
     New-Item -ItemType Directory -Force $Stage | Out-Null
     # The version that is there now goes to <Stage>\previous (Previous-Version.cmd brings it back).
     # version.txt is missing while files are being replaced, so a half-done install shows.
-    Save-PreviousVersion $Stage $StageName (Join-Path $native $ExeName)
+    Save-PreviousVersion $Stage $StageName (Join-Path $native $ExeName) ($SameMod -and $ExeName -eq 'RetroRewind.exe')
     $versionFile = Join-Path $Stage 'version.txt'
     # A virus scanner may be looking at the new game, or still at the old one: every step here waits for it.
     Wait-FolderFree { if (Test-Path -LiteralPath $versionFile) { Remove-Item -LiteralPath $versionFile -Force -ErrorAction Stop } }
@@ -282,7 +267,8 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
 
 function TomlPath([string]$Path) { return $Path.Replace('\', '/').Replace('"', '\"') }
 
-# A first-run Config.toml; an existing one (your settings) is never overwritten.
+# A first-run Config.toml; an existing one (your settings) is never overwritten. It only gets the place of the game data when
+# WiiCompiled was moved, or when it names none: that is how the game's own file looks after the old one was deleted.
 function Write-DefaultConfig([string]$Stage, [int]$Players, [string]$ExtraPaths) {
     $userData = Join-Path $Stage 'UserData'
     New-Item -ItemType Directory -Force $userData | Out-Null
@@ -290,7 +276,30 @@ function Write-DefaultConfig([string]$Stage, [int]$Players, [string]$ExtraPaths)
     $nand = Join-Path $userData 'NAND'
     # The runtime stops with a "NAND root" error when the folder is missing; a new one starts empty.
     New-Item -ItemType Directory -Force $nand | Out-Null
-    if (Test-Path -LiteralPath $config) { return }
+    if (Test-Path -LiteralPath $config) {
+        $own = [IO.File]::ReadAllText($config)
+        # The same things written in one of TOML's other ways. A second [paths] beside them would make the file unreadable.
+        $inQuotes = '["''](?:paths|local_vs)["'']'; $either = '["'']?(?:paths|local_vs)["'']?'
+        $otherWay = $own -match "(?m)^[ \t]*(?:\[[ \t]*$inQuotes[ \t]*\]|$either[ \t]*[.=])" -or $own -match '(?m)^[ \t]*["'']dvd_root["''][ \t]*='
+        $line = [regex]::Match($own, '(?m)^[ \t]*dvd_root[ \t]*=[ \t]*"((?:[^"\\\r\n]|\\.)*[\\/]GameAssets[\\/]+DATA)[\\/]*"')
+        if ($line.Success -and !(Test-Path -LiteralPath ($line.Groups[1].Value -replace '\\(.)', '$1'))) {
+            $own = $own.Substring(0, $line.Index) + "dvd_root = `"$(TomlPath $dvd)`"" + $own.Substring($line.Index + $line.Length)
+            [IO.File]::WriteAllText($config, $own, (New-Object Text.UTF8Encoding $false))
+            Write-Host "$config now names the new place of WiiCompiled."
+        } elseif ($otherWay) {
+            if ($own -notmatch '(?m)^[^#\r\n]*dvd_root["'']?[ \t]*=') { Write-Host "$config names no place for your game files. Add it to its paths: dvd_root = `"$(TomlPath $dvd)`"" }
+        } elseif ($own -notmatch '(?m)^[ \t]*dvd_root[ \t]*=') {
+            $new = @("dvd_root = `"$(TomlPath $dvd)`"", "nand_root = `"$(TomlPath $nand)`"") + @($ExtraPaths -split "`r?`n") |
+                Where-Object { $_ -and $own -notmatch "(?m)^[ \t]*$([regex]::Escape(($_ -split ' ')[0]))[ \t]*=" }
+            $head = [regex]::Match($own, '(?m)^[ \t]*\[[ \t]*paths[ \t]*\][^\r\n]*')
+            if ($head.Success) { $own = $own.Insert($head.Index + $head.Length, "`r`n" + ($new -join "`r`n")) }
+            else { $own = $own.TrimEnd() + "`r`n`r`n[paths]`r`n" + ($new -join "`r`n") + "`r`n" }
+            if ($own -notmatch '(?m)^[ \t]*\[[ \t]*local_vs[ \t]*\]') { $own = $own.TrimEnd() + "`r`n`r`n[local_vs]`r`nplayers = $Players`r`nunlock_all = true`r`ninstant_boxes = true`r`n" }
+            [IO.File]::WriteAllText($config, $own, (New-Object Text.UTF8Encoding $false))
+            Write-Host "$config names your game files again."
+        }
+        return
+    }
     $text = @"
 [paths]
 dvd_root = "$(TomlPath $dvd)"
@@ -325,7 +334,7 @@ function Mirror-Pack([string]$Pack, [string]$Stage) {
                 Write-Warning "Keeping real folder $target (not linking it to $($child.FullName))"
                 continue
             }
-            New-Item -ItemType Junction -Path $target -Target $child.FullName | Out-Null
+            New-Junction $target $child.FullName
         } else {
             Copy-Item -LiteralPath $child.FullName -Destination $target -Force
         }
@@ -334,7 +343,7 @@ function Mirror-Pack([string]$Pack, [string]$Stage) {
 }
 
 # A mod product: native-build-win\RetroRewind.exe (the mod target, whatever the pack) plus its
-# pack. One checkout builds at most one mod product, so another needs its own clone. In the stage
+# pack. One run builds at most one mod product; another one is another run, with a stage of its own. In the stage
 # the exe is named after the mod ($ExeName) and the window shows $Name (UserData\window-title.txt,
 # read by runtime/src/main.cpp); the runtime only uses the exe's folder, never its name.
 function Install-ModProduct([string]$Name, [string]$Stage, [string]$Pack, [int]$Players, [string]$ConfigKey, [string]$ExeName, [string]$ExtraPaths = '') {
@@ -411,4 +420,5 @@ $launchers = if ($RetroRewind -and $ItemFeverItems) { 'Play-MKW100.cmd or Play-R
              elseif ($SplitScreen8) { 'Play-MKW100.cmd or Play-SplitScreen8.cmd' }
              elseif ($GeckoCodes) { 'Play-MKW100.cmd or Play-GeckoCodes.cmd' } else { 'Play-MKW100.cmd' }
 Write-Host "Installed. Run $launchers. Settings and saves are kept on updates (Update-MKW100.cmd). Your own Mii: My-Mii.cmd."
+Write-Host 'Or double-click MKW100.cmd: one window for playing, updating, your Mii and more versions of the game.'
 Get-RetiredNotes $Repo | ForEach-Object { Write-Host $_ }

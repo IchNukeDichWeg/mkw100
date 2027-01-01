@@ -134,7 +134,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x807AC1A8, ObjKouraTogezo_CalcTargetedPlayerId_807ac
 // Item Fever's trampoline into the game's CalcTargetedPlayerId (r3: the shell).
 extern "C" void ItemFever_CalcTargetedPlayerIdStock_8184c654(CpuContext* ctx) {
     uint32_t target = 0;
-    if (!ModBuild::IsKnownItemFever() || !UnownedTarget(ctx->gpr[3], target)) {
+    if (!ModBuild::IsKnownItemFever() || (!UnownedTarget(ctx->gpr[3], target) && !ShellFullField(ctx->gpr[3], target))) {
         MKW_GUEST_NEXT(8184C654)(ctx);
         return;
     }

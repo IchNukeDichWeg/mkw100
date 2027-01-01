@@ -304,7 +304,8 @@ namespace {
 struct Frame {
     std::vector<std::pair<uint32_t, uint32_t>> ranges;
     std::unordered_set<uint32_t> submitted, materials;
-    struct Recorded { uint32_t sequence, object; };
+    using Turn = std::array<float, 9>;  // which way a camera looks: the rotation of its matrix
+    struct Recorded { uint32_t sequence, object; uint32_t taken = 0; Turn turn{}; };  // the last two: when it was recorded, and under which camera
     std::unordered_map<uint32_t, Recorded> recorded;
     // The last look into it by key: some hundred models, asked for by every kart and driver. An entry's place in the map stays.
     struct RecordedNear { uint32_t key = 0; Recorded* last = nullptr; };
@@ -315,6 +316,11 @@ struct Frame {
     bool trace = false;
     uint32_t models = 0, jointed = 0, repeated = 0, epoch = 0, sequence = 0, cached = 0;
     bool capturing = false;
+    bool racing = false;               // countdown or race
+    bool camera = false;               // `turn` and `eye` are of this picture
+    Turn turn{};
+    std::array<float, 3> eye{};
+    uint32_t cut = 0;                  // what was recorded before this picture is out of date
 };
 // The game's thread writes it. The karts' threads read it in CpuResource while the scene waits for them: as a thread_local it was
 // empty there, so with four threads they left three of four models to the game's. Nothing else here may run on them.
@@ -352,6 +358,66 @@ void LogRacers() {
 }
 } // namespace
 
+// A kind of model is recorded once and then drawn from that for 64 pictures. Until 1.2.1 only in the countdown and the race: in the
+// flight over the course before, and after the finish, all of them were recorded for every picture, which cost about as much with 500 racers
+// as with 1,000 (up to 288 kinds: 60 -> 35 pictures a second at the finish, 01.01.2027).
+// What is recorded keeps the light as that camera saw it (the lights are in its space; the shader turns only the karts to the camera of
+// now). In those two parts of a race the camera jumps and turns, so there a model is recorded again when the camera has turned by more
+// than kRenewTurn since, at once when it jumps, and every 16 pictures in any case. The countdown and the race stay as they were.
+// Measured 01.01.2027, 288 kinds, no 60 limit: after the finish 40 -> 60 pictures a second with 1,024 racers, 56 -> 80 with 250; the flight 39 -> 50
+// and 51 -> 61. Seen side by side: no difference while the camera turns. All karts of a kind have the light of the one that was recorded, so
+// out of a shadow they get brighter up to 16 pictures late (in the race up to 64).
+// Not in the award ceremony (game mode 11), which has other models. MKW100_TEST_KEEP_MODELS=0: as until 1.2.1.
+constexpr uint32_t kRenewRacing = 64, kRenewOutside = 16;
+constexpr float kRenewTurn = 8.0f;       // degrees at most, for some kinds half: not all of them in the same picture
+constexpr float kCameraJump = 1500.0f;   // units from one picture to the next; a kart makes about 200 at most
+static bool KeepsOutsideRace(uint32_t race) {
+    static const bool enabled = [] {
+        const char* v = std::getenv("MKW100_TEST_KEEP_MODELS");
+        return !v || *v != '0';
+    }();
+    if (!enabled || race == 0) return false;
+    return Memory::Read32(Memory::Read32(0x809BD728) + 0xB70) <= 10;
+}
+
+// The cosine of the angle between two cameras.
+static float Turned(const Frame::Turn& a, const Frame::Turn& b) {
+    float sum = 0;
+    for (size_t i = 0; i < a.size(); ++i) sum += a[i] * b[i];
+    return (sum - 1.0f) * 0.5f;
+}
+
+void Camera(uint32_t view) {
+    if (frame.ranges.empty() || frame.camera) return;
+    std::array<float, 12> m;
+    for (uint32_t i = 0; i < m.size(); ++i) {
+        m[i] = MemoryInline::FlatReadFloat32(view + i * 4);
+        if (!std::isfinite(m[i])) return;
+    }
+    const Frame::Turn turn{m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]};
+    std::array<float, 3> eye;
+    for (uint32_t i = 0; i < 3; ++i) eye[i] = -(m[i] * m[3] + m[4 + i] * m[7] + m[8 + i] * m[11]);
+    const float dx = eye[0] - frame.eye[0], dy = eye[1] - frame.eye[1], dz = eye[2] - frame.eye[2];
+    if (!frame.racing && dx * dx + dy * dy + dz * dz > kCameraJump * kCameraJump) frame.cut = frame.sequence;
+    frame.turn = turn;
+    frame.eye = eye;
+    frame.camera = true;
+}
+
+// Whether what was recorded of a model still does for this picture.
+static bool StillGood(const Frame::Recorded& last, uint32_t key) {
+    const uint32_t place = key >> 5;
+    if ((frame.sequence + place) % (frame.racing ? kRenewRacing : kRenewOutside) == 0) return false;
+    if (int32_t(last.taken - frame.cut) < 0) return false;
+    if (frame.racing) return true;
+    static const std::array<float, 8> limits = [] {
+        std::array<float, 8> cosines;
+        for (size_t i = 0; i < cosines.size(); ++i) cosines[i] = std::cos(kRenewTurn * (0.5f + 0.5f * float(i + 1) / float(cosines.size())) * 3.14159265f / 180.0f);
+        return cosines;
+    }();
+    return frame.camera && Turned(frame.turn, last.turn) >= limits[(place ^ place >> 3) & 7];
+}
+
 void BeginFrame() {
     static const bool enabled = [] {
         const char* v = std::getenv("MKW100_TEST_BATCH");
@@ -369,6 +435,7 @@ void BeginFrame() {
     frame.materials.clear();
     frame.deferred.clear();
     frame.models = frame.jointed = frame.repeated = frame.cached = 0;
+    frame.camera = false;
     ++frame.sequence;
     // only the split-screen cpu archives have rigid kart and driver models
     const std::lock_guard lock(g_lock);
@@ -380,7 +447,10 @@ void BeginFrame() {
         frame.lastArchive = g_archiveEpoch;
     }
     const uint32_t stage = race ? Memory::Read32(race + 0x28) : 0;
-    frame.epoch = cache && (stage == 1 || stage == 2) ? g_archiveEpoch : 0;
+    const bool racing = stage == 1 || stage == 2;
+    if (racing != frame.racing) frame.cut = frame.sequence;  // the countdown starts with everything recorded anew, as it always did
+    frame.racing = racing;
+    frame.epoch = cache && (frame.racing || KeepsOutsideRace(race)) ? g_archiveEpoch : 0;
     for (const auto& [key, file] : g_loaded) {
         if (!key.first.ends_with("_4.szs") || !Shareable(file)) continue;
         const uint32_t start = Memory::Read32(file + kFileBuffer);
@@ -518,15 +588,17 @@ bool Draw(CpuContext* ctx, bool simple, void (*draw)(CpuContext*)) {
         ++frame.repeated;
         return true;
     }
-    last = {frame.sequence, object};
+    last.sequence = frame.sequence;
+    last.object = object;
     ++frame.templates;
     // stagger pose refreshes. every draw still uses the racer's current transform.
-    if (frame.epoch && ((frame.sequence + (key >> 5)) % 64) &&
-        aurora_racer_cached(frame.epoch, key)) {
+    if (frame.epoch && StillGood(last, key) && aurora_racer_cached(frame.epoch, key)) {
         GxWorker::Run([key, view] { aurora_racer_model(4, key, view.data()); });
         ++frame.cached;
         return true;
     }
+    last.taken = frame.sequence;
+    last.turn = frame.camera ? frame.turn : Frame::Turn{};
     if (!simple) EnsureMaterial(ctx, draw);
     GxWorker::Run([key, view] { aurora_racer_model(1, key, view.data()); });
     const LightPool::Drawing drawing(object, task);

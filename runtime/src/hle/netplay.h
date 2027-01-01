@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,7 +43,7 @@ struct CpuContext;
 // The in-game room, played by the game itself from its main menu (with --boot-menu; tests and bots):
 //   --netplay-auto-host=PORT         host a room on 127.0.0.1:PORT
 //   --netplay-auto-join=HOST[:PORT]  join one
-//   --netplay-auto-start=N           host: start each race once N members are in the room (default 2)
+//   --netplay-auto-start=N[,M]       host: start each race once N members are in the room (default 2), from the second race on M
 //   --netplay-auto-race=COURSE:RACERS host: the race (default 0x08:12)
 //   --netplay-auto-races=K           leave after K races (default 0: stay until the room closes)
 namespace Netplay {
@@ -81,6 +82,7 @@ struct PanelPlayer {
     std::string name;
     uint32_t character = 0xFF;  // game ids; 0xFF: the host's roster
     uint32_t vehicle = 0xFF;
+    std::optional<bool> automatic{};  // the drift type; none: the last one chosen in the game's menus
 };
 struct PanelRace {
     uint32_t course = 0x08;
@@ -115,6 +117,8 @@ struct PanelState {
     uint32_t capacity = 0;
     std::string address;    // the host's address (joined), or the port (hosting)
     std::string error;      // why the last action or room failed
+    bool menuAutomatic = false;  // the drift type chosen last in the game's own menus
+    bool thisPcOnly = false;     // hosting: only games on this computer reach the room
     std::vector<PanelMember> members;
 };
 void PanelHost(uint16_t port, bool thisPcOnly, uint32_t delay, const PanelPlayer& player);
@@ -123,6 +127,8 @@ void PanelSetPlayer(const PanelPlayer& player);  // a new name or racer, for the
 void PanelStartRace(const PanelRace& race);      // host
 void PanelLeave();
 PanelState PanelSnapshot();
+bool RaceStarting();  // PanelSnapshot().starting: from the host's press of Start (its settings are on their way) to the race
+bool MenuDriftAutomatic();  // the drift type chosen last in the game's own menus (game thread)
 // True once after one of the menus' online buttons was pressed (they open the panel).
 bool PanelOpenRequested();
 // SectionMgr::SetNextSection (race_oracle.cpp): the online buttons (Nintendo WFC) go back to the main

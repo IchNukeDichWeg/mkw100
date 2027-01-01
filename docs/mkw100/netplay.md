@@ -51,11 +51,41 @@ the transport, room setup and test harness built here.
     skins, which decide who does, are dealt at random on each PC.
   - Blooper ink (06.12.2026, `netplay.cpp`): `Effects::Player`'s constructor makes the ink effects
     (+0x2A0..+0x2BC, 8 objects) by the raw racer type, so a CPU-type racer has only some of them.
-    When a remote human was inked, `UpdateItemEffect` (0x80694D0C) and
-    `UpdateGessoEffectsVisibility` (0x806B37CC) used the missing ones: a crash (the bot of play-test
-    menu-1206-045858, racer 12 of 24, which froze the 13-human room). Netplay clears the ink flag
-    (+0x69) of a racer without all 8 and skips the visibility update for it: no ink is drawn on that
-    screen, and the race is the same (effects only).
+    When such a racer with a screen of its own (+0x724) was put back on the road, `UpdateItemEffect`
+    (0x80694D0C) cleared the ink on it through the missing ones, and `UpdateGessoEffectsVisibility`
+    (0x806B37CC) used them as well: a crash (the bot of play-test menu-1206-045858, racer 12 of 24,
+    which froze the 13-human room). For a racer without all 8 the visibility update is skipped and
+    the screen is hidden from that one branch: no ink is drawn on that screen, and the race is the
+    same (effects only). Until 1.2.1 the mark +0x69 was cleared instead, taken for an ink flag. It is
+    the mark of the put-back, and every computer racer lost it, offline too: the fire of its fall
+    burned on for the rest of the race.
+  - The Blooper's clock (01.01.2027, `blooper_places.cpp`): `Item::GessoMgr::Update` stops it once
+    racers 0 to 11 had their turn and no screen of its own shows ink. Racers from number 12 on whose
+    turn comes later are then never inked, and until it stops, another Blooper does nothing. Who has a
+    screen is another racer in every game, so the races came apart (a room of 16 or 20 with the second
+    game's racer ahead of slot 0's Blooper, at race frame 2098 and 2122). Online the clock runs 262
+    frames in every game now. `MKW100_TEST_BLOOPER=1` logs it, `MKW100_TEST_BLOOPER_CLOCK=0` is the
+    game's own. Offline it is still the game's own: with the player not inked, some racers from
+    number 12 on are left out.
+  - Pictures of a racer from slot 12 on (01.01.2027): the POW Block's warning is made for racers 0 to 11
+    only, so `pow_manager.cpp` lends racer 0's place to the own racer for that call; the Blooper on
+    the own screen leaves by the own racer's star, not the stand-in's (`blooper_places.cpp`).
+    Slots 128 to 254 still have no camera of their own: the game makes the camera of a racer with a
+    number past 127 one of racer 0 (0x805A1DA4, a signed byte), so these people see the host's kart.
+  - Whoever is protected while the Blooper hovers (01.01.2027, `blooper_places.cpp`): racers 0 to 11
+    are inked 148 frames after their turn began, and the game cancels it for its own screen's racer as
+    soon as that one is protected (a star, put back on the road); all others it asks at the end only. A
+    person who was put back on the road meanwhile (138 frames) got no ink in their own game, and their
+    kart was dark in the others. The race is the same either way: ink slows only the computer's
+    drivers, for a person it is the look (`AI::Character::UpdateAction1`; a fall 115 frames before the
+    Blooper in a room of 11, both ways). Every game asks it for every person now.
+    `MKW100_TEST_BLOOPER_SPARE=0` is the game's own.
+  - Names in the results (01.01.2027, `netplay.cpp`): a joiner's own row had its character's name in
+    rooms of every size. It takes the name the room knows. With the real local type the row stayed
+    empty: the page has the licence Mii at racer 0's place only.
+  - Input from slot 12 on (01.01.2027, `NetplayHolderOf`): these racers' input holders lie in the
+    overflow windows, outside the game's memory. A check refused them from the start of rooms past
+    4 people (30.11.2026), so the people there got no input and their karts stopped after the start.
   - `Kart::Link::IsCPU` reports them as not CPU for its Kart callers only (return address
     0x80570000-0x805A0000: Kart::Move 0x8057A8B4, where a CPU's boost speed factor jumps to its
     target and a human's ramps up; 0x8057B9BC, 0x80587D68, Kart::Status 0x805959D4, 0x80597A88).
@@ -242,8 +272,39 @@ mouse.
   joiner that hears nothing from the host for 30 s leaves it.
 - **Between races** players can join (until the host starts) and leave. At each start the slots
   close up (0 to players-1, the host 0), and the start tells each game its slot for that race.
-- **Remembered** in Config.toml's `[netplay]`: name, racer, port, "Only this PC", the address last
-  joined, course, racers and input delay.
+- **Remembered** in Config.toml's `[netplay]`: name, racer, drift type, port, "Only this PC", the
+  address last joined, course, racers and input delay.
+
+**What keeps the race the same everywhere (01.01.2027, from reading the code before the first race
+between two computers):**
+
+- The host's Start takes the `[local_vs]` keys from Config.toml as it is at that moment. It used to
+  take them from memory, as the file was when the game started, so a host that changed Laps in F10
+  raced with other laps than it sent. The host takes the sent ones too (`LocalVs::TakeRaceSettings`),
+  so its running game can't differ from what it sent.
+- `LocalVs::PrepareRace` returned before it set the CPUs' tier, so a game kept Very Hard or
+  Impossible from its last offline race. Online the tier and the game's own CPU level now come from
+  the sent `cpu_difficulty`.
+- The drift type goes with the Join and the Start (bit 31 of the VR, `kVrAutomatic`), and a wrapper on
+  Kart::Status's constructor (0x805943B4) writes it for every human. The game reads it from the
+  controller, and slot 0 is player 1's own controller in every game.
+- F10 shows the groups Race to Chaos but does not change them while `Netplay::Active()`, and from the
+  press of Start on (`Netplay::RaceStarting`): the relay holds the Start back until it knows the round
+  trips, up to 4 s after the last join, and takes no newcomers in that time.
+- The pack hash also has the Retro Rewind version and the files of the game that My Stuff replaces, if
+  they can change a race (`MyStuff::RaceFilesHash`: .szs, .arc, .bin and .rel, without the menus' and
+  the HUD's archives), by their disc path.
+- The fixed seeds of Retro Rewind and Item Fever start again with each race (`ScriptedRandom::Restart`),
+  and team races of more than 12 racers ignore each player's own team colour and a deal made on the
+  offline team screen.
+
+**What a player sees.** `LocalVs::Note` tells of a race that came apart, a player who was dropped and a
+host that is gone. While a game waits, its picture stands still; the window's title says for whom
+(`NetplayWaitTitle`), and at the start barrier a note written during the flight over the course stays
+on the picture. A joiner gives up on the host after 15 s without a datagram (the relay sends an Echo
+every second). The relay drops a player who left at once, repeats a desync five times, sends every
+human's last 7 frames again in rooms of up to 4 humans, and starts a race only when it has measured
+two round trips to every game (at most 4 s after it joined).
 
 How it hooks: `SectionMgr::SetNextSection` (race_oracle.cpp's wrapper, `Netplay::RouteSection`)
 turns the online sections (0x55 and 0x5A) into the main menu (0x41) and asks for the panel, and
@@ -277,7 +338,7 @@ join `127.0.0.1` from the window).
 [-Games 2-4] [-Races 2] [-Players 12]` starts every game headless in its main menu
 (`--boot-menu[=LICENSE]`: the game's own developer boot arguments `-s -l -p`, as Pulsar's "boot into
 Wiimmfi", so no title screen), one hosts and the others join through the panel's own actions
-(`--netplay-auto-host=PORT`, `--netplay-auto-join=HOST[:PORT]`, `--netplay-auto-start=N`,
+(`--netplay-auto-host=PORT` (this PC only; `0.0.0.0:PORT` for other computers too), `--netplay-auto-join=HOST[:PORT]`, `--netplay-auto-start=N[,M]`,
 `--netplay-auto-race=COURSE:RACERS`, `--netplay-auto-races=K`), the host starts each race from the
 main menu, the scripted drivers tap through the results, and everyone comes back to the room for
 the next race. It passes when every game raced every race and the race oracle's lines of every

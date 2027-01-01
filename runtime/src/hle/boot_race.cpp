@@ -219,6 +219,11 @@ void SetUpMenuScenario(uint32_t course) {
     }
     const uint32_t scenario = racedata + kMenuScenarioOffset;
     if (std::exchange(g_coinHeld, false)) LocalVs::NoteCoinRacers();
+    if (const uint32_t held = LocalVs::MostBalloonRacers(); g_battle && g_battleType == 0 && g_players > held) {
+        RT_LOGF("boot-race", "Balloon Battle: %u racers instead of %u\n", held, g_players);
+        g_players = held;
+        LocalVs::NoteBalloonRacers();
+    }
     const uint32_t most = static_cast<uint32_t>(LocalVs::MaxRacers());
     if (g_players > most) {
         throw std::invalid_argument("--race-players: this build goes to " + std::to_string(most) + " racers");
@@ -277,7 +282,7 @@ void SetUpMenuScenario(uint32_t course) {
     Memory::Write32(settings + 0x08, g_battle ? kGameModeBattle : g_gp ? kGameModeGp : kGameModeVs);
     Memory::Write32(settings + 0x0C, 0);
     Memory::Write32(settings + 0x10, g_battleType);
-    Memory::Write32(settings + 0x14, kCpuHard);
+    Memory::Write32(settings + 0x14, Netplay::Active() ? LocalVs::OnlineCpuMode() : kCpuHard);
     Memory::Write32(settings + 0x18, kItemsBalanced);
     Memory::Write8(settings + 0x24, 0);
     Memory::Write8(settings + 0x25, 3);

@@ -23,10 +23,17 @@
 #include "settings_menu.h"
 
 
+#include <algorithm>
+#include <array>
 #include <atomic>
 #include <cstdlib>
+#include <fstream>
+#include <map>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <utility>
+#include <vector>
 
 namespace MyStuff {
 namespace {
@@ -60,6 +67,8 @@ std::atomic<int> g_chosen{-1};
 std::atomic<unsigned> g_replaced{0};
 std::atomic<unsigned> g_unmatched{0};
 std::atomic<bool> g_applied{false};
+std::map<std::string, fs::path> g_files;  // disc path in small letters -> the file there; game thread
+bool g_listed = false;
 
 } // namespace
 } // namespace MyStuff
@@ -76,9 +85,57 @@ std::optional<std::filesystem::path> MyStuff::ActiveFolder() {
     return folder;
 }
 
-void MyStuff::SetReplacedCount(unsigned replaced, unsigned unmatched) {
+namespace MyStuff {
+namespace {
+
+// Archives of the menus and of the picture over the race change no race.
+bool ChangesRaces(const std::string& discPath) {
+    std::string name = discPath.substr(discPath.rfind('/') + 1);
+    const size_t dot = name.rfind('.');
+    const std::string extension = dot == std::string::npos ? std::string() : name.substr(dot);
+    if (extension != ".szs" && extension != ".arc" && extension != ".bin" && extension != ".rel") return false;
+    if (discPath.starts_with("/mkw100/")) return false;  // the skins of computer racers, each player's own choice
+    if (discPath.starts_with("/scene/model/")) return false;  // the karts and drivers in the menus
+    static constexpr std::array<std::string_view, 12> kPictures = {"race",  "title", "menusingle", "menumulti", "menuother", "channel",
+                                                                   "event", "globe", "present",    "award",     "font",      "competition"};
+    name = name.substr(0, dot);
+    name = name.substr(0, name.find('_'));  // without the language
+    return std::find(kPictures.begin(), kPictures.end(), name) == kPictures.end();
+}
+
+uint64_t Mix(uint64_t hash, const char* data, size_t size) {  // FNV-1a
+    for (size_t i = 0; i < size; ++i) hash = (hash ^ uint8_t(data[i])) * 0x100000001B3ull;
+    return hash;
+}
+
+} // namespace
+} // namespace MyStuff
+
+uint64_t MyStuff::RaceFilesHash() {
+    if (!g_listed) ListReplaced();
+    uint64_t hash = 0xCBF29CE484222325ull;
+    size_t count = 0;
+    std::vector<char> chunk(1 << 20);
+    for (const auto& [discPath, path] : g_files) {  // in the same order everywhere
+        if (!ChangesRaces(discPath)) continue;
+        ++count;
+        hash = Mix(hash, discPath.c_str(), discPath.size() + 1);
+        std::ifstream file(path, std::ios::binary);
+        while (file) {
+            file.read(chunk.data(), std::streamsize(chunk.size()));
+            hash = Mix(hash, chunk.data(), size_t(file.gcount()));
+        }
+    }
+    if (count == 0) return 0;
+    RT_LOGF("my-stuff", "%zu files there change races: online, everybody needs the same ones (%016llx)\n", count, (unsigned long long)hash);
+    return hash != 0 ? hash : 1;
+}
+
+void MyStuff::SetReplaced(unsigned replaced, unsigned unmatched, std::map<std::string, std::filesystem::path> files) {
     g_replaced = replaced;
     g_unmatched = unmatched;
+    g_files = std::move(files);
+    g_listed = true;
 }
 
 void MyStuff::BindSettings() {

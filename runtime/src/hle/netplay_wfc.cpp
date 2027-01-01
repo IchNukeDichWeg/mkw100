@@ -699,19 +699,19 @@ void JoiningCoverFrame(uint32_t section) {
 void RaceRoomFrame(CpuContext* ctx, uint32_t section) {
     JoiningCoverFrame(section);
     static bool linked = false, started = false, sawUndecided = false;
-    static uint32_t linkedGroup = 0, linkedPort = 0, lastSection = 0, sentRacer = 0xFFFF;
+    static uint32_t linkedGroup = 0, linkedPort = 0, lastSection = 0, sentRacer = UINT32_MAX;
     const NetplayLobby::Group& group = NetplayLobby::Current();
     if (linked && (!NetplayLobby::Active() || group.id != linkedGroup)) {
         RT_LOGF("netplay", "wfc: the lobby's room is gone; leaving the race room\n");
         Netplay::PanelLeave();
         linked = false;
-        sentRacer = 0xFFFF;
+        sentRacer = UINT32_MAX;
     }
     if (linked && group.hostRoomPort != 0 && group.hostRoomPort != linkedPort) {
         RT_LOGF("netplay", "wfc: the race room moved to port %u (a new host); joining it\n", unsigned(group.hostRoomPort));
         linked = false;
         started = false;
-        sentRacer = 0xFFFF;
+        sentRacer = UINT32_MAX;
     }
     if (!NetplayLobby::Active() || group.id == 0) return;
     // A friend room (room type 5 or 6): its own vote section, up to 100 players, the host's racer count.
@@ -819,14 +819,17 @@ void RaceRoomFrame(CpuContext* ctx, uint32_t section) {
     if (linked && section == voteSection && GuestRam(handler)) {
         const uint32_t character = Memory::Read8(handler + kSelectOwnCharacter);
         const uint32_t vehicle = Memory::Read8(handler + kSelectOwnVehicle);
-        const uint32_t racer = character << 8 | vehicle;
+        // The drift type too: the same racer again in a friend room's next GP, now with the other one.
+        const bool automatic = Netplay::MenuDriftAutomatic();
+        const uint32_t racer = uint32_t(automatic) << 16 | character << 8 | vehicle;
         if (character <= 0x2F && vehicle <= 0x23 && racer != sentRacer) {
             sentRacer = racer;
             Netplay::PanelPlayer player;
             player.name = RoomName(ctx);
             player.character = character;
             player.vehicle = vehicle;
-            RT_LOGF("netplay", "wfc: racing as character 0x%02X, vehicle 0x%02X\n", character, vehicle);
+            player.automatic = automatic;
+            RT_LOGF("netplay", "wfc: racing as character 0x%02X, vehicle 0x%02X, %s drift\n", character, vehicle, automatic ? "automatic" : "manual");
             Netplay::PanelSetPlayer(player);
         }
     }

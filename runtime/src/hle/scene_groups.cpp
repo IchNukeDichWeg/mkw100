@@ -641,6 +641,7 @@ extern "C" void ScnGroup_DefG3dProc_8006e6f0(CpuContext* ctx) {
     } else if (task == 2) {
         ret = 0x8006E944;
     } else if (task == 4) {
+        KartBatch::Camera(info);
         ctx->gpr[5] = group + 0x6C;
         frame.Call(0x80199D64, 0x8006E9F8, info, group + 0x3C);
         ret = 0x8006EA6C;

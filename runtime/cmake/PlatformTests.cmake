@@ -154,6 +154,11 @@ target_include_directories(mkw_log_paths_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/
 target_compile_features(mkw_log_paths_tests PRIVATE cxx_std_17)
 add_test(NAME mkw_log_paths_tests COMMAND mkw_log_paths_tests)
 
+add_executable(mkw_crash_text_tests "${MKW_TEST_RUNTIME_DIR}/tests/crash_text_tests.cpp")
+target_include_directories(mkw_crash_text_tests PRIVATE "${MKW_TEST_RUNTIME_DIR}/include")
+target_compile_features(mkw_crash_text_tests PRIVATE cxx_std_17)
+add_test(NAME mkw_crash_text_tests COMMAND mkw_crash_text_tests)
+
 add_executable(mkw_nand_settings_tests "${MKW_TEST_RUNTIME_DIR}/tests/nand_settings_tests.cpp")
 find_package(Threads REQUIRED)
 target_link_libraries(mkw_memory_access_tests PRIVATE Threads::Threads)

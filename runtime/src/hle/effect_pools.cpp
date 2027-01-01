@@ -286,6 +286,16 @@ extern "C" void EffectPools_CreateEffect_80027380(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80027380, EffectPools_CreateEffect_80027380, "EffectPools_CreateEffect_80027380");
 
+// nw4r::ef::EffectSystem::Closing(this, effect): an effect whose last emitter is gone moves from its group's list to the group's list of
+// ended ones. A racer's groups are its own; the first kKartGroups belong to all, and course objects have their effects there. A kart that
+// touches one ends its effects at once, so two karts at two objects, or one that ends while another starts, could change the same list
+// together, as above. Found by reading, never seen.
+extern "C" void EffectPools_CloseEffect_800272a0(CpuContext* ctx) {
+    if (Memory::Read32(ctx->gpr[4] + 0x40) < kKartGroups) KartWorkers::WaitForEarlier();
+    MKW_GUEST_NEXT(800272A0)(ctx);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x800272A0, EffectPools_CloseEffect_800272a0, "EffectPools_CloseEffect_800272a0");
+
 // nw4r::ef::Effect::CreateEmitter(this, resource, ...) -> Emitter* or null: the emitters other emitters start
 extern "C" void EffectPools_CreateEmitter_80026680(CpuContext* ctx) {
     const uint32_t effect = ctx->gpr[3], manager = Memory::Read32(Memory::Read32(effect + 0x20)), group = EffectGroupOf(effect);

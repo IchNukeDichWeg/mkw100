@@ -37,6 +37,7 @@ void Stats(uint32_t stats, uint32_t racer);  // the stats of this racer's kart, 
 uint32_t ItemFor(uint32_t item);           // the item a box gives
 float FieldSize();                         // the biggest kart on the start grid but yours, 1.0 the usual size (start_grid.cpp)
 float OwnSize();                           // yours there
+float SmallestSize();                      // no kart of this race gets smaller by these options (kart_gates.cpp)
 float RacerSize(uint32_t racer);           // now, 1.0 the usual size (tv_camera.cpp)
 uint32_t BlueShellsAtOnce();  // room for so many (item_limits.cpp), 0 without that option
 uint32_t BombsAtOnce(uint32_t racers);     // Bob-ombs there has to be room for

@@ -24,6 +24,7 @@
 #include <array>
 #include "guest_abi/array_overflow.h"
 #include "guest_abi/player_slots.h"
+#include "hle/netplay.h"
 #include "hle/tv_camera.h"
 #include "runtime_log.h"
 
@@ -84,7 +85,33 @@ extern "C" void PowMgr_DeployPow_807b1db4(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807B1DB4, PowMgr_DeployPow_807b1db4, "PowMgr_DeployPow_807b1db4");
 
+namespace {
+// Online, the picture for an own racer from number 12 on, which the game's loop never reaches: until 1.2.1 the POW hit these people
+// without a warning. For this call racer 0 has the own racer's kart (by which the game finds the screen), hit flag and owner.
+bool OwnPicture(CpuContext* ctx) {
+    const uint32_t own = Netplay::Active() ? Netplay::LocalSlot() : 0, manager = Memory::Read32(0x809C3618u);
+    if (own < kPowHitSlots || own >= WideBytes::Read(kItemPlayerCount) || !manager || !ExpandedSolo()) return false;
+    const uint32_t self = ctx->gpr[3], items = Memory::Read32(manager + 0x14), kart = Memory::Read32(items);
+    const uint32_t owner = WideBytes::Read(self + 8);
+    const uint8_t hit = Memory::Read8(self + 9);
+    WideBytes::Write(self + 8, owner == own ? 0 : 1);
+    Memory::Write8(self + 9, expandedHits[own]);
+    Memory::Write32(items, Memory::Read32(items + own * 0x248));
+    WithClampedCount(ctx, MKW_GUEST_NEXT(807B1EEC));
+    Memory::Write32(items, kart);
+    Memory::Write8(self + 9, hit);
+    WideBytes::Write(self + 8, owner);
+    if (owner != own && !expandedHits[own]) return true;
+    const uint32_t screen = Memory::Read32(self + 4) != 0 ? Memory::Read32(self + 0x18) : 0;
+    // PowScreen +8: the racer it hangs over, 12 for nobody. It is only used as an index into the karts' pointers, so a high bit that
+    // drops out there tells racer 12 from nobody.
+    if (screen && Memory::Read32(screen + 8) == 0) Memory::Write32(screen + 8, own | 0x40000000u);
+    return true;
+}
+} // namespace
+
 extern "C" void PowMgr_AnimateModel_807b1eec(CpuContext* ctx) {
+    if (OwnPicture(ctx)) return;
     // The picture asks whether the player's racer is hit, or used it: watching another racer, whether that one is. The answer from
     // when it comes down (step 1) holds until it is gone.
     static int seen = -1;  // -1: the player's own; else bit 0: hit, bit 1: it is theirs

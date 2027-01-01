@@ -228,6 +228,7 @@ void WriteStdErrEarly(const char* text) {
 
 [[noreturn]] void ReportUnsupportedCpu(const char* missing) {
     TextBuffer message;
+    message.Append("This PC's processor is too old for MKW100.\n\n");
 #if defined(MKW_X86_CPU_PROFILE_V2)
     message.Append("This build needs a processor that supports the x86-64-v2 instruction set.\n\nMissing on this machine: ");
 #elif defined(MKW_X86_CPU_PROFILE_V4)
@@ -253,7 +254,7 @@ void WriteStdErrEarly(const char* text) {
     WriteStdErrEarly("\n");
 
 #if defined(_WIN32)
-    ::MessageBoxA(nullptr, message.data, "WiiCompiled - Unsupported Processor",
+    ::MessageBoxA(nullptr, message.data, "MKW100",
                   MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TASKMODAL);
     // Leave through the OS rather than exit(): the C++ dynamic initializers
     // have not run yet, so there is no constructed program state to unwind and

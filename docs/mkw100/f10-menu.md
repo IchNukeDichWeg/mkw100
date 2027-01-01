@@ -271,7 +271,7 @@ From normal settings, not from the test file. In each group: change it, look, pu
 | Race | Impossible speed | `120` | 200, difficulty Impossible: faster racers from the next race |
 | Race | Use several CPU cores for the karts | `false` | switch it during a race of 255: the FPS change |
 | Race | Finish this race or battle now | - | in a race: it ends with everyone in place |
-| Racers | Varied characters, karts and bikes | `false` | on: the field is mixed again in the next series |
+| Racers | Varied characters, karts and bikes | `false` | off with more than 12 racers: every character has one vehicle only, and the log's "menu race" line says `kinds=` 25 at most; on: the field is mixed again in the next series |
 | Racers | Choose who the computer racers are | - | switch it on: one line of any character; the next series has them |
 | Racers | the list of who they are | - | Funky Kong on the Flame Runner: all computer racers are; a second line and "starts together" work |
 | Racers | the skin of a kind | `rivals = "fk-23:any:100:1,mr-5:any:100:5"` | with a skins folder: the list shows heads, only vehicles the skin has; the next race has them. Without one: a sentence below says why they look normal |

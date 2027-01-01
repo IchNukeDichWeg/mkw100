@@ -8,6 +8,9 @@
 struct CpuContext;
 namespace LocalVs {
 void Initialize();
+// The part of it that an online race takes from its host (netplay.cpp, NETPLAY_LOCAL_VS_KEYS), and nothing else: what the player set
+// since the start, Racers for example, is in the running game and in the file, but not in RuntimeConfigFile::Get().
+void TakeRaceSettings();
 // Offline races of this many racers and more, of the normal game and with one player, take the shortcuts patchzyy made for the largest ones.
 // 256: measured 30.12.2026 on Luigi Circuit, real grid: 384 racers 42 -> 60 steps a second, 504 racers 26 -> 54. A race of up to 255 stays
 // step for step what it is without them.
@@ -84,11 +87,15 @@ int LapKoPerLap();  // --race-very-hard / --race-impossible, for this run only
 int DesiredCount();
 // Coin Runners always has 12 racers: with more the game crashes while it loads, or the battle never ends. DesiredCount itself stays.
 constexpr uint32_t kCoinRacers = 12;
-// DesiredCount for what the menus are set to: at most kCoinRacers once Coin Runners is picked. For the battle's team screen (team_ui.cpp).
+// The most racers of a Balloon Battle: ten balloons a racer are made beside the karts, and with more the race's memory was full before the
+// battle began (4,096 in a game started for that many, 10,240 in one started for more; race_heap.cpp). DesiredCount itself stays.
+uint32_t MostBalloonRacers();
+// DesiredCount for what the menus are set to: at most what the picked battle can hold. For the battle's team screen (team_ui.cpp).
 uint32_t MenuRacers();
-// A sentence on the screen for some seconds, a new line at each \n. NoteCoinRacers: why Coin Runners has fewer racers than asked for.
+// A sentence on the screen for some seconds, a new line at each \n. The other two: why a battle has fewer racers than asked for.
 void Note(std::string text);
 void NoteCoinRacers();
+void NoteBalloonRacers();
 // The setting itself and the most it may hold: past MaxRacers it counts from the next start of the game (F10, the racers row of the rules pages).
 int WantedCount();
 int MaxSetting();
@@ -148,6 +155,7 @@ void HideListDpad(uint32_t holder);  // a pad was updated: its D-pad moves the r
 // none (netplay applies the host's instead).
 int BootLaps();
 int BootCpuTier();
+uint32_t OnlineCpuMode();  // an online race's computer drivers, as the game stores it (0 Easy, 1 Normal, 2 Hard): the host's "CPU difficulty"
 void ResetBootOptions();
 // Expanded (13+) offline VS balancing, F10 and Config.toml [local_vs] scoring / item_distribution.
 enum class Scoring : uint32_t { Steps, ClassicSpread, ClassicTop12, Linear };

@@ -3,6 +3,8 @@
 // order; anywhere else they run as before. Functions with a native wrapper of their own do the same there.
 
 #include "abi_bridge.h"
+#include "chaos.h"
+#include "fall_trace.h"
 #include "guest_abi/access_trace.h"
 #include "guest_function_imports.h"
 #include "kart_workers.h"
@@ -100,7 +102,9 @@ extern "C" void KartGate_EffectsMegaC_806aa988(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x806AA988, KartGate_EffectsMegaC_806aa988, "KartGate_EffectsMegaC_806aa988");
 
 extern "C" void KartGate_EffectsOutOfCourse_806ab6b0(CpuContext* ctx) {
-    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
+    const bool leftOut = EffectsOrder_Hidden(ctx->gpr[3]);
+    if (FallTrace_On()) FallTrace_Asked(ctx->gpr[3], leftOut);
+    if (leftOut) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806AB6B0)(ctx);
 }
@@ -416,6 +420,10 @@ constexpr uint32_t kBlockGrid = 0xB4;  // pointers to blocks or 0, row after row
 constexpr int kBlockColumns = 122, kBlockRows = 116;
 constexpr float kBlockCell = 325.0f, kBlockLeft = -30647.498f - kBlockCell / 2, kBlockTop = -21092.5f - kBlockCell / 2;
 constexpr uint32_t kBlockSphere = 0xB0, kSphereSize = 0x58;  // pointer to the shape a question moves to the kart
+// With a radius of exactly 1 the blocks' sphere keeps the scaled radius of the question before (80836A50), and that may be any kart's. At
+// the usual sizes no kart asks with 1. A tiny one does (Chaos: 2 % with a body sphere of 50). Then all karts ask the blocks in the game's
+// order, as before. Lightning still halves the size, and the smallest spheres are far bigger than 1 / kTiny.
+constexpr float kTiny = 0.4f;
 constexpr uint32_t kFree[] = {0x808D43D8, 0x808D4508, 0x808D4638, 0x808D52D8, 0x808D42A8};  // BeltCurveA, BeltCrossing, BeltEasy, bridge, wave
 constexpr uint32_t kPlaceSize = 0x68;       // of a controller: its matrices and scale; its lists' KCLController* is at +0
 constexpr uint32_t kControllerSize = 0x74;  // with the way it moves in this frame
@@ -496,6 +504,8 @@ void LeaveFloor() {
 thread_local uint32_t t_askedAt = 0;  // the running question: pointer to where the kart is
 thread_local float t_askedRadius = 0.0f;  // and how far around it
 
+bool g_tinyKarts = false;  // for the loop that runs
+
 bool BlockAround(uint32_t floor, uint32_t position) {
     const float x = Memory::ReadFloat32(position) - kBlockLeft, z = Memory::ReadFloat32(position + 8) - kBlockTop;
     // The game's three by three cells, cut towards 0 as there, and a unit more: its rounding does not have to be repeated here.
@@ -512,8 +522,7 @@ bool BlockAround(uint32_t floor, uint32_t position) {
 // one has to wait for all karts before it.
 void AskFloor(Floor& f) {
     if (f.vtable == kBlocks && t_askedAt != 0) {
-        // With a radius of exactly 1 the blocks' sphere keeps the scaled radius of the question before (80836A50).
-        if (t_askedRadius == 1.0f || BlockAround(f.address, t_askedAt)) KartWorkers::WaitForEarlier();
+        if (g_tinyKarts || t_askedRadius == 1.0f || BlockAround(f.address, t_askedAt)) KartWorkers::WaitForEarlier();
         TakeFloor(f);
         return;
     }
@@ -604,6 +613,7 @@ void KartGates_BeginFloors(CpuContext* ctx, uint32_t karts) {
     const uint32_t manager = Memory::Read32(kFloorMgr), floors = Memory::IsObjectRam(manager) ? Memory::Read32(manager + 8) : 0;
     const uint32_t count = Memory::IsObjectRam(floors) ? Memory::Read16(manager + 4) : 0;
     if (g_floors.size() != count) g_floors.clear(), g_floors.resize(count);
+    g_tinyKarts = Chaos::SmallestSize() < kTiny;
     g_kartFloors.resize(karts);
     for (auto& k : g_kartFloors) k.clear();
     for (uint32_t i = 0; i < count; ++i) {

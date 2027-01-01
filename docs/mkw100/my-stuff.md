@@ -92,8 +92,11 @@ changes (new files, the switch) apply from the next start.
   (`_n` / `_f`, `_N` / `_F`).
 - **Files a mod reads from the SD card** (save data, a pack's own settings) don't go through the disc table and can't be replaced this way.
 - **Online.** Every player in a room needs the same files: a different track file desyncs a
-  lockstep race. Don't use My Stuff tracks online unless everyone has them.
-- **Changes while running.** The table is built once at start.
+  lockstep race. A host refuses a player whose folder replaces other courses, karts or items than the
+  host's own. Where in the folder a file is makes no difference, and music, menus and files the game
+  does not use don't count. Don't use My Stuff tracks online unless everyone has them.
+- **Changes while running.** The table is built once at start: after a change in the folder, start the
+  game again, also before you join a room.
 
 ## Tests
 

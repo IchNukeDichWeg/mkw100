@@ -996,8 +996,10 @@ every run). "Varied characters, karts and bikes" off is 24 kinds, one vehicle fo
   of them come from reading the code only (a Mii's head on the minimap, the points of a racer the
   race camera shows). Left as they are: the Kart code that walks the balloon pool sees the first 120
   balloons (`balloon_battle.cpp`), a POW block reaches the first 12 racers when there are teams
-  (`pow_manager.cpp`), computer drivers know six karts of each team, the team totals on the screen
-  stop at 999.
+  (`pow_manager.cpp`), computer drivers look for the other team's crowd by its first six karts only
+  (each one chooses between six opponents of its own, `255-racers.md`), the team totals on the screen
+  stop at 999. A Balloon Battle has at most 3,072 racers, or 7,168 in a game started for more than
+  4,096 (`LocalVs::MostBalloonRacers`): more do not fit into the race's memory.
 - Not acted on: `Effects::Player::Reset` (0x8068ECC0 to 0x8068ED2C) keeps count / 3, 2 * count / 3
   and the count in bytes (+0x114 to +0x116), which `Effects::Player::UpdateInkEffect` compares with
   the racer's place to pick the Blooper ink splash drawn on the kart: past 255 racers some racers

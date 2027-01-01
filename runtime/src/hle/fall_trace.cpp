@@ -114,7 +114,12 @@ void FireStep(uint32_t holders, uint32_t count, uint32_t step) {
     g_firesMost = std::max(g_firesMost, uint32_t(g_fires.size()));
     if (step % 600 == 0) {
         uint32_t lost = 0, old = 0;
-        for (const Fire& f : g_fires) { lost += f.lost != 0; old += f.put != 0; }
+        for (const Fire& f : g_fires) {
+            lost += f.lost != 0;
+            old += f.put != 0;
+            if (f.put != 0) RT_LOGF("falls", "still burns: fire of r%u lit %u, racer put back %u, %u steps ago, at %.0f %.0f %.0f\n", f.racer, f.born, f.put, step - f.put,
+                                    Memory::ReadFloat32(f.object + 0x60), f.y, Memory::ReadFloat32(f.object + 0x80));
+        }
         RT_LOGF("falls", "fires at step %u: %u burn now, %u without a handle, %u of racers already put back; lit so far %u, most at once %u\n", step,
                 uint32_t(g_fires.size()), lost, old, g_firesLit, g_firesMost);
     }
@@ -197,8 +202,7 @@ void FallTrace_Step(uint32_t manager, bool begins) {
             if (f.phase == kFallFalling && (Memory::Read8(h + 0x79) != 0 || Memory::Read8(h + 0x7A) != 0)) f.ask.mark = true;
             f.oob = oob;
             if (mark && !f.markLast) {  // DoRespawn since the last step
-                if (f.phase == kFallBack) FallReport(i, f, step, "put back again");
-                if (f.phase != kFallFalling) { f = Fall{}; f.fallStep = 0; }
+                if (f.phase != kFallFalling) { f.markLast = mark; continue; }
                 f.phase = kFallBack;
                 f.backStep = step;
                 f.yBack = k.y;

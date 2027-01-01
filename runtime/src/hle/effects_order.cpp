@@ -235,9 +235,18 @@ static void TraceThunderEffects(uint32_t holder) {
 static int g_effectsLargeField = -1;  // -1: outside
 void EffectsOrder_Step(bool begins) { g_effectsLargeField = begins ? LocalVs::LargeField() : -1; }
 
+// The fire of a fall (+0x228) ends in the holder's first full update while the racer is put back (+0x69, raised every step until it lands).
+static bool FallFireOutlivesPutBack(uint32_t holder) {
+    static const bool late = [] { const char* v = std::getenv("MKW100_TEST_FALL_SKIP"); return v && v[0] == '0'; }();  // measuring only: as until 1.2.1
+    if (late || Memory::Read8(holder + 0x69) == 0) return false;
+    const uint32_t fire = Memory::Read32(holder + 0x228), effect = fire != 0 ? Memory::Read32(fire + 0x78) : 0;
+    return effect != 0 && Memory::Read32(effect + 0x8) == Memory::Read32(fire + 0x74);  // the handle {number, effect} still holds
+}
+
 bool EffectsOrder_Skips(uint32_t holder) {
     if (g_effectsLargeField == 0) return false;
     if (LocalVs::SimulationOnlyTick() && (g_effectsLargeField == 1 || LocalVs::LargeField())) return true;
+    if (FallFireOutlivesPutBack(holder)) return false;
     // stagger offscreen emitters and keep their clocks in step with the race
     return EffectsOrder_IsHidden(holder, g_effectsLargeField == 1) && (Memory::Read32(holder + 0x130) + (holder >> 3)) % 15 != 0;
 }

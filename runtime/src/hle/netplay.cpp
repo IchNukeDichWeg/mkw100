@@ -2983,7 +2983,7 @@ extern "C" void Netplay_NameBalloonInfo_807f0044(CpuContext* ctx) {
         MKW_GUEST_NEXT(807F0044)(ctx);
     }
     constexpr uint32_t kCharaNamePane = 0x808A9F56;  // "chara_name"
-    NetplayRacerNameOnPane(ctx, balloon, kCharaNamePane, racer, "name balloon");
+    if (racer != g_netplaySlot) NetplayRacerNameOnPane(ctx, balloon, kCharaNamePane, racer, "name balloon");
     MiiRacers::NameOnPane(ctx, balloon, kCharaNamePane, racer);
     TeamUiBalloonTint(ctx, balloon, racer);
 }
@@ -3207,16 +3207,18 @@ REGISTER_NATIVE_WRAPPER_AS(0x806B37CC, Netplay_EffectsGessoVisibility_806b37cc, 
 // showed their characters' names (play-test 09.12.2026: "cpu names, not Mii names"). A human's row
 // (racers 0..humans-1 are the room's slots, as the host's Start numbered them) gets the name the
 // room's roster has for that slot (its game's licence Mii name, netplay_wfc.cpp), on the row's
-// "player_name" pane. This game's own row keeps the game's (its licence Mii).
+// "player_name" pane. So does a joiner's own row (01.01.2027: it had the character's name; with the real local type it stayed empty,
+// as the page has the licence Mii at racer 0's place only). The host's own row keeps the game's (its licence Mii).
 // The same for the race's name balloons over the karts (CtrlRaceNameBalloon::UpdateInfo, its
 // "chara_name" pane; play-test 15.12.2026: "the name tags read as a regular CPU's name").
 void NetplayRacerNameOnPane(CpuContext* ctx, uint32_t control, uint32_t pane, uint32_t racer, const char* what);
 void NetplayResultName(CpuContext* ctx, uint32_t control, uint32_t racer) {
     constexpr uint32_t kNamePane = 0x808AA39F;  // "player_name" (local_vs.cpp's results rows)
+    if (racer == g_netplaySlot && racer == Netplay::LocalRacer()) return;
     NetplayRacerNameOnPane(ctx, control, kNamePane, racer, "results");
 }
 void NetplayRacerNameOnPane(CpuContext* ctx, uint32_t control, uint32_t pane, uint32_t racer, const char* what) {
-    if (!g_menuRace || racer == g_netplaySlot || racer >= g_netplayHumans || !g_netplayHuman[racer]) return;
+    if (!g_menuRace || racer >= g_netplayHumans || !g_netplayHuman[racer]) return;
     const NetplayRoomEntry* entry = nullptr;
     for (const NetplayRoomEntry& e : g_room.list) if (e.slot == racer) entry = &e;
     if (!entry || entry->name.empty()) return;
@@ -3272,12 +3274,7 @@ extern "C" void Netplay_ResultFill_807f5fec(CpuContext* ctx) {
 // (Fill calls it statically, which never reaches a wrapper; Fill's own wrapper covers that).
 extern "C" void Netplay_ResultFillName_807f52f4(CpuContext* ctx) {
     const uint32_t control = ctx->gpr[3], racer = ctx->gpr[4];
-    {
-        // Your own name, not your character's. A race started from the command line has no licence to take it from.
-        std::optional<NetplayOwnTypeSwap> swap;
-        if (!BootRace::StartedInRace()) swap.emplace();
-        MKW_GUEST_NEXT(807F52F4)(ctx);
-    }
+    MKW_GUEST_NEXT(807F52F4)(ctx);
     NetplayResultCharacterName(ctx, control, racer);
     NetplayResultName(ctx, control, racer);
 }

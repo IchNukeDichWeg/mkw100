@@ -341,8 +341,9 @@ def online(case: dict) -> Steps:
 def menus(case: dict) -> Steps:
     """The game starts in its menus and goes through them by itself: a Grand Prix, its races, results and what comes after."""
     game = game_of(case)
-    # Written keys (MKW100_TEST_MENU_KEYS) begin at the title screen, as they were tried out.
-    way = [] if "pictures" in case else ["--headless"] if "MKW100_TEST_MENU_KEYS" in case.get("env", {}) else ["--headless", "--boot-menu"]
+    # A game without a window needs --boot-menu to start at all. Retro Rewind starts at its title screen all the same: written keys
+    # (MKW100_TEST_MENU_KEYS) begin there, with long waits, because the game runs faster than it loads its pages.
+    way = [] if "pictures" in case else ["--headless", "--boot-menu"]
     game.arguments = way + case.get("args", [])
     game.environment.setdefault("MKW100_TEST_MENU_AUTO", "1")
     game.until = case.get("until", "")

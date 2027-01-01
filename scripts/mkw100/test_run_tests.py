@@ -32,7 +32,7 @@ print("[runtime-config]", Path("UserData/Config.toml").resolve(), "loaded", flus
 if "MKW100_TEST_FRAME_LIMIT" in os.environ and os.environ["MKW100_TEST_FRAME_LIMIT"] == "60":
     print("[race-oracle] FAIL: no finish after 60 frames, stage 2"); sys.exit(2)
 print("[race-oracle] frame 600 trajectory 3333333333333333 lag 0 finished 0/12", flush=True)
-if "--boot-menu" in sys.argv:
+if "--boot-menu" in sys.argv and "MKW100_TEST_MENU_KEYS" not in os.environ:  # the start that only makes the settings
     time.sleep(1)
     if "no settings" not in what:
         pul = Path("UserData/NAND/shared2/Pulsar/RetroRewind6/RRGameSettings.pul"); pul.parent.mkdir(parents=True, exist_ok=True); pul.write_bytes(bytes(300))

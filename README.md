@@ -1,12 +1,12 @@
 # MKW100
 
-A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races, with up to **10,240 racers**. On an Apple M5 Pro, 1,000 racers run at full speed (60 FPS) and 10,000 at about 22 FPS ([more sizes and a laptop](#more-than-255-racers)). It builds from source on your own PC, from your own game files.
+A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races, with up to **10,240 racers**. On an Apple M5 Pro, 1,000 racers run at full speed (60 FPS) and 10,000 at about 23 FPS ([more sizes and a laptop](#more-than-255-racers)). It builds from source on your own PC, from your own game files.
 
 **What is new:** [CHANGELOG.md](CHANGELOG.md). F10 shows which version you have.
 
 ![10,240 racers at the start of Luigi Circuit](docs/mkw100/pictures/start-10240.jpg)
 
-10,240 racers at the start of Luigi Circuit. A race this big runs at about 22 FPS on an Apple M5 Pro and 7.5 on a laptop, so slower than normal. [1,000 racers run at full speed](#more-than-255-racers) on the Mac and close to it on the laptop.
+10,240 racers at the start of Luigi Circuit. A race this big runs at about 23 FPS on an Apple M5 Pro and 7.5 on a laptop, so slower than normal. [1,000 racers run at full speed](#more-than-255-racers) on the Mac and close to it on the laptop.
 
 <table>
 <tr>
@@ -25,7 +25,7 @@ How fast 1,000 racers run in each version:
 
 <picture>
 <source media="(prefers-color-scheme: dark)" srcset="docs/mkw100/pictures/speed-by-version-dark.svg">
-<img src="docs/mkw100/pictures/speed-by-version-light.svg" width="660" alt="FPS with about 1,000 racers, measured without the limit of 60. Apple M5 Pro: 100 in version 1.2.0 and 152 in 1.2.1. Ryzen 7 PRO 6850U laptop: 13 in 1.1.0, 41 in 1.2.0 and 56 in 1.2.1. Full speed is 60.">
+<img src="docs/mkw100/pictures/speed-by-version-light.svg" width="660" alt="FPS with 1,024 racers, measured without the limit of 60. Apple M5 Pro: 17 in version 1.1.0, 84 in 1.2.0 and 152 in 1.2.1. Ryzen 7 PRO 6850U laptop: 13 in 1.1.0, 41 in 1.2.0 and 56 in 1.2.1. Full speed is 60.">
 </picture>
 
 ## What it does
@@ -163,9 +163,9 @@ Offline VS races can have up to **10,240 racers**. Set the count in F10 → Race
 | 255 | 60 FPS | 60 FPS | all 32 tracks |
 | 1,000 | 60 FPS | 56 FPS | one lap on all 32 tracks |
 | 2,500 | 60 FPS | 35 FPS | the start on all 32 tracks |
-| 10,000 to 10,240 | about 22 FPS | about 7.5 FPS | a whole race of one lap, in 12 minutes |
+| 10,000 to 10,240 | about 23 FPS | about 7.5 FPS | a whole race of one lap, in 12 minutes |
 
-- **Speed:** below 60 FPS a race runs slower than normal. The numbers are from Luigi Circuit, measured without a game window; some tracks are slower. The Mac's are by IchNukeDichWeg, with almost the same code as 1.2.1. The slowest moments are just before the countdown and after the finish. The [release page of 1.2.1](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.1) compares more computers and the older versions.
+- **Speed:** below 60 FPS a race runs slower than normal. The numbers are from Luigi Circuit, measured without a game window; some tracks are slower. The Mac's are by IchNukeDichWeg. The slowest moments are just before the countdown and after the finish. The [release page of 1.2.1](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.1) compares more computers and the older versions.
 - **Memory:** 10,240 racers take about 5 GB. A PC with 16 GB can run them with little else open. For that, PCs with less than 24 GB save graphics memory by themselves past 2,048 racers (F10 → Screen and sound → Advanced → Graphics memory).
 - **Crowds:** karts always bump, even in a jam. With 600 racers or more, only those near the camera do; far away they pass through each other. F10 → Race → "Karts in a crowd" has two other ways, in case jams hold you too long.
 - **Items:** up to 255 racers a race has the game's 30 items out at once, and more with a bigger field (F10 → Items → "Items out at once").

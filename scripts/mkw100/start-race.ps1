@@ -573,6 +573,7 @@ function Read-RivalsWindow($w) {
     if ($kinds.Count) { Write-Rivals ([pscustomobject]@{ kinds = $kinds; together = $w.block.Checked }) }
 }
 function Select-Rivals {
+    $c.looks = $looksOf[$bLooks.SelectedIndex][0]  # the skins of the folder chosen now
     $w = New-RivalsWindow
     if ($w.form.ShowDialog($f) -eq 'OK' -and ($t = Read-RivalsWindow $w)) { $script:mix = $t }
     $w.form.Dispose(); $bRivals.SelectedIndex = if ($script:mix) { 2 } else { 0 }; Set-Note

@@ -78,14 +78,24 @@ function Invoke-Kept([string]$Executable, [string[]]$Arguments) {
     if ($LASTEXITCODE -eq 0) { $KeptOutput.Clear() }
 }
 
+# A line for the files that are meant to be sent to others: without the name of the user's own folder, which is often a
+# person's name. The tools write it in several ways: C:\Users\Jane, C:/Users/Jane, C$:/Users/Jane (ninja), C:\\Users\\Jane
+# (Python), C:\Users\JANEDO~1, /c/Users/Jane (git), and with the letters of another code page.
+function Hide-UserFolder([string]$Text) {
+    if ($env:USERPROFILE) {
+        $own = (($env:USERPROFILE.TrimEnd('\').Split('\') | ForEach-Object { [regex]::Escape($_) }) -join '[\\/]+') -replace '^([A-Za-z]):', '$1\$?:'
+        $Text = $Text -replace ($own + '(?=$|[\\/:;,"''\s)\]])'), '%USERPROFILE%'
+    }
+    return $Text -replace '(?i)((?:[a-z]\$?:|/[a-z])[\\/]+Users[\\/]+)(?!Public[\\/])[^\\/:;,"'']+', '$1(you)'
+}
+
 # The failure file: the message, which version and what was being built, and the last lines of the step that failed.
-# The user's own folder is written as %USERPROFILE%, because the file is meant to be sent to others.
 function Save-BuildFailure([string]$Logs, [string]$Message, [string]$What) {
     $text = @(('BUILD_FAILED: ' + $Message), $What)
-    $kept = @($KeptOutput | Where-Object { $_.Trim() } | Select-Object -Last 60 |
+    $text = @($text | ForEach-Object { Hide-UserFolder $_ })
+    $kept = @($KeptOutput | Where-Object { $_.Trim() } | Select-Object -Last 60 | ForEach-Object { Hide-UserFolder $_ } |
         ForEach-Object { '  ' + $_.Substring(0, [Math]::Min(400, $_.Length)) })
     if ($kept.Count -gt 0) { $text += @('What that step printed last:') + $kept }
-    if ($env:USERPROFILE) { $text = @($text | ForEach-Object { $_ -replace [regex]::Escape($env:USERPROFILE), '%USERPROFILE%' }) }
     New-Item -ItemType Directory -Force -Path $Logs | Out-Null
     $text | Set-Content -LiteralPath (Join-Path $Logs 'build_failure.txt') -Encoding UTF8
 }

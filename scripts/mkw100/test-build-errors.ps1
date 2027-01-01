@@ -27,6 +27,32 @@ try {
     Check 'the failure file has message, version and reason' ($text -match 'BUILD_FAILED: step\.py failed' -and $text -match 'MKW100 \d+\.\d+\.\d+.*, with Retro Rewind' -and $text -match 'the real reason')
     Check 'it does not name the user''s folder' ($text -match '%USERPROFILE%' -and $text -notmatch [regex]::Escape($env:USERPROFILE))
 
+    # The user's own folder, in the spellings the tools use. The name is made up; the last ones must stay as they are.
+    $profileFolder = $env:USERPROFILE
+    try {
+        $env:USERPROFILE = 'C:\Users\Jane Doe'
+        $accent = 'C:/Users/J' + [char]0xC3 + [char]0xB6 + 'rg/mkw100/x.cpp:1:1: error: no'
+        foreach ($case in @(
+            @('C:\Users\Jane Doe\mkw100\a.cpp(3): error', '%USERPROFILE%\mkw100\a.cpp(3): error'),
+            @('C:/Users/Jane Doe/mkw100/x.cpp:12:3: error: no', '%USERPROFILE%/mkw100/x.cpp:12:3: error: no'),
+            @('c:/users/jane doe/mkw100', '%USERPROFILE%/mkw100'),
+            @('-IC:/Users/Jane Doe/mkw100/include', '-I%USERPROFILE%/mkw100/include'),
+            @('build C$:/Users/Jane Doe/mkw100/x.obj', 'build %USERPROFILE%/mkw100/x.obj'),
+            @("No such file: 'C:\\Users\\Jane Doe\\pack\\Code.pul'", "No such file: '%USERPROFILE%\\pack\\Code.pul'"),
+            @('in "C:\Users\Jane Doe"', 'in "%USERPROFILE%"'),
+            @('C:\Users\JANEDO~1\AppData\Local\Temp\x', 'C:\Users\(you)\AppData\Local\Temp\x'),
+            @('/c/Users/Jane Doe/mkw100', '/c/Users/(you)/mkw100'),
+            @($accent, 'C:/Users/(you)/mkw100/x.cpp:1:1: error: no'),
+            @('C:\Users\Jane Doerr\x', 'C:\Users\(you)\x'),
+            @('C:\Users\Public\Documents\x', 'C:\Users\Public\Documents\x'),
+            @('D:\Games\mkw100\users.txt: error', 'D:\Games\mkw100\users.txt: error'),
+            @('', ''))) {
+            $got = Hide-UserFolder $case[0]
+            Check ('user folder: ' + $case[1]) ($got -ceq $case[1])
+            if ($got -cne $case[1]) { Write-Host ('      got ' + $got) }
+        }
+    } finally { $env:USERPROFILE = $profileFolder }
+
     # A step that works leaves nothing behind for a later failure.
     [IO.File]::WriteAllText($program, "import sys`nprint('only a note', file=sys.stderr)`n")
     $lines = @(Invoke-Kept $python @('-I', $program))
@@ -48,9 +74,11 @@ try {
 
     # The build script's own way of running the long steps, taken from it as it is.
     $syntax = [Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'Build-MKW100.ps1'), [ref]$null, [ref]$null)
-    $tool = $syntax.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'InvokeTool' }, $true)
-    . ([scriptblock]::Create($tool.Extent.Text))
-    function Record([string]$Text) { }
+    $tools = @($syntax.FindAll({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -in 'InvokeTool', 'Record' }, $true))
+    foreach ($tool in $tools) { . ([scriptblock]::Create($tool.Extent.Text)) }
+    $BuildLog = Join-Path $work 'build_steps.txt'
+    Record ('Incremental fork cache: ' + $env:USERPROFILE + '\mkw100\native-build-win') 6>$null
+    Check 'build_steps.txt does not name the user''s folder either' ($tools.Count -eq 2 -and ([IO.File]::ReadAllText($BuildLog)).Trim() -ceq '[mkw100] Incremental fork cache: %USERPROFILE%\mkw100\native-build-win')
     $Repo = $repo; $Logs = $work
     [IO.File]::WriteAllText($program, "print('x.cpp:1:1: error: the first mistake')`nfor i in range(200): print('[%d/200] Building y.cpp' % i)`nprint('z' * 5000)`nraise SystemExit(1)`n")
     $message = ''
@@ -58,6 +86,20 @@ try {
     Save-BuildFailure $work $message 'MKW100'
     $text = Failure
     Check 'a compiler error far above the end is in the file' ($message -match '07_compile failed with exit 1' -and $text -match 'the first mistake' -and $text -match '\[199/200\]')
+    # The PC is busy and the script comes late: the step is over already, and Windows has no exit code for it any more.
+    $script:late = 0
+    function Start-Process { param($FilePath, $ArgumentList, [switch]$NoNewWindow, [switch]$PassThru, $WorkingDirectory, $RedirectStandardOutput, $RedirectStandardError)
+        $one = Microsoft.PowerShell.Management\Start-Process @PSBoundParameters
+        if ($script:late-- -gt 0) { Start-Sleep -Milliseconds 700 }
+        $one
+    }
+    foreach ($times in 2, 99) {
+        $script:late = $times; $message = ''
+        [IO.File]::WriteAllText($program, "raise SystemExit(7)`n")
+        try { InvokeTool $python @('-I', $program) '08_at_once' 6>$null } catch { $message = $_.Exception.Message }
+        Check ("a step that fails at once is no success when the script comes late ($times times)") ($message -match "08_at_once failed with exit $(if ($times -eq 2) { '7' } else { '-1' })")
+    }
+    Remove-Item function:Start-Process
     Check 'very long lines are cut' ((@($text -split "`r?`n") | Measure-Object -Property Length -Maximum).Maximum -le 402)
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force

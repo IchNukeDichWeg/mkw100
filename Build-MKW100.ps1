@@ -65,7 +65,7 @@ New-Item -ItemType Directory -Force -Path $Logs | Out-Null
 function Record([string]$Text) {
     $line = '[mkw100] ' + $Text
     Write-Host $line
-    Add-Content -LiteralPath $BuildLog -Value $line -Encoding UTF8
+    Add-Content -LiteralPath $BuildLog -Value (Hide-UserFolder $line) -Encoding UTF8
 }
 function Require([string]$File, [string]$Description) {
     if (-not (Test-Path -LiteralPath $File)) { throw ('Missing ' + $Description + ': ' + $File) }
@@ -82,16 +82,22 @@ function InvokeTool([string]$Executable, [string[]]$Arguments, [string]$Name) {
         if ($_.Contains('"')) { throw ('Unsupported quote in native argument: ' + $_) }
         '"' + ($_ -replace '(\\+)$', '$1$1') + '"'
     })
-    $child = Start-Process -FilePath $Executable -ArgumentList $quoted `
-        -NoNewWindow -PassThru -WorkingDirectory $Repo `
-        -RedirectStandardOutput $stdout -RedirectStandardError $stderr -ErrorAction Stop
-    try {
-        $handle = $child.Handle
-        $child.WaitForExit()
-        $code = [int]$child.ExitCode
-    } finally {
-        $child.Dispose()
+    # A program that is over before its handle is taken here leaves no exit code, and none would count as 0, a success.
+    # Only one that fails at once is that quick: it runs again.
+    $code = $null
+    for ($try = 0; $null -eq $code -and $try -lt 5; $try++) {
+        $child = Start-Process -FilePath $Executable -ArgumentList $quoted `
+            -NoNewWindow -PassThru -WorkingDirectory $Repo `
+            -RedirectStandardOutput $stdout -RedirectStandardError $stderr -ErrorAction Stop
+        try {
+            $handle = $child.Handle
+            $child.WaitForExit()
+            $code = $child.ExitCode
+        } finally {
+            $child.Dispose()
+        }
     }
+    if ($null -eq $code) { $code = -1 }
     $tail = @(Get-Content -LiteralPath $stdout -Tail 12 -ErrorAction SilentlyContinue)
     if ($code -ne 0) {
         $tail += @(Get-Content -LiteralPath $stderr -Tail 35 -ErrorAction SilentlyContinue)

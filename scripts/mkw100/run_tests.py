@@ -337,7 +337,7 @@ class Suite:
                 while waiting and not stop:
                     case = waiting[0]
                     busy = sum(a["weight"] for a in active.values())
-                    weight = jobs if case.get("alone") or not self.has_save() else min(jobs, len(case.get("own_racers", [0])))
+                    weight = jobs if case.get("alone") or not self.has_save() else min(jobs, 2 if case["kind"] == "online" else 1)
                     if active and busy + weight > jobs:
                         break
                     self.wait_for_others()
@@ -351,6 +351,10 @@ class Suite:
                     self.say(f"{'again' if again else 'start':12s} {case['name']}: {case['what']}")
                     entry["verdict"] = self.go_on(entry, None, again)
                 for name, entry in list(active.items()):
+                    if all(g.outcome for g in entry["games"] if not g.game.helper):
+                        for g in entry["games"]:
+                            if g.game.helper and g.outcome is None:
+                                system.stop(g.process)
                     if entry["verdict"] is None and not all([self.watch(g) for g in entry["games"] if g.outcome is None]):
                         continue
                     verdict = entry["verdict"] or self.go_on(entry, [g.outcome for g in entry["games"]], again)
@@ -392,10 +396,10 @@ class Suite:
         except StopIteration as end:
             return end.value
         try:
-            while len(entry["stages"]) < len(games):
+            while len(entry["stages"]) < len([game for game in games if not game.helper]):
                 entry["stages"].append(self.take_stage(case["game"]))
             name = case["name"] + (".again" if again else "")
-            entry["games"] = [self.launch(name, game, self.stages[key]) for game, key in zip(games, entry["stages"])]
+            entry["games"] = [self.launch(name, game, self.stages[key]) for game, key in zip(games, entry["stages"] + entry["stages"][:1])]  # a helper comes last
             entry["logs"] += [log for running in entry["games"] for log in running.logs]
             return None
         except OSError as error:

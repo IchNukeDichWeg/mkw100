@@ -6,6 +6,7 @@ yield more, and returns a Verdict. The runner (run_tests.py) starts, watches and
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Generator
@@ -36,6 +37,7 @@ class Game:
     minutes: float = 15
     pictures: dict | None = None  # with a window; pictures of it from second "from" to second "to", one every "every" seconds
     command: list[str] | None = None  # no game: another program, run in the work folder
+    helper: bool = False     # not a game that is judged: stopped when the others have ended
     build: tuple[str, Path] | None = None  # which game and its play folder, when it is none of those given
     until: str = ""          # stopped, all right, as soon as this is in its log
     until_mod_settings: bool = False  # or as soon as it has written Retro Rewind's settings file
@@ -215,9 +217,19 @@ def save_disk(case: dict) -> Steps:
 
 
 def online(case: dict) -> Steps:
-    """Two games on this computer race each other over the network, each with its own racer setting. Both must see the same race."""
+    """Two games on this computer race each other over the network, each with its own racer setting. Both must see the same race.
+
+    With "stand_ins": through a host, as in a room. netplay_hub.py plays so many more people in the slots after the host, and the second game joins behind them."""
     port = case.get("port", 7100)
     games = []
+    if more := case.get("stand_ins", 0):
+        host, guest = game_of(case, label="host"), game_of(case, label="guest")
+        host.arguments += ["--netplay-view=own", f"--netplay-host=127.0.0.1:{port}", f"--netplay-humans={more + 2}", "--netplay-slot=0", "--netplay-delay=3", "--netplay-name=host"]
+        # A guest brings no race of its own: the host sends it.
+        guest.arguments = ["--race-auto", "--headless", "--lockstep", "--netplay-view=own", f"--netplay-join=127.0.0.1:{port}", f"--netplay-slot={more + 1}", "--netplay-name=guest"]
+        hub = [sys.executable, "-I", str(Path(__file__).resolve().parents[1] / "netplay_hub.py"), "--slots", f"1-{more}", "--join", f"127.0.0.1:{port}"]
+        games = [host, guest, Game([], command=hub, label="stand-ins", helper=True, minutes=case.get("minutes", 15))]
+        case = {**case, "own_racers": []}
     for slot, own in enumerate(case["own_racers"]):
         game = game_of(case, label=f"player-{slot + 1}")
         game.settings["players"] = own
@@ -225,6 +237,7 @@ def online(case: dict) -> Steps:
         game.arguments += [f"--netplay-peer={peer}@127.0.0.1:{port + peer}" for peer in range(len(case["own_racers"])) if peer != slot]
         games.append(game)
     outcomes = yield games
+    outcomes = [outcome for outcome, game in zip(outcomes, games) if not game.helper]
     for outcome in outcomes:
         if match := re.search(r"\[netplay[^\]]*\] DESYNC.*", outcome.text):
             return Verdict(FAILED, "the games do not see the same race: " + match[0][:160])
@@ -236,7 +249,9 @@ def online(case: dict) -> Steps:
         return Verdict(FAILED, "no result")
     if any(other != seen[0] for other in seen[1:]):
         return Verdict(FAILED, "the games do not see the same race")
-    return judge_race(case, outcomes[0])
+    if wrong := words_wrong("\n".join(o.text for o in outcomes), case):  # a line may be in the log of one game only
+        return Verdict(FAILED, wrong)
+    return judge_race({k: v for k, v in case.items() if k not in ("want", "never", "times")}, outcomes[0])
 
 
 def menus(case: dict) -> Steps:

@@ -82,6 +82,8 @@ Whenever something broke, add the case that would have shown it. `scripts/mkw100
 | `stop_at`, `perf` | end after so many steps instead of at the finish; `perf` runs without waiting for pictures |
 | `want`, `never` | patterns that must be, or must not be, in the log |
 | `off_road`, `moved` | so many karts may stand off the road at GO, or be pushed away before it |
+| `own_racers`, `stand_ins` | `online`: the racer setting of each game; or a host, so many stand-in players, and a guest in the slot behind them |
+| `rounds` | `quick`, `full`; empty while a case waits for a change that is not in yet (it runs with `--only`) |
 | `steps` | also compare where everybody is at these steps (multiples of 600) |
 | `same_as` | must come to the value of another case |
 | `known_fault` | what does not work; with `seen_by_eyes` when the log cannot show it |

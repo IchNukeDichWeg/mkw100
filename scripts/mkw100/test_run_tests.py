@@ -35,7 +35,7 @@ if "--boot-menu" in sys.argv:
     if "no settings" not in what:
         pul = Path("UserData/NAND/shared2/Pulsar/RetroRewind6/RRGameSettings.pul"); pul.parent.mkdir(parents=True, exist_ok=True); pul.write_bytes(bytes(300))
     time.sleep(60)
-if "hang" in what: time.sleep(60)
+if "hang" in what or "--slots" in sys.argv: time.sleep(60)
 if "late" in what: time.sleep(0.5)
 if "crash" in what and (n <= 2 or "once" not in what): os._exit(7)
 if "bad" in what: print("[FATAL] unmapped guest read")
@@ -137,6 +137,14 @@ class SuiteTest(unittest.TestCase):
         with mock.patch.dict(os.environ, {"FAKE": "no settings"}):
             (a,), _ = self.go({"name": "a", "mod_settings": {"0xAB": 108}}, patience="0.01")
         self.assertIn("did not write Retro Rewind's settings file", a.verdict.why)
+
+    def test_online_through_a_host_with_stand_ins(self):
+        """The helper that plays the other people never ends by itself."""
+        started = time.monotonic()
+        (a, b), _ = self.go({"name": "a", "kind": "online", "stand_ins": 11, "want": ["racer 11 place 12"]}, {"name": "b", "kind": "online", "stand_ins": 11, "want": ["not there"]}, jobs=2)
+        self.assertEqual((a.verdict.status, b.verdict.status), (kinds.PASSED, kinds.FAILED))
+        self.assertIn("not in the log", b.verdict.why)
+        self.assertLess(time.monotonic() - started, 30)
 
     def test_game_that_cannot_be_started(self):
         with mock.patch.object(system, "start", side_effect=PermissionError(13, "Permission denied")):

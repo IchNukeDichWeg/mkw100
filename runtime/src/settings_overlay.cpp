@@ -2013,6 +2013,7 @@ void DrawStartupScreen() {
         return;
     }
 
+    const SettingsMenu::Look look;
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(viewport->Pos, ImGuiCond_Always);
     ImGui::SetNextWindowSize(viewport->Size, ImGuiCond_Always);
@@ -2027,29 +2028,27 @@ void DrawStartupScreen() {
                                         ImGuiWindowFlags_NoSavedSettings |
                                         ImGuiWindowFlags_NoBringToFrontOnFocus;
     if (ImGui::Begin("Wiicompiled Startup", nullptr, kFlags)) {
-        ImGui::SetWindowFontScale(1.25f);
-        constexpr const char* kTitle = "WiiCompiled";
-        const ImVec2 titleSize = ImGui::CalcTextSize(kTitle);
-        const float titleX = std::max(0.0f, (viewport->Size.x - titleSize.x) * 0.5f);
-        const float startY = std::max(0.0f, (viewport->Size.y - titleSize.y) * 0.5f);
-        ImGui::SetCursorPos(ImVec2(titleX, startY));
-        ImGui::TextUnformatted(kTitle);
-        float nextY = startY + titleSize.y + 12.0f;
+        // For minutes the only thing on the screen: in the menu's font, as big as the picture allows.
+        SettingsMenu::PushBig();
+        const float room = std::min(viewport->Size.y, viewport->Size.x * 0.6f);
+        float y = viewport->Size.y * 0.5f - room * 0.1f;
+        const auto centred = [&](const char* text, float share) {
+            ImGui::SetWindowFontScale(1.0f);
+            ImGui::SetWindowFontScale(room * share / std::max(1.0f, ImGui::GetFontSize()));
+            const ImVec2 size = ImGui::CalcTextSize(text);
+            ImGui::SetCursorPos(ImVec2(std::max(0.0f, (viewport->Size.x - size.x) * 0.5f), y));
+            ImGui::TextUnformatted(text);
+            y += size.y * 1.3f;
+        };
+        centred("WiiCompiled", 0.075f);
         if (g_bootShaderNotice && !g_bootShadersReady.load(std::memory_order_relaxed)) {
-            ImGui::SetWindowFontScale(0.9f);
             char line[96];
             std::snprintf(line, sizeof(line), "Compiling shaders, please hold on: %u remaining",
                           aurora_get_queued_pipeline_count());
-            const float lineX = std::max(0.0f, (viewport->Size.x - ImGui::CalcTextSize(line).x) * 0.5f);
-            ImGui::SetCursorPos(ImVec2(lineX, startY + titleSize.y * 1.8f));
-            ImGui::TextUnformatted(line);
-            nextY = ImGui::GetCursorPosY() + 4.0f;
+            centred(line, 0.05f);
         }
-        constexpr const char* kHint = "Press F10 to open settings";
-        ImGui::SetWindowFontScale(0.8f);
-        const ImVec2 hintSize = ImGui::CalcTextSize(kHint);
-        ImGui::SetCursorPos(ImVec2(std::max(0.0f, (viewport->Size.x - hintSize.x) * 0.5f), nextY));
-        ImGui::TextUnformatted(kHint);
+        centred("Press F10 to open settings", 0.035f);
+        SettingsMenu::PopBig();
     }
     ImGui::End();
     ImGui::PopStyleVar();

@@ -6,6 +6,7 @@ yield more, and returns a Verdict. The runner (run_tests.py) starts, watches and
 from __future__ import annotations
 
 import re
+import struct
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -42,6 +43,7 @@ class Game:
     helper: bool = False     # not a game that is judged: stopped when the others have ended
     build: tuple[str, Path] | None = None  # which game and its play folder, when it is none of those given
     until: str = ""          # stopped, all right, as soon as this is in its log
+    paths: bool = False      # records where every racer is at each step
     until_mod_settings: bool = False  # or as soon as it has written Retro Rewind's settings file
 
 
@@ -55,6 +57,7 @@ class Outcome:
     gone: bool = False       # the drive went away
     ending: str = ""         # the exit code in words
     logs: tuple[Path, ...] = ()
+    paths: Path | None = None  # the recording of Game.paths
 
 
 @dataclass
@@ -97,7 +100,8 @@ def environment_of(case: dict) -> dict[str, str]:
 def game_of(case: dict, **more) -> Game:
     modded = {int(k, 0): v for k, v in case["mod_settings"].items()} if "mod_settings" in case else None
     arguments = [a for a in race_arguments(case) if a != "--headless" or "pictures" not in case]
-    return Game(arguments, environment_of(case), settings_of(case), minutes=case.get("minutes", 15), mod_settings=modded, pictures=case.get("pictures"), **more)
+    return Game(arguments, environment_of(case), settings_of(case), minutes=case.get("minutes", 15), mod_settings=modded, pictures=case.get("pictures"),
+                paths="ghost_from" in case, **more)
 
 
 def bad_line(text: str, allowed: list[str]) -> str:
@@ -185,6 +189,42 @@ def survivors_wrong(text: str) -> str:
     return "" if compared else "the game does not say who is left (MKW100_TEST_KO_ROSTER)"
 
 
+GHOST_STEPS = 90      # so long a Boo Mushroom lasts
+GHOST_JOLT = 4        # sideways, in units a step: a bump gives 10 to 30, driving on the road less than 1
+GHOST_BESIDE = 260    # another kart within this distance of its middle can be what was hit
+GHOST_THROUGH = 140   # and here two karts are inside each other
+
+
+def ghost_wrong(recording: Path | None, starts: list[int]) -> str:
+    """Your own racer uses a Boo Mushroom at each of these steps: nobody may push them aside, and somebody must have been in the way.
+
+    The recording (position_trace.cpp): "POS1", step, stage, racers, then six floats and 16 more bytes for each racer, where they are first."""
+    steps: dict[int, list[tuple[float, float, float]]] = {}
+    wanted = {step for start in starts for step in range(start, start + GHOST_STEPS + 1)}
+    if recording and recording.is_file():
+        with recording.open("rb") as file:
+            while len(head := file.read(16)) == 16:
+                _, step, _, racers = struct.unpack("<4sIII", head)
+                body = file.read(40 * racers)
+                if step in wanted and len(body) == 40 * racers:
+                    steps[step] = [struct.unpack_from("<3f", body, 40 * i) for i in range(racers)]
+    if not steps:
+        return "where the racers were is not recorded"
+    nearest = float("inf")
+    for step in sorted(steps):
+        if step - 1 not in steps or step + 1 not in steps:
+            continue
+        before, here, after = (steps[s][0] for s in (step - 1, step, step + 1))
+        others = min(sum((a - b) ** 2 for a, b in zip(here, other)) ** 0.5 for other in steps[step][1:])
+        nearest = min(nearest, others)
+        way, then = (here[0] - before[0], here[2] - before[2]), (after[0] - here[0], after[2] - here[2])
+        speed = (way[0] ** 2 + way[1] ** 2) ** 0.5
+        jolt = abs(way[0] * then[1] - way[1] * then[0]) / speed if speed > 5 else 0
+        if jolt > GHOST_JOLT and others < GHOST_BESIDE:
+            return f"a ghost is pushed aside: {jolt:.0f} units at step {step}, with another kart {others:.0f} away"
+    return "" if nearest < GHOST_THROUGH else f"proves nothing: nobody came nearer to the ghost than {nearest:.0f} units"
+
+
 def start_wrong(text: str, case: dict) -> str:
     """Karts that stand off the road at GO, or that were pushed around before it."""
     if "off_road" not in case:
@@ -221,7 +261,8 @@ def judge_race(case: dict, outcome: Outcome) -> Verdict:
     if "stop_at" not in case and "perf" not in case:
         if why := places_wrong(outcome.text, case.get("players", 12), races):
             return Verdict(FAILED, why, values)
-    why = words_wrong(outcome.text, case) or start_wrong(outcome.text, case)
+    why = ghost_wrong(outcome.paths, case["ghost_from"]) if "ghost_from" in case else ""
+    why = why or words_wrong(outcome.text, case) or start_wrong(outcome.text, case)
     return Verdict(FAILED if why else PASSED, why, values)
 
 

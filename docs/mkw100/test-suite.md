@@ -87,6 +87,7 @@ Whenever something broke, add the case that would have shown it. `scripts/mkw100
 | `rounds` | `quick`, `full`; empty while a case waits for a change that is not in yet (it runs with `--only`) |
 | `steps` | also compare where everybody is at these steps (multiples of 600) |
 | `same_as` | must come to the value of another case |
+| `ghost_from` | steps at which your own racer becomes a ghost (Boo Mushroom): for 90 steps nobody may push them aside, and somebody must have been in the way |
 | `known_fault` | what does not work; with `seen_by_eyes` when the log cannot show it |
 | `look`, `pictures` | what to look at, and when to take the pictures |
 | `alone`, `memory_gb`, `minutes`, `about` | nothing else runs next to it; memory it needs; its time limit; its usual seconds |

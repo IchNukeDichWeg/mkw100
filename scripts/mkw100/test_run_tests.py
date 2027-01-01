@@ -39,6 +39,13 @@ if "hang" in what or "--slots" in sys.argv: time.sleep(60)
 if "late" in what: time.sleep(0.5)
 if "crash" in what and (n <= 2 or "once" not in what): os._exit(7)
 print(os.environ.get("FAKE_SAY", ""), flush=True)
+if "MKW100_TEST_POSITIONS_FILE" in os.environ:
+    import struct
+    with open(os.environ["MKW100_TEST_POSITIONS_FILE"], "wb") as file:
+        for step in range(250, 370):
+            me = (30.0 * max(0, step - 300) if "bump" in what else 0.0, 0.0, 60.0 * step)
+            other = (5000.0 if "alone" in what else 50.0, 0.0, 60.0 * 300)
+            file.write(struct.pack("<4sIII", b"POS1", step, 2, 2) + b"".join(struct.pack("<6f16x", *at, 60.0, 0.0, 0.0) for at in (me, other)))
 if "bad" in what: print("[FATAL] unmapped guest read")
 for i in range(players - ("lost" in what)): print(f"[race-oracle] racer {i:2d} place {i + 1:2d} time 1:40.000")
 print("[race-oracle] result", "9" * 16 if "other" in what else "1" * 16, "trajectory", "2" * 16)
@@ -170,6 +177,16 @@ class SuiteTest(unittest.TestCase):
         self.assertIn("race 2 of the series did not come", why["short"])
         self.assertIn("does not say who is left", why["silent"])
         self.assertTrue(results[-1].verdict.crash)
+
+    def test_ghost(self):
+        """A ghost drives through the others. If nobody was in its way, nothing is proved."""
+        boo = {"ghost_from": [263], "same_as": None}
+        results, _ = self.go({"name": "a", **boo}, {"name": "b", **boo, "env": {"FAKE": "bump"}}, {"name": "c", **boo, "env": {"FAKE": "alone"}}, jobs=2)
+        why = [r.verdict.why for r in results]
+        self.assertIn(results[0].verdict.status, (kinds.PASSED, kinds.NEW), why)
+        self.assertEqual([r.verdict.status for r in results[1:]], [kinds.FAILED] * 2)
+        self.assertIn("pushed aside: 30 units at step 300", why[1])
+        self.assertIn("proves nothing", why[2])
 
     def test_game_that_cannot_be_started(self):
         with mock.patch.object(system, "start", side_effect=PermissionError(13, "Permission denied")):

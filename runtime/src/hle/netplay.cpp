@@ -2962,17 +2962,27 @@ extern "C" void Netplay_ItemPlayerInit_807976e0(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x807976E0, Netplay_ItemPlayerInit_807976e0, "Netplay_ItemPlayerInit_807976e0");
 
 // Blooper ink on a racer whose effects were made for a CPU (06.12.2026, menu-1206-045858: the bot, a
-// joiner as slot 12 of 13 humans, crashed at race frame 4493 with its own racer inked; the other
-// games then waited for it). Effects::Player keeps eight ink effects at +0x2A0..+0x2BC, which its
-// constructor creates by the racer's raw type: a CPU-type racer has some of them null (the dump: +0x2AC
-// to +0x2BC). In netplay every human but slot 0 is CPU-type, yet the ink flag (+0x69) was set on the
-// joiner's own racer, most likely through what counts it as the local player (Item::Player::Init's
-// local number, above). Then UpdateItemEffect's ink branch (0x8069557C, while +0x724 != -1 and +0x69)
-// and UpdateGessoEffectsVisibility (0x806B37CC) called through the null objects. A racer without its
-// ink effects now shows none: the flag is cleared before UpdateItemEffect (which clears it at its end
-// anyway), and the visibility update is skipped. The stock game never inks such a racer, and effects
-// do not feed the race, so nothing else changes.
-constexpr uint32_t kNetplayEffectsInk = 0x2A0, kNetplayEffectsInkCount = 8, kNetplayEffectsInked = 0x69;
+// joiner as slot 12 of 13 humans, crashed at race frame 4493; the other games then waited for it).
+// Effects::Player keeps eight ink effects at +0x2A0..+0x2BC, which its constructor creates by the
+// racer's raw type: a CPU-type racer has some of them null (the dump: +0x2AC to +0x2BC). In netplay
+// every human but slot 0 is CPU-type, yet the joiner's own racer has a screen at +0x724, most likely
+// through what counts it as the local player (Item::Player::Init's local number, above).
+// Kart::Movement::DoRespawn (0x80584334) sets the mark +0x69, "just put back": the next
+// UpdateItemEffect then ends the effects that must not outlive the put-back, the ink on the racer's
+// screen (0x8069557C, while +0x724 != -1) among them, through the null objects. So must
+// UpdateGessoEffectsVisibility (0x806B37CC). A racer without its ink effects has nothing to end there
+// or to show: 0x806B37CC is skipped, and as the last call before that branch it hides the screen from
+// it; UpdateItemEffect's wrapper puts it back.
+// Until 1.2.1 the mark itself was cleared before UpdateItemEffect, for every racer without all eight,
+// so for every CPU, offline too. But it ends more than the ink: the fire of a fall (+0x228,
+// Create228Effect, 0x8069E8AC) burned on at the racer's new place and stayed there when it drove off.
+// The put-back's water and ice (0x8069EB5C) ask for the mark as well, but no difference was measured
+// there (DS Yoshi Falls, N64 Sherbet Land, 100 racers).
+constexpr uint32_t kNetplayEffectsInk = 0x2A0, kNetplayEffectsInkCount = 8, kNetplayEffectsPutBack = 0x69, kNetplayEffectsScreen = 0x724;
+constexpr uint32_t kNetplayNoScreen = 0xFFFFFFFF;
+// Hidden during this UpdateItemEffect. Only the game's own thread runs that, one racer after the other (effects_ahead.cpp
+// shares out UpdateValues alone); per thread all the same, as 0x806B37CC is called from inside it.
+thread_local uint32_t g_netplayEffectsScreen = kNetplayNoScreen;
 
 bool NetplayEffectsHaveInk(uint32_t player) {
     if (!NetplayGuestRam(player)) return false;
@@ -2982,29 +2992,31 @@ bool NetplayEffectsHaveInk(uint32_t player) {
     return true;
 }
 
-void NetplayEffectsInkLog(uint32_t player, const char* what) {
-    static uint32_t logged = 0;
-    if (logged++ < 8) {
-        RT_LOGF("netplay", "effects: racer effects 0x%08X have no ink effects; %s\n", player, what);
-    }
-}
-
 // Effects::Player::UpdateItemEffect(player)
 extern "C" void Netplay_EffectsUpdateItem_80694d0c(CpuContext* ctx) {
     const uint32_t player = ctx->gpr[3];
-    if (NetplayGuestRam(player) && Memory::Read8(player + kNetplayEffectsInked) != 0 && !NetplayEffectsHaveInk(player)) {
-        Memory::Write8(player + kNetplayEffectsInked, 0);
-        NetplayEffectsInkLog(player, "its ink flag is cleared (no ink shown)");
-    }
+    g_netplayEffectsScreen = kNetplayNoScreen;
     MKW_GUEST_NEXT(80694D0C)(ctx);
+    if (g_netplayEffectsScreen == kNetplayNoScreen) return;
+    Memory::Write32(player + kNetplayEffectsScreen, g_netplayEffectsScreen);
+    g_netplayEffectsScreen = kNetplayNoScreen;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80694D0C, Netplay_EffectsUpdateItem_80694d0c, "Netplay_EffectsUpdateItem_80694d0c");
 
-// Effects::Player::UpdateGessoEffectsVisibility(player): called every frame for every racer, from
-// UpdateItemEffect. For a racer without the ink effects it would only reach them through null.
+// Effects::Player::UpdateGessoEffectsVisibility(player): called for every racer, from UpdateItemEffect only.
 extern "C" void Netplay_EffectsGessoVisibility_806b37cc(CpuContext* ctx) {
-    if (!NetplayEffectsHaveInk(ctx->gpr[3])) return;
-    MKW_GUEST_NEXT(806B37CC)(ctx);
+    const uint32_t player = ctx->gpr[3];
+    if (NetplayEffectsHaveInk(player)) {
+        MKW_GUEST_NEXT(806B37CC)(ctx);
+        return;
+    }
+    if (!NetplayGuestRam(player) || Memory::Read8(player + kNetplayEffectsPutBack) == 0) return;
+    const uint32_t screen = Memory::Read32(player + kNetplayEffectsScreen);
+    if (screen == kNetplayNoScreen) return;
+    g_netplayEffectsScreen = screen;
+    Memory::Write32(player + kNetplayEffectsScreen, kNetplayNoScreen);
+    static uint32_t logged = 0;
+    if (logged++ < 8) RT_LOGF("netplay", "effects: racer effects 0x%08X have no ink effects; put back without clearing its ink\n", player);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806B37CC, Netplay_EffectsGessoVisibility_806b37cc, "Netplay_EffectsGessoVisibility_806b37cc");
 

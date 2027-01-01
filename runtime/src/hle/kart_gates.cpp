@@ -3,6 +3,7 @@
 // order; anywhere else they run as before. Functions with a native wrapper of their own do the same there.
 
 #include "abi_bridge.h"
+#include "fall_trace.h"
 #include "guest_abi/access_trace.h"
 #include "guest_function_imports.h"
 #include "kart_workers.h"
@@ -99,7 +100,9 @@ extern "C" void KartGate_EffectsMegaC_806aa988(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x806AA988, KartGate_EffectsMegaC_806aa988, "KartGate_EffectsMegaC_806aa988");
 
 extern "C" void KartGate_EffectsOutOfCourse_806ab6b0(CpuContext* ctx) {
-    if (EffectsOrder_Hidden(ctx->gpr[3])) return;
+    const bool leftOut = EffectsOrder_Hidden(ctx->gpr[3]);
+    if (FallTrace_On()) FallTrace_Asked(ctx->gpr[3], leftOut);
+    if (leftOut) return;
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806AB6B0)(ctx);
 }

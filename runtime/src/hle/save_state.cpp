@@ -222,6 +222,7 @@ void SaveStateDrop() {
 // Frames a + 1 to b then have to give the same hashes again, and the race its usual result.
 // MKW100_TEST_SAVE_STATE_CHECK=1: also lists the memory that differs some frames after the load from what it was the first time, and the
 // variables of the program that a load did not bring back.
+// MKW100_TEST_SAVE_STATE_FLIGHT=<a>,<b>: kept at step a and put back at step b of the race's scene, the flight over the course (171 steps) included.
 // MKW100_TEST_SAVE_STATE_HOLD=<frame>[,<frame>...]: stands still for four seconds at these race frames, for pictures to compare.
 struct SaveStateTest {
     uint32_t save = 0, load = 0, times = 1;
@@ -976,6 +977,17 @@ void SaveState::RaceFrame(uint32_t raceinfo) {
     }
     g_saveStateFrame = frame;
     if (Memory::Read32(raceinfo + kSaveStateRaceStage) >= kSaveStateFinished) g_saveStateOver = true;
+    // Race frames start at GO's countdown, so the flight over the course has a test of its own.
+    static const std::pair<uint32_t, uint32_t> flight = [] {
+        std::pair<uint32_t, uint32_t> at{0, 0};
+        if (const char* text = std::getenv("MKW100_TEST_SAVE_STATE_FLIGHT")) std::sscanf(text, "%u,%u", &at.first, &at.second);
+        return at;
+    }();
+    if (flight.first == 0) return;
+    static uint32_t steps = 0;  // never put back
+    if (++steps == flight.first) g_saveStateWish = SaveStateWish::Save;
+    if (steps == flight.second) g_saveStateWish = SaveStateWish::Load;
+    if (steps == flight.first || steps == flight.second) std::printf("[save-state] test: %s at scene step %u, race frame %u\n", steps == flight.first ? "save" : "load", steps, frame);
 }
 
 void SaveState::RaceLeft() {

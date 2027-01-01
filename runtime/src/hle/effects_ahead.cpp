@@ -19,6 +19,7 @@
 
 #include "effects_ahead.h"
 #include "abi_bridge.h"
+#include "fall_trace.h"
 #include "guest_flat_memory.h"
 #include "guest_function_imports.h"
 #include "kart_workers.h"
@@ -168,9 +169,12 @@ extern "C" void EffectsAhead_MgrUpdate_8067cb88(CpuContext* ctx) {
     g_effectsAheadOn = !old;
     g_effectsAheadBegun = false;
     g_effectsAheadMgr = ctx->gpr[3];
+    const uint32_t manager = ctx->gpr[3];
+    if (FallTrace_On()) FallTrace_Step(manager, true);
     EffectsOrder_Step(true);
     MKW_GUEST_NEXT(8067CB88)(ctx);
     EffectsOrder_Step(false);
+    if (FallTrace_On()) FallTrace_Step(manager, false);
     g_effectsAheadOn = false;
     g_effectsValues.players.clear();
 }

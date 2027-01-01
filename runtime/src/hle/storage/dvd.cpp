@@ -803,9 +803,11 @@ static void ApplyMyStuff(const fs::path& folder) {
         }
         RegisterFileEntry(r.dvdPath, r.hostPath, r.newSize);
         g_fileEntries.back().myStuff = true;
-        if (added && !RuntimeProduct::IsRetroRewind()) continue;  // the disc's own game asks for no new names, a pack's code can
         std::string discPath = g_fileEntries.back().dvdPath;
         RuntimeHle::LowerInPlace(discPath);
+        // The disc's own game asks for no new names but <course>_Dif.szs, which it lays over the course; a pack's code can ask for others.
+        const bool laidOver = discPath.starts_with("/race/course/") && discPath.ends_with("_dif.szs");
+        if (added && !laidOver && !RuntimeProduct::IsRetroRewind()) continue;
         files[std::move(discPath)] = r.hostPath;
     }
     RT_LOG("my-stuff") << HostPathText(folder) << ": " << replacements.size() << " file(s) loaded ("

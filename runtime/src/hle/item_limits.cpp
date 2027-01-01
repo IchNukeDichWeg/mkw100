@@ -137,8 +137,8 @@ uint32_t ItemHolderLimit(uint32_t object) {
 }
 
 // For the time of one racer's roll: the limits are without the places for items on the road, and for a computer racer without the human
-// racers' places. A human racer's roll sees the human racers' timers, and what lies on the road takes no place of theirs: the game counts
-// it against the limit as well.
+// racers' places. A human racer's roll sees the human racers' timers, and what lies on the road takes no place of theirs, up to
+// Extra() of a kind (item rain can bring more): the game counts it against the limit as well.
 class RollOdds {
 public:
     RollOdds(uint32_t slots, bool human) : slots_(slots), human_(human), on_(gHumanRacers != 0 || LandingItems::Extra() != 0) {

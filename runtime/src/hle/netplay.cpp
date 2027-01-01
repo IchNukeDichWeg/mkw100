@@ -284,6 +284,7 @@ struct NetplayAuto {
     bool thisPcOnly = true;
     std::string address;  // join: HOST[:PORT]
     uint32_t start = 2;   // host: members in the room before each race
+    uint32_t startLater = 0;  // after the first race, 0: the same number
     uint32_t races = 0;   // races before leaving; 0: until the room closes
     Netplay::PanelRace race;
     bool issued = false;
@@ -2066,7 +2067,7 @@ void NetplayAutoFrame() {
         RuntimeFlushAndExit(EXIT_SUCCESS);
     }
     if (g_netplayHosting && g_room.welcomed && !g_room.sendStart && !g_room.started && g_room.roomRace != 0 &&
-        g_room.roomRace != g_room.playedRace && NetplayMembersInRoom() >= g_auto.start) {
+        g_room.roomRace != g_room.playedRace && NetplayMembersInRoom() >= (g_auto.done > 0 && g_auto.startLater != 0 ? g_auto.startLater : g_auto.start)) {
         Netplay::PanelStartRace(g_auto.race);
     }
 }
@@ -3437,7 +3438,10 @@ bool Netplay::ParseArgument(std::string_view arg) {
         return true;
     }
     if (arg.starts_with("--netplay-auto-start=")) {
-        g_auto.start = std::max<uint32_t>(1, NetplayParseNumber(arg.substr(21), kNetplaySlots, "--netplay-auto-start"));
+        const std::string_view text = arg.substr(21);
+        const size_t comma = text.find(',');
+        g_auto.start = std::max<uint32_t>(1, NetplayParseNumber(text.substr(0, comma), kNetplaySlots, "--netplay-auto-start"));
+        if (comma != std::string_view::npos) g_auto.startLater = NetplayParseNumber(text.substr(comma + 1), kNetplaySlots, "--netplay-auto-start");
         return true;
     }
     if (arg.starts_with("--netplay-auto-races=")) {

@@ -43,7 +43,7 @@ struct CpuContext;
 // The in-game room, played by the game itself from its main menu (with --boot-menu; tests and bots):
 //   --netplay-auto-host=PORT         host a room on 127.0.0.1:PORT
 //   --netplay-auto-join=HOST[:PORT]  join one
-//   --netplay-auto-start=N           host: start each race once N members are in the room (default 2)
+//   --netplay-auto-start=N[,M]       host: start each race once N members are in the room (default 2), from the second race on M
 //   --netplay-auto-race=COURSE:RACERS host: the race (default 0x08:12)
 //   --netplay-auto-races=K           leave after K races (default 0: stay until the room closes)
 namespace Netplay {

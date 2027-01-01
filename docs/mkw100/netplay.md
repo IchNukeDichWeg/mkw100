@@ -338,7 +338,7 @@ join `127.0.0.1` from the window).
 [-Games 2-4] [-Races 2] [-Players 12]` starts every game headless in its main menu
 (`--boot-menu[=LICENSE]`: the game's own developer boot arguments `-s -l -p`, as Pulsar's "boot into
 Wiimmfi", so no title screen), one hosts and the others join through the panel's own actions
-(`--netplay-auto-host=PORT` (this PC only; `0.0.0.0:PORT` for other computers too), `--netplay-auto-join=HOST[:PORT]`, `--netplay-auto-start=N`,
+(`--netplay-auto-host=PORT` (this PC only; `0.0.0.0:PORT` for other computers too), `--netplay-auto-join=HOST[:PORT]`, `--netplay-auto-start=N[,M]`,
 `--netplay-auto-race=COURSE:RACERS`, `--netplay-auto-races=K`), the host starts each race from the
 main menu, the scripted drivers tap through the results, and everyone comes back to the room for
 the next race. It passes when every game raced every race and the race oracle's lines of every

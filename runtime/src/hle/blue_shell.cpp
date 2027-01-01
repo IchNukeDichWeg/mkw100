@@ -8,8 +8,8 @@
 // skipping the thrower unless the thrower leads. Past 12 racers, racer 12 is a real racer, so a
 // shell nobody threw skipped racer 12 whenever racer 12 was the best-placed racer still racing but
 // not first. Here that case runs natively with no thrower at all; with nobody left racing it takes
-// the leader, a real racer (the game's 12 was one past the field). Owned shells, battle, team VS
-// and races of 12 or fewer run the game's code.
+// the leader, a real racer (the game's 12 was one past the field). Team VS does the same since 1.3: until then such a shell
+// went by racer 12's team. Owned shells, battle and races of 12 or fewer run the game's code.
 //
 // Item Fever replaces the function's entry (overlay: a branch to 0x8184C65C): its special shells
 // (registered at 0x818BC290, the purple shell's targeting) keep a target of their own, and every
@@ -24,6 +24,8 @@
 
 // With 255 racers the game's walks over the places never end when they find nobody (everybody has finished, or only the thrower is left):
 // the place is counted in a byte, `place <= 255`. ShellFullField below makes the same choice with a counter that ends.
+// In team VS it also decides past 255 racers: there the game's code reads the thrower, the racer at a place and the count as
+// bytes, so that the shell flew to racer 188 instead of 700, and back to its thrower with 512 or 1,024 racers (a count of 0).
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
@@ -53,12 +55,12 @@ constexpr uint32_t kShellRetargeted = 0x2ED;       // u8
 
 bool InRam(uint32_t a) { return Memory::IsObjectRam(a); }
 
-// The target of a blue shell nobody threw, in normal VS past 12 racers; false for every other case
+// The target of a blue shell nobody threw, in VS past 12 racers; false for every other case
 // (the game's code decides those).
 bool UnownedTarget(uint32_t shell, uint32_t& target) {
     const uint32_t count = WideBytes::Read(kItemPlayerCount);
     if (count <= 12 || (Memory::Read32(shell + kShellFlags) & 0x8000) == 0) return false;  // thrown: the game's
-    if (Memory::Read8(kItemBattle) != 0 || Memory::Read8(kItemTeams) != 0) return false;
+    if (Memory::Read8(kItemBattle) != 0) return false;
     const uint32_t raceinfo = Memory::Read32(kRaceinfo);
     if (!InRam(raceinfo)) return false;
     const uint32_t players = Memory::Read32(raceinfo + kRaceinfoPlayers);
@@ -84,16 +86,17 @@ bool UnownedTarget(uint32_t shell, uint32_t& target) {
     return true;
 }
 
-// The game's own choice for 255 racers, VS with or without teams; false for every other field.
+// The game's own choice for 255 racers, VS with or without teams, and for more in team VS; false for every other field.
 bool ShellFullField(uint32_t shell, uint32_t& target) {
     const uint32_t count = WideBytes::Read(kItemPlayerCount);
-    if (count != 255 || Memory::Read8(kItemBattle) != 0) return false;
+    const bool teams = Memory::Read8(kItemTeams) != 0;
+    if (Memory::Read8(kItemBattle) != 0 || count < 255 || (count > 255 && !teams)) return false;
     const uint32_t raceinfo = Memory::Read32(kRaceinfo), racedata = Memory::Read32(kShellRacedata);
     if (!InRam(raceinfo) || !InRam(racedata)) return false;
     const uint32_t players = Memory::Read32(raceinfo + kRaceinfoPlayers);
     const uint32_t ranking = Memory::Read32(raceinfo + kRaceinfoRanking);
     if (!InRam(players) || !InRam(ranking)) return false;
-    const bool retargeted = Memory::Read8(shell + kShellRetargeted) != 0, teams = Memory::Read8(kItemTeams) != 0;
+    const bool retargeted = Memory::Read8(shell + kShellRetargeted) != 0;
     const uint32_t owner = (Memory::Read32(shell + kShellFlags) & 0x8000) != 0 ? 12 : WideBytes::Read(shell + kShellOwner);
     const auto team = [&](uint32_t id) { return Memory::Read32(racedata + MKW100_PlayerSlotOffset(id) + kShellTeam); };
     uint32_t best = teams ? WideBytes::Read(Memory::Read32(players + 4 * owner) + kShellPlayerPlace) : 0;
@@ -106,14 +109,18 @@ bool ShellFullField(uint32_t shell, uint32_t& target) {
             target = id;
             return true;
         }
-        if (team(id) != team(owner)) {  // the first of another team, else the best of the own one
-            target = id;
-            return true;
-        }
-        if (place < best) {
+        const bool rival = team(id) != team(owner);  // the first of another team, else the best of the own one
+        if (rival || place < best) {
             target = id;
             best = place;
         }
+        if (rival) break;
+    }
+    static uint32_t logged = 0;
+    if (logged < 8) {
+        ++logged;
+        RT_LOGF("blue-shell", "the blue shell of racer %u (team %u) goes for racer %u (team %u, place %u of %u)\n", owner, team(owner), target,
+                team(target), best, count);
     }
     return true;
 }

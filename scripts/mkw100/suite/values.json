@@ -1,0 +1,19 @@
+{
+ "lap-12": {"all": {"race 1": "fa906b50b69477e8/f1a83d9a9ca37311"}},
+ "lap-100": {"all": {"race 1": "59823167a13097f7/83aea1f6ffbda92e"}},
+ "lap-255": {"all": {"race 1": "04136d3dcd0553ed/a4bd2a8eac8774cf"}},
+ "lap-1024": {"windows": {"race 1": "1d92ad064f442948/de7f1ac4da69cd46"}},
+ "start-2500": {"windows": {"step 240": "fd349f0e9207483f"}},
+ "if-100": {"windows": {"race 1": "4474fe8f29079ec3/ee25305525653eb9"}},
+ "if-start": {"windows": {"step 1800": "ec0887744df94b6d"}},
+ "rr-if-100": {"windows": {"race 1": "b6954c89ef05a833/c6fdcb9cdab1af4a"}},
+ "rr-if-start": {"windows": {"step 1800": "3a59a8b21e3cb9ca"}},
+ "first-start": {"windows": {"step 600": "24fb0f63b59fc367"}},
+ "online-settings": {"windows": {"race 1": "b6a66c31fbca1ea6/48af80772fa98d82"}},
+ "peach-2500": {"windows": {"step 300": "5de78fb1f8cb8a36"}},
+ "series-100": {"windows": {"race 1": "76329b1c686707b9/c726cdf699708c7f", "race 2": "283c2508164912d9/2ec7c2d44a604734", "race 3": "94ed10de6ad3b259/ebe9036ca126bc2a"}},
+ "balloon-100": {"windows": {"step 600": "d24b0a8b1b417005"}},
+ "coin-100": {"windows": {"step 600": "b9c34424aecaeee5"}},
+ "split-300": {"windows": {"race 1": "1cff8fe5645c0e66/406f6927cefac8d3", "race 2": "83d03d29aef06686/6a4ababad4a48b16"}},
+ "balloon-12": {"windows": {"race 1": "b43215ff343ca601/e336a5458266ae65"}}
+}

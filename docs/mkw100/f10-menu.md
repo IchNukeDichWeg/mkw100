@@ -1,7 +1,7 @@
 # The F10 menu
 
 F10 (or Start on a gamepad to leave it) opens MKW100's settings: nine groups at the left, the settings of one at the right, and a bar at the bottom that explains
-the one you point at. Written on 30.12.2026 from the design the user chose; **not compiled and not tested yet** (test list at the end).
+the one you point at. Written on 30.12.2026 from the design the user chose (test list at the end).
 
 - **Racers** stand first on the first page, as the biggest thing in the menu.
 - Each setting has a short name. What it does, when it counts, what it costs in FPS (red) and what it normally is are in the bar at the bottom.
@@ -101,6 +101,7 @@ The lists of the old menu (the bar with Local VS, Chaos, Online, Resolution, Gra
 |  | Standing still puts you out | `[chaos] knockout_still` | Chaos | next race |
 |  | You can be knocked out | `[chaos] knockout_me` | Chaos | next race |
 |  | Race ends when all players are out | `[chaos] knockout_players` | Chaos | next race |
+| Advanced | Lap KO knockouts per lap | `[local_vs] lap_ko_per_lap` | Local VS | next race; Retro Rewind only |
 
 ### Chaos
 

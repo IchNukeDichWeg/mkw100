@@ -17,7 +17,7 @@ A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races:
 <tr>
 <td align="center" valign="top" width="33%"><a href="docs/mkw100/pictures/balloon-battle-160.jpg"><img src="docs/mkw100/pictures/balloon-battle-160.jpg" alt="Balloon battle with 160 racers"></a><br>Balloon battle with 160 racers</td>
 <td align="center" valign="top" width="33%"><a href="docs/mkw100/pictures/results-miis.jpg"><img src="docs/mkw100/pictures/results-miis.jpg" alt="Results of a race against Miis"></a><br>Results of a race against Miis</td>
-<td align="center" valign="top" width="33%"><a href="docs/mkw100/pictures/f10-menu.jpg"><img src="docs/mkw100/pictures/f10-menu.jpg" alt="The F10 menu"></a><br>The F10 menu</td>
+<td align="center" valign="top" width="33%"><a href="docs/mkw100/pictures/f10-menu.jpg"><img src="docs/mkw100/pictures/f10-menu.jpg" alt="The F10 menu"></a><br>The F10 menu (here in 1.2.0)</td>
 </tr>
 </table>
 
@@ -51,7 +51,7 @@ How fast 1,000 racers run in each version:
 
 ### Retro Rewind
 
-The same checkout can also build a Retro Rewind version from your Retro Rewind 6 pack (offline, no Retro WFC). It runs up to **160 racers**. CPUs get varied skins up to racer 100; past that they keep the stock look, because every skin loads a large kart archive and 128 of them don't fit in memory. CPUs with the stock look use the low-detail models. Retro Rewind's Knockout, Lap Knockout and Royale modes work past 12 racers; Lap Knockout takes a fixed number of knockouts per lap (1 to 25, F10 → Race → Advanced) over up to 50 laps.
+The same checkout can also build a Retro Rewind version from your Retro Rewind 6 pack (offline, no Retro WFC). It runs up to **160 racers**. CPUs get varied skins up to racer 100; past that they keep the stock look, because every skin loads a large kart archive and 128 of them don't fit in memory. CPUs with the stock look use the low-detail models. Retro Rewind's Knockout, Lap Knockout and Royale modes work past 12 racers; Lap Knockout takes a fixed number of knockouts per lap (1 to 25, F10 → Elimination → Advanced) over up to 50 laps.
 
 Character skin packs that install into the Retro Rewind folder, such as **Character Expansion** (YouthfulAngelF), need no installer option: install them into your `RetroRewind6` folder as their readme says, then run the installer with that folder. The game log lists how many skins it found per character. The racer fixes are measured on the WheelWizard RetroRewind6 `Code.pul`; with another build they switch themselves off (and the build warns).
 
@@ -100,7 +100,7 @@ Your WiiCompiled installation is only read from: the game data and the clean DOL
 
 ### My Stuff (replacement files)
 
-Each stage reads a `MyStuff\` folder next to its executable (`play\MyStuff\`, `play-rr\MyStuff\`, `play-if\MyStuff\`, ...), like Riivolution's My Stuff on a Wii. Drop custom tracks (`.szs` named after the course file they replace), texture and UI archives, music (`.brstm`) and character or kart archives there; the game loads them instead of the disc's or the mod's files, so My Stuff wins over the mod. A file is matched by name anywhere in the game, or by path when you mirror the disc's folders (`MyStuff\Race\Course\castle_course.szs`). The folder is read at start; each file it uses is logged as a `[my-stuff]` line. Switch it off in F10 → VS settings or with `[local_vs] my_stuff = false`. Code mods (Kamek, Pulsar code), tracks that need new slots, and Dolphin PNG texture packs aren't file swaps and don't work this way; Gecko codes have [their own way in](#your-own-gecko-codes). Details: `docs/mkw100/my-stuff.md`.
+Each stage reads a `MyStuff\` folder next to its executable (`play\MyStuff\`, `play-rr\MyStuff\`, `play-if\MyStuff\`, ...), like Riivolution's My Stuff on a Wii. Drop custom tracks (`.szs` named after the course file they replace), texture and UI archives, music (`.brstm`) and character or kart archives there; the game loads them instead of the disc's or the mod's files, so My Stuff wins over the mod. A file is matched by name anywhere in the game, or by path when you mirror the disc's folders (`MyStuff\Race\Course\castle_course.szs`). The folder is read at start; each file it uses is logged as a `[my-stuff]` line. Switch it off in F10 → Screen and sound → Advanced or with `[local_vs] my_stuff = false`. Code mods (Kamek, Pulsar code), tracks that need new slots, and Dolphin PNG texture packs aren't file swaps and don't work this way; Gecko codes have [their own way in](#your-own-gecko-codes). Details: `docs/mkw100/my-stuff.md`.
 
 ### Updating
 
@@ -120,7 +120,7 @@ Play with **Play-ItemFever.cmd**. It lives in `play-if\` with its own `UserData`
 
 With `-RetroRewind`, `-ItemFeverItems` adds Item Fever's items and their logic to Retro Rewind: its item table, the 21 new items and the four reworked ones, without Item Fever's menus, settings pages or save. Retro Rewind's own item rules (custom item toggles, item modes) are off in this version, Item Fever's settings stay at their defaults, Item Rain and Loot Party are off, and it is offline only (Retro Rewind's check for a modified game is switched off, so it must never go online). Headless races of up to 128 racers and every Item Fever item at 24 racers pass, and the menus lead into a race. See `docs/mkw100/rr-item-fever.md`.
 
-Double-click **Play-RetroRewindItemFever.cmd**. If this version isn't installed yet, it offers to install it and asks for your folders; the installer also asks when you set up Retro Rewind for the first time.
+Double-click **Play-RetroRewindItemFever.cmd**. If this version isn't installed yet, it offers to install it and asks for your folders; the installer also asks if you choose Retro Rewind in its very first run.
 
 You need both mods in folders of your own, **Retro Rewind 6** (6.13.5, 6.14.0 or 6.14.3) and the unzipped **Item Fever 1.1.2** download, and **Python** (python.org, with "Add python.exe to PATH" ticked). MKW100 ships nothing from either mod. The installer reads them from those folders and builds the combined version on your PC, with WiiCompiled, like the other builds (about half an hour). From PowerShell (`auto` is the Retro Rewind folder that the WiiCompiled installer recorded):
 

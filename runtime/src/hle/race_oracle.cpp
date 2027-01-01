@@ -12,6 +12,7 @@
 
 #include "abi_bridge.h"
 #include "boot_race.h"
+#include "fall_trace.h"
 #include "hle/auto_driver.h"
 #include "hle/race_heap.h"
 #include "hle/start_route.h"
@@ -588,6 +589,7 @@ extern "C" void Raceinfo_Update_805331b4(CpuContext* ctx) {
     ThunderCloud::RaceFrame(ctx, raceinfo);
     StartRoute::RaceFrame(ctx, raceinfo);  // the road grid from 13 racers on, any past 255
     CpuWay::RaceFrame(ctx, raceinfo);  // past 255 racers only
+    FallTrace_RaceFrame(ctx, raceinfo);
     StarTrace::RaceFrame(ctx, raceinfo);   // tests (MKW100_TEST_STAR_TRACE)
     StartCheck::RaceFrame(raceinfo);  // past 12 racers: start respawns logged
     PositionTrace::RaceFrame(raceinfo);  // tests (MKW100_TEST_POSITIONS)

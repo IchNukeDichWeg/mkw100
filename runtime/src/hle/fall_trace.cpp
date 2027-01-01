@@ -1,5 +1,6 @@
 // mkw100 tests: MKW100_TEST_FALLS=<steps> logs every fall out of the course: the steps of the fall, of the respawn and of the landing,
 // and how long each effect of the racer that ran at the respawn goes on after it (at most <steps>, 600 if less than 60). Only reads.
+// MKW100_TEST_FALL_AT=<racer>,<race step>,<again after> sends that racer off the course, in an online race the same on every PC that has it set.
 //
 // The game (Effects::Player, "holder" here): Kart::Collision::ActivateOOB (0x80573B00) asks 0x806AB6B0 for the fall's effect. By the kind
 // of floor that is a splash, or the counter +0x64 goes from -1 to 0 and UpdateValues counts it up to +0x60; from there Create228Effect
@@ -9,6 +10,8 @@
 
 #include "fall_trace.h"
 #include "guest_abi/wide_bytes.h"
+#include "abi_bridge.h"
+#include "guest_function_imports.h"
 #include "memory.h"
 #include "runtime_log.h"
 
@@ -143,6 +146,28 @@ void FallReport(uint32_t racer, Fall& f, uint32_t step, const char* why) {
 }  // namespace
 
 bool FallTrace_On() { return FallSteps() != 0; }
+
+void FallTrace_RaceFrame(CpuContext* ctx, uint32_t raceinfo) {
+    static const struct At { unsigned racer = 0, first = 0, again = 0; bool on = false; } at = [] {
+        At a;
+        const char* v = std::getenv("MKW100_TEST_FALL_AT");
+        a.on = v && std::sscanf(v, "%u,%u,%u", &a.racer, &a.first, &a.again) == 3 && a.again != 0;
+        return a;
+    }();
+    if (!at.on || Memory::Read32(raceinfo + 0x28) != 2) return;
+    const uint32_t step = Memory::Read32(raceinfo + 0x20), racers = Memory::Read32(0x809C18F8);  // Kart::Manager*: karts +0x20, how many +0x24
+    if (step < at.first || (step - at.first) % at.again != 0 || !Memory::IsObjectRam(racers) || at.racer >= Memory::Read8(racers + 0x24)) return;
+    const uint32_t kart = Memory::Read32(Memory::Read32(racers + 0x20) + 4 * at.racer), parts = Memory::IsObjectRam(kart) ? Memory::Read32(kart) : 0;
+    const uint32_t collision = Memory::IsObjectRam(parts) ? Memory::Read32(parts + 0x30) : 0;
+    if (!Memory::IsObjectRam(collision)) return;
+    RT_LOGF("falls", "race step %u: racer %u is sent off the course (test)\n", step, at.racer);
+    const CpuContext saved = *ctx;
+    ctx->gpr[1] -= 0x40;
+    ctx->gpr[3] = collision;
+    ctx->gpr[4] = ctx->gpr[5] = ctx->gpr[6] = ctx->gpr[7] = 0;
+    InvokeIndirectCpu(0x80573B00, ctx);  // Kart::Collision::ActivateOOB
+    *ctx = saved;
+}
 
 // 0x806AB6B0 was called for this holder; leftOut: the gate did not pass it on.
 void FallTrace_Asked(uint32_t holder, bool leftOut) {

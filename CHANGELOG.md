@@ -4,7 +4,7 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
-## 1.2.1 (not released yet)
+## 1.2.1 (1 January 2027)
 
 Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay as in the original game.
 
@@ -38,7 +38,7 @@ Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay
 - **103 more shaders are prepared at the first start**, most of them for the award ceremony. Without them, parts of its scenery and some cups' trophies could show up late the first time.
 - **The text while the game prepares its shaders is big enough to read.**
 - **Start places come out the same on Windows and Mac** in the biggest races too. (By IchNukeDichWeg)
-- **Big races run faster.** On a laptop with a Ryzen 7 PRO 6850U, races of about 1,000 racers went from 56 to 72 steps a second, and from 41 to 60 when every racer has their own kart and driver (60 is full speed; averages of three races each). Part of it is by IchNukeDichWeg.
+- **Big races run faster.** On a laptop with a Ryzen 7 PRO 6850U, races of about 1,000 racers went from 41 to 56 steps a second when every racer has their own kart and driver, and from 56 to 72 when they share a few (60 is full speed; three races each). Part of it is by IchNukeDichWeg.
 - **Races of 100 to 255 racers run faster when many karts are in view**: at the start of a race with 255 racers, the same laptop went from about 40 to about 90 steps a second. Karts of a kind, and the heads on the minimap, are drawn together there now, as in bigger races. Not online and not with Retro Rewind or Item Fever.
 - **Faster on Macs with Apple silicon**: a race step takes about a quarter less time, measured on an M5 Pro with 255, 1,000 and 2,500 racers. (By IchNukeDichWeg)
 - **Mac: installing with one command works again**, and INSTALL.md has the steps. The script did not start, and the game it built left out parts of the picture in races of about 255 racers and more. (By IchNukeDichWeg)

@@ -1,12 +1,12 @@
 # MKW100
 
-A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races, with up to **10,240 racers**. [1,000 racers run at about full speed](#more-than-255-racers): 56 of 60 FPS on a laptop, 60 on an Apple M5 Pro. It builds from source on your own PC, from your own game files.
+A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races, with up to **10,240 racers**. On an Apple M5 Pro, 1,000 racers run at full speed (60 FPS) and 10,000 at about 22 FPS ([more sizes and a laptop](#more-than-255-racers)). It builds from source on your own PC, from your own game files.
 
 **What is new:** [CHANGELOG.md](CHANGELOG.md). F10 shows which version you have.
 
 ![10,240 racers at the start of Luigi Circuit](docs/mkw100/pictures/start-10240.jpg)
 
-10,240 racers at the start of Luigi Circuit. A race this big is still slower than normal, about 7.5 FPS on a laptop and 22 on an Apple M5 Pro. [1,000 racers run at about full speed](#more-than-255-racers).
+10,240 racers at the start of Luigi Circuit. A race this big runs at about 22 FPS on an Apple M5 Pro and 7.5 on a laptop, so slower than normal. [1,000 racers run at full speed](#more-than-255-racers) on the Mac and close to it on the laptop.
 
 <table>
 <tr>
@@ -158,12 +158,12 @@ Offline VS races can have up to **10,240 racers**. Set the count in F10 → Race
 
 **How fast it runs** (version 1.2.1; 60 FPS is full speed)
 
-| Racers | Laptop (Ryzen 7 PRO 6850U) | Mac (Apple M5 Pro) | Tested |
+| Racers | Mac (Apple M5 Pro) | Laptop (Ryzen 7 PRO 6850U) | Tested on the laptop |
 |---|---|---|---|
 | 255 | 60 FPS | 60 FPS | all 32 tracks |
-| 1,000 | 56 FPS | 60 FPS | one lap on all 32 tracks |
-| 2,500 | 35 FPS | 60 FPS | the start on all 32 tracks |
-| 10,240 | about 7.5 FPS | about 22 FPS | a whole race of one lap, 12 minutes on the laptop |
+| 1,000 | 60 FPS | 56 FPS | one lap on all 32 tracks |
+| 2,500 | 60 FPS | 35 FPS | the start on all 32 tracks |
+| 10,000 to 10,240 | about 22 FPS | about 7.5 FPS | a whole race of one lap, in 12 minutes |
 
 - **Speed:** below 60 FPS a race runs slower than normal. The numbers are from Luigi Circuit, measured without a game window; some tracks are slower. The Mac's are by IchNukeDichWeg, with almost the same code as 1.2.1. The slowest moments are just before the countdown and after the finish. The [release page of 1.2.1](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.1) compares more computers and the older versions.
 - **Memory:** 10,240 racers take about 5 GB. A PC with 16 GB can run them with little else open. For that, PCs with less than 24 GB save graphics memory by themselves past 2,048 racers (F10 → Screen and sound → Advanced → Graphics memory).

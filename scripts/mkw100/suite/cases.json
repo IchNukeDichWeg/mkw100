@@ -1,0 +1,36 @@
+{
+ "defaults": {"kind": "race", "game": "base", "rounds": ["full"], "env": {"MKW100_TEST_ROAD_GRID": "1"}},
+ "tracks": {
+  "0x00": "Mario Circuit", "0x01": "Moo Moo Meadows", "0x02": "Mushroom Gorge", "0x03": "Grumble Volcano", "0x04": "Toad's Factory", "0x05": "Coconut Mall",
+  "0x06": "DK Summit", "0x07": "Wario's Gold Mine", "0x08": "Luigi Circuit", "0x09": "Daisy Circuit", "0x0A": "Moonview Highway", "0x0B": "Maple Treeway",
+  "0x0C": "Bowser's Castle", "0x0D": "Rainbow Road", "0x0E": "Dry Dry Ruins", "0x0F": "Koopa Cape", "0x10": "GCN Peach Beach", "0x11": "GCN Mario Circuit",
+  "0x12": "GCN Waluigi Stadium", "0x13": "GCN DK Mountain", "0x14": "DS Yoshi Falls", "0x15": "DS Desert Hills", "0x16": "DS Peach Gardens", "0x17": "DS Delfino Square",
+  "0x18": "SNES Mario Circuit 3", "0x19": "SNES Ghost Valley 2", "0x1A": "N64 Mario Raceway", "0x1B": "N64 Sherbet Land", "0x1C": "N64 Bowser's Castle",
+  "0x1D": "N64 DK's Jungle Parkway", "0x1E": "GBA Bowser Castle 3", "0x1F": "GBA Shy Guy Beach",
+  "0x20": "Delfino Pier", "0x21": "Block Plaza", "0x22": "Chain Chomp Wheel", "0x23": "Funky Stadium", "0x24": "Thwomp Desert", "0x25": "GCN Cookie Land",
+  "0x26": "DS Twilight House", "0x27": "SNES Battle Course 4", "0x28": "GBA Battle Course 3", "0x29": "N64 Skyscraper"
+ },
+ "cases": [
+  {"name": "first-start", "what": "the very first start, no save and no shaders: the race comes by itself", "kind": "first-start", "rounds": ["quick", "full"], "players": 100, "stop_at": 600, "env": {"MKW100_TEST_MENU_PRESS": "90"}, "minutes": 6, "about": 60},
+  {"name": "lap-12", "what": "12 racers as in the original game, three laps on {track}", "rounds": ["quick", "full"], "players": 12, "laps": 0, "settings": {"laps": 0}, "env": {"MKW100_TEST_ROAD_GRID": ""}, "about": 50},
+  {"name": "lap-100", "what": "100 racers, a lap on {track}", "rounds": ["quick", "full"], "players": 100, "args": ["--race-roster=varied"], "about": 30},
+  {"name": "lap-255", "what": "255 racers, a lap on {track}", "rounds": ["quick", "full"], "players": 255, "args": ["--race-roster=varied"], "about": 40},
+  {"name": "lap-1024", "what": "1,024 racers, a lap on {track}", "rounds": ["quick", "full"], "players": 1024, "args": ["--race-roster=varied"], "about": 55},
+  {"name": "start-2500", "what": "2,500 racers, the first four seconds on {track}", "rounds": ["quick", "full"], "players": 2500, "perf": 240, "env": {"MKW100_TEST_KART_THREADS": "8"}, "about": 60},
+  {"name": "peach-2500", "what": "2,500 racers on {track}: nobody in the water or off the road at GO (1.2.1)", "rounds": ["quick", "full"], "course": "0x10", "players": 2500, "driver": "auto", "args": ["--race-start=2500", "--race-roster=varied"], "perf": 300, "off_road": 0, "about": 60},
+  {"name": "series-100", "what": "three races in a row with 100 racers: the second and third have all karts and do not crash (1.2.0 beta)", "rounds": ["quick", "full"], "players": 100, "driver": "auto", "races": 3, "args": ["--race-roster=varied"], "env": {"MKW100_TEST_FINISH": "900"}, "want": ["series race 3 done"], "about": 90},
+  {"name": "series-1000", "what": "three races in a row with 1,000 racers", "players": 1000, "driver": "auto", "races": 3, "args": ["--race-roster=varied"], "env": {"MKW100_TEST_FINISH": "900"}, "want": ["series race 3 done"], "about": 200},
+  {"name": "balloon-100", "what": "Balloon Battle with 100 racers on {track}, the first ten seconds", "rounds": ["quick", "full"], "course": "0x24", "players": 100, "args": ["--race-battle"], "stop_at": 600, "want": ["battle on course 0x24 with 100 racers"], "about": 40},
+  {"name": "coin-100", "what": "Coin Runners on {track}", "rounds": ["quick", "full"], "course": "0x21", "players": 100, "args": ["--race-battle=coin"], "stop_at": 600, "want": ["battle on course 0x21"], "about": 40},
+  {"name": "balloon-12", "what": "a whole Balloon Battle with 12 racers on {track}", "course": "0x21", "players": 12, "args": ["--race-battle"], "env": {"MKW100_TEST_ROAD_GRID": ""}, "about": 80},
+  {"name": "save-race", "what": "a race with 100 racers is saved with F5 and loaded with F8 twice: it ends like lap-100", "rounds": ["quick", "full"], "players": 100, "args": ["--race-roster=varied"], "env": {"MKW100_TEST_SAVE_STATE": "900,1500,2", "MKW100_TEST_SAVE_STATE_CHECK": "1"}, "same_as": "lap-100", "about": 45},
+  {"name": "save-disk", "what": "a race with 100 racers is saved in a file, the game ends, the next start goes on: it ends like lap-100", "rounds": ["quick", "full"], "kind": "save-disk", "players": 100, "args": ["--race-roster=varied"], "save_at": 900, "end_at": 1500, "same_as": "lap-100", "about": 60},
+  {"name": "split-300", "what": "split screen, two players among 300 racers, a lap and its results", "rounds": ["quick", "full"], "players": 300, "driver": "auto", "races": 2, "args": ["--race-roster=varied", "--race-locals=2"], "env": {"MKW100_TEST_SPLIT_PADS": "2", "MKW100_AUTO_ROUTE": "1800", "MKW100_TEST_FINISH": "900"}, "want": ["series race 2 done"], "about": 90},
+  {"name": "online-settings", "what": "two games online on {track}, one set to 1,000 racers, the other to 100: both see the same race (out of step in 1.2.0)", "rounds": ["quick", "full"], "kind": "online", "course": "0x0D", "players": 24, "driver": "auto", "laps": 0, "settings": {"laps": 1}, "own_racers": [1000, 100], "about": 200},
+  {"name": "freeze-400", "what": "400 racers at real speed on sixteen threads on {track}: the race must not stand still (frozen once in 1.2.0, rare)", "on_tracks": ["0x08", "0x07", "0x0B", "0x18"], "players": 400, "driver": "auto", "args": ["--race-start=200", "--race-roster=varied"], "env": {"MKW100_TEST_KART_THREADS": "16"}, "lockstep": false, "minutes": 6, "about": 100},
+  {"name": "rr-12", "what": "Retro Rewind, 12 racers on its first track", "rounds": ["quick", "full"], "game": "rr", "players": 12, "env": {"MKW100_TEST_ROAD_GRID": ""}, "about": 60},
+  {"name": "rr-sections", "what": "Retro Rewind, SW2 Rainbow Road with 100 racers, a track with sections: no crash at GO (issue 71)", "rounds": ["quick", "full"], "kind": "menus", "game": "rr", "players": 100, "mod_settings": {"0xA8": 0, "0xA9": 0, "0xAA": 0, "0xAB": 108}, "env": {"MKW100_TEST_SERIES": "9", "MKW100_TEST_FINISH": "300,900,300"}, "until": "series race 3 done", "want": ["rr-sections\\] a track of one lap with sections"], "values": false, "minutes": 6, "about": 150},
+  {"name": "if-100", "what": "Item Fever alone, 100 racers on {track}", "rounds": ["quick", "full"], "game": "if", "players": 100, "course": "0x18", "driver": "auto", "args": ["--race-roster=varied"], "about": 80},
+  {"name": "rr-if-100", "what": "Retro Rewind + Item Fever, 100 racers", "rounds": ["quick", "full"], "game": "rr-if", "players": 100, "driver": "auto", "args": ["--race-roster=varied"], "about": 90}
+ ]
+}

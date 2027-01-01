@@ -69,8 +69,17 @@ the transport, room setup and test harness built here.
     number 12 on are left out.
   - Pictures of a racer from slot 12 on (01.01.2027): the POW Block's warning is made for racers 0 to 11
     only, so `pow_manager.cpp` lends racer 0's place to the own racer for that call; the Blooper on
-    the own screen leaves by the own racer's star, not the stand-in's (`blooper_places.cpp`); the
-    camera's racer number is read unsigned, so slots 128 to 254 have one.
+    the own screen leaves by the own racer's star, not the stand-in's (`blooper_places.cpp`).
+    Slots 128 to 254 still have no camera of their own: the game makes the camera of a racer with a
+    number past 127 one of racer 0 (0x805A1DA4, a signed byte), so these people see the host's kart.
+  - Whoever is protected while the Blooper hovers (01.01.2027, `blooper_places.cpp`): racers 0 to 11
+    are inked 148 frames after their turn began, and the game cancels it for its own screen's racer as
+    soon as that one is protected (a star, put back on the road); all others it asks at the end only. A
+    person who was put back on the road meanwhile (138 frames) got no ink in their own game, and their
+    kart was dark in the others. The race is the same either way: ink slows only the computer's
+    drivers, for a person it is the look (`AI::Character::UpdateAction1`; a fall 115 frames before the
+    Blooper in a room of 11, both ways). Every game asks it for every person now.
+    `MKW100_TEST_BLOOPER_SPARE=0` is the game's own.
   - Names in the results (01.01.2027, `netplay.cpp`): a joiner's own row had its character's name in
     rooms of every size. It takes the name the room knows. With the real local type the row stayed
     empty: the page has the licence Mii at racer 0's place only.

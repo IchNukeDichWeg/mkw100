@@ -2726,8 +2726,8 @@ constexpr uint32_t kNetplayKartSettings = 0x4;        // Kart pointers: settings
 // The kart pointers of `camera`'s racer when it is this client's own racer and not its real local one.
 uint32_t NetplayOwnKartPointers(uint32_t camera) {
     if (!g_netplayRequested || g_netplaySlot == Netplay::LocalRacer() || !NetplayGuestRam(camera)) return 0;
-    const uint32_t racer = Memory::Read8(camera + kNetplayCameraPlayer);  // the game's s8, -1 for none; rooms go up to slot 254
-    if (racer != g_netplaySlot) return 0;
+    const int32_t racer = int8_t(Memory::Read8(camera + kNetplayCameraPlayer));
+    if (racer != int32_t(g_netplaySlot)) return 0;
     const uint32_t manager = Memory::Read32(kNetplayKartManager);
     if (!NetplayGuestRam(manager)) return 0;
     const uint32_t karts = Memory::Read32(manager + 0x20);
@@ -2900,7 +2900,7 @@ extern "C" void Netplay_ScreenWatches_80531fc8(CpuContext* ctx) {
     const uint32_t screen = ctx->gpr[4];
     if (g_netplayRequested && g_netplaySlot != Netplay::LocalRacer() && screen < 4 &&
         Memory::Read32(racedata + 0xB74) < 2 &&  // camera mode: normal race
-        Memory::Read8(racedata + 0xB84 + screen) == g_netplaySlot) {
+        int8_t(Memory::Read8(racedata + 0xB84 + screen)) == int32_t(g_netplaySlot)) {
         ctx->gpr[3] = 0;
         return;
     }
@@ -3219,8 +3219,8 @@ void NetplayResultName(CpuContext* ctx, uint32_t control, uint32_t racer) {
 }
 void NetplayRacerNameOnPane(CpuContext* ctx, uint32_t control, uint32_t pane, uint32_t racer, const char* what) {
     if (!g_menuRace || racer >= g_netplayHumans || !g_netplayHuman[racer]) return;
-    const NetplayRoomEntry* entry = nullptr;
-    for (const NetplayRoomEntry& e : g_room.list) if (e.slot == racer) entry = &e;
+    // By its place in the list, as in NetplayNameOf: an entry's own slot is the one from before the start, with the gaps of who left.
+    const NetplayRoomEntry* entry = racer < g_room.list.size() ? &g_room.list[racer] : nullptr;
     if (!entry || entry->name.empty()) return;
     const uint32_t bmg = CustomMessages::RacerNameBmg(racer, entry->name);
     if (!bmg || !NetplayGuestRam(control)) return;

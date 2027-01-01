@@ -24,6 +24,7 @@ Races of more than 12 racers can end differently than in 1.2.1. Races of 12 stay
 - **Fixed: online, the 13th person of a room and everyone after got no warning of a POW Block**, although it hit them. They see it now as everybody else does.
 - **Fixed: online, your own row in the results had your character's name** and not yours, unless you were the host.
 - **Fixed: online, the race could come apart after a Blooper** in races of more than 12 racers, when somebody in the room was ahead of whoever used it. Their game slowed down racers that the other games left alone.
+- **Fixed: online, after somebody had left a room, the results and the name tags of the next race could show the wrong players' names.**
 - **Fixed: online, a Blooper crashed the game in a room of 13 people or more**, as soon as it inked somebody from the 13th on. The ink on the screen exists for the first 12 only. Whoever comes after them gets no ink on the screen now.
 - **Fixed: Retro Rewind's knockout races from the menus never got smaller with 12 racers or fewer.** Whoever was knocked out was back in the next race. Bigger fields ran into it as well once they were down to 12.
 - **Fixed: in split screen, a Blooper's ink stayed on the screen after you fell and were put back.** It ends there, as in the original game.

@@ -18,6 +18,11 @@
 // their turn and no screen of its own shows ink; racers from number 12 on whose turn comes later are then never inked, and while it
 // runs, another Blooper does nothing. A player's own racer has a camera only in its own game: with a friend ahead of whoever used the
 // Blooper, the friend's game inked racers the others left alone, and the races came apart. So every game online keeps it equally long.
+//
+// Racers 0 to 11 are inked 148 frames after their turn began; until then the Blooper hovers over them. Whoever is protected meanwhile
+// (a star, put back on the road) gets no ink, but the game asks that only for the racer on its own screen, all others are asked at the
+// end alone. Online (01.01.2027) every game asks it for every person, so a person is treated the same in the whole room. For a person the
+// ink on the kart is only its dark look (the computer's drivers slow down by it), so the race was the same before, too.
 
 #include "abi_bridge.h"
 #include "guest_function_imports.h"
@@ -30,6 +35,7 @@
 #include "hle/netplay.h"
 
 #include <algorithm>
+#include <array>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -62,7 +68,7 @@ uint32_t Team(uint32_t player) {
     return Memory::Read32(Memory::Read32(kRacedata) + MKW100_PlayerSlotOffset(player) + 0xF4);
 }
 
-// Put back on the road, a star, a Mega Mushroom, a Bullet Bill and the like (0x807A98C0..0x807A9918).
+// Put back on the road, a star, a Mega Mushroom, a Bullet Bill and the like (0x807A98C0..0x807A9918, and the same at 0x807A9558).
 bool Protected(uint32_t player) {
     const uint32_t itemPlayer = Memory::Read32(Memory::Read32(kItemManager) + 0x14) + player * kItemPlayerStride;
     const uint32_t state = Memory::Read32(Memory::Read32(itemPlayer) + 4);
@@ -195,8 +201,14 @@ constexpr uint32_t kLeavesUntil = 148;
 // stands there as the one of the first twelve with its delay. The picture's place (UpdateModel) and the star need the racer itself.
 uint32_t OwnStandIn() { return Netplay::LocalSlot() % ArrayOverflow::kInlineSlots; }
 
+// A person plays this racer: the same answer in every game of the room, for the whole race.
+bool PersonPlays(uint32_t racer) { return racer == Netplay::LocalRacer() || Netplay::IsRemoteHuman(racer); }
+
+// The ink of racers 0 to 11 as ApplyBlooper left it: GessoMgr::Update calls it and may cancel the first racer's ink right after.
+std::array<uint32_t, ArrayOverflow::kInlineSlots> g_inkGiven{};
+
 // Tests: MKW100_TEST_BLOOPER=1 says who used a Blooper, whose ink the screen shows and when the game stops its clock.
-// MKW100_TEST_BLOOPER_CLOCK=0 leaves clock and screen as the game has them (until 1.2.1).
+// MKW100_TEST_BLOOPER_CLOCK=0 leaves clock and screen as the game has them (until 1.2.1), MKW100_TEST_BLOOPER_SPARE=0 only whom it spares.
 bool TestLog() {
     static const bool log = std::getenv("MKW100_TEST_BLOOPER") != nullptr;
     return log;
@@ -206,15 +218,23 @@ bool OwnClock() {
     return own && Netplay::Active();
 }
 
+bool OwnSpare() {
+    static const bool own = [] { const char* e = std::getenv("MKW100_TEST_BLOOPER_SPARE"); return !e || std::atoi(e) != 0; }();
+    return own;
+}
+uint32_t RaceStep() { return Memory::Read32(Memory::Read32(kRaceinfo) + 0x20); }
+
 } // namespace
 
 // Online, after ApplyBlooper: this game's one screen shows its own racer's ink, whatever its number and place, and nobody else's.
 void BlooperOwnScreen(CpuContext* ctx, uint32_t mgr) {
-    if (!Netplay::Active() || mgr == 0 || Memory::Read32(mgr) == 0) return;
+    if (!Netplay::Active() || mgr == 0) return;
+    for (uint32_t racer = 0; racer < g_inkGiven.size(); ++racer) g_inkGiven[racer] = Memory::Read32(InkAddress(mgr, racer));
+    if (Memory::Read32(mgr) == 0) return;
     const uint32_t screen = Memory::Read32(mgr + 0x44), own = Netplay::LocalSlot();
     const bool inked = Memory::Read32(InkAddress(mgr, own)) != 0;
     if (TestLog()) {
-        RT_LOGF("blooper", "used by racer %u; own racer %u %s, screen had racer %u doing %u\n", Memory::Read16(mgr + 4), own,
+        RT_LOGF("blooper", "race step %u: used by racer %u; own racer %u %s, screen had racer %u doing %u\n", RaceStep(), Memory::Read16(mgr + 4), own,
                 inked ? "inked" : "not inked", Memory::Read16(screen + kScreenRacer), Memory::Read32(screen + kScreenDoes));
     }
     if (!OwnClock()) return;
@@ -246,7 +266,27 @@ extern "C" void GessoMgr_Update_807a92b0(CpuContext* ctx) {
     const uint32_t screen = own >= ArrayOverflow::kInlineSlots ? Memory::Read32(mgr + 0x44) : 0;
     const bool shows = screen != 0 && Memory::Read32(screen + kScreenDoes) == 1 && Memory::Read16(screen + kScreenRacer) == OwnStandIn();
     if (shows) Memory::Write16(screen + kScreenRacer, kScreenNobody);
+    const bool runs = OwnClock() && static_cast<int32_t>(clock) > 0 && clock >= start;
+    std::array<uint32_t, ArrayOverflow::kInlineSlots> ink{};
+    for (uint32_t racer = 0; runs && racer < ink.size(); ++racer) ink[racer] = Memory::Read32(InkAddress(mgr, racer));
     MKW_GUEST_NEXT(807A92B0)(ctx);
+    if (runs && clock == start) ink = g_inkGiven;
+    for (uint32_t racer = 0; runs && OwnSpare() && racer < ink.size(); ++racer) {
+        const uint32_t turn = start + 3 * Memory::Read32(kInkDelays + 4 * racer);
+        if (ink[racer] == 0 || clock >= turn + kLeavesUntil) continue;  // none, or the game has just inked the kart
+        const bool spared = clock >= turn && PersonPlays(racer) && Protected(racer);
+        if (spared && TestLog()) RT_LOGF("blooper", "racer %u is protected %u frames after the ink's start: no ink\n", racer, clock - start);
+        Memory::Write32(InkAddress(mgr, racer), spared ? 0 : ink[racer]);
+    }
+    // The frame in which an own racer's turn begins: the game asks the stand-in at once, and has sent the Blooper away for its star.
+    if (runs && screen != 0 && clock == start + 3 * Memory::Read32(kInkDelays + 4 * OwnStandIn()) && Memory::Read32(screen + kScreenDoes) == 2 &&
+        Memory::Read16(screen + kScreenRacer) == OwnStandIn() && !Protected(own)) {
+        if (TestLog()) RT_LOGF("blooper", "racer %u is protected, own racer %u is not: the Blooper stays\n", OwnStandIn(), own);
+        const CpuContext saved = *ctx;
+        ctx->gpr[3] = screen;
+        InvokeIndirectCpu(0x807A8C0Cu, ctx);  // the screen's ink from its beginning
+        *ctx = saved;
+    }
     if (shows) {
         Memory::Write16(screen + kScreenRacer, static_cast<uint16_t>(OwnStandIn()));
         const uint32_t until = start + 3 * Memory::Read32(kInkDelays + 4 * OwnStandIn()) + kLeavesUntil;
@@ -258,8 +298,10 @@ extern "C" void GessoMgr_Update_807a92b0(CpuContext* ctx) {
             *ctx = saved;
         }
     }
-    if (!Netplay::Active() || static_cast<int32_t>(clock) <= 0 || clock < start) return;  // none, or still on its way: the same everywhere
-    if (TestLog() && Memory::Read32(mgr + 8) == 0) RT_LOGF("blooper", "the game stops its clock %u frames after the ink\n", clock - start);
-    if (OwnClock()) Memory::Write32(mgr + 8, clock - start + 1 < kOnlineClock ? clock + 1 : 0);
+    // No Blooper, or one still on its way: the same everywhere.
+    if (TestLog() && Netplay::Active() && static_cast<int32_t>(clock) > 0 && clock >= start && Memory::Read32(mgr + 8) == 0) {
+        RT_LOGF("blooper", "the game stops its clock %u frames after the ink\n", clock - start);
+    }
+    if (runs) Memory::Write32(mgr + 8, clock - start + 1 < kOnlineClock ? clock + 1 : 0);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807A92B0, GessoMgr_Update_807a92b0, "GessoMgr_Update_807a92b0");

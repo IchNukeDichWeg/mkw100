@@ -44,7 +44,7 @@ public sealed class ArrayOverflowSites
     public const string KartScratchHelper = "MKW100_KartScratch";
     public const string KartScratchBackHelper = "MKW100_KartScratchBack";
 
-    public enum SiteKind { Scale, Step, Index, ObjAdd, CmpImm, SByte, LoadHook, IndexB, IndexAdd, WByte, WTrunc, WClear, Scratch }
+    public enum SiteKind { Scale, Step, Index, ObjAdd, CmpImm, SByte, LoadHook, IndexB, IndexAdd, WByte, WTrunc, WClear, Scratch, LisImm }
 
     /// <summary>
     /// Kinds only the base game uses, left out when translate-mod runs a pack: races past 255 racers
@@ -202,6 +202,8 @@ public sealed class ArrayOverflowSites
             return RewriteObjectAdd(ins, site, Fail);
         if (site.Kind == SiteKind.CmpImm)
             return RewriteCompareImmediate(ins, ir, site, Fail);
+        if (site.Kind == SiteKind.LisImm)
+            return RewriteUpperHalf(ins, ir, site, Fail);
         if (site.Kind == SiteKind.LoadHook)
             return RewriteLoadHook(ins, site, Fail);
 
@@ -347,6 +349,29 @@ public sealed class ArrayOverflowSites
         return new IrInstruction[]
         {
             new IrSetCrField(field, IrValue.Register($"r{ra}"), IrValue.Imm(bound), op == 10)
+        };
+    }
+
+    /// <summary>
+    /// lisimm: `lis rD, HI` loads another upper half (the site's stride field; the offset field is the
+    /// HI it must find). For a pack's "does this point into the Wii's memory" tests, whose limits are
+    /// too low here: its own code lies past the Wii's MEM1, big races' objects past its MEM2.
+    /// </summary>
+    private static IReadOnlyList<IrInstruction> RewriteUpperHalf(
+        PpcInstruction ins, IReadOnlyList<IrInstruction> ir, Site site, Func<string, string> fail)
+    {
+        var word = ins.Word;
+        if (word >> 26 != 15 || ((word >> 16) & 31) != 0)
+            fail("not a lis");
+        if ((word & 0xFFFF) != (uint)site.Offset)
+            fail($"loads 0x{word & 0xFFFF:X4}, not 0x{site.Offset:X4}");
+        if (site.Stride is <= 0 or > 0xFFFF)
+            fail($"{site.Stride} is not an upper half");
+        if (ir.Count != 1 || ir[0] is not IrAssign)
+            fail("unexpected lifted form");
+        return new IrInstruction[]
+        {
+            new IrAssign($"r{(word >> 21) & 31}", IrValue.Imm(unchecked((int)((uint)site.Stride << 16))))
         };
     }
 
@@ -646,7 +671,8 @@ public sealed class ArrayOverflowSites
                 "wtrunc" => SiteKind.WTrunc,
                 "wclear" => SiteKind.WClear,
                 "scratch" => SiteKind.Scratch,
-                _ => throw Bad("kind must be scale, step, index, indexb, indexadd, objadd, cmpimm, sbyte, wbyte, wtrunc, wclear, scratch or loadhook")
+                "lisimm" => SiteKind.LisImm,
+                _ => throw Bad("kind must be scale, step, index, indexb, indexadd, objadd, cmpimm, sbyte, wbyte, wtrunc, wclear, scratch, lisimm or loadhook")
             };
             var shadowed = kind is SiteKind.Index or SiteKind.IndexB or SiteKind.IndexAdd or SiteKind.ObjAdd;
             if (fields.Length != (shadowed ? 6 : 5))

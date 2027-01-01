@@ -155,7 +155,8 @@ bool StudioItemWord(std::string_view word) {
 }
 bool StudioRepeatWord(std::string_view word) { return std::find(kRepeatWords.begin(), kRepeatWords.end(), word) != kRepeatWords.end(); }
 
-// One command: an item (star, mega, bullet, bomb, ...), repeat=<star|mega|bullet|starmega|turns|starbombs|off>, look=<0|1|often>,
+// One command: an item (star, mega, bullet, bomb, ...) or item=<its number> (a mod's own, for tests: Item Fever's
+// Boo Mushroom 0x21, Boo 0x16), repeat=<star|mega|bullet|starmega|turns|starbombs|off>, look=<0|1|often>,
 // use=<0|1> (the items given after it are used at once), drive=<0|1>, bumps=<0|1>, camera=<you|leader|crowd|tv>, end.
 void StudioDo(const std::string& text) {
     const size_t is = text.find('=');
@@ -173,6 +174,9 @@ void StudioDo(const std::string& text) {
         g_noBumps = value == "0";
     } else if (name == "camera") {
         if (const int view = TvCamera::ByWord(value); view >= 0) TvCamera::Set(view);
+    } else if (name == "item") {
+        const unsigned long id = std::strtoul(value.c_str(), nullptr, 0);
+        if (!value.empty() && id < 0x80 && id != kNoItem) g_wanted = uint32_t(id) + 1;
     } else if (name == "end") {
         RuntimeFlushAndExit(EXIT_SUCCESS);
     } else {

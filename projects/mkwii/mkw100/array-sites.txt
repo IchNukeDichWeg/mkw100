@@ -388,6 +388,91 @@
 0x81839D34  0  index  1  0x818A091C  0x82D81000  profile=retro-rewind build=5061374c  # stbx fallback item flag
 0x8183A578  0  index  1  0x818A091C  0x82D81000  profile=retro-rewind build=5061374c  # lbzx fallback item flag
 
+# Item Fever (profile item-fever): "does this point into the Wii's memory". Before it uses an object,
+# the pack tests the object's address or its first word (the class's table) against MEM1's 24 MB and
+# MEM2's 64 MB. Here the pack's own code and tables lie right past MEM1 (0x81800000), so the test on
+# its own System object (in 0x8185889C) always failed: the Boo Mushroom's ghost bumped into everybody
+# and the Boo did nothing, at any racer count. From about 100 racers on, the later racers' objects
+# and the item manager lie past MEM2's 64 MB as well. Each limit is raised to this build's memory:
+# 0x80000000-0x8FFFFFFF, 0x90000000-0x9FFFFFFF, or both in one. Left alone: 0x81879768, 0x81885BD4
+# and 0x81888AD0, which choose a heap.
+0x81822E94  0  lisimm  4096  0x0180  profile=item-fever
+0x81822EBC  0  lisimm  4096  0x0400  profile=item-fever
+0x81832C1C  0  lisimm  4096  0x0180  profile=item-fever
+0x81832C20  0  lisimm  8192  0x1400  profile=item-fever
+0x81833570  0  lisimm  40960  0x9400  profile=item-fever
+0x81835E3C  0  lisimm  4096  0x0180  profile=item-fever
+0x81835E64  0  lisimm  4096  0x0400  profile=item-fever
+0x81835E98  0  lisimm  4096  0x0180  profile=item-fever
+0x81835EC0  0  lisimm  4096  0x0400  profile=item-fever
+0x81835EF4  0  lisimm  4096  0x0180  profile=item-fever
+0x81835F1C  0  lisimm  4096  0x0400  profile=item-fever
+0x8183D134  0  lisimm  4096  0x0180  profile=item-fever
+0x8183D15C  0  lisimm  4096  0x0400  profile=item-fever
+0x8184794C  0  lisimm  4096  0x0180  profile=item-fever
+0x81847974  0  lisimm  4096  0x0400  profile=item-fever
+0x8184E308  0  lisimm  8192  0x1400  profile=item-fever
+0x8184E32C  0  lisimm  8192  0x1400  profile=item-fever
+0x8184E34C  0  lisimm  4096  0x0180  profile=item-fever
+0x8184E388  0  lisimm  8192  0x1400  profile=item-fever
+0x8184E6A0  0  lisimm  8192  0x1400  profile=item-fever
+0x818588EC  0  lisimm  4096  0x0180  profile=item-fever
+0x81858914  0  lisimm  4096  0x0400  profile=item-fever
+0x81858958  0  lisimm  4096  0x0180  profile=item-fever
+0x81858980  0  lisimm  4096  0x0400  profile=item-fever
+0x81858FD0  0  lisimm  4096  0x0180  profile=item-fever
+0x81858FF8  0  lisimm  4096  0x0400  profile=item-fever
+0x81859174  0  lisimm  4096  0x0180  profile=item-fever
+0x8185919C  0  lisimm  4096  0x0400  profile=item-fever
+0x81859268  0  lisimm  4096  0x0180  profile=item-fever
+0x81859290  0  lisimm  4096  0x0400  profile=item-fever
+0x8185934C  0  lisimm  4096  0x0180  profile=item-fever
+0x81859374  0  lisimm  4096  0x0400  profile=item-fever
+0x8185948C  0  lisimm  4096  0x0180  profile=item-fever
+0x818594B4  0  lisimm  4096  0x0400  profile=item-fever
+0x818596D8  0  lisimm  4096  0x0180  profile=item-fever
+0x81859700  0  lisimm  4096  0x0400  profile=item-fever
+0x81859DF0  0  lisimm  4096  0x0180  profile=item-fever
+0x81859E18  0  lisimm  4096  0x0400  profile=item-fever
+0x81859E78  0  lisimm  4096  0x0180  profile=item-fever
+0x81859EA0  0  lisimm  4096  0x0400  profile=item-fever
+0x81859EEC  0  lisimm  4096  0x0180  profile=item-fever
+0x81859F14  0  lisimm  4096  0x0400  profile=item-fever
+0x81859F68  0  lisimm  4096  0x0180  profile=item-fever
+0x81859F90  0  lisimm  4096  0x0400  profile=item-fever
+0x81859FE4  0  lisimm  4096  0x0180  profile=item-fever
+0x8185A00C  0  lisimm  4096  0x0400  profile=item-fever
+0x8185A060  0  lisimm  4096  0x0180  profile=item-fever
+0x8185A088  0  lisimm  4096  0x0400  profile=item-fever
+0x8185A0D4  0  lisimm  4096  0x0180  profile=item-fever
+0x8185A0FC  0  lisimm  4096  0x0400  profile=item-fever
+0x8185A150  0  lisimm  4096  0x0180  profile=item-fever
+0x8185A178  0  lisimm  4096  0x0400  profile=item-fever
+0x8185A1E4  0  lisimm  4096  0x0180  profile=item-fever
+0x8185A20C  0  lisimm  4096  0x0400  profile=item-fever
+0x8185A8BC  0  lisimm  4096  0x0180  profile=item-fever
+0x8185A8E4  0  lisimm  4096  0x0400  profile=item-fever
+0x8185A938  0  lisimm  4096  0x0180  profile=item-fever
+0x8185A960  0  lisimm  4096  0x0400  profile=item-fever
+0x8185B7B0  0  lisimm  4096  0x0180  profile=item-fever
+0x8185B7D8  0  lisimm  4096  0x0400  profile=item-fever
+0x8185B994  0  lisimm  4096  0x0180  profile=item-fever
+0x8185B9BC  0  lisimm  4096  0x0400  profile=item-fever
+0x8185BCAC  0  lisimm  4096  0x0180  profile=item-fever
+0x8185BCD4  0  lisimm  4096  0x0400  profile=item-fever
+0x8185D478  0  lisimm  4096  0x0180  profile=item-fever
+0x8185D4A0  0  lisimm  4096  0x0400  profile=item-fever
+0x8185D4EC  0  lisimm  4096  0x0180  profile=item-fever
+0x8185D514  0  lisimm  4096  0x0400  profile=item-fever
+0x8185ECAC  0  lisimm  4096  0x0180  profile=item-fever
+0x8185ECD4  0  lisimm  4096  0x0400  profile=item-fever
+0x818680B0  0  lisimm  8192  0x1400  profile=item-fever
+0x8186819C  0  lisimm  8192  0x1400  profile=item-fever
+0x81868250  0  lisimm  40960  0x9400  profile=item-fever
+0x81868334  0  lisimm  8192  0x1400  profile=item-fever
+0x818683CC  0  lisimm  4096  0x0180  profile=item-fever
+0x818685C8  0  lisimm  8192  0x1400  profile=item-fever
+
 # BEGIN generated by scripts/mkw100/pack_racer_tables.py (profile item-fever): do not edit by hand
 0x81800658  0  index  1  0x818A3D10  0x82E001E8  profile=item-fever
 0x81800744  0  indexadd  1  0x818A3D10  0x82E001E8  profile=item-fever

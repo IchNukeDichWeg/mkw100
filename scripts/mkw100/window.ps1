@@ -485,7 +485,13 @@ function Find-WiiCompiled($Saved, [string]$Chosen = '') {
         if (!$problem) { return @{ found = $true; path = $place; problem = $null } }
         if (!$first -and ($problem.id -ne 'not-wiicompiled' -or $Chosen)) { $first = @{ found = $problem.id -ne 'not-wiicompiled'; path = $place; problem = $problem } }
     }
-    if ($first) { return $first }
+    if ($first) {
+        # Found by itself, for example the rest of an installation that never ended, while the right one is somewhere else.
+        if (!$Chosen -and $first.problem.id -eq 'wiicompiled-incomplete') {
+            $first.problem = New-Problem 'wiicompiled-incomplete' "The WiiCompiled in $($first.path) is not complete. Do you have another one? Then choose its folder." $GetWiiCompiled 'get_wiicompiled'
+        }
+        return $first
+    }
     if ($own) { return @{ found = $false; path = $own; problem = (New-Problem 'wiicompiled-moved' 'WiiCompiled is not where it was.' 'Choose the folder it is in now.' 'choose_wiicompiled') } }
     return @{ found = $false; path = $null; problem = (New-Problem 'wiicompiled-missing' 'WiiCompiled was not found on this PC.' 'MKW100 is built from it and from your own disc. Install WiiCompiled first, or choose its folder if you have it.' 'get_wiicompiled') }
 }

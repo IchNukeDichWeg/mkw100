@@ -179,7 +179,7 @@ Offline VS races can have up to **10,240 racers**. Set the count in F10 → Race
 | 2,500 | 60 FPS | 35 FPS | the start on all 32 tracks |
 | 10,000 to 10,240 | about 22 FPS | about 7.5 FPS | a whole race of one lap, in 12 minutes |
 
-- **Speed:** below 60 FPS a race runs slower than normal. The numbers are from Luigi Circuit, measured without a game window; some tracks are slower. The Mac's are by IchNukeDichWeg, with almost the same code as 1.2.1. The slowest moments are just before the countdown and after the finish. The [release page of 1.2.1](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.1) compares more computers and the older versions.
+- **Speed:** below 60 FPS a race runs slower than normal. The numbers are from Luigi Circuit, measured without a game window; some tracks are slower. The Mac's are by IchNukeDichWeg, with almost the same code as 1.2.1. Since 1.3 the time after the finish runs about as fast as the race: with 1,024 racers the laptop went from 40 to 60 FPS there. The [release page of 1.2.1](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.1) compares more computers and the older versions.
 - **Memory:** 10,240 racers take about 5 GB. A PC with 16 GB can run them with little else open. For that, PCs with less than 24 GB save graphics memory by themselves past 2,048 racers (F10 → Screen and sound → Advanced → Graphics memory).
 - **Crowds:** karts always bump, even in a jam. With 600 racers or more, only those near the camera do; far away they pass through each other. F10 → Race → "Karts in a crowd" has two other ways, in case jams hold you too long.
 - **Items:** up to 255 racers a race has the game's 30 items out at once, and more with a bigger field (F10 → Items → "Items out at once").
@@ -203,8 +203,8 @@ More: `docs/mkw100/race-studio.md`.
 ## Roadmap
 
 - **Real online play.** Online works in tests on one PC and on a local network. Next are races between players on different internet connections, friend room modes, and fixes from those tests.
-- **Frame rate at big counts.** 1,000 racers went from 13 FPS in 1.1.0 to 56 in 1.2.1 on the same laptop. Next are the slowest moments, just before the countdown and after the finish.
-- **Easier installing.** One simple installer for every version, with updates. It will still build on your own PC from your own files.
+- **Frame rate at big counts.** 1,000 racers went from 13 FPS in 1.1.0 to 56 in 1.2.1 on the same laptop. Since 1.3 it no longer drops after the finish. Next are the tracks with moving floors and parts, such as Toad's Factory, Coconut Mall and Rainbow Road.
+- **Better computer drivers.** With many racers some still fall, get stuck or take the wrong road.
 
 ## Development
 

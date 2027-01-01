@@ -2975,11 +2975,14 @@ REGISTER_NATIVE_WRAPPER_AS(0x807976E0, Netplay_ItemPlayerInit_807976e0, "Netplay
 // it; UpdateItemEffect's wrapper puts it back.
 // Until 1.2.1 the mark itself was cleared before UpdateItemEffect, for every racer without all eight,
 // so for every CPU, offline too. But it ends more than the ink: the fire of a fall (+0x228,
-// Create228Effect, 0x8069E8AC) burned on at the racer's new place and stayed there when it drove off,
-// and the water and ice of a put-back (0x8069EB5C) never came.
+// Create228Effect, 0x8069E8AC) burned on at the racer's new place and stayed there when it drove off.
+// The put-back's water and ice (0x8069EB5C) ask for the mark as well, but no difference was measured
+// there (DS Yoshi Falls, N64 Sherbet Land, 100 racers).
 constexpr uint32_t kNetplayEffectsInk = 0x2A0, kNetplayEffectsInkCount = 8, kNetplayEffectsPutBack = 0x69, kNetplayEffectsScreen = 0x724;
 constexpr uint32_t kNetplayNoScreen = 0xFFFFFFFF;
-uint32_t g_netplayEffectsScreen = kNetplayNoScreen;  // hidden during this UpdateItemEffect
+// Hidden during this UpdateItemEffect. Only the game's own thread runs that, one racer after the other (effects_ahead.cpp
+// shares out UpdateValues alone); per thread all the same, as 0x806B37CC is called from inside it.
+thread_local uint32_t g_netplayEffectsScreen = kNetplayNoScreen;
 
 bool NetplayEffectsHaveInk(uint32_t player) {
     if (!NetplayGuestRam(player)) return false;

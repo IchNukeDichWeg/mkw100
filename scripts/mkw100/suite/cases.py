@@ -20,6 +20,8 @@ FINISHED = re.compile(r"\[race-oracle\] finished at race frame (\d+), (\d+) race
 PERF = re.compile(r"\[race-perf\] frames=(\d+) .*trajectory=([0-9a-f]{16})")
 # Koopa Cape's own code calls an address that has no function: the game reports it with "prev=(unmapped)" and goes on, as on a Wii.
 BAD = re.compile(r"(?<!prev=\()(?<!no )unmapped|is not a registered function|crash artifacts written|stale generated|\[race-oracle\] FAIL|\bFATAL\b|\bpanic\b|Unhandled|missing racer mesh|Missing indirect|broken page")
+FIELD = re.compile(r"\[local-vs\] menu race: .*?racers=(\d+) raceNumber=(\d+)")
+KO_ROSTER = re.compile(r"\[ko-roster\] (left|race): racer (\d+) (character \d+ vehicle \d+ points \d+)")  # with MKW100_TEST_KO_ROSTER=1
 STOPPED_AT_LIMIT = re.compile(r"\[race-oracle\] FAIL: no finish after (\d+) frames")
 START = re.compile(r"before GO: (\d+) of (\d+) karts moved more than 100 units, the farthest (\d+) .*?(\d+) are off the road", re.S)
 
@@ -146,6 +148,43 @@ def words_wrong(text: str, case: dict) -> str:
     return ""
 
 
+def field_wrong(text: str, case: dict) -> str:
+    """A series in which racers go out: "fields" has how many must be in each race. The flight over the course and the race both say how many."""
+    if "fields" not in case:
+        return ""
+    seen: dict[int, set[int]] = {}
+    for racers, race in FIELD.findall(text):
+        seen.setdefault(int(race), set()).add(int(racers))
+    for race, racers in enumerate(case["fields"]):
+        if race not in seen:
+            return f"race {race + 1} of the series did not come"
+        if seen[race] != {racers}:
+            return f"race {race + 1} has {' and '.join(map(str, sorted(seen[race])))} racers instead of {racers}"
+    return ""
+
+
+def survivors_wrong(text: str) -> str:
+    """Who is left after a knockout ("left", before the game moves anybody) must be who starts next ("race"), with the same character, vehicle and points."""
+    lists: list[tuple[str, int, list[str]]] = []  # which kind, its last racer, what they have
+    for kind, racer, has in KO_ROSTER.findall(text):
+        if not lists or lists[-1][0] != kind or int(racer) <= lists[-1][1]:
+            lists.append((kind, int(racer), [has]))
+        else:
+            lists[-1] = (kind, int(racer), lists[-1][2] + [has])
+    left: list[str] = []
+    knockouts = compared = 0
+    for kind, _, racers in lists:
+        if kind == "left":
+            left, knockouts = racers, knockouts + 1
+        elif left:
+            if gone := sorted(set(left) - set(racers)):
+                return f"after knockout {knockouts} a racer who was left is missing or has changed: {gone[0]}"
+            if sorted(left) != sorted(racers):
+                return f"after knockout {knockouts} there are {len(racers)} racers instead of the {len(left)} who were left"
+            compared += 1
+    return "" if compared else "the game does not say who is left (MKW100_TEST_KO_ROSTER)"
+
+
 def start_wrong(text: str, case: dict) -> str:
     """Karts that stand off the road at GO, or that were pushed around before it."""
     if "off_road" not in case:
@@ -228,6 +267,8 @@ def online(case: dict) -> Steps:
         # A guest brings no race of its own: the host sends it.
         guest.arguments = ["--race-auto", "--headless", "--lockstep", "--netplay-view=own", f"--netplay-join=127.0.0.1:{port}", f"--netplay-slot={more + 1}", "--netplay-name=guest"]
         hub = [sys.executable, "-I", str(Path(__file__).resolve().parents[1] / "netplay_hub.py"), "--slots", f"1-{more}", "--join", f"127.0.0.1:{port}"]
+        if case.get("stand_ins_use_items"):
+            hub.append("--press-item")
         games = [host, guest, Game([], command=hub, label="stand-ins", helper=True, minutes=case.get("minutes", 15))]
         case = {**case, "own_racers": []}
     for slot, own in enumerate(case["own_racers"]):
@@ -257,13 +298,18 @@ def online(case: dict) -> Steps:
 def menus(case: dict) -> Steps:
     """The game starts in its menus and goes through them by itself: a Grand Prix, its races, results and what comes after."""
     game = game_of(case)
-    game.arguments = ([] if "pictures" in case else ["--headless", "--boot-menu"]) + case.get("args", [])
+    # Written keys (MKW100_TEST_MENU_KEYS) begin at the title screen, as they were tried out.
+    way = [] if "pictures" in case else ["--headless"] if "MKW100_TEST_MENU_KEYS" in case.get("env", {}) else ["--headless", "--boot-menu"]
+    game.arguments = way + case.get("args", [])
     game.environment.setdefault("MKW100_TEST_MENU_AUTO", "1")
     game.until = case.get("until", "")
     (outcome,) = yield [game]
+    size = field_wrong(outcome.text, case)
     if wrong := broken(outcome, case):
+        if size and not wrong.gone:  # says more than how the series ended
+            wrong.why = f"{size}; {wrong.why}"
         return wrong
-    why = words_wrong(outcome.text, case)
+    why = words_wrong(outcome.text, case) or size or (survivors_wrong(outcome.text) if case.get("survivors") else "")
     return Verdict(FAILED if why else PASSED, why, race_values(case, outcome.text))
 
 

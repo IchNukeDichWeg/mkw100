@@ -311,6 +311,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x8053FC4C, ArchiveMgr_CreateInstance_8053fc4c, "Arch
 // windows of elements 12+ as well (a previous Blooper's ink would stay otherwise). Afterwards
 // places 13-16, which its strength formula leaves at 0, are inked (blooper_places.cpp).
 void BlooperInkMidPlaces(CpuContext* ctx, uint32_t mgr);
+void BlooperOwnScreen(CpuContext* ctx, uint32_t mgr);
 extern "C" void GessoMgr_ApplyBlooper_807a972c(CpuContext* ctx) {
     const ArrayClass& c = Class(7);
     for (uint32_t index = kInlineSlots; index < PlayerSlots::Capacity(); ++index) {
@@ -319,6 +320,7 @@ extern "C" void GessoMgr_ApplyBlooper_807a972c(CpuContext* ctx) {
     const uint32_t mgr = ctx->gpr[3];
     MKW_GUEST_NEXT(807A972C)(ctx);
     BlooperInkMidPlaces(ctx, mgr);
+    BlooperOwnScreen(ctx, mgr);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807A972C, GessoMgr_ApplyBlooper_807a972c, "GessoMgr_ApplyBlooper_807a972c");
 

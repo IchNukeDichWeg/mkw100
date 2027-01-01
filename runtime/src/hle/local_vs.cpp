@@ -19,6 +19,7 @@
 #include "hle/my_stuff.h"
 #include "hle/race_display.h"
 #include "hle/rivals.h"
+#include "hle/scripted_random.h"
 #include "hle/tv_camera.h"
 #include "hle/mod_build.h"
 #include "hle/netplay.h"
@@ -140,19 +141,25 @@ std::mutex standingsMutex;
 std::vector<Entry> standings;
 MKW_SAVE_STATE(seriesCount, standings);
 constexpr std::array<uint32_t,24> weights{{1,0,2,2,0,0,0,1,0,2,1,2,0,0,0,1,1,1,1,2,1,2,2,2}};
-// CPU characters and vehicles of the current menu series (racers 12+, and all CPUs with the varied
-// roster): dealt at random when a series starts and kept for its races, so every series brings a
-// new field. Characters come from a shuffled set of all 24, each once before any repeats; a vehicle
-// is one of the 12 of the character's weight class. Direct-boot races (tests) never come here and
-// keep their fixed roster. seriesId counts the deals (0: none yet), for rr_skins.cpp.
+// CPU characters and vehicles of the current menu series (all CPUs, but those of a field of up to 12
+// that is not varied keep the game's own): dealt at random when a series starts and kept for its
+// races, so every series brings a new field. Characters come from a shuffled set of all 24, each once
+// before any repeats; a vehicle is one of the 12 of the character's weight class. With "Varied
+// characters, karts and bikes" off (F10) a character has the same vehicle every time it repeats: 24
+// kinds at most instead of 288, and fewer kinds are faster to draw. Direct-boot races (tests) never
+// come here and keep their fixed roster. seriesId counts the deals (0: none yet), for rr_skins.cpp.
 std::array<uint8_t, PlayerSlots::kMaxPlayers> seriesCharacter{};
 std::array<uint8_t, PlayerSlots::kMaxPlayers> seriesVehicle{};
 std::atomic<uint32_t> seriesId{0};
 bool seriesRivals = false;  // the player chose who they are (rivals.h): counts for racers 2-12 too
+bool seriesAll = true;      // racers 2-12 have the series' deal too, also after a knockout left only them
 // firstCpu, racers: the slots of the series' computer racers.
 void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
     std::mt19937 random(uint32_t(std::chrono::steady_clock::now().time_since_epoch().count()) ^ (seriesId.load() * 0x9E3779B9u));
-    std::array<uint8_t, 24> bag{};
+    std::array<uint8_t, 24> bag{}, own{};
+    for (uint8_t& vehicle : own) vehicle = uint8_t(random() % 12);
+    const bool varied = diversity.load();
+    seriesAll = varied || racers > 12;
     uint32_t left = 0;
     for (uint32_t i = 0; i < seriesCharacter.size(); ++i) {
         if (left == 0) {
@@ -161,7 +168,7 @@ void DealSeriesRoster(uint32_t firstCpu, uint32_t racers) {
             left = uint32_t(bag.size());
         }
         seriesCharacter[i] = bag[--left];
-        seriesVehicle[i] = uint8_t(random() % 12);
+        seriesVehicle[i] = varied ? uint8_t(random() % 12) : own[seriesCharacter[i]];
     }
     const std::vector<Rivals::Pick> rivals = Rivals::DealForMenuRace(racers > firstCpu ? racers - firstCpu : 0, uint32_t(random()), LocalVs::PlayerCharacters(), firstCpu);
     seriesRivals = !rivals.empty();
@@ -225,20 +232,35 @@ bool LargeField() {
 bool DrawsTogether() { return Memory::Read32(MKW_GADDR(809BD730)) && FieldFrom(DrawTogetherFrom()); }
 bool SharesKarts() { return WideBytes::Enabled() || FieldFrom(DrawTogetherFrom()); }
 
-void Initialize() {
+void TakeRaceSettings() {
     const auto& c = RuntimeConfigFile::Get();
-    local_vs_detail::desiredCount = std::clamp(int(c.localVsPlayers.value_or(100)), 1, int(PlayerSlots::kMaxPlayers));
-    if (NeedsWideBytes(uint32_t(local_vs_detail::desiredCount))) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
     local_vs_detail::unlocks = c.localVsUnlocks.value_or(true);
     local_vs_detail::diversity = c.localVsDiversity.value_or(true);
+    local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
+    local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
+    local_vs_detail::cpuDifficulty = std::clamp(int(c.localVsCpuDifficulty.value_or(0)), 0, 5);
+    local_vs_detail::veryHardBoost = std::clamp(int(c.localVsVeryHardBoost.value_or(40)), 0, local_vs_detail::kMaxCpuBoost);
+    local_vs_detail::impossibleBoost = std::clamp(int(c.localVsImpossibleBoost.value_or(80)), 0, local_vs_detail::kMaxCpuBoost);
+    local_vs_detail::lapKoPerLap = std::clamp(int(c.localVsLapKoPerLap.value_or(0)), 0, local_vs_detail::kMaxLapKoPerLap);
+    local_vs_detail::scoring = local_vs_detail::ParseKey(c.localVsScoring, local_vs_detail::scoringKeys);
+    local_vs_detail::itemDistribution = c.localVsItemDistribution
+        ? local_vs_detail::ParseKey(c.localVsItemDistribution, local_vs_detail::itemKeys)
+        : uint32_t(LocalVs::ItemDistribution::Generous);
+    local_vs_detail::itemCycler = local_vs_detail::ParseKey(c.localVsItemCycler, local_vs_detail::cyclerKeys);
+    Teams::TakeRaceSettings();
+}
+void Initialize() {
+    const auto& c = RuntimeConfigFile::Get();
+    TakeRaceSettings();
+    Teams::TakePlayerColours();
+    local_vs_detail::desiredCount = std::clamp(int(c.localVsPlayers.value_or(100)), 1, int(PlayerSlots::kMaxPlayers));
+    if (NeedsWideBytes(uint32_t(local_vs_detail::desiredCount))) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
     local_vs_detail::halfPicturesFrom = std::clamp(int(c.localVsHalfPicturesFrom.value_or(kHalfPicturesFrom)), 0, int(PlayerSlots::kMaxPlayers));
     local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(false);
     local_vs_detail::plainMap = c.localVsPlainMap.value_or(false);
     local_vs_detail::simplePlace = c.localVsSimplePlace.value_or(false);
     local_vs_detail::bigRaceNames = c.localVsBigRaceNames.value_or(false);
     KartWorkers::SetAllowed(c.localVsSeveralCores.value_or(true));
-    local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
-    local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
     local_vs_detail::startPosition = std::clamp(int(c.localVsStartPosition.value_or(0)), 0, local_vs_detail::kRandomStart);
     local_vs_detail::crowd = c.localVsCrowd ? CrowdRuleOf(*c.localVsCrowd)
         : c.localVsCrowdThrough.value_or(true) ? local_vs_detail::kCrowdDefault : CrowdRule::Solid;
@@ -250,20 +272,10 @@ void Initialize() {
     local_vs_detail::racerTotal = c.localVsRacerTotal.value_or(false);
     local_vs_detail::placeSound = c.localVsPlaceSound.value_or(true);
     RaceDisplay::SetLabelFromConfig(c.localVsViewLabel.value_or(""));
-    local_vs_detail::cpuDifficulty = std::clamp(int(c.localVsCpuDifficulty.value_or(0)), 0, 5);
-    local_vs_detail::veryHardBoost = std::clamp(int(c.localVsVeryHardBoost.value_or(40)), 0, local_vs_detail::kMaxCpuBoost);
-    local_vs_detail::impossibleBoost = std::clamp(int(c.localVsImpossibleBoost.value_or(80)), 0, local_vs_detail::kMaxCpuBoost);
-    local_vs_detail::lapKoPerLap = std::clamp(int(c.localVsLapKoPerLap.value_or(0)), 0, local_vs_detail::kMaxLapKoPerLap);
     local_vs_detail::speedometer = c.localVsSpeedometer.value_or(true);
     if (c.localVsWarnings) local_vs_detail::itemWarnings = local_vs_detail::ParseKey(c.localVsWarnings, local_vs_detail::warningKeys);
     local_vs_detail::minimap = c.localVsMinimap.value_or(true);
     local_vs_detail::megaCloud = c.localVsMegaCloud.value_or(false);
-    local_vs_detail::scoring = local_vs_detail::ParseKey(c.localVsScoring, local_vs_detail::scoringKeys);
-    local_vs_detail::itemDistribution = c.localVsItemDistribution
-        ? local_vs_detail::ParseKey(c.localVsItemDistribution, local_vs_detail::itemKeys)
-        : uint32_t(LocalVs::ItemDistribution::Generous);
-    local_vs_detail::itemCycler = local_vs_detail::ParseKey(c.localVsItemCycler, local_vs_detail::cyclerKeys);
-    Teams::Initialize(c.localVsTeams.value_or(0));
 }
 int CpuTier() { return std::max(local_vs_detail::cpuTier.load(), local_vs_detail::bootTier.load()); }
 bool ImpossibleCpus() { return CpuTier() > 0; }
@@ -484,6 +496,10 @@ int Laps() { return local_vs_detail::bootLaps.load() ? local_vs_detail::bootLaps
 void SetBootLaps(int n) { local_vs_detail::bootLaps = std::clamp(n, 1, 99); }
 int BootLaps() { return local_vs_detail::bootLaps.load(); }
 int BootCpuTier() { return local_vs_detail::bootTier.load(); }
+uint32_t OnlineCpuMode() {
+    const int difficulty = local_vs_detail::cpuDifficulty.load();
+    return difficulty > 0 ? uint32_t(std::min(difficulty - 1, 2)) : 2;
+}
 void ResetBootOptions() {
     local_vs_detail::bootLaps = 0;
     local_vs_detail::bootTier = 0;
@@ -666,7 +682,7 @@ void DrawTeamSizes(float width) {
         ImGui::PushID(int(k));
         ImGui::SetNextItemWidth(std::min(width * 0.6f, ImGui::GetFontSize() * 18.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, TeamColourText(colour));
-        if (ImGui::SliderInt(colour.name, &racers, 0, int(PlayerSlots::kMaxPlayers))) Teams::SetColourSize(k, uint32_t(std::max(racers, 0)));
+        if (ImGui::SliderInt(colour.name, &racers, 0, int(PlayerSlots::kMaxPlayers)) && !SettingsMenu::RacesLocked()) Teams::SetColourSize(k, uint32_t(std::max(racers, 0)));
         ImGui::PopStyleColor();
         ImGui::PopID();
         sum += uint32_t(std::max(racers, 0));
@@ -745,7 +761,7 @@ void BindSettings() {
     MenuValue points = WordSetting(scoring, "scoring", scoringKeys, uint32_t(Scoring::Steps));
     points.note = ScoringNote;
     bind("scoring", points);
-    bind("results", {.shown = HaveResults, .draw = DrawResults});
+    bind("results", {.shown = HaveResults, .draw = DrawResults, .shows = true});
     bind("several_cores", {.get = [] { return KartWorkers::Allowed() ? 1 : 0; },
                            .set = [](int to) { KartWorkers::SetAllowed(to != 0); SaveSetting("several_cores", to != 0 ? "true" : "false"); }, .normal = 1});
     bind("finish_now", {.set = [](int) { finishRaceNow = true; }});
@@ -765,7 +781,7 @@ void BindSettings() {
                          .set = [](int to) { Teams::SetPlayerColour(to == 0 ? Teams::kNoTeam : uint32_t(to - 1)); }, .high = int(Teams::kMaxTeams)});
     bind("team_scoring", {.get = [] { return Teams::ScoreByAverage() ? 0 : 1; }, .set = [](int to) { Teams::SetScoreByAverage(to == 0); }});
     bind("team_hits", {.get = [] { return Teams::TeamHits() ? 1 : 0; }, .set = [](int to) { Teams::SetTeamHits(to != 0); }, .normal = 1});
-    bind("team_standings", {.shown = [] { return !Teams::LastStandings().empty(); }, .draw = DrawTeamStandings});
+    bind("team_standings", {.shown = [] { return !Teams::LastStandings().empty(); }, .draw = DrawTeamStandings, .shows = true});
 
     MenuValue spread = WordSetting(itemDistribution, "item_distribution", itemKeys, uint32_t(ItemDistribution::Generous));
     spread.note = DistributionNote;
@@ -885,6 +901,14 @@ void NoteCoinRacers() {
     Note("Coin Runners has 12 racers: with more it can crash.\nYour racer count stays for all other modes.");
 }
 
+// Block Plaza took 147 of 208 MiB with 3,072 racers and about 112 more for each 1,024 after that.
+uint32_t MostBalloonRacers() { return Memory::HasExtraRam2() ? 7168 : 3072; }
+
+void NoteBalloonRacers() {
+    Note("This Balloon Battle has " + GroupedNumber(int(MostBalloonRacers())) +
+         " racers: more do not fit into memory.\nYour racer count stays for all other modes.");
+}
+
 static void DrawNote() {
     static double until = 0.0;
     std::lock_guard lock(g_noteMutex);
@@ -916,9 +940,15 @@ static void DrawNote() {
 // Coin Runners in the menu scenario's settings: a battle (mode 3) whose type (0 Balloon Battle) is the other one.
 static bool CoinBattle(uint32_t menu) { return Memory::Read32(menu + 0xB50) == 3 && Memory::Read32(menu + 0xB58) != 0; }
 
+// The most racers of the picked mode: only battles have a limit of their own.
+static uint32_t MostRacers(uint32_t menu) {
+    if (Memory::Read32(menu + 0xB50) != 3) return PlayerSlots::kMaxPlayers;
+    return CoinBattle(menu) ? kCoinRacers : MostBalloonRacers();
+}
+
 uint32_t MenuRacers() {
     const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728)), racers = uint32_t(DesiredCount());
-    return rd != 0 && CoinBattle(rd + 0xC10) ? std::min(racers, kCoinRacers) : racers;
+    return rd != 0 ? std::min(racers, MostRacers(rd + 0xC10)) : racers;
 }
 
 void DrawHud() {
@@ -1018,7 +1048,12 @@ void TestItems(CpuContext* ctx, uint32_t info) {
 void PrepareRace(uint32_t rd) {
     using namespace local_vs_detail;
     const uint32_t lastFirstRaceStart = std::exchange(firstRaceStart, 0u);
-    if (BootRace::Requested()) return; // keep the deterministic direct-boot instrument separate
+    if (BootRace::Requested()) {  // keep the deterministic direct-boot instrument separate
+        // The host's "CPU difficulty" for everyone (boot_race.cpp writes the game's own part of it); not what an offline race left here.
+        cpuTier = Netplay::Active() ? std::max(cpuDifficulty.load() - 3, 0) : 0;
+        if (Netplay::Active()) ScriptedRandom::Restart();
+        return;
+    }
     const uint32_t menu = rd + 0xC10;
     RT_LOGF("local-vs", "prepare: mode=%u type=%u flags=0x%X p0=%u p1=%u raceNumber=%u\n",
         Memory::Read32(menu+0xB50),Memory::Read32(menu+0xB54),Memory::Read32(menu+0xB70),
@@ -1119,30 +1154,36 @@ void PrepareRace(uint32_t rd) {
                     unsigned(SplitScreen8::kWideMaxRacers), seriesCount);
             seriesCount=SplitScreen8::kWideMaxRacers;
         }
-        const bool held = coin && seriesCount > kCoinRacers;
+        const uint32_t most = MostRacers(menu);
+        const bool held = seriesCount > most;
         if (held) {
-            RT_LOGF("local-vs", "Coin Runners: %u racers instead of %u\n", kCoinRacers, seriesCount);
-            seriesCount = kCoinRacers;
+            RT_LOGF("local-vs", "%s: %u racers instead of %u\n", coin ? "Coin Runners" : "Balloon Battle", most, seriesCount);
+            seriesCount = most;
         }
         { std::lock_guard lock(standingsMutex); standings.clear(); }
         // The course intro (gameType 5) and the race after it are both race 0 and the intro loads
         // the karts: the race keeps the intro's deal, or it waited for karts never loaded (black
         // screen after the intro).
         static bool rosterDealtInPreview = false;
-        if (held && (!rosterDealtInPreview || preview)) NoteCoinRacers();  // once, not again after the intro
+        if (held && (!rosterDealtInPreview || preview)) coin ? NoteCoinRacers() : NoteBalloonRacers();  // once, not again after the intro
         if (!rosterDealtInPreview || preview) DealSeriesRoster(locals, seriesCount);
         rosterDealtInPreview = preview;
     }
+    std::array<bool, 24 * 36> kinds{};  // for the log: how many different racers there are to draw
     for (uint32_t i=0;i<PlayerSlots::Capacity();++i) {
         const uint32_t p=Player(menu,i);
         Memory::Write32(p+0x10, i>=seriesCount ? 5 : i==0 ? firstType : i<locals ? Memory::Read32(p+0x10) : 1);
-        if (i>=locals && i<seriesCount && (diversity.load() || seriesRivals || i>=12)) {
+        if (i>=locals && i<seriesCount && (seriesAll || seriesRivals || i>=12)) {
             // The series' deal (DealSeriesRoster); any vehicle of the character's weight, battles
             // too: a vehicle without team-coloured archives loads its normal one there
             // (LocalVs_BattleKartArchive below).
             const uint32_t character=seriesCharacter[i];
             const uint32_t vehicle = weights[character]+3*seriesVehicle[i];
             Memory::Write32(p+0xC,character); Memory::Write32(p+8,vehicle);
+        }
+        if (i<seriesCount) {
+            const uint32_t character=Memory::Read32(p+0xC), vehicle=Memory::Read32(p+8);
+            if (character<24 && vehicle<36) kinds[character*36+vehicle]=true;
         }
         if (first) {
             Memory::Write16(p+0xD8,0); Memory::Write16(p+0xDA,0);
@@ -1193,9 +1234,14 @@ void PrepareRace(uint32_t rd) {
         }
         RT_LOGF("local-vs", "team vs: red %u blue %u\n", size[0], size[1]);
     }
-    RT_LOGF("local-vs", "menu race: course=0x%02X racers=%u raceNumber=%u humanCharacter=%u series=%u\n",
+    static const bool listed = std::getenv("MKW100_TEST_KO_ROSTER") != nullptr;  // rr_ko_modes.cpp
+    for (uint32_t i=0;listed && i<seriesCount;++i) {
+        const uint32_t p=Player(menu,i);
+        RT_LOGF("ko-roster", "race: racer %u character %u vehicle %u points %u\n", i, Memory::Read32(p+0xC), Memory::Read32(p+8), Memory::Read16(p+0xDA));
+    }
+    RT_LOGF("local-vs", "menu race: course=0x%02X racers=%u raceNumber=%u humanCharacter=%u series=%u kinds=%u\n",
             Memory::Read32(menu+0xB48),seriesCount,Memory::Read8(menu+0xB6C),Memory::Read32(Player(menu,0)+0xC),
-            seriesId.load());
+            seriesId.load(),unsigned(std::count(kinds.begin(),kinds.end(),true)));
 }
 }
 

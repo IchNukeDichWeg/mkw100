@@ -83,4 +83,45 @@ public class ArrayOverflowIndexSitesTests
         // lbzx r5, 0, r3: rA = 0 reads as 0, not r0.
         Assert.ThrowsAny<System.Exception>(() => Lift(X(Site, XWord(5, 0, 3, 87), "lbzx", 5, 0, 3), "index", 1));
     }
+
+    private static IReadOnlyList<IrInstruction> LiftLis(uint word, int simm, string site)
+    {
+        var path = Path.GetTempFileName();
+        File.WriteAllText(path, $"0x{Site:X8}  0  lisimm  {site}\n");
+        var previous = ArrayOverflowSites.Current;
+        ArrayOverflowSites.Current = ArrayOverflowSites.Load(path);
+        try
+        {
+            var lis = PpcInstruction.Synthetic(Site, word, "lis", new PpcOperand[]
+            {
+                new PpcRegisterOperand("r3", 3), new PpcImmediateOperand(simm)
+            });
+            var blr = PpcInstruction.Synthetic(Site + 4, 0x4E800020, "blr", System.Array.Empty<PpcOperand>());
+            return new PpcLifter().Lift(new List<PpcInstruction> { lis, blr })[0].Ir;
+        }
+        finally
+        {
+            ArrayOverflowSites.Current = previous;
+            File.Delete(path);
+        }
+    }
+
+    [Theory]
+    [InlineData(4096, 0x10000000)]
+    [InlineData(40960, unchecked((int)0xA0000000))]
+    public void LisImmLoadsTheListedUpperHalf(int upperHalf, int value)
+    {
+        // lis r3, 0x180: MEM1's 24 MB, the limit of a pack's pointer test.
+        var ir = LiftLis(0x3C600180, 0x180, $"{upperHalf}  0x0180");
+        var assign = Assert.IsType<IrAssign>(Assert.Single(ir));
+        Assert.Equal("r3", assign.Destination);
+        Assert.Equal(value, unchecked((int)assign.Value.Constant!.Value));
+    }
+
+    [Fact]
+    public void LisImmRefusesAnotherInstruction()
+    {
+        // A moved site: lis r3, 0x818C.
+        Assert.ThrowsAny<System.Exception>(() => LiftLis(0x3C60818C, unchecked((int)0x818C), "4096  0x0180"));
+    }
 }

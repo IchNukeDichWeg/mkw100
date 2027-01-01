@@ -31,6 +31,10 @@ void Stop();
 // one has not said yet. The host's game waits for it before it exits, since the relay goes with it.
 uint32_t ClientsKnowUpTo();
 
+// Seconds since somebody with another version of MKW100 was turned away here, or -1: the host's panel says so, who would otherwise
+// only see that nobody comes.
+int OtherVersionTried();
+
 // Slow players, for every room opened from now on (the host's settings; the server's --slow-kick):
 // a human that alone holds the race under `percent` of full speed (60 race frames/s) for `seconds`
 // is dropped from the race (its racer gets no input from there) and told why; it leaves the room

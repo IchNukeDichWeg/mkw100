@@ -59,6 +59,10 @@
 #include <utility>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+
 void GxSendKartDmaWrites();  // gx_objects.cpp
 
 [[clang::require_constant_initialization]] thread_local uint32_t t_kartScratch = 0;  // guest_abi/kart_scratch.h
@@ -91,15 +95,39 @@ constexpr uint32_t KartLoops_Raceinfo = 0x809BD730;    // Raceinfo*: race frames
 
 std::atomic<bool> g_kartAllowed{true};
 
+// The real cores this machine has. PCs show two threads for each, so half of them. Apple's processors show every core once: there the
+// fast ones count, all but those the system calls "Efficiency", and never fewer than half of all as before.
+int KartLoops_Cores() {
+    const int half = int(std::thread::hardware_concurrency()) / 2;
+#if defined(__APPLE__) && defined(__aarch64__)
+    const auto number = [](const std::string& name) {
+        int value = 0;
+        size_t size = sizeof value;
+        return sysctlbyname(name.c_str(), &value, &size, nullptr, 0) == 0 ? value : 0;
+    };
+    int fast = 0;
+    for (int level = 0, levels = number("hw.nperflevels"); level < levels; ++level) {
+        const std::string key = "hw.perflevel" + std::to_string(level);
+        char kind[32] = {};
+        size_t size = sizeof kind - 1;
+        if (sysctlbyname((key + ".name").c_str(), kind, &size, nullptr, 0) != 0 || std::string(kind) == "Efficiency") continue;
+        fast += number(key + ".physicalcpu");
+    }
+    return std::max(fast, half);
+#else
+    return half;
+#endif
+}
+
 // How many threads run karts. More than six gained nothing (docs/mkw100/parallel-karts.md), and the graphics thread and the sound need
-// a core too: of the real cores, taken as half of the threads the PC has, one stays free. The trace build notes who touches what in
+// a core too: of the real cores (KartLoops_Cores) one stays free. The trace build notes who touches what in
 // the game's order, so it stays on one thread.
 int KartLoops_Threads() {
     static const int forced = [] {
         const char* v = std::getenv("MKW100_TEST_KART_THREADS");
         return AccessTrace::kEnabled ? 1 : v == nullptr ? 0 : std::clamp(std::atoi(v), 1, 16);
     }();
-    static const int available = int(std::thread::hardware_concurrency()) / 2 - 1;
+    static const int available = KartLoops_Cores() - 1;
     const int own = std::clamp(available, 1, LocalVs::LargeField() ? 11 : 6);
     return forced != 0 ? forced : g_kartAllowed.load() ? own : 1;
 }

@@ -790,8 +790,10 @@ static void ApplyMyStuff(const fs::path& folder) {
 
     // Register after the walk: entriesByName holds indices into the index as it was.
     unsigned addedCount = 0;
+    std::map<std::string, fs::path> files;  // two for one disc path: the game takes the last one too
     for (const Replacement& r : replacements) {
-        if (r.oldSize == 0 && !DvdEntryExists(r.dvdPath)) {
+        const bool added = r.oldSize == 0 && !DvdEntryExists(r.dvdPath);
+        if (added) {
             ++addedCount;
             RT_LOG("my-stuff") << r.dvdPath << " <- " << HostPathText(r.hostPath) << " (added, "
                                << r.newSize << " bytes)" << std::endl;
@@ -801,10 +803,16 @@ static void ApplyMyStuff(const fs::path& folder) {
         }
         RegisterFileEntry(r.dvdPath, r.hostPath, r.newSize);
         g_fileEntries.back().myStuff = true;
+        std::string discPath = g_fileEntries.back().dvdPath;
+        RuntimeHle::LowerInPlace(discPath);
+        // The disc's own game asks for no new names but <course>_Dif.szs, which it lays over the course; a pack's code can ask for others.
+        const bool laidOver = discPath.starts_with("/race/course/") && discPath.ends_with("_dif.szs");
+        if (added && !laidOver && !RuntimeProduct::IsRetroRewind()) continue;
+        files[std::move(discPath)] = r.hostPath;
     }
     RT_LOG("my-stuff") << HostPathText(folder) << ": " << replacements.size() << " file(s) loaded ("
                        << addedCount << " added); " << unmatched << " file(s) matched nothing" << std::endl;
-    MyStuff::SetReplacedCount(static_cast<unsigned>(replacements.size()), unmatched);
+    MyStuff::SetReplaced(static_cast<unsigned>(replacements.size()), unmatched, std::move(files));
 }
 
 static fs::path ResolveDvdMappedHostPath(const std::string& dvdPath, const fs::path& fallbackHostPath) {
@@ -981,6 +989,40 @@ static void CompleteDvdCancelState()
     Memory::Write32(MKW_GADDR(803866F0), 0); // executing command block
 }
 
+// The game's files: the disc's, then the mods' over them. Returns how many the disc has.
+static size_t ScanGameFiles()
+{
+    const fs::path& rootPath = GetDvdRoot();
+
+    // Map "<dvd_root>/files" -> "/"
+    ScanDirectory(rootPath / "files", "/");
+
+    // Map "<dvd_root>/sys" -> "/sys/" (e.g. main.dol, bi2.bin)
+    ScanDirectory(rootPath / "sys", "/sys/");
+
+    // RegisterFileEntry lets the last registration win, so apply the roots in
+    // reverse discovery order: the explicitly configured root outranks the mod
+    // manifest.
+    const size_t vanillaEntryCount = g_fileEntries.size();
+    const auto& overlays = RuntimeRiivolution::Overlays();
+    for (auto overlay = overlays.rbegin(); overlay != overlays.rend(); ++overlay) {
+        ScanOverlayRoot(*overlay);
+    }
+    return vanillaEntryCount;
+}
+
+// mkw100: what the My Stuff folder replaces, before DVDInit: a room from the command line (netplay.cpp) opens before the game
+// runs. The list of files is made for it and forgotten: DVDInit makes it again, with what the host's race options add.
+void MyStuff::ListReplaced()
+{
+    const auto folder = g_fileEntries.empty() ? MyStuff::ActiveFolder() : std::nullopt;
+    if (!folder) return MyStuff::SetReplaced(0, 0, {});
+    ScanGameFiles();
+    ApplyMyStuff(*folder);
+    g_fileEntries.clear();
+    g_pathToEntry.clear();
+}
+
 // 0x8015EA1C -> DVDInit
 extern "C" void DVDInit_8015EA1C()
 {
@@ -1017,14 +1059,6 @@ extern "C" void DVDInit_8015EA1C()
     Memory::Write16(diskHeader + 0x04, 0x3031);     // '01' (Maker)
     Memory::Write8(diskHeader + 0x06, 0x01);        // Disk #1
     // 4. Scan Files
-    const fs::path& rootPath = GetDvdRoot();
-    
-    // Map "<dvd_root>/files" -> "/"
-    ScanDirectory(rootPath / "files", "/");
-
-    // Map "<dvd_root>/sys" -> "/sys/" (e.g. main.dol, bi2.bin)
-    ScanDirectory(rootPath / "sys", "/sys/");
-
     const auto& overlays = RuntimeRiivolution::Overlays();
     if (overlays.empty() && RuntimeProduct::IsRetroRewind()) {
         RT_LOG(RT_TAG_DVD) << "WARNING: no Retro Rewind overlay root was found. "
@@ -1034,13 +1068,7 @@ extern "C" void DVDInit_8015EA1C()
                      "with the RetroRewind6 folder."
                   << std::endl;
     }
-    // RegisterFileEntry lets the last registration win, so apply the roots in
-    // reverse discovery order: the explicitly configured root outranks the mod
-    // manifest.
-    const size_t vanillaEntryCount = g_fileEntries.size();
-    for (auto overlay = overlays.rbegin(); overlay != overlays.rend(); ++overlay) {
-        ScanOverlayRoot(*overlay);
-    }
+    const size_t vanillaEntryCount = ScanGameFiles();
     // mkw100: the CPU racers' skins in the base game (hle/base_skins.cpp).
     if (const auto skins = BaseSkins::ChosenDiscFolder()) {
         ScanDirectory(skins->host, skins->prefix, /*recursive=*/false, /*addNewFiles=*/true);

@@ -41,7 +41,7 @@ MKW100 downloads no codes itself: they belong to the people who wrote them.
 
 The installer remembers the file. **After you change a list, run it again**: codes are translated when
 the game is built, so a new code needs a new build. `-NoGeckoCodes` turns it off. The game with codes
-takes the checkout's one mod slot, like Retro Rewind or Item Fever; use a second clone to have both.
+is one mod of a run, like Retro Rewind or Item Fever: for both, run the installer once for each, or use MKW100.cmd.
 
 ## What a list looks like
 

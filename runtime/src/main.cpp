@@ -60,6 +60,7 @@
 
 #include "abi_bridge.h"
 #include "audio_backend.h"
+#include "crash_text.h"
 #include "boot_race.h"
 #include "local_vs.h"
 #include "hle/netplay.h"
@@ -982,6 +983,13 @@ void WriteCrashSummary(std::string_view category, std::string_view details) {
     AppendJsonString(json, LogFilter().Clean(category.empty() ? "a fatal error occurred" : category));
     json.append(",\"details\":");
     AppendJsonString(json, LogFilter().Clean(details).substr(0, kMaxPopupDetails));
+    const CrashText::Words words = CrashText::For(category, details);
+    json.append(",\"kind\":");
+    AppendJsonString(json, words.kind);
+    json.append(",\"happened\":");
+    AppendJsonString(json, words.happened);
+    json.append(",\"advice\":");
+    AppendJsonString(json, words.advice);
     json.append(",\"gameId\":");
     const char* gameId = GuestRegion::CurrentFacts().gameId;
     AppendJsonString(json, gameId != nullptr ? std::string_view(gameId) : std::string_view());
@@ -1010,33 +1018,24 @@ void ShowRuntimeFatalPopup(std::string_view category, std::string_view details) 
     }
 
     try {
-        std::string message;
-        message.reserve(category.size() + details.size() + 220);
-        message.append("The game stopped because ");
-        message.append(category.empty() ? "a fatal error occurred." : category);
-        message.append(".\n\n");
-        if (details.empty()) {
-            message.append("No additional details were available.");
-        } else {
-            message.append(details.data(), std::min(details.size(), kMaxPopupDetails));
-            if (details.size() > kMaxPopupDetails) {
-                message.append("\n\n[Additional details were written to the crash log.]");
-            }
-        }
-        message.append("\n\nSee the WiiCompiled Logs folder for the full diagnostic.");
 #if defined(_WIN32)
+        const std::string message = CrashText::Window(category, details);
         if (FatalPopupSuppressedByLauncher()) {
             RT_LOGF(RT_TAG_RUNTIME, "fatal dialog (shown by the launcher instead): %s\n", message.c_str());
         } else {
-            std::wstring wide(message.size() + 1, L'\0');
-            ::MultiByteToWideChar(CP_UTF8, 0, message.c_str(), -1, wide.data(), static_cast<int>(wide.size()));
-            ::MessageBoxW(nullptr, wide.c_str(), L"WiiCompiled - Fatal Error",
+            const auto widen = [](const std::string& text) {
+                std::wstring wide(text.size() + 1, L'\0');
+                ::MultiByteToWideChar(CP_UTF8, 0, text.c_str(), -1, wide.data(), static_cast<int>(wide.size()));
+                return wide;
+            };
+            ::MessageBoxW(nullptr, widen(message).c_str(), widen(CrashText::Title(kMkw100Version)).c_str(),
                           MB_OK | MB_ICONERROR | MB_SETFOREGROUND | MB_TASKMODAL);
         }
 #else
         // The shipped product is Windows-first. Keep non-Windows builds safe
         // and retain the console diagnostic when no native dialog is available.
-        RT_LOGF(RT_TAG_RUNTIME, "fatal dialog: %s\n", message.c_str());
+        // The words of crash_text.h send players to MKW100.cmd, which is for Windows only.
+        RT_LOGF(RT_TAG_RUNTIME, "fatal dialog: %s\n%s\n", std::string(category).c_str(), std::string(details).c_str());
 #endif
     } catch (...) {
         // Reporting a crash must never throw or mask the original failure.
@@ -1367,7 +1366,7 @@ LONG ReportFatalSehAndExit(EXCEPTION_POINTERS* info) {
                      << AccessViolationKind(record->ExceptionInformation[0])
                      << " at host address 0x" << record->ExceptionInformation[1];
     }
-    popupDetails << ".\n\nThe process transcript and crash log contain the full CPU and stack diagnostics.";
+    popupDetails << ".";
     SteamInputLayout::Release();
     ShowRuntimeFatalPopup("a native crash occurred", popupDetails.str());
     std::string faultStack;
@@ -1491,8 +1490,7 @@ void PosixMemoryFaultHandler(int sig, siginfo_t* info, void* ucontextVoid) {
                      << " at host address 0x" << std::hex
                      << reinterpret_cast<uintptr_t>(faultAddress) << std::dec;
     }
-    popupDetails << ".\n\nThe process transcript and crash log contain the full CPU and stack "
-                    "diagnostics.";
+    popupDetails << ".";
     SteamInputLayout::Release();
     ShowRuntimeFatalPopup("a native crash occurred", popupDetails.str());
     DumpHostStackTrace();
@@ -1894,8 +1892,9 @@ int RuntimeMain(int argc, char** argv) {
         }
 #endif
         if (auroraInfo.initializationStatus != AURORA_INITIALIZATION_SUCCESS) {
-            throw std::runtime_error(auroraInfo.initializationError != nullptr
-                ? auroraInfo.initializationError : "No supported graphics backend is available");
+            constexpr std::string_view kNone = "No supported graphics backend is available";    // crash_text.h knows it
+            const std::string why = auroraInfo.initializationError != nullptr ? auroraInfo.initializationError : "";
+            throw std::runtime_error(why.empty() || why == kNone ? std::string(kNone) : std::string(kNone) + ": " + why);
         }
         if (requestedBackend != BACKEND_AUTO && auroraInfo.backend != requestedBackend) {
             RT_LOG(RT_TAG_RUNTIME) << "graphics_api=\"" << backend

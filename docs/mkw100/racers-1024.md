@@ -908,8 +908,10 @@ call, so racers 256, 512, 768 ... worked on racer 0. Traces had not found them, 
 what its race reaches: these are boosts from panels, tricks and zippers, damage, stars and lightning, the
 respawn picture (Lakitu and the fade), the computer driver's setup and routes, items made for a racer, and
 objects that act on the kart that touches them. `scripts/mkw100/racer_cuts.py` follows the numbers through
-the code instead and prints what is left; every one it found is now a `wtrunc` line, except 18 that index
-tables of fixed size, are packed into bits, or belong to battle and online code. Nothing changes up to 255
+the code instead and prints what is left; every one it found is now a `wtrunc` line, except 12 that index
+tables of fixed size, are packed into bits, or belong to coin battles (always 12 racers) and online code.
+It follows direct calls only: what the game calls through a table of functions has to be read by hand (the
+battle rules, 1.3). Nothing changes up to 255
 racers. Above, races end differently than before.
 
 A whole number must not index a table with fewer entries. The mine carts of Wario's Gold Mine make smoke effects for 256 racers
@@ -971,13 +973,33 @@ Two runs of the same case differ by up to 3%, so main and 1.1.0 are level at 255
 measured. Item rain makes a race of 255 about 30% slower and one of 504 about 15%; with 100 this laptop still has time to spare, so that row
 says nothing about the cost there. Always solid instead of Drive through (Crowds) costs about 5% at 1,024.
 
+Different characters and vehicles (01.01.2027, 1.2.1, the same laptop, Luigi Circuit, real grid, every picture drawn, the same held view in
+every run). "Varied characters, karts and bikes" off is 24 kinds, one vehicle for each character:
+
+| Racers | | Up to 288 kinds | 24 kinds |
+|---|---|---|---|
+| 250 | countdown | 79.7 | 97.3 |
+| 250 | after GO | 77.9 | 106.4 |
+| 1,024 | countdown | 68.5 | 77.8 |
+| 1,024 | after GO | 66.3 | 74.0 |
+
 ## Known limits and open points
 
 - Racer 255 is the game's "none" (0xFF) and stays a plain byte, so it can read as "no racer"
   wherever the game checks for 0xFF.
 - Traced: the VS race (12 to 1024 racers, CPUs only) and a two-race VS series of 300 with racer 0
-  human (results pages, the second race). Menus, Grand Prix (standings, awards), battle, Team VS,
+  human (results pages, the second race). Menus, Grand Prix (standings, awards), Team VS,
   split screen, online and the packs each need their own trace pass.
+- Traced for 1.3: the balloon battle (1,000 racers on Thwomp Desert to the results, 300 there with
+  a human racer 0 and both results pages, 300 on Block Plaza with only two reds; items for everybody
+  every 5 seconds). The lines are under "Balloon battles past 255 racers" in `array-sites.txt`; some
+  of them come from reading the code only (a Mii's head on the minimap, the points of a racer the
+  race camera shows). Left as they are: the Kart code that walks the balloon pool sees the first 120
+  balloons (`balloon_battle.cpp`), a POW block reaches the first 12 racers when there are teams
+  (`pow_manager.cpp`), computer drivers look for the other team's crowd by its first six karts only
+  (each one chooses between six opponents of its own, `255-racers.md`), the team totals on the screen
+  stop at 999. A Balloon Battle has at most 3,072 racers, or 7,168 in a game started for more than
+  4,096 (`LocalVs::MostBalloonRacers`): more do not fit into the race's memory.
 - Not acted on: `Effects::Player::Reset` (0x8068ECC0 to 0x8068ED2C) keeps count / 3, 2 * count / 3
   and the count in bytes (+0x114 to +0x116), which `Effects::Player::UpdateInkEffect` compares with
   the racer's place to pick the Blooper ink splash drawn on the kart: past 255 racers some racers

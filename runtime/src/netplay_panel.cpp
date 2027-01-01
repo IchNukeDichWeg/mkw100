@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <random>
 #include <string>
 #include <vector>
@@ -53,6 +54,7 @@ bool g_menuNoRoom = false;  // the menu's page is open and showed how to host or
 std::array<char, 16> g_name{};
 int g_character = 0x16;  // Funky Kong
 int g_vehicle = 0x17;    // Flame Runner
+std::optional<bool> g_automatic;  // the drift type; none: as chosen last in the game's own menus
 int g_port = Netplay::kPanelDefaultPort;
 bool g_thisPcOnly = false;
 bool g_hostWatching = true;  // newcomers watch a race in progress (NetplayRelay::SetWatching)
@@ -74,6 +76,7 @@ void LoadChoices() {
     if (config.netplayCharacter && *config.netplayCharacter < kCharacters.size()) g_character = int(*config.netplayCharacter);
     if (config.netplayVehicle && *config.netplayVehicle < kVehicles.size()) g_vehicle = int(*config.netplayVehicle);
     if (g_vehicle % 3 != kCharacterWeight[size_t(g_character)]) g_vehicle = g_vehicle - g_vehicle % 3 + kCharacterWeight[size_t(g_character)];
+    g_automatic = config.netplayAutomaticDrift;
     if (config.netplayPort && *config.netplayPort >= 1024 && *config.netplayPort <= 65535) g_port = int(*config.netplayPort);
     g_thisPcOnly = config.netplayThisPcOnly.value_or(false);
     g_hostWatching = config.netplayWatching.value_or(true);
@@ -94,10 +97,11 @@ void SavePlayer() {
     RuntimeConfigFile::WriteSetting("netplay", "name", RuntimeConfigFile::FormatString(g_name.data()));
     RuntimeConfigFile::WriteSetting("netplay", "character", std::to_string(g_character));
     RuntimeConfigFile::WriteSetting("netplay", "vehicle", std::to_string(g_vehicle));
+    if (g_automatic) RuntimeConfigFile::WriteSetting("netplay", "automatic_drift", *g_automatic ? "true" : "false");
 }
 
 Netplay::PanelPlayer Player() {
-    return Netplay::PanelPlayer{g_name.data(), uint32_t(g_character), uint32_t(g_vehicle)};
+    return Netplay::PanelPlayer{g_name.data(), uint32_t(g_character), uint32_t(g_vehicle), g_automatic};
 }
 
 std::string RacerText(uint8_t character, uint8_t vehicle) {
@@ -131,6 +135,8 @@ void DrawPlayer(const Netplay::PanelState& state) {
         }
         ImGui::EndCombo();
     }
+    bool automatic = g_automatic.value_or(state.menuAutomatic);
+    if (ImGui::Checkbox("Automatic drift", &automatic)) g_automatic = automatic;
     if (state.welcomed) {
         if (ImGui::Button("Use for the next race")) {
             SavePlayer();
@@ -194,13 +200,35 @@ void DrawHostJoin() {
     ImGui::EndTabBar();
 }
 
+// Who can use one of this computer's addresses.
+const char* AddressReach(const std::string& address) {
+    unsigned a = 0, b = 0;
+    if (std::sscanf(address.c_str(), "%u.%u.", &a, &b) != 2) return "";
+    if (a == 100 && b >= 64 && b < 128) return "for friends in your Tailscale network";
+    if (a == 10 || (a == 172 && b >= 16 && b < 32) || (a == 192 && b == 168)) return "only inside your own home network, or your ZeroTier network";
+    if (a == 169 && b == 254) return "not connected";
+    if (a == 25 || a == 26) return "for friends in the same Hamachi or Radmin VPN network";
+    return "over the internet, if your router and firewall let it through";
+}
+
 void DrawRoom(const Netplay::PanelState& state) {
     if (state.hosting) {
-        ImGui::Text("Your room, UDP port %s", state.address.c_str());
-        if (!g_addresses.empty()) {
-            std::string list;
-            for (const std::string& address : g_addresses) list += (list.empty() ? "" : ", ") + address;
-            ImGui::TextWrapped("This PC's addresses: %s", list.c_str());
+        if (state.thisPcOnly) {
+            ImGui::Text("Your room. Only this PC can join it: 127.0.0.1:%s", state.address.c_str());
+            NetplayWrap();
+            ImGui::TextDisabled("For friends, close the room and take the tick off \"Only this PC\".");
+            ImGui::PopTextWrapPos();
+        } else {
+            ImGui::Text(g_addresses.empty() ? "Your room, UDP port %s." : "Your room, UDP port %s. Others join with one of these:", state.address.c_str());
+            for (const std::string& address : g_addresses) ImGui::BulletText("%s:%s  (%s)", address.c_str(), state.address.c_str(), AddressReach(address));
+            NetplayWrap();
+            ImGui::TextDisabled("Without Tailscale or ZeroTier, friends outside need your public address, and your router has to send UDP port %s here.", state.address.c_str());
+            ImGui::PopTextWrapPos();
+        }
+        if (const int ago = NetplayRelay::OtherVersionTried(); ago >= 0 && ago < 120) {
+            NetplayWrap();
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "Somebody with another version of MKW100 tried to join. Compare the online version below.");
+            ImGui::PopTextWrapPos();
         }
     } else if (!state.welcomed) {
         ImGui::Text("Joining %s ...", state.address.c_str());
@@ -316,7 +344,10 @@ void DrawInMenu(float) {
 
 } // namespace
 
-void BindSettings() { SettingsMenu::Bind("netplay.room", {.draw = DrawInMenu, .leave = [] { g_menuNoRoom = false; }}); }
+void BindSettings() {
+    SettingsMenu::LockRaces([] { return Netplay::Active() || Netplay::RaceStarting(); });
+    SettingsMenu::Bind("netplay.room", {.draw = DrawInMenu, .leave = [] { g_menuNoRoom = false; }});
+}
 
 void Open() {
     g_open = true;

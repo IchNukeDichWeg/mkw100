@@ -643,8 +643,11 @@
 0x807B0D18  # race
 0x807B1328  # race
 0x807B1704  # race
+0x807B1DE8  # race
 0x807B1E7C  # race
+0x807B7C34  # race
 0x807B7C8C  # race
+0x807BD3D8  # race
 0x807BD3F8  # race
 0x807BD514  # race
 0x807BD680  # race

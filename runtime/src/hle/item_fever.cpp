@@ -265,9 +265,28 @@ void BooPast12(CpuContext* ctx, bool combinedSite) {
     if (sh.block && sh.pass) BooPassPast12(ctx, code, manager, count, sh);
 }
 
+// MKW100_TEST_BOO=1: the start and the end of every Boo's ghost (item 21: flags u8 [12] at +0xC03A0, 450
+// frames). Only racers 0..11 can use one (the guard at +0x5CEA4). Steps: the race steps the flag was seen on.
+std::array<uint32_t, 12> g_booSteps{};
+MKW_SAVE_STATE(g_booSteps);
+void LogBoos(bool combinedSite) {
+    static const bool test = std::getenv("MKW100_TEST_BOO") != nullptr;
+    if (!test || !BooSite(combinedSite)) return;
+    const uint32_t flags = 0x818C03A0 + ModBuild::ItemFeverOffset();
+    for (uint32_t p = 0; p < g_booSteps.size(); ++p) {
+        if (Memory::Read8(flags + p)) {
+            if (g_booSteps[p]++ == 0) RT_LOGF("item-fever", "Boo of racer %u: ghost begins\n", p);
+        } else if (g_booSteps[p]) {
+            RT_LOGF("item-fever", "Boo of racer %u: ghost over after %u steps\n", p, g_booSteps[p]);
+            g_booSteps[p] = 0;
+        }
+    }
+}
+
 // Its race reset (+0x581AC, on Pulsar's race-load list) clears racers 0..11; the shadows with it.
 void BooReset(bool combinedSite) {
     if (!BooSite(combinedSite)) return;
+    g_booSteps.fill(0);
     const BooShadows sh = Shadows();
     if (!sh.ghost || !sh.block || !sh.frames || !sh.spin || !sh.pass) return;
     for (uint32_t i = 0; i < kFeverShadowRacers; ++i) {
@@ -284,6 +303,7 @@ void BooReset(bool combinedSite) {
 extern "C" void ItemFever_BooPass_81858414(CpuContext* ctx) {
     MKW_GUEST_NEXT(81858414)(ctx);
     BooPast12(ctx, false);
+    LogBoos(false);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x81858414, ItemFever_BooPass_81858414, "ItemFever_BooPass_81858414");
 
@@ -296,6 +316,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x818581AC, ItemFever_BooReset_818581ac, "ItemFever_B
 extern "C" void RrItemFever_BooPass_81918414(CpuContext* ctx) {
     MKW_GUEST_NEXT(81918414)(ctx);
     BooPast12(ctx, true);
+    LogBoos(true);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x81918414, RrItemFever_BooPass_81918414, "RrItemFever_BooPass_81918414");
 
@@ -707,8 +728,9 @@ REGISTER_NATIVE_WRAPPER_AS(0x818F3824, RrItemFever_SuitContact_818f3824, "RrItem
 // Items on the road (Item Rain, Loot Party, dropped items) for racers 12+. Item Fever's per-frame pickup
 // (module +0x7AAA8) goes over its 19 kinds of ground items and looks for a racer 0..11 on each. Racers 12+
 // are looked at after it, by the same rules, and pick up through Item Fever's own call (+0x7A5A0, its
-// guard and tables past 12). A racer 12+ leaves two kinds alone, as before: the Boo (22), whose hand-over
-// keeps its state for racers 0..11, and the explosive shell (62), whose blast keeps a sound per racer 0..11.
+// guard and tables past 12). A racer 12+ leaves three kinds alone, as before: the Boo (21), which only racers
+// 0..11 can use (+0x5CEA4; taken, it would be gone for nothing), a trap that goes off under whoever drives into
+// it (22, +0x8E238, with state per racer 0..11), and the explosive shell (62), whose blast keeps a sound per racer 0..11.
 namespace {
 void GroundItemsPast12(CpuContext* ctx, bool combinedSite) {
     if (!PastTwelve(combinedSite)) return;
@@ -733,7 +755,7 @@ void GroundItemsPast12(CpuContext* ctx, bool combinedSite) {
     };
     for (uint32_t k = 0; k < 19; ++k) {
         const uint32_t kind = kinds + 0x20 * k, id = Memory::Read32(kind);
-        if (id == 22 || id == 62) continue;
+        if (id == 21 || id == 22 || id == 62) continue;
         const float reach = GuestFloat(kind + 0x10);  // squared
         const uint32_t first = Memory::Read16(ground + 2 * k), places = Memory::Read16(ground + 0x28 + 2 * k);
         for (uint32_t n = 0; n < places; ++n) {

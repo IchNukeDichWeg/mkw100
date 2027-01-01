@@ -1,79 +1,99 @@
-name: Performance problem
-description: Low FPS, stutters, or the game runs worse than expected.
-title: "[Perf] "
-labels: ["performance"]
+name: "The game is slow"
+description: "Low FPS, stutter, or slower than you expect."
+title: "[Speed] "
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        **Where to find your logs** (paste the path into the File Explorer address bar):
-        - Playing through **WheelWizard** (most people): `%APPDATA%\CT-MKWII\Recomp\UserData\Logs`
-        - Installed with the standalone setup exe: `%LOCALAPPDATA%\WiiCompiled\Logs`
+        F10, Screen and sound, can show the FPS. Settings that cost a lot of it say so in red, in the groups Race, Racers and Items.
 
-        Every run gets its own folder. Open the **newest** one and attach `console.log`.
+        One thing helps most: the text that **Copy report** makes.
+
+        - **Windows:** double-click **MKW100.cmd** in your MKW100 folder, press **Help**, then **Copy report**, and paste it into the field "Report". It has your version, your PC and the end of the last log, but not your user name.
+        - **Mac, or without that window:** attach `console.log`, and any file with `crash` in its name, from the newest folder of logs. On Windows it is in `play\UserData\Logs` in your MKW100 folder (`play-rr` for Retro Rewind, `play-if` for Item Fever). On a Mac it is in `~/Library/Application Support/WiiCompiled/Logs`. These files hold folder names, and with them maybe your user name.
+
+        Please attach no parts of the game itself, such as a disc image or a memory dump (`mem1.bin`).
   - type: checkboxes
     id: preflight
     attributes:
-      label: Before you continue
+      label: "Before you continue"
       options:
-        - label: I'm on the latest release of WiiCompiled.
+        - label: "I have the newest MKW100. The window says 'up to date' at the bottom left; Update-MKW100.cmd says it too, and on a Mac `git pull`."
           required: true
-        - label: I searched the existing issues and nobody has reported this yet.
+        - label: "I looked through the existing issues, and nobody has reported this yet."
           required: true
-        - label: I checked that nothing else was hogging the GPU/CPU (recording software, browser video, etc.).
+        - label: "Nothing else was keeping the PC busy, and a laptop was plugged in."
           required: true
   - type: input
     id: version
     attributes:
-      label: WiiCompiled version
-      description: It's the very first line of `console.log` (see the log locations above) - it starts with `[runtime] WiiCompiled v…`.
-      placeholder: "e.g. v0.2.12"
+      label: "Version of MKW100"
+      description: "F10 in the game shows it, and the report has it too. This is not the number of Retro Rewind or WiiCompiled."
+      placeholder: "for example 1.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: "Which game did you play?"
+      options:
+        - "The normal game"
+        - "Retro Rewind"
+        - "Item Fever"
+        - "Retro Rewind with Item Fever's items"
+        - "8-player split screen"
+        - "The normal game with my own Gecko codes"
+    validations:
+      required: true
+  - type: input
+    id: racers
+    attributes:
+      label: "How many racers?"
+      placeholder: "for example 100"
+    validations:
+      required: true
+  - type: input
+    id: fps
+    attributes:
+      label: "How many FPS do you get, and how many did you expect?"
+      placeholder: "for example 25, with 1,000 racers"
     validations:
       required: true
   - type: dropdown
     id: pattern
     attributes:
-      label: What does the problem look like?
+      label: "What is it like?"
       options:
-        - Constant low FPS everywhere
-        - Stutters / hitches (mostly smooth, brief freezes)
-        - Only certain tracks or situations are slow
-        - Got worse after an update
-        - Slow only while recording/streaming the game window
+        - "Slow all the time"
+        - "Smooth, with short stops"
+        - "Only on certain tracks or at certain moments"
+        - "Slower since an update"
+        - "Only while recording"
     validations:
       required: true
   - type: textarea
     id: doing
     attributes:
-      label: When does it happen?
-      description: Which tracks/modes, offline or online, how many players, and roughly what FPS you see.
-      placeholder: "e.g. Drops to ~40 FPS on Rainbow Road with 12 players online, fine offline…"
+      label: "When does it happen?"
+      description: "Track, place on the track, kind of race, and what you changed in F10."
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: "Processor and graphics card"
+      placeholder: "for example Ryzen 5 5600, RTX 3060"
     validations:
       required: true
   - type: textarea
-    id: logs
+    id: report
     attributes:
-      label: Logs
-      description: Attach `console.log` from your newest run folder.
+      label: "Report"
+      description: "The text from **Copy report** (MKW100.cmd, Help). Leave it empty if you attach files instead."
       render: text
-  - type: input
-    id: gpu
+  - type: textarea
+    id: files
     attributes:
-      label: GPU + driver version
-      placeholder: "e.g. RTX 3060, driver 560.94"
-    validations:
-      required: true
-  - type: input
-    id: cpu
-    attributes:
-      label: CPU
-      placeholder: "e.g. Ryzen 5 5600"
-    validations:
-      required: true
-  - type: input
-    id: os
-    attributes:
-      label: Windows version
-      placeholder: "e.g. Windows 11 24H2"
-    validations:
-      required: true
+      label: "Files, if you have no report"
+      description: "`console.log` and any file with `crash` in its name. Drag them into this field."

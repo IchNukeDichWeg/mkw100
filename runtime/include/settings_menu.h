@@ -61,8 +61,12 @@ struct Value {
     std::function<void(float)> draw{};         // Control, Block, Fold: the width there is
     std::function<bool()> waiting{};           // changed, but it needs a restart of the game. Empty: for a Row with `restart`, get() is not what it was at first
     std::function<void()> leave{};             // the page is left or the menu closed: keep what was typed. Makes no ImGui calls
+    bool shows = false;                        // Fold: has nothing to change, so LockRaces leaves it alone
 };
 void Bind(const std::string& key, Value value);
+// While `locked` says so, the settings of the groups Race to Chaos can be read but not changed: an online race has the host's.
+void LockRaces(std::function<bool()> locked);
+bool RacesLocked();  // for a draw with fields of its own: one that is being typed in goes on when it turns grey
 
 struct Wishes { bool hide = false, quit = false; };
 Wishes Draw(const std::string& version, const std::string& build);

@@ -94,6 +94,7 @@ struct RuntimeUserConfig {
     std::optional<uint32_t> netplayCharacter, netplayVehicle, netplayPort, netplayCourse, netplayRacers, netplayDelay;
     std::optional<uint32_t> netplaySlowPercent, netplaySlowSeconds;  // the host's slow-player drop (0%: off)
     std::optional<bool> netplayThisPcOnly;
+    std::optional<bool> netplayAutomaticDrift;
     std::optional<bool> netplayWatching;  // the host's room shows its races to newcomers
     std::optional<uint32_t> netplayGpRaces;  // races per friend room GP, as host (1..32; default 4)
     // Some settings are read during static initialization, before dialogs are available.
@@ -620,6 +621,7 @@ inline RuntimeUserConfig ParseConfigDocument(const toml::value& document) {
     config.netplaySlowPercent = FindConfigUint(document, "netplay", "slow_kick_percent");
     config.netplaySlowSeconds = FindConfigUint(document, "netplay", "slow_kick_seconds");
     config.netplayThisPcOnly = FindConfigValue<bool>(document, "netplay", "this_pc_only");
+    config.netplayAutomaticDrift = FindConfigValue<bool>(document, "netplay", "automatic_drift");
     config.netplayWatching = FindConfigValue<bool>(document, "netplay", "watching");
     config.netplayGpRaces = FindConfigUint(document, "netplay", "gp_races");
     config.widescreen = FindConfigValue<bool>(document, "video", "widescreen");

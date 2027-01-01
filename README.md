@@ -42,12 +42,12 @@ How fast 1,000 racers run in each version:
 - Position icons for every place past 12th, coloured by how far up the field you are, a speedometer in the race HUD (Pulsar's, as Retro Rewind shows it), instant item boxes, scoring and item-distribution options for big fields, all characters/vehicles/cups unlocked, and optional 30 FPS rendering.
 - **Several CPU cores** (F10 → Race → Advanced, on by default): offline races of more than 12 racers update their karts on up to six cores, and past 255 racers on up to eleven threads, for a higher frame rate in big races (on an 8-core laptop 17% with 100 racers, 31% with 255; nothing up to 24). The race should come out the same. Not online, in team races, battles or split screen, or in the mods.
 - **Race recording** (off by default): F10 → Recording → **Record races as video** saves every race as an MP4 file in `UserData/Recordings`. The video is smooth and at normal speed even when the race runs slower than that on your PC. See `docs/mkw100/race-recording.md`.
-- **Low-detail CPU racers** (F10 → Screen and sound, on by default): in races of more than 12 racers, CPUs use the game's split-screen models, for a higher frame rate. Never online.
+- **Low-detail computer racers** (F10 → Screen and sound, on by default): in races of more than 12 racers, CPUs use the game's split-screen models, for a higher frame rate. Online the switch does not count: there they always do in the normal game, and never in Retro Rewind.
 - **Every item can lie on the road** (on with more than 12 racers, offline): whoever is hit also drops a Golden Mushroom, a blue shell, a Bullet Bill and the like, and anybody can pick it up. F10 → Items turns it off, or on for 12 racers too.
 - **Debug item cycler**: a port of _Ro's code. In a race, hold Y and press D-pad left/right to pick an item. It is off by default.
 - **F10** opens the settings, in nine groups with a search (`docs/mkw100/f10-menu.md` lists them all). They are saved to `UserData/Config.toml` in the play folder.
 
-**Online (being tested)**: MKW100's own online play, not Nintendo's or Wiimmfi's servers. One player hosts with **Host-OnlineServer.cmd**, the others start **Play-Online.cmd** with the host's address and use the game's own online pages: Worldwide rooms (24 racers, VR) and friend rooms (friend codes, up to 100 racers, the host picks the count). Every player needs the same version, built from their own game files as above. See `docs/mkw100/netplay-tester.md` (joining) and `docs/mkw100/netplay-server.md` (hosting). The mod versions (Retro Rewind, Item Fever and the others) stay offline.
+**Online (being tested)**: MKW100's own online play, not Nintendo's or Wiimmfi's servers. The short way is a room: in the main menu, **F10** → Online, one player opens it and the others join with that player's address, also between Windows and Mac. The other way is the game's own online pages: one player hosts with **Host-OnlineServer.cmd**, the others start **Play-Online.cmd** with the host's address, and there are Worldwide rooms (24 racers, VR) and friend rooms (friend codes, up to 100 racers, the host picks the count). Every player needs the same version, built from their own game files as above. See `docs/mkw100/netplay-tester.md` (joining) and `docs/mkw100/netplay-server.md` (hosting). The mod versions (Retro Rewind, Item Fever and the others) stay offline.
 
 ### Retro Rewind
 
@@ -59,20 +59,36 @@ Character skin packs that install into the Retro Rewind folder, such as **Charac
 
 Step by step for a new PC: [INSTALL.md](INSTALL.md).
 
-You need:
+You need [**WiiCompiled**](https://github.com/patchzyy/Wiicompiled/releases) first, installed and run once with the full build kit: the folder with `Base`, `Toolkit`, `BuildWorkspace` (including `Assets` with the clean PAL `main.dol`/`StaticR.rel`, and `Dependencies`) and `GameAssets\DATA`. A copy that only has the executable is not enough.
 
-1. **WiiCompiled**, installed and run once with the full build kit: the folder with `Base`, `Toolkit`, `BuildWorkspace` (including `Assets` with the clean PAL `main.dol`/`StaticR.rel`, and `Dependencies`) and `GameAssets\DATA`. A copy that only has the executable is not enough.
-2. **A .NET SDK**, 8 or newer (`dotnet --list-sdks` must list one).
-3. **Git**.
-4. For Retro Rewind: a **Retro Rewind 6** folder, meaning the `RetroRewind6` folder that holds `Binaries\Code.pul`. If you let the WiiCompiled installer set up Retro Rewind, it already recorded that folder.
+### The easy way: one file
 
-Then clone the repository with its submodule into any folder (spaces in the path are fine):
+Download **MKW100-Setup.exe** from [the newest release](https://github.com/vinichenzo279-wq/mkw100/releases/latest) and double-click it (Windows; for a Mac see [INSTALL.md](INSTALL.md#installing-on-a-mac)). It asks where MKW100 should go, gets it and opens its window. Windows warns about the file, because it has no paid signature: **More info**, then **Run anyway**. There is no game in it; MKW100 is still built on your PC from your own files.
+
+Or get the folder yourself, with **Git** (`winget install Git.Git`, then a new PowerShell), and double-click **MKW100.cmd** in it. Spaces in the path are fine:
 
 ```
 git clone --recurse-submodules https://github.com/vinichenzo279-wq/mkw100
 ```
 
-Double-click **Install-MKW100.cmd** in that folder. It asks for your WiiCompiled folder and whether to build Retro Rewind too. Or run it from PowerShell:
+You have 1.2.0 or 1.2.1, and there is no MKW100.cmd? Double-click **Update-MKW100.cmd** once, then it is there. With 1.1.0 or older see [Updating by hand](INSTALL.md#updating-by-hand).
+
+The window of **MKW100.cmd** installs, plays and updates MKW100:
+
+- It finds your WiiCompiled folder or asks for it, and installs what is missing (.NET, and Python for some versions) when you press the button.
+- You click what you want to play: the normal game, Retro Rewind, Item Fever and the others. All of them fit into this one folder. Press **Install**, then **Play**.
+- It says when there is a newer version, and can go back to the one before.
+- It also opens the windows for starting a race, your own Mii and Gecko codes, and the folders with your saves and recordings.
+- If something goes wrong, it says what happened and what to do. **Copy report** puts everything we need to help you into one text, without your user name. Paste it into [a new report](https://github.com/vinichenzo279-wq/mkw100/issues/new/choose); **Help**, **Write to us** opens that page too.
+- When the game itself had to close, the window shows why, with the button that helps. **Repair** (also under **Versions**) checks your game files and installs the same version again; your saves stay.
+
+Create a new licence in the game's menus on the first launch.
+
+### The second way: the .cmd files
+
+Everything also works without the window. You need a **.NET SDK**, 8 or newer (`dotnet --list-sdks` must list one), and for Retro Rewind the `RetroRewind6` folder that holds `Binaries\Code.pul`. If you let the WiiCompiled installer set up Retro Rewind, it already recorded that folder.
+
+Double-click **Install-MKW100.cmd**. It asks for your WiiCompiled folder and whether to build Retro Rewind too. Or run it from PowerShell:
 
 ```powershell
 ./Install-MKW100.ps1 -InstallRoot 'D:\Games\WiiCompiled'                        # base game only
@@ -80,7 +96,7 @@ Double-click **Install-MKW100.cmd** in that folder. It asks for your WiiCompiled
 ./Install-MKW100.ps1 -InstallRoot 'D:\Games\WiiCompiled' -RetroRewind 'D:\RR\RetroRewind6'
 ```
 
-Play with **Play-MKW100.cmd**, or **Play-RetroRewind.cmd** for Retro Rewind. Create a new licence in the game's menus on the first launch.
+Play with **Play-MKW100.cmd**, or **Play-RetroRewind.cmd** for Retro Rewind.
 
 The first build takes a while: it translates the game, builds aurora (the graphics layer) with MKW100's patches, then compiles everything. Logs go to `build-logs\`. Later builds are incremental.
 
@@ -104,17 +120,19 @@ Each stage reads a `MyStuff\` folder next to its executable (`play\MyStuff\`, `p
 
 ### Updating
 
-Run **Update-MKW100.cmd**. It shows what is new, asks, copies your settings and saves to `play\backups`, then downloads and builds the new version. **Previous-Version.cmd** brings back the one you had. (By hand: `git pull`, `git submodule update --init`, then **Install-MKW100.cmd**.) If your folder is on the old `racers-10k` branch, see [INSTALL.md](INSTALL.md#updating-later). The installer remembers your choices, rebuilds what changed and keeps your settings and saves. Once you add Retro Rewind, keep building it in that checkout (the installer does this for you). Switching it off and on again forces a full rebuild. `-NoRetroRewind` turns it off.
+Press **Update** in the window of **MKW100.cmd**, or run **Update-MKW100.cmd**. It shows what is new, asks, copies your settings and saves to `play\backups`, then downloads and builds the new version. The window updates every version you have; Update-MKW100.cmd builds the normal game and the mod you installed last. **Previous-Version.cmd** brings back the one you had. (By hand: `git pull`, `git submodule update --init`, then **Install-MKW100.cmd**.) If your folder is on the old `racers-10k` branch, see [INSTALL.md](INSTALL.md#updating-by-hand). The installer remembers your choices, rebuilds what changed and keeps your settings and saves.
+
+**More than one mod in one folder:** tick them in the window of **MKW100.cmd**, and it builds one after the other. A run of Install-MKW100 builds the normal game and **one** mod, so without the window you run it once for each mod. Every version has a play folder of its own (`play`, `play-rr`, `play-if` and so on), with its own settings and saves.
 
 ### Item Fever
 
-Instead of Retro Rewind, a checkout can build an **Item Fever 1.1.2** version (offline, PAL): its 21 new items, Item Rain and Loot Party, up to 255 racers. Unzip the Item Fever download anywhere and pass the folder that holds `ItemFever\` and `riivolution\`:
+An **Item Fever 1.1.2** version (offline, PAL): its 21 new items, Item Rain and Loot Party, up to 255 racers. Unzip the Item Fever download anywhere. In the window of **MKW100.cmd**, click Item Fever and choose the folder that holds `ItemFever\` and `riivolution\`. Or from PowerShell:
 
 ```powershell
 ./Install-MKW100.ps1 -InstallRoot 'D:\Games\WiiCompiled' -ItemFever 'D:\Mods\item-fever-112'
 ```
 
-Play with **Play-ItemFever.cmd**. It lives in `play-if\` with its own `UserData`; Item Fever's own save (`ifever.dat`) is made from that NAND's save on the first launch. Both mods build the same mod executable, so one checkout holds the base game plus **one** mod: for both, use a second clone in another folder. Known gaps: Item Fever's own per-racer data is made for 12 racers, and not all of it has been extended yet, so a crash in a big race is possible. The Boo works for every racer, but racers past the 12th can't be robbed by one yet.
+Play with **Play-ItemFever.cmd**. It lives in `play-if\` with its own `UserData`; Item Fever's own save (`ifever.dat`) is made from that NAND's save on the first launch. Known gaps: Item Fever's own per-racer data is made for 12 racers, and not all of it has been extended yet, so a crash in a big race is possible. The Boo Mushroom works for everybody, but it takes items only from the first 64 racers. The Boo works only for the first 12, and takes items only from them.
 
 ### Retro Rewind with Item Fever's items (experimental)
 
@@ -128,29 +146,29 @@ You need both mods in folders of your own, **Retro Rewind 6** (6.13.5, 6.14.0 or
 ./Install-MKW100.ps1 -InstallRoot 'D:\Games\WiiCompiled' -RetroRewind auto -ItemFeverItems 'D:\Mods\ItemFever-1.1.2\ItemFever'
 ```
 
-Play with **Play-RetroRewindItemFever.cmd**. It lives in `play-rr-if\`, so `play-rr\` keeps the plain Retro Rewind of an earlier install; this checkout's Retro Rewind executable is then the combined one. `-NoItemFeverItems` goes back to plain Retro Rewind.
+Play with **Play-RetroRewindItemFever.cmd**. It lives in `play-rr-if\`, next to plain Retro Rewind in `play-rr\`. `-NoItemFeverItems` builds plain Retro Rewind again.
 
 Item Fever's licence allows personal, non-commercial play and forbids redistributing it, modified or not, without the author's written permission. What the installer makes (`play-rr-if\`, its executable and its `ItemFeverItems\` folder) contains both mods: keep it for yourself and don't share it. Anyone else needs their own downloads of both mods and runs the installer themselves.
 
 ### 8 Player Splitscreen
 
-A checkout can also build **MKWii 8P Splitscreen** by therenow9 ([source](https://github.com/therenow9/mkwii-8p-splitscreen), GPLv3): 5 to 8 local players on one screen (6 or 8 tiles) in VS and Battle, with MKW100's CPUs filling the field past 12: up to 128 racers with 5 to 8 players (eight views of a bigger field overflow the renderer's per-frame buffers), the usual 255 with 1 to 4. It uses the release's "Mario Kart Wii" build (the game plus the 8-player module, no Retro Rewind). Download the release zip (`mkwii-8p-splitscreen-1.2.0.zip`), unzip it anywhere and pass that folder; you don't need to run its setup. The build makes the character pages' extra controls from your own disc files (`scripts/mkw100/ss8_stage_pack.py`, so **python** must be on PATH):
+**MKWii 8P Splitscreen** by therenow9 ([source](https://github.com/therenow9/mkwii-8p-splitscreen), GPLv3): 5 to 8 local players on one screen (6 or 8 tiles) in VS and Battle, with MKW100's CPUs filling the field past 12: up to 128 racers with 5 to 8 players (eight views of a bigger field overflow the renderer's per-frame buffers), the usual 255 with 1 to 4. It uses the release's "Mario Kart Wii" build (the game plus the 8-player module, no Retro Rewind). Download the release zip (`mkwii-8p-splitscreen-1.2.0.zip`), unzip it anywhere, click **8 players on one screen** in the window of **MKW100.cmd** and choose that folder, or pass it in PowerShell; you don't need to run its setup. The build makes the character pages' extra controls from your own disc files (`scripts/mkw100/ss8_stage_pack.py`, so **python** must be on PATH):
 
 ```powershell
 ./Install-MKW100.ps1 -InstallRoot 'D:\Games\WiiCompiled' -SplitScreen8 'D:\Mods\mkwii-8p-splitscreen-1.2.0'
 ```
 
-Play with **Play-SplitScreen8.cmd**. It lives in `play-ss8\` with its own `UserData`. Players 1-4 are the GameCube rows in F10's controller page; players 5-8 are its "Wii Remote 1-4" rows (shown only in this build), where any gamepad plays as a Wii Remote with a Classic Controller, or a real Wii Remote on that channel. The main menu gets 5 to 8 Players buttons next to the game's own. Like the other mods it takes the checkout's one mod slot; `-NoSplitScreen8` turns it off.
+Play with **Play-SplitScreen8.cmd**. It lives in `play-ss8\` with its own `UserData`. Players 1-4 are the GameCube rows in F10's controller page; players 5-8 are its "Wii Remote 1-4" rows (shown only in this build), where any gamepad plays as a Wii Remote with a Classic Controller, or a real Wii Remote on that channel. The main menu gets 5 to 8 Players buttons next to the game's own. `-NoSplitScreen8` leaves it out of the next run.
 
 ### Your own Gecko codes
 
-A checkout can also build the base game with **PAL Gecko codes** you already have (offline, needs **python** on PATH). Pass a `.txt`, `.ini` or `.gct` code list, or a folder of them:
+The base game with **PAL Gecko codes** you already have (offline, needs **python** on PATH). In the window of **MKW100.cmd**, open **Gecko codes**. Or pass a `.txt`, `.ini` or `.gct` code list, or a folder of them:
 
 ```powershell
 ./Install-MKW100.ps1 -InstallRoot 'D:\Games\WiiCompiled' -GeckoCodes 'D:\Mods\my-codes.txt'
 ```
 
-Play with **Play-GeckoCodes.cmd**. It lives in `play-gecko\` with its own `UserData` and starts at 12 racers. The installer says which codes it built in, and why it left any out. Run it again after changing a list. It takes the checkout's one mod slot; `-NoGeckoCodes` turns it off. Which codes work and how to write a list: `docs/mkw100/gecko-codes.md`.
+Play with **Play-GeckoCodes.cmd**. It lives in `play-gecko\` with its own `UserData` and starts at 12 racers. The installer says which codes it built in, and why it left any out. Run it again after changing a list. `-NoGeckoCodes` leaves them out of the next run. Which codes work and how to write a list: `docs/mkw100/gecko-codes.md`.
 
 ## More than 255 racers
 
@@ -165,11 +183,11 @@ Offline VS races can have up to **10,240 racers**. Set the count in F10 → Race
 | 2,500 | 60 FPS | 35 FPS | the start on all 32 tracks |
 | 10,000 to 10,240 | about 23 FPS | about 7.5 FPS | a whole race of one lap, in 12 minutes |
 
-- **Speed:** below 60 FPS a race runs slower than normal. The numbers are from Luigi Circuit, measured without a game window; some tracks are slower. The Mac's are by IchNukeDichWeg. The slowest moments are just before the countdown and after the finish. The [release page of 1.2.1](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.1) compares more computers and the older versions.
+- **Speed:** below 60 FPS a race runs slower than normal. The numbers are from Luigi Circuit, measured without a game window; some tracks are slower. The Mac's are by IchNukeDichWeg. Since 1.3 the time after the finish runs about as fast as the race: with 1,024 racers the laptop went from 40 to 60 FPS there. The [release page of 1.2.1](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.1) compares more computers and the older versions.
 - **Memory:** 10,240 racers take about 5 GB. A PC with 16 GB can run them with little else open. For that, PCs with less than 24 GB save graphics memory by themselves past 2,048 racers (F10 → Screen and sound → Advanced → Graphics memory).
 - **Crowds:** karts always bump, even in a jam. With 600 racers or more, only those near the camera do; far away they pass through each other. F10 → Race → "Karts in a crowd" has two other ways, in case jams hold you too long.
 - **Items:** up to 255 racers a race has the game's 30 items out at once, and more with a bigger field (F10 → Items → "Items out at once").
-- **Past 255 racers:** balloon battles have a known fault, balloons can show on the wrong racer. Linux builds are not tested there, split screen only with two players and 300 racers. Online races and the mod versions stop at 255 or lower.
+- **Past 255 racers:** Balloon Battles go to 3,072 racers, and to 7,168 in a game started for more than 4,096: more do not fit into memory. Linux builds are not tested there, split screen only with two players and 300 racers. Online races and the mod versions stop at 255 or lower.
 
 Notes for developers: `docs/mkw100/racers-1024.md`.
 
@@ -188,9 +206,9 @@ More: `docs/mkw100/race-studio.md`.
 
 ## Roadmap
 
-- **Real online play.** Online works in tests on one PC and on a local network. Next are races between players on different internet connections, friend room modes, and fixes from those tests.
-- **Frame rate at big counts.** 1,000 racers went from 13 FPS in 1.1.0 to 56 in 1.2.1 on the same laptop. Next are the slowest moments, just before the countdown and after the finish.
-- **Easier installing.** One simple installer for every version, with updates. It will still build on your own PC from your own files.
+- **Real online play.** Online works in tests on one PC, with a simulated slow connection. Next are races between two computers on different internet connections, also between Windows and Mac, friend room modes, and fixes from those tests.
+- **Frame rate at big counts.** 1,000 racers went from 13 FPS in 1.1.0 to 56 in 1.2.1 on the same laptop. Since 1.3 it no longer drops after the finish. Ghost Valley 2 and Toad's Factory are faster since 1.3 as well. Next are other tracks with moving floors and parts, such as Coconut Mall and Rainbow Road.
+- **Better computer drivers.** With many racers some still fall, get stuck or take the wrong road.
 
 ## Development
 
@@ -198,7 +216,7 @@ Run the installer again after changing source. Registering a new native wrapper 
 
 Most MKW100 code is in `runtime/src/hle` (one file per feature, each with a header comment), `runtime/include/guest_abi`, `projects/mkwii/mkw100` and the translator. Aurora changes are patches in `patches/aurora`, applied to a private copy (`aurora-mkw100\`) at build time. Design notes, access tables and the CPU-race oracle are in `docs/mkw100`. macOS builds use `scripts/mkw100/build.sh` and `build_rr.sh` (see `docs/building-macos.md`).
 
-Before sending a change, test menu entry, a full race and the next race at 12 racers and at a big count. Say which racer counts, modes and controllers you tested. Keep 12-racer behaviour unchanged unless the change is about that.
+Before sending a change, run `python scripts/mkw100/run_tests.py quick` (about ten minutes, without a window) and paste its report; [docs/mkw100/test-suite.md](docs/mkw100/test-suite.md) says what it needs. Also play what you changed at 12 racers and at a big count, and say which racer counts, modes and controllers you tried. Keep 12-racer behaviour unchanged unless the change is about that.
 
 ## Attribution
 

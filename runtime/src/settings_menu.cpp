@@ -9,6 +9,7 @@
 #include "settings_menu.h"
 
 #include "runtime_log.h"
+#include "runtime_product.h"
 
 #include <imgui.h>
 #include <SDL3/SDL_video.h>
@@ -117,7 +118,10 @@ bool MenuWaiting(const MenuEntry& e) {
     if (e.value->waiting) return e.value->waiting();
     return e.row->restart && e.value->get && e.value->get() != e.atFirst;
 }
-bool MenuLive(const MenuEntry& e) {
+// Race to Chaos in an online race: everybody races with the host's settings, and a change here would be a change in one game only.
+std::function<bool()> g_menuRacesLocked;
+bool MenuLocked(Group group) { return group <= Group::Chaos && g_menuRacesLocked && g_menuRacesLocked(); }
+bool MenuUsable(const MenuEntry& e) {  // but for the lock
     if (e.value->live && !e.value->live()) return false;
     if (e.row->under == nullptr) return true;
     std::string_view keys = e.row->under;
@@ -129,12 +133,14 @@ bool MenuLive(const MenuEntry& e) {
     }
     return false;
 }
+bool MenuLive(const MenuEntry& e) { return !MenuLocked(e.row->group) && MenuUsable(e); }
 int MenuCount(Group group, bool advancedOnly = false) {
     return int(std::count_if(g_menuEntries.begin(), g_menuEntries.end(), [&](const MenuEntry& e) {
         return e.row->group == group && (!advancedOnly || e.row->advanced) && MenuChanged(e) && MenuShown(e);
     }));
 }
 void MenuReset(Group group) {
+    if (MenuLocked(group)) return;
     for (MenuEntry& e : g_menuEntries) {
         if (e.row->group != group || !MenuShown(e) || !MenuChanged(e)) continue;
         if (e.value->reset) e.value->reset();
@@ -212,7 +218,8 @@ bool MenuSlider(const Row& row, Value& value, float width) {
     focused |= ImGui::IsItemFocused();
     ImGui::PopItemFlag();
     now = std::clamp(now, value.low, value.high);
-    if (now != std::clamp(before, value.low, value.high)) value.set(now);
+    // ImGui lets go of a field that is being typed in only when it is clicked elsewhere, not when it turns grey.
+    if (now != std::clamp(before, value.low, value.high) && !MenuLocked(row.group)) value.set(now);
     return focused;
 }
 
@@ -233,7 +240,8 @@ void MenuDrawRow(MenuEntry& e, bool line) {
         list->AddRectFilled(start, ImVec2(start.x + width, start.y + e.height), ImGui::GetColorU32(kMenuPointed), Em(0.3f));
     }
     if (line) list->AddLine(start, ImVec2(start.x + width, start.y), ImGui::GetColorU32(kMenuLine));
-    ImGui::BeginDisabled(!MenuLive(e));
+    const bool fold = row.kind == Kind::Fold;  // opens to read during an online race too
+    ImGui::BeginDisabled(!(fold ? MenuUsable(e) : MenuLive(e)));
     float bottom = start.y + pad;
     if (!plain) {
         const float top = start.y + pad;
@@ -294,7 +302,9 @@ void MenuDrawRow(MenuEntry& e, bool line) {
         ImGui::SetCursorScreenPos(ImVec2(start.x + inset, bottom));
         ImGui::Indent(std::max(inset, 0.01f));  // 0 would be ImGui's own indent
         ImGui::PushTextWrapPos(0.0f);
+        ImGui::BeginDisabled(fold && !value.shows && MenuLocked(row.group));
         value.draw(width - inset);
+        ImGui::EndDisabled();
         ImGui::PopTextWrapPos();
         ImGui::Unindent(std::max(inset, 0.01f));
         bottom = ImGui::GetCursorScreenPos().y;
@@ -344,10 +354,15 @@ void MenuDrawPage() {
     ImGui::SameLine();
     ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - wide),
                                ImGui::GetCursorPosY() + std::max(0.0f, (high - ImGui::GetFrameHeight()) * 0.5f)));
-    ImGui::BeginDisabled(changed == 0);
+    ImGui::BeginDisabled(changed == 0 || MenuLocked(g_menuGroup));
     if (ImGui::Button(reset.c_str())) ImGui::OpenPopup("reset");
     ImGui::EndDisabled();
     MenuAskReset(changed);
+    if (MenuLocked(g_menuGroup)) {
+        const bool offline = g_menuGroup == Group::Chaos || (g_menuGroup == Group::Elimination && !RuntimeProduct::IsRetroRewind());
+        Warning(offline ? "You are in an online race: these settings can't be changed until it ends. They only count offline."
+                        : "You are in an online race: these settings can't be changed until it ends.");
+    }
 
     ImGui::PushID(name);
     std::string_view section;
@@ -461,6 +476,7 @@ void MenuDrawHelp() {
     }
     const Row& row = *g_menuPointed->row;
     const Value& value = *g_menuPointed->value;
+    if (MenuLocked(row.group)) Warning("It can't be changed during an online race.");
     if (row.restart && MenuWaiting(*g_menuPointed)) Warning("Restart the game to use this change.");
     if (row.fps != nullptr) ImGui::TextColored(kMenuFps, "FPS: %s", row.fps);
     if (row.help[0] != '\0') ImGui::TextUnformatted(row.help);
@@ -545,6 +561,8 @@ constexpr int kMenuColours = 32, kMenuVars = 9;
 } // namespace
 
 void Bind(const std::string& key, Value value) { g_menuValues[key] = std::move(value); }
+void LockRaces(std::function<bool()> locked) { g_menuRacesLocked = std::move(locked); }
+bool RacesLocked() { return MenuLocked(Group::Race); }
 
 void Show(Group group, const char* unfold) {
     MenuSetGroup(group);

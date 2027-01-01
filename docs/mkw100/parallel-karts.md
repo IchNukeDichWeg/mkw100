@@ -6,8 +6,15 @@ Offline GP and VS races of more than 12 racers in the base game update their kar
 Race > Advanced > "Use several CPU cores for the karts", or `several_cores = false` under `[local_vs]` in `Config.toml`. It takes effect
 at once. The race should come out the same either way.
 
-It uses half of the threads the PC has, less one, and at most six: 6 on an 8-core CPU, 5 on a 6-core one, 3 on a 4-core one. More than
-four to six gained nothing on the laptop it was measured on.
+It uses the real cores less one, and at most six (eleven in large races, see `LocalVs::LargeField`): 6 on an 8-core CPU, 5 on a 6-core
+one, 3 on a 4-core one. More than four to six gained nothing on the laptop it was measured on. On a PC the real cores are half of the
+threads it has. Apple's processors show every core once, so there the cores of every kind but "Efficiency" count, and never fewer than
+half of all.
+
+Until 30.12.2026 half of a Mac's cores were taken as the real ones, so an M5 Pro with 18 cores used 8 threads instead of 11 in large
+races. Steps a second there, no window, road grid: 57.2 to 59.0 at 2,500 racers (14 pairs, faster in 13; the game does not run faster
+than 60) and 27.7 to 28.9 at 5,000 (three pairs). Races with 100 and 255 racers end the same with 11 threads as with one, also with
+items, on Rainbow Road and on Koopa Cape. Other Macs were not measured.
 
 It stays off online, in team races, in battles, with several people at one PC, and in the packs (Retro Rewind, Item Fever and the others)
 and the Gecko code game. Those run the game's own loop on one core, as before. What limits the frame rate otherwise: `fps-limits.md`.
@@ -51,7 +58,13 @@ on the number of cores, so a kart here waits for exactly the earlier karts that 
    own triangles back when it asks again. A kart still waits for all earlier ones
    - at a floor that moves in this frame and that nobody before it has asked yet: it has to see the floor where it was a frame ago
      if none of them asks. Which floors move is looked up before each loop;
-   - if it asks a floor of which it has not listed the triangles in this loop.
+   - if it asks a floor of which it has not listed the triangles in this loop;
+   - if it asks Ghost Valley 2's blocks and one of them is in the nine cells around it. The shape test there starts from where the
+     last kart's test ended, so the order changes the last bits. With a radius of exactly 1 the blocks'
+     sphere keeps the scaled radius of the question before. Only tiny karts ask with that (Chaos, 1 or 2 %), so if the options can
+     make a kart smaller than 40 %, all karts ask the blocks in the game's order;
+   - at a floor without triangle lists that is not in `kFree`. Nobody waits for the belts of Toad's Factory and the bridge of DK
+     Mountain: an answer changes nothing but what the kart gets.
 
    Until 30.12.2026 every kart near a moving floor waited for all earlier karts. Without that, on an M5 Pro with six threads and
    1,000 racers on the course's grid, no window: Toad's Factory 27.6 -> 38.8 steps a second, Coconut Mall 36.3 -> 37.8 (means of two

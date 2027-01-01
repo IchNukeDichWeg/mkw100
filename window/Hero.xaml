@@ -1,0 +1,30 @@
+<Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+      xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Height="236">
+  <Rectangle x:Name="Picture">
+    <Rectangle.Fill>
+      <LinearGradientBrush StartPoint="0,0" EndPoint="1,1">
+        <GradientStop Offset="0" Color="#26314A"/>
+        <GradientStop Offset="1" Color="#1A1F2B"/>
+      </LinearGradientBrush>
+    </Rectangle.Fill>
+  </Rectangle>
+  <!-- A little higher than the picture, or a line of it shines through under the last pixel. -->
+  <Rectangle Margin="0,0,0,-1">
+    <Rectangle.Fill>
+      <LinearGradientBrush StartPoint="0,1" EndPoint="0,0">
+        <GradientStop Offset="0.02" Color="#FF151922"/>
+        <GradientStop Offset="0.60" Color="#00151922"/>
+      </LinearGradientBrush>
+    </Rectangle.Fill>
+  </Rectangle>
+  <!-- The shadow belongs to a plate of its own: text inside something with an effect gets blurred. -->
+  <Grid x:Name="Note" VerticalAlignment="Top" Margin="30,18,30,0" MinHeight="52">
+    <Border Background="{StaticResource NoteBack}" CornerRadius="9">
+      <Border.Effect><DropShadowEffect BlurRadius="16" ShadowDepth="3" Opacity="0.45"/></Border.Effect>
+    </Border>
+    <DockPanel Margin="16,10,12,10">
+      <StackPanel x:Name="NoteButtons" DockPanel.Dock="Right" Orientation="Horizontal"/>
+      <TextBlock x:Name="NoteText" Foreground="{StaticResource Ink}" FontSize="15" LineHeight="21" TextWrapping="Wrap" VerticalAlignment="Center"/>
+    </DockPanel>
+  </Grid>
+</Grid>

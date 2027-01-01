@@ -185,6 +185,10 @@ class Suite:
     def shaders(self, kind: str) -> Path:
         return self.work / f"shaders-{kind}"
 
+    def best_shaders(self, kind: str) -> Path:
+        """Its own, else those of another build: most are the same, and a game makes the missing ones."""
+        return next((self.shaders(k) for k in (kind, *PROGRAMS) if self.shaders(k).is_dir()), self.shaders(kind))
+
     def has_save(self) -> bool:
         return any(self.seed.rglob("rksys.dat")) if self.seed.is_dir() else False
 
@@ -204,7 +208,7 @@ class Suite:
             kind, play = game.build
             stage = Stage(self.work / "stages" / f"{kind}-installed", find_build(kind, play, None, Path(str(stage.build.paths["dvd_root"]))))
         if not game.command:
-            stage.prepare(game, self.seed, self.mod_settings(stage.build.kind), self.shaders(stage.build.kind))
+            stage.prepare(game, self.seed, self.mod_settings(stage.build.kind), self.best_shaders(stage.build.kind))
         base = self.folder / (f"{name}.{game.label}" if game.label else name)
         logs = (Path(f"{base}.out.txt"), Path(f"{base}.err.txt"))
         environment = {k: v for k, v in os.environ.items() if not k.upper().startswith(("MKW100_", "MKW_"))}
@@ -345,11 +349,11 @@ class Suite:
                     entry = {"case": case, "steps": steps, "weight": weight, "stages": [], "games": [], "logs": [], "started": time.monotonic()}
                     active[case["name"]] = entry
                     self.say(f"{'again' if again else 'start':12s} {case['name']}: {case['what']}")
-                    self.go_on(entry, None, again)
+                    entry["verdict"] = self.go_on(entry, None, again)
                 for name, entry in list(active.items()):
-                    if entry["games"] and not all([self.watch(g) for g in entry["games"] if g.outcome is None]):
+                    if entry["verdict"] is None and not all([self.watch(g) for g in entry["games"] if g.outcome is None]):
                         continue
-                    verdict = self.go_on(entry, [g.outcome for g in entry["games"]], again)
+                    verdict = entry["verdict"] or self.go_on(entry, [g.outcome for g in entry["games"]], again)
                     if verdict is None:
                         continue
                     for key in entry["stages"]:
@@ -580,6 +584,11 @@ def main(arguments: list[str] | None = None) -> int:
             raise SystemExit("no game found: give one with --game")
     except SystemExit as error:
         print(error, file=sys.stderr)
+        return 2
+    options.work.mkdir(parents=True, exist_ok=True)
+    lock = system.lock(options.work / "running")
+    if not lock:
+        print(f"another test suite is running in {options.work}; wait for it, or give this one a folder of its own with --work", file=sys.stderr)
         return 2
     title = "only " + ", ".join(options.only) if options.only else f"{options.round or 'quick'} round"
     folder = options.work / "runs" / time.strftime("%Y-%m-%d-%H%M%S")

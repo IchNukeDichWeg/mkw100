@@ -138,6 +138,19 @@ class SuiteTest(unittest.TestCase):
             (a,), _ = self.go({"name": "a", "mod_settings": {"0xAB": 108}}, patience="0.01")
         self.assertIn("did not write Retro Rewind's settings file", a.verdict.why)
 
+    def test_game_that_cannot_be_started(self):
+        with mock.patch.object(system, "start", side_effect=PermissionError(13, "Permission denied")):
+            (a, b), text = self.go({"name": "a"}, {"name": "b"})
+        self.assertEqual((a.verdict.status, a.again.status, b.verdict.status), (kinds.FAILED, kinds.FAILED, kinds.SKIPPED))
+        self.assertIn("could not start: Permission denied", text)
+
+    def test_one_suite_per_folder(self):
+        first = system.lock(self.root / "running")
+        self.assertTrue(first)
+        self.assertIsNone(system.lock(self.root / "running"))
+        first.close()
+        system.lock(self.root / "running").close()
+
     def test_drive_gone_repeats_nothing(self):
         with mock.patch.object(system, "drive_gone", lambda code, *needed: code == 7):
             (a, b), _ = self.go({"name": "a", "env": {"FAKE": "crash"}}, {"name": "b"})

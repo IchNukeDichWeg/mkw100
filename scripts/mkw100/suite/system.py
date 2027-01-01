@@ -73,6 +73,23 @@ def unlink_folder(path: Path) -> None:
         os.rmdir(path)
 
 
+def lock(path: Path):
+    """An open file that only one process can have like this, or None. It is free again when the process ends, however it ends."""
+    file = path.open("a")
+    try:
+        if WINDOWS:
+            import msvcrt
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return file
+    except OSError:
+        file.close()
+        return None
+
+
 def remove_folder(path: Path, unlink: bool = False) -> None:
     """Deletes a folder of the suite's own. One with links in it is refused, or with `unlink` they go first: nothing behind a link is ever deleted."""
     if not path.exists():

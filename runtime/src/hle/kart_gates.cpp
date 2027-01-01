@@ -11,6 +11,7 @@
 #include "guest_abi/wide_bytes.h"
 #include "runtime_log.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
@@ -403,6 +404,18 @@ constexpr struct { uint32_t is, end, controllers[kMaxControllers]; } kFloorKinds
     {0x80802D98, 0x104, {0xAC}},
     {0x8086BB34, 0x104, {0xAC}},                       // the roulette wheel
 };
+constexpr uint32_t kNoLists = 0x80682914;   // vtable +0xE0 of the classes that make none: a function that only returns
+// More of those classes, by vtable. Any other without lists is asked in the game's order.
+//  - Ghost Valley 2's blocks are one floor with a grid. A question looks at the blocks in the nine cells around the kart. It moves a shape
+//    to each, and the shapes keep the direction where the last two met, so there the order matters. Without a block in those cells the
+//    answer is no and nothing is kept;
+//  - the conveyor belts of Toad's Factory and the bridge of DK Mountain: an answer changes nothing but what the kart gets.
+constexpr uint32_t kBlocks = 0x808D5CE8;
+constexpr uint32_t kBlockGrid = 0xB4;  // pointers to blocks or 0, row after row
+constexpr int kBlockColumns = 122, kBlockRows = 116;
+constexpr float kBlockCell = 325.0f, kBlockLeft = -30647.498f - kBlockCell / 2, kBlockTop = -21092.5f - kBlockCell / 2;
+constexpr uint32_t kBlockSphere = 0xB0, kSphereSize = 0x58;  // pointer to the shape a question moves to the kart
+constexpr uint32_t kFree[] = {0x808D43D8, 0x808D4508, 0x808D4638, 0x808D52D8};  // BeltCurveA, BeltCrossing, BeltEasy, the bridge
 constexpr uint32_t kPlaceSize = 0x68;       // of a controller: its matrices and scale; its lists' KCLController* is at +0
 constexpr uint32_t kControllerSize = 0x74;  // with the way it moves in this frame
 constexpr uint32_t kListsSize = 0x2A4;      // KCLController
@@ -414,6 +427,7 @@ struct Floor {
     uint32_t address = 0;
     uint32_t end = 0;        // kFloorKinds
     int count = 0;           // of controllers
+    uint32_t vtable = 0;
     uint32_t controllers[kMaxControllers] = {}, lists[kMaxControllers] = {};
     bool placed = false, scaled = false;  // a question of this loop has worked it out, or would find it as it is
     std::vector<uint32_t> karts;          // those that made lists, in no order, and their lists. Entry 0: none, before the loop
@@ -466,6 +480,7 @@ void TakeFloor(Floor& f) {
     if constexpr (!AccessTrace::kEnabled) return;
     std::pair<uint32_t, uint32_t> memory[1 + 2 * kMaxControllers] = {{f.address, f.end}};
     int count = 1;
+    if (f.vtable == kBlocks) memory[count++] = {Memory::Read32(f.address + kBlockSphere), kSphereSize};
     for (int i = 0; i < f.count; ++i) {
         memory[count++] = {f.controllers[i], kControllerSize};
         memory[count++] = {f.lists[i], kListsSize};
@@ -477,9 +492,29 @@ void LeaveFloor() {
     if constexpr (AccessTrace::kEnabled) AccessTrace::KartHolds(nullptr, 0);
 }
 
+thread_local uint32_t t_askedAt = 0;  // the running question: pointer to where the kart is
+
+bool BlockAround(uint32_t floor, uint32_t position) {
+    const float x = Memory::ReadFloat32(position) - kBlockLeft, z = Memory::ReadFloat32(position + 8) - kBlockTop;
+    // The game's three by three cells, cut towards 0 as there, and a unit more: its rounding does not have to be repeated here.
+    const auto cell = [](float at) { return int(std::clamp(at, -4.0f * kBlockCell, 130.0f * kBlockCell) / kBlockCell); };
+    for (int row = std::max(cell(z - 1.0f) - 1, 0); row <= std::min(cell(z + 1.0f) + 1, kBlockRows - 1); ++row) {
+        for (int column = std::max(cell(x - 1.0f) - 1, 0); column <= std::min(cell(x + 1.0f) + 1, kBlockColumns - 1); ++column) {
+            if (Memory::Read32(floor + kBlockGrid + 4 * (row * kBlockColumns + column)) != 0) return true;
+        }
+    }
+    return false;
+}
+
 // The running kart is about to ask `f`. A kart that made no lists of it in this loop finds those of the last kart that did: only that
 // one has to wait for all karts before it.
 void AskFloor(Floor& f) {
+    if (f.vtable == kBlocks && t_askedAt != 0) {
+        if (BlockAround(f.address, t_askedAt)) KartWorkers::WaitForEarlier();
+        TakeFloor(f);
+        return;
+    }
+    if (std::ranges::count(kFree, f.vtable) != 0) return;
     if (f.count == 0) { KartWorkers::WaitForEarlier(); return; }  // of a class not above: in the game's order, as before
     TakeFloor(f);
     const uint32_t kart = KartWorkers::CurrentKart();
@@ -509,7 +544,7 @@ thread_local int t_floorQuestions = 0;
 thread_local bool t_listsFloors = false;
 
 struct FloorQuestion {
-    explicit FloorQuestion(const CpuContext* ctx, bool knownFirst) {
+    explicit FloorQuestion(const CpuContext* ctx, bool knownFirst) : outer(std::exchange(t_askedAt, ctx->gpr[4])) {
         ++t_floorQuestions;
         if (!knownFirst || KartWorkers::CurrentThread() < 0 || Memory::Read16(ctx->gpr[3] + 4) == 0 || ctx->gpr[7] == 0) return;
         const uint32_t known = Memory::Read32(ctx->gpr[7] + 0x58);
@@ -518,7 +553,9 @@ struct FloorQuestion {
         if (Floor* f = FindFloor(floor)) AskFloor(*f);
         else if (floor != 0) KartWorkers::WaitForEarlier();
     }
+    const uint32_t outer;
     ~FloorQuestion() {
+        t_askedAt = outer;
         if (--t_floorQuestions == 0) LeaveFloor();
     }
 };
@@ -570,7 +607,7 @@ void KartGates_BeginFloors(CpuContext* ctx, uint32_t karts) {
         f.count = 0;
         f.karts.assign(1, 0);
         f.inside = f.last = 0;
-        const uint32_t vtable = Memory::Read32(f.address), makes = Memory::Read32(vtable + 0xE0);
+        const uint32_t vtable = f.vtable = Memory::Read32(f.address), makes = Memory::Read32(vtable + 0xE0);
         for (const auto& kind : kFloorKinds) {
             if (kind.is != vtable && kind.is != makes) continue;
             f.end = kind.end;
@@ -640,6 +677,8 @@ REGISTER_NATIVE_WRAPPER_AS(0x8081B7CC, KartGate_ListFloors_8081b7cc, "KartGate_L
 // looks for floors.
 void KartGates_FoundFloor(uint32_t address) {
     if (KartWorkers::CurrentThread() < 0) return;
+    // A floor without lists (Ghost Valley 2's blocks, the belts of Toad's Factory): what it is called for is empty.
+    if (t_listsFloors && Memory::Read32(Memory::Read32(address) + 0xE0) == kNoLists) return;
     Floor* const f = FindFloor(address);
     if (f == nullptr) { KartWorkers::WaitForEarlier(); return; }  // not one of the manager's
     if (t_listsFloors) ListFloor(*f);

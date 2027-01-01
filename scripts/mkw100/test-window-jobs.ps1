@@ -78,7 +78,7 @@ Part 'calls and the state of a new folder' {
     Check (!$state.wiicompiled.found -and $null -eq $state.wiicompiled.path -and $state.wiicompiled.problem -and !$state.disc.ok) 'state: no WiiCompiled'
     Check (!$state.tools.git.ok -and !$state.tools.dotnet.ok -and !$state.tools.python.ok -and !$state.tools.winget.ok) 'state: no programs'
     Check (($state.editions | ForEach-Object { $_.id }) -join ' ' -eq 'base rr if rrif ss8 gecko' -and @($state.editions | Where-Object { $_.installed -or $_.current -or $_.first_start }).Count -eq 0) 'state: six versions, none installed'
-    Check ($state.disk.need_gb -eq 5 -and $state.disk.free_gb -gt 0 -and $state.saved_races -eq 0 -and !$state.game_running -and @($state.previous).Count -eq 0 -and $state.install_minutes -gt 0) 'state: the rest'
+    Check ($state.disk.need_gb -eq 3 -and $state.disk.free_gb -gt 0 -and $state.saved_races -eq 0 -and !$state.game_running -and @($state.previous).Count -eq 0 -and $state.install_minutes -gt 0) 'state: the rest'
     Check (@(Get-ChildItem -LiteralPath $Home1 -Force | Where-Object { $_.Name -in 'build-logs', 'install-options.json', 'play' }).Count -eq 0) 'state changes nothing'
     $ran = Invoke-Job $Home1 'report' $null @($NoTools)
     Check ($ran.code -eq 0 -and (Get-Event $ran 'state').text -match 'Installed: nothing yet') 'report before anything is installed' (Show-Ran $ran)
@@ -138,7 +138,7 @@ Part 'install' {
     # What a build that was stopped has filled is not asked for again.
     $big = Join-Path $Home1 'native-build-win\a b\x.obj'
     Put $big ''; $file = [IO.File]::OpenWrite($big); $file.SetLength(400MB); $file.Close()
-    Check ((Get-Event (Invoke-Job $Home1 'state') 'state').disk.need_gb -eq 4.6) 'state: less room is needed after a stopped build'
+    Check ((Get-Event (Invoke-Job $Home1 'state') 'state').disk.need_gb -eq 2.6) 'state: less room is needed after a stopped build'
     [IO.Directory]::Delete((Join-Path $Home1 'native-build-win'), $true)
 
     Put (Join-Path $Home1 'play\UserData\SaveStates\race.mkwstate') 'race'
@@ -444,6 +444,13 @@ Part 'every stop of the scripts is known' {
             }
             $blocked = Get-Problem '07_compile failed with exit 1' @('a', 'error: An Application Control policy has blocked this file. (4551)')
             if ($blocked.id -ne 'blocked') { "WRONG 4551: $($blocked.id)" }
+            # Seconds and files built of the first real installation, 527 s for 1,092 files: the time left that would be said.
+            foreach ($one in @(@(46, 0.24), @(137, 0.67), @(228, 0.77), @(328, 0.84), @(422, 0.9), @(513, 0.97))) {
+                $share = Get-TimeShare $one[1] 1092
+                $off = (1 - $share) * $one[0] / $share - (527 - $one[0])
+                if ([Math]::Abs($off) -gt 75) { "WRONG time left after $($one[0]) s: $([int]$off) s off" }
+            }
+            if ((Get-TimeShare 0 1092) -ne 0 -or (Get-TimeShare 1 1092) -ne 1 -or (Get-TimeShare 0.5 300) -ne 0.5) { 'WRONG time shares' }
             'LOOKED'
         }.ToString())
     $said = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $functions -Job install 2>&1 | Out-String

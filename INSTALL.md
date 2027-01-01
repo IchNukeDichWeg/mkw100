@@ -6,9 +6,9 @@ On a Mac, go to [Installing on a Mac](#installing-on-a-mac).
 
 ## What you need
 
-- About **5 GB** of free disk space.
+- About **3 GB** of free disk space.
 - An internet connection for the first build.
-- Time: the first build takes a long while. Later updates are much faster.
+- Time: the first build takes about 12 minutes on a laptop with 16 threads, and longer on a slower PC.
 
 ## Step 1: Check your WiiCompiled folder
 

@@ -112,14 +112,15 @@ function Resolve-SplitScreen8Release([string]$Path) {
 
 # --- what the PC needs; each of these gives a sentence, or '' when all is well ---
 
-# A first build fills about 5 GB; a later one replaces most of its own files. What a stopped one has filled is there already.
+# A first build with Retro Rewind fills 1.5 GB (measured), and each further mod some more; a later one replaces most of its
+# own files. What a stopped one has filled is there already.
 function Get-NeededSpace([string]$Repo) {
     $build = Join-Path $Repo 'native-build-win'
     if (Test-Path -LiteralPath (Join-Path $build 'WiiCompiled.exe')) { return 2 }
-    if (!(Test-Path -LiteralPath $build)) { return 5 }
+    if (!(Test-Path -LiteralPath $build)) { return 3 }
     $there = 0.0
     foreach ($file in @(Get-ChildItem -LiteralPath $build -Recurse -File -Force -ErrorAction SilentlyContinue)) { $there += $file.Length }
-    return [Math]::Max(2.0, [Math]::Round(5 - $there / 1GB, 1))
+    return [Math]::Max(2.0, [Math]::Round(3 - $there / 1GB, 1))
 }
 # Free space in GB where $Folder is, or $null where Windows doesn't say (a network folder).
 function Get-FreeSpace([string]$Folder) {

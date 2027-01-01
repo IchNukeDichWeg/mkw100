@@ -617,7 +617,7 @@ function Get-State {
         cpu_ok = !(Get-CpuProblem); smart_app_control = [bool](Test-SmartAppControl)
         editions = @($list); saved_races = @(Get-SavedRaces (Get-StagePath 'base')).Count
         game_running = Test-GameRunning @($Editions | ForEach-Object { $_.id })
-        previous = @($previous); install_minutes = $(if ([Environment]::ProcessorCount -lt 8) { 40 } else { 20 })
+        previous = @($previous); install_minutes = $(if ([Environment]::ProcessorCount -lt 8) { 40 } elseif ([Environment]::ProcessorCount -lt 16) { 20 } else { 12 })
     }
 }
 
@@ -671,17 +671,29 @@ function Get-BuildSteps([string[]]$Runs) {
     @{ id = 'copy'; title = 'Copy to the play folder' }
     foreach ($id in @($Runs | Select-Object -Skip 1)) { @{ id = "build-$id"; title = "Build $((Get-Edition $id).title)" } }
 }
-# The long steps of Build-MKW100.ps1: where the bar is when one begins (the shares of WiiCompiled's own installer), the
-# step of the window it belongs to, and the text.
+# The long steps of Build-MKW100.ps1: where the bar is when one begins (by the time each took in a first installation with
+# Retro Rewind on a laptop with 16 threads, 706 s, 01.01.2027), the step of the window it belongs to, and the text.
 $BuildSteps = @{
-    '01_translator' = @(0.02, 'translate', 'Preparing the translator'); '01b_translator_hostcheck' = @(0.06, 'translate', 'Preparing the translator')
-    '02a_translate_first' = @(0.07, 'translate', 'Translating the game'); '03a_manifest_first' = @(0.07, 'translate', 'Translating the game')
-    '02_translate' = @(0.08, 'translate', 'Translating the game'); '03_manifest' = @(0.34, 'translate', 'Translating the game')
-    '03b_translate_mod' = @(0.38, 'translate', 'Translating {0}'); '04_data_init' = @(0.44, 'translate', 'Preparing the game data')
-    '05_shards' = @(0.48, 'prepare', 'Preparing the build'); '06_configure' = @(0.52, 'prepare', 'Preparing the build')
-    '07_compile' = @(0.58, 'build', 'Building {1}')
+    '01_translator' = @(0.01, 'translate', 'Preparing the translator'); '01b_translator_hostcheck' = @(0.03, 'translate', 'Preparing the translator')
+    '02a_translate_first' = @(0.03, 'translate', 'Translating the game'); '03a_manifest_first' = @(0.03, 'translate', 'Translating the game')
+    '02_translate' = @(0.03, 'translate', 'Translating the game'); '03_manifest' = @(0.08, 'translate', 'Translating the game')
+    '03b_translate_mod' = @(0.08, 'translate', 'Translating {0}'); '04_data_init' = @(0.11, 'translate', 'Preparing the game data')
+    '05_shards' = @(0.11, 'prepare', 'Preparing the build'); '06_configure' = @(0.13, 'prepare', 'Preparing the build')
+    '07_compile' = @(0.25, 'build', 'Building {1}')
 }
-$CompileFrom = 0.58; $CompileTo = 0.97
+$CompileFrom = 0.25; $CompileTo = 0.99
+# The small files of the libraries come first and the large ones of the game last: half of the files take a sixth of the
+# time. Files built -> time gone, from four whole builds. A build of only what has changed has no such order.
+$BuildCurve = @(@(0.0, 0.0), @(0.25, 0.09), @(0.5, 0.16), @(0.7, 0.28), @(0.75, 0.37), @(0.8, 0.5), @(0.85, 0.68), @(0.9, 0.77), @(0.95, 0.91), @(1.0, 1.0))
+$WholeBuild = 800
+function Get-TimeShare([double]$Part, [int]$Total) {
+    if ($Total -lt $WholeBuild) { return $Part }
+    for ($i = 1; $i -lt $BuildCurve.Count; ++$i) {
+        $x0, $y0 = $BuildCurve[$i - 1]; $x1, $y1 = $BuildCurve[$i]
+        if ($Part -le $x1) { return $y0 + ($y1 - $y0) * ($Part - $x0) / ($x1 - $x0) }
+    }
+    return 1.0
+}
 
 # Ninja's counter "[1140/1840] Building CXX object ...": the lines are only in the step's own file until the step is over.
 function Read-Counter($Run) {
@@ -708,14 +720,14 @@ function Read-Counter($Run) {
 function Show-Compile($Run) {
     Read-Counter $Run
     if ($Run.total -eq 0) { return }
-    $part = $Run.done / $Run.total
+    $part = Get-TimeShare ($Run.done / $Run.total) $Run.total
     $left = $null
     $seconds = $Run.compile.Elapsed.TotalSeconds
     if ($Run.start -lt 0 -or $Run.start -gt $Run.done) { $Run.start = $Run.done; $Run.startAt = $seconds }
     $built = $Run.done - $Run.start; $took = $seconds - $Run.startAt
-    # A speed from the first few files says little.
-    if ($took -ge 15 -and $built -ge [Math]::Min(20, 0.02 * $Run.total)) {
-        $left = ($Run.total - $Run.done) * $took / $built + 10
+    # A speed from the first few files says little, least of all in a whole build.
+    if ($took -ge $(if ($Run.total -lt $WholeBuild) { 15 } else { 45 }) -and $built -ge [Math]::Min(20, 0.02 * $Run.total)) {
+        $left = (1 - $part) * $took / ($part - (Get-TimeShare ($Run.start / $Run.total) $Run.total)) + 10
         # Each further version translates and builds again, but not the libraries.
         $left += $Run.later * $LaterShare * ($Run.all.Elapsed.TotalSeconds + $left)
     }

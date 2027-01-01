@@ -152,6 +152,7 @@ class Running:
     started: float
     outcome: Outcome | None = None
     read: list[int] = field(default_factory=lambda: [0, 0])
+    next_picture: float = 0
 
 
 @dataclass
@@ -198,12 +199,17 @@ class Suite:
         return [self.work, build.program, Path(str(build.paths["dvd_root"]))]
 
     def launch(self, name: str, game: Game, stage: Stage) -> Running:
-        stage.prepare(game, self.seed, self.mod_settings(stage.build.kind), self.shaders(stage.build.kind))
+        if game.build:
+            kind, play = game.build
+            stage = Stage(self.work / "stages" / f"{kind}-installed", find_build(kind, play, None, Path(str(stage.build.paths["dvd_root"]))))
+        if not game.command:
+            stage.prepare(game, self.seed, self.mod_settings(stage.build.kind), self.shaders(stage.build.kind))
         base = self.folder / (f"{name}.{game.label}" if game.label else name)
         logs = (Path(f"{base}.out.txt"), Path(f"{base}.err.txt"))
         environment = {k: v for k, v in os.environ.items() if not k.upper().startswith(("MKW100_", "MKW_"))}
         environment.update({"WIICOMPILED_NO_FATAL_POPUP": "1", **self.options.environment, **game.environment})
-        process = system.start([str(stage.program), *game.arguments], stage.folder, environment, *logs)
+        command, folder = (game.command, self.work) if game.command else ([str(stage.program), *game.arguments], stage.folder)
+        process = system.start(command, folder, environment, *logs)
         self.processes[process.pid] = process
         return Running(game, stage, process, logs, time.monotonic())
 
@@ -223,6 +229,9 @@ class Suite:
         """True once the game has ended, by itself or because it had to."""
         code = running.process.poll()
         seconds = time.monotonic() - running.started
+        if code is None and (wish := running.game.pictures) and max(wish["from"], running.next_picture) <= seconds <= wish["to"]:
+            system.picture(running.process.pid, Path(str(running.logs[0]).replace(".out.txt", f".{int(seconds):03d}.png")))
+            running.next_picture = seconds + wish["every"]
         reached = bool(running.game.until) and self.reached(running)
         late = code is None and not reached and seconds > running.game.minutes * 60 * self.options.patience
         if code is None and not reached and not late:
@@ -233,7 +242,7 @@ class Suite:
         text = "\n".join(log.read_text(encoding="utf-8", errors="replace") for log in running.logs)
         gone = system.drive_gone(code, *self.needed(running.stage.build))
         running.outcome = Outcome(code, seconds, text, late, reached, gone, system.ending(code), running.logs)
-        if not gone:
+        if not gone and not running.game.command:
             self.keep(running)
         return True
 
@@ -265,15 +274,30 @@ class Suite:
         if "known_fault" in case:
             if verdict.status == FAILED and not verdict.gone:
                 return Verdict(KNOWN, f"{case['known_fault']} ({verdict.why})", verdict.values)
+            if case.get("seen_by_eyes"):
+                return Verdict(KNOWN, f"{case['known_fault']} (the log cannot show it: look at the game)", verdict.values)
             if verdict.status == PASSED:
                 verdict.why = "marked as a known fault, but it is gone: take known_fault out of cases.json"
-        if verdict.status == PASSED and "look" in case:
-            return Verdict(LOOK, case["look"], verdict.values)
+        if verdict.status in (PASSED, NEW) and "look" in case:
+            pictures = sorted(p.name for p in self.folder.glob(f"{case['name']}.*.png"))
+            return Verdict(LOOK, f"{case['look']} Pictures: {', '.join(pictures)}", verdict.values) if pictures else Verdict(FAILED, "no picture was taken")
         return verdict
 
     def why_skipped(self, case: dict) -> str:
         if case["game"] not in self.builds:
             return f"no build of {TITLES[case['game']]} given (--{case['game'].replace('base', 'game')})"
+        if case["kind"] == "install":
+            if not self.options.install_root or not self.options.item_fever_pack:
+                return "takes a quarter of an hour and needs --install-root and --if-pack"
+            folder = self.work / "install"
+            command = system.install_command(folder, self.options.install_root, self.options.item_fever_pack)
+            if not command:
+                return "not written for this system yet"
+            case["given"] = {"repo": REPO, "folder": folder, "command": command}
+        if "pictures" in case and not self.options.pictures:
+            return "needs a window on the screen and your eyes: --pictures"
+        if "pictures" in case and not system.CAN_TAKE_PICTURES:
+            return "pictures of the game are not written for this system yet"
         if (need := case.get("memory_gb", 0)) > (have := system.memory_gb()) > 0:
             return f"needs {need} GB of memory, this computer has {have:.0f}"
         return ""
@@ -308,6 +332,8 @@ class Suite:
                         break
                     self.wait_for_others()
                     waiting.pop(0)
+                    if case["kind"] == "install":
+                        system.remove_folder(case["given"]["folder"], unlink=True)
                     need_settings = "mod_settings" in case and not self.mod_settings(case["game"]).exists()
                     steps = kinds.steps(case, not self.has_save(), need_settings)
                     entry = {"case": case, "steps": steps, "weight": weight, "stages": [], "games": [], "logs": [], "started": time.monotonic()}
@@ -498,6 +524,9 @@ def options_of(arguments: list[str]) -> argparse.Namespace:
     parser.add_argument("--jobs", type=int, help="games side by side (default: 2, with less than 12 GB of memory 1)")
     parser.add_argument("--patience", type=float, default=1.0, help="makes every time limit so many times longer, for a slow computer")
     parser.add_argument("--work", type=Path, default=REPO / "build-tests", help="the suite's own folder")
+    parser.add_argument("--install-root", type=Path, help="the WiiCompiled folder, for the case that installs everything anew")
+    parser.add_argument("--if-pack", type=Path, dest="item_fever_pack", help="the unzipped Item Fever download, for the same case")
+    parser.add_argument("--pictures", action="store_true", help="also the cases that open the game's window and take pictures for you to look at")
     parser.add_argument("--set", nargs="+", default=[], metavar="NAME=VALUE", dest="variables", help="test switches for every game, e.g. MKW100_TEST_KART_THREADS=1")
     parser.add_argument("--save-values", action="store_true", help="write new values into values.json for this system")
     options = parser.parse_args(arguments)

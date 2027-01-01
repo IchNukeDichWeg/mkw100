@@ -9,6 +9,7 @@ import os
 import platform
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -72,15 +73,31 @@ def unlink_folder(path: Path) -> None:
         os.rmdir(path)
 
 
-def remove_folder(path: Path) -> None:
-    """Deletes a folder of the suite's own. Refuses one with links in it, so that nothing behind a link can go."""
+def remove_folder(path: Path, unlink: bool = False) -> None:
+    """Deletes a folder of the suite's own. One with links in it is refused, or with `unlink` they go first: nothing behind a link is ever deleted."""
     if not path.exists():
         return
     for folder, folders, _ in os.walk(path):
-        for name in folders:
-            if is_link(Path(folder) / name):
-                raise OSError(f"{Path(folder) / name} is a link: not deleting {path}")
-    shutil.rmtree(path)
+        for name in list(folders):
+            link = Path(folder) / name
+            if is_link(link):
+                if not unlink:
+                    raise OSError(f"{link} is a link: not deleting {path}")
+                unlink_folder(link)
+                folders.remove(name)
+
+    def writable(function, name, _):  # git's files are read-only on Windows
+        os.chmod(name, stat.S_IWRITE | stat.S_IREAD)
+        function(name)
+    shutil.rmtree(path, **({"onexc": writable} if sys.version_info >= (3, 12) else {"onerror": writable}))
+
+
+def install_command(checkout: Path, install_root: Path, item_fever: Path) -> list[str] | None:
+    """What a player runs to get Retro Rewind with Item Fever's items from a new checkout. None: not written for this system."""
+    if not WINDOWS:
+        return None
+    return ["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(checkout / "Install-MKW100.ps1"), "-InstallRoot", str(install_root),
+            "-RetroRewind", "auto", "-ItemFeverItems", str(item_fever), "-Jobs", str(max(4, min(16, (os.cpu_count() or 4) * 5 // 8)))]
 
 
 def start(command: list[str], folder: Path, environment: dict[str, str], out: Path, err: Path) -> subprocess.Popen:
@@ -125,6 +142,64 @@ def ending(code: int | None) -> str:
         except ValueError:
             return f"signal {-code}"
     return f"exit code {code}"
+
+
+CAN_TAKE_PICTURES = WINDOWS
+
+
+def picture(process_id: int, path: Path) -> bool:
+    """Saves what a game's window shows as a PNG: only that window, also when another one covers it. Windows only so far."""
+    if not CAN_TAKE_PICTURES:
+        return False
+    import struct
+    import zlib
+    from ctypes import wintypes
+    user, gdi = ctypes.windll.user32, ctypes.windll.gdi32
+    for function, result, arguments in ((user.GetDC, wintypes.HDC, [wintypes.HWND]), (gdi.CreateCompatibleDC, wintypes.HDC, [wintypes.HDC]),
+                                        (gdi.CreateCompatibleBitmap, wintypes.HBITMAP, [wintypes.HDC, ctypes.c_int, ctypes.c_int]),
+                                        (gdi.SelectObject, wintypes.HGDIOBJ, [wintypes.HDC, wintypes.HGDIOBJ]), (gdi.DeleteObject, wintypes.BOOL, [wintypes.HGDIOBJ]),
+                                        (gdi.DeleteDC, wintypes.BOOL, [wintypes.HDC]), (user.ReleaseDC, ctypes.c_int, [wintypes.HWND, wintypes.HDC]),
+                                        (user.PrintWindow, wintypes.BOOL, [wintypes.HWND, wintypes.HDC, wintypes.UINT]),
+                                        (gdi.GetDIBits, ctypes.c_int, [wintypes.HDC, wintypes.HBITMAP, wintypes.UINT, wintypes.UINT, ctypes.c_void_p, ctypes.c_void_p, wintypes.UINT])):
+        function.restype, function.argtypes = result, arguments
+    user.SetProcessDPIAware()
+    found: list[int] = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def see(window, _):
+        owner = wintypes.DWORD()
+        user.GetWindowThreadProcessId(window, ctypes.byref(owner))
+        if owner.value == process_id and user.IsWindowVisible(window):
+            found.append(window)
+        return True
+    user.EnumWindows(see, 0)
+    size, best = wintypes.RECT(), (0, 0, 0)
+    for window in found:
+        user.GetClientRect(window, ctypes.byref(size))
+        best = max(best, (size.right * size.bottom, window, size.right | size.bottom << 16))
+    area, window, packed = best
+    width, height = packed & 0xFFFF, packed >> 16
+    if not area:
+        return False
+    screen = user.GetDC(None)
+    memory, bitmap = gdi.CreateCompatibleDC(screen), gdi.CreateCompatibleBitmap(screen, width, height)
+    old = gdi.SelectObject(memory, bitmap)
+    done = user.PrintWindow(window, memory, 3)  # only the inside of the window, drawn by the graphics card too
+    gdi.SelectObject(memory, old)
+    head = ctypes.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, width, -height, 1, 32, 0, 0, 0, 0, 0, 0), 64)
+    dots = ctypes.create_string_buffer(width * height * 4)
+    done = gdi.GetDIBits(memory, bitmap, 0, height, dots, head, 0) and done
+    gdi.DeleteObject(bitmap), gdi.DeleteDC(memory), user.ReleaseDC(None, screen)
+    if not done:
+        return False
+    colours = bytearray(width * height * 3)
+    colours[0::3], colours[1::3], colours[2::3] = dots.raw[2:-1:4], dots.raw[1:-1:4], dots.raw[0:-1:4]
+    lines = b"".join(b"\0" + colours[y * width * 3:(y + 1) * width * 3] for y in range(height))
+
+    def part(name: bytes, content: bytes) -> bytes:
+        return struct.pack(">I", len(content)) + name + content + struct.pack(">I", zlib.crc32(name + content))
+    path.write_bytes(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(lines, 6)) + part(b"IEND", b""))
+    return True
 
 
 def running_games(own: set[int]) -> list[str]:

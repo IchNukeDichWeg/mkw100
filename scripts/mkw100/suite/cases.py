@@ -34,6 +34,9 @@ class Game:
     cold: bool = False       # without the shader cache
     mod_settings: dict[int, int] | None = None  # bytes in Retro Rewind's settings file
     minutes: float = 15
+    pictures: dict | None = None  # with a window; pictures of it from second "from" to second "to", one every "every" seconds
+    command: list[str] | None = None  # no game: another program, run in the work folder
+    build: tuple[str, Path] | None = None  # which game and its play folder, when it is none of those given
     until: str = ""          # stopped, all right, as soon as this is in its log
 
 
@@ -88,7 +91,8 @@ def environment_of(case: dict) -> dict[str, str]:
 
 def game_of(case: dict, **more) -> Game:
     modded = {int(k, 0): v for k, v in case["mod_settings"].items()} if "mod_settings" in case else None
-    return Game(race_arguments(case), environment_of(case), settings_of(case), minutes=case.get("minutes", 15), mod_settings=modded, **more)
+    arguments = [a for a in race_arguments(case) if a != "--headless" or "pictures" not in case]
+    return Game(arguments, environment_of(case), settings_of(case), minutes=case.get("minutes", 15), mod_settings=modded, pictures=case.get("pictures"), **more)
 
 
 def bad_line(text: str, allowed: list[str]) -> str:
@@ -237,7 +241,7 @@ def online(case: dict) -> Steps:
 def menus(case: dict) -> Steps:
     """The game starts in its menus and goes through them by itself: a Grand Prix, its races, results and what comes after."""
     game = game_of(case)
-    game.arguments = ["--headless", "--boot-menu"] + case.get("args", [])
+    game.arguments = ([] if "pictures" in case else ["--headless", "--boot-menu"]) + case.get("args", [])
     game.environment.setdefault("MKW100_TEST_MENU_AUTO", "1")
     game.until = case.get("until", "")
     (outcome,) = yield [game]
@@ -247,7 +251,23 @@ def menus(case: dict) -> Steps:
     return Verdict(FAILED if why else PASSED, why, race_values(case, outcome.text))
 
 
-KINDS = {"race": race, "first-start": first_start, "save-disk": save_disk, "online": online, "menus": menus}
+def install(case: dict) -> Steps:
+    """What a new player does: a fresh checkout, the installer, and a race with what it built. Takes the last commit, not changes that are not committed."""
+    given = case["given"]
+    folder, play = given["folder"], given["folder"] / "play-rr-if"
+    for label, command in (("clone", ["git", "clone", "--quiet", "--no-hardlinks", "--recurse-submodules", str(given["repo"]), str(folder)]), ("install", given["command"])):
+        (outcome,) = yield [Game([], command=command, label=label, minutes=90)]
+        if outcome.gone:
+            return Verdict(FAILED, "drive gone: " + outcome.ending, gone=True)
+        if outcome.code != 0 or outcome.timed_out:
+            return Verdict(FAILED, f"{label}: {outcome.ending}")
+    if not play.is_dir():
+        return Verdict(FAILED, "the installer ended without an error, but there is no play-rr-if")
+    (outcome,) = yield [game_of(case, label="race", build=("rr-if", play))]
+    return judge_race(case, outcome)
+
+
+KINDS = {"install": install, "race": race, "first-start": first_start, "save-disk": save_disk, "online": online, "menus": menus}
 
 
 def steps(case: dict, need_save: bool, need_mod_settings: bool) -> Steps:

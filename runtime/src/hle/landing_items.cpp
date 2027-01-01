@@ -20,8 +20,10 @@
 // The Thunder Cloud is no item that can lie anywhere: its object belongs to a racer from the start (Item::ObjKumo), and nobody holds one
 // that could drop. Item rain lets one come down on a racer with the game's own spawn, which begins 600 units above the kart.
 //
-// The limits of each kind stay, with two more of each of these: there is only one lightning in the game, and while it lies on the road no
-// item box could give one. For the same reason they are gone after 20 seconds. The game itself takes away the oldest of a kind that
+// The limits of each kind stay, with two more of each of these (kLandingExtra), or item rain could let none fall while somebody holds the
+// game's only lightning. The item boxes don't count with them (RollOdds in item_limits.cpp). Until 01.01.2027 they did: when the 30 seconds
+// after a lightning were over, three computer racers got one each and used them one after the other (the user saw it). So while one lies on
+// the road the boxes give none, and for that they are gone after 20 seconds. The game itself takes away the oldest of a kind that
 // has lain for 300 steps (0x8079FE30) when all there may be of it are out, or too many items in all (ItemLimits_ItemsOut).
 
 #include "hle/landing_items.h"
@@ -204,6 +206,7 @@ std::string LandingCounts(const std::array<uint32_t, 15>& counts) {
 } // namespace
 
 bool LandingItems::On() { return g_landingOn; }
+uint32_t LandingItems::Extra() { return g_landingOn ? kLandingExtra : 0; }
 
 // Retro Rewind and Item Fever have their own way with items on the road.
 static bool LandingWanted(uint32_t racers) {

@@ -48,6 +48,9 @@ constexpr uint32_t kDisplayWarningUpdate = 0x807F22BC; // CtrlRaceItemBalloon::O
 
 // CtrlRaceItemWindow: the item in the window (0x14: none). OnUpdate asks for its racer once, returning to:
 constexpr uint32_t kDisplayWindowItem = 0x198, kDisplayNoItem = 0x14, kDisplayWindowAsks = 0x807EEFA4;
+// ... and the pane that the item and its frame hang on ("item_next_null"): three floats each for its place (+0x2C) and its angles (+0x38).
+constexpr uint32_t kDisplayWindowPanel = 0x1B4, kDisplayPanePlace = 0x2C, kDisplayPaneTurn = 0x38;
+constexpr uint32_t kDisplayItemManager = 0x809C3618, kDisplayItemPlayerBytes = 0x248, kDisplayItemSpins = 0x58;  // Item::Player: not 0 while the slot spins
 // CtrlRaceTime: 3 while a lap's time flashes (its frames at +0x1BC, over at 180), and the lap it last showed. Its first question returns to:
 constexpr uint32_t kDisplayClockState = 0x1B8, kDisplayClockFrames = 0x1BC, kDisplayClockLap = 0x1C0, kDisplayClockAsks = 0x807F7EDC;
 constexpr uint32_t kDisplayLapFlashes = 3, kDisplayFlashOver = 180;
@@ -114,6 +117,22 @@ uint32_t DisplayMaterial(CpuContext* ctx, uint32_t marker) {  // of the marker's
     return DisplayRam(material) ? material : 0;
 }
 
+// The item window is a drum: while the slot spins OnUpdate turns this pane from 90 degrees to upright, again and again. A hit ends the spin
+// where it is (Item::Player::LoseItemFromDmg), and nothing but the next spin turns the pane again. In the game no item comes without one. Here a
+// Golden Mushroom or blue shell from the road does (landing_items.cpp), and its picture stayed flat for as long as it was held.
+void DisplayPanelUpright(uint32_t control, uint32_t racer) {
+    const uint32_t manager = Memory::Read32(kDisplayItemManager), players = DisplayRam(manager) ? Memory::Read32(manager + 0x14) : 0;
+    const uint32_t panel = Memory::Read32(control + kDisplayWindowPanel);
+    if (!DisplayRam(players) || !DisplayRam(panel) || Memory::Read32(players + racer * kDisplayItemPlayerBytes + kDisplayItemSpins) != 0) return;
+    const float turn = Memory::ReadFloat32(panel + kDisplayPaneTurn);
+    if (turn == 0.0f) return;
+    if (turn > 30.0f || turn < -30.0f) RT_LOGF("race-display", "the item window stood at %.0f degrees after a spin that was cut off: upright again\n", turn);
+    for (uint32_t i = 0; i < 3; ++i) {
+        Memory::WriteFloat32(panel + kDisplayPanePlace + 4 * i, 0.0f);
+        Memory::WriteFloat32(panel + kDisplayPaneTurn + 4 * i, 0.0f);
+    }
+}
+
 } // namespace
 
 // u8 CtrlRaceBase::GetPlayerId(this)
@@ -121,8 +140,10 @@ extern "C" void RaceDisplay_PlayerId_807ec7f8(CpuContext* ctx) {
     const uint32_t control = ctx->gpr[3], asks = ctx->lr;
     const int shown = Memory::Read8(control + kDisplayHudSlot) == 0 ? TvCamera::Shown() : -1;
     if (shown >= 0) ctx->gpr[3] = uint32_t(shown); else MKW_GUEST_NEXT(807EC7F8)(ctx);
+    if (asks != kDisplayWindowAsks) return;
     // Another racer's item: drawn afresh, also when it is the same one (the last racer's roulette may have been in the window).
-    if (asks == kDisplayWindowAsks && DisplayChanged(g_displayWindow, control, ctx->gpr[3])) Memory::Write32(control + kDisplayWindowItem, kDisplayNoItem);
+    if (DisplayChanged(g_displayWindow, control, ctx->gpr[3])) Memory::Write32(control + kDisplayWindowItem, kDisplayNoItem);
+    DisplayPanelUpright(control, ctx->gpr[3]);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807EC7F8, RaceDisplay_PlayerId_807ec7f8, "RaceDisplay_PlayerId_807ec7f8");
 

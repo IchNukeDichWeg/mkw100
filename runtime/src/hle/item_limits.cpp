@@ -24,6 +24,8 @@
 // Offline the human racers pull these four at the game's own rate again (28.12.2026: past 12 racers the player
 // almost never got one): no redone roll, timers of their own that only the start and human racers set, and a
 // place more of each item per human racer that the computer racers leave free. Computer racers are as before.
+//
+// The places for dropped ones (LandingItems::Extra) are no boxes' either: one lightning at a time, as in the game.
 
 #include "kart_workers.h"
 #include "abi_bridge.h"
@@ -134,33 +136,35 @@ uint32_t ItemHolderLimit(uint32_t object) {
     return Memory::Read32(kItemManagerGlobal) + kItemHolders + object * kItemHolderStride + kItemHolderLimit;
 }
 
-// For the time of one racer's roll: a human racer's sees the human racers' timers, a computer racer's limits without the human
-// racers' places.
+// For the time of one racer's roll: the limits are without the places for items on the road, and for a computer racer without the human
+// racers' places. A human racer's roll sees the human racers' timers.
 class RollOdds {
 public:
-    RollOdds(uint32_t slots, bool human) : slots_(slots), human_(human), on_(gHumanRacers != 0) {
+    RollOdds(uint32_t slots, bool human) : slots_(slots), human_(human), on_(gHumanRacers != 0 || LandingItems::Extra() != 0) {
         if (!on_) return;
-        for (size_t i = 0; i < kept_.size(); ++i) {
-            const uint32_t address = Address(i);
-            kept_[i] = Memory::Read32(address);
-            const uint32_t limit = kept_[i] > gHumanRacers ? kept_[i] - gHumanRacers : 0;
-            Memory::Write32(address, human_ ? uint32_t(gHumanItemTimers[i]) : limit);
+        const uint32_t others = LandingItems::Extra() + (human_ ? 0 : gHumanRacers);
+        for (size_t i = 0; i < limits_.size(); ++i) {
+            limits_[i] = Memory::Read32(ItemHolderLimit(kFieldItemTimers[i].object));
+            Memory::Write32(ItemHolderLimit(kFieldItemTimers[i].object), limits_[i] > others ? limits_[i] - others : 0);
+            if (!human_) continue;
+            timers_[i] = Memory::Read32(slots_ + kFieldItemTimers[i].timer);
+            Memory::Write32(slots_ + kFieldItemTimers[i].timer, uint32_t(gHumanItemTimers[i]));
         }
     }
     ~RollOdds() {
         if (!on_) return;
-        for (size_t i = 0; i < kept_.size(); ++i) Memory::Write32(Address(i), kept_[i]);
+        for (size_t i = 0; i < limits_.size(); ++i) {
+            Memory::Write32(ItemHolderLimit(kFieldItemTimers[i].object), limits_[i]);
+            if (human_) Memory::Write32(slots_ + kFieldItemTimers[i].timer, timers_[i]);
+        }
     }
     RollOdds(const RollOdds&) = delete;
     RollOdds& operator=(const RollOdds&) = delete;
 
 private:
-    uint32_t Address(size_t i) const {
-        return human_ ? slots_ + kFieldItemTimers[i].timer : ItemHolderLimit(kFieldItemTimers[i].object);
-    }
     uint32_t slots_;
     bool human_, on_;
-    std::array<uint32_t, 4> kept_{};
+    std::array<uint32_t, 4> limits_{}, timers_{};
 };
 
 } // namespace
@@ -390,6 +394,8 @@ bool AnotherRuns(uint32_t managerGlobal, uint32_t offset) {
 
 // Item::Player::UseThunder / UseBlooper / UsePow(this): a human racer's use sets the human racers' timer, as the game sets everybody's.
 extern "C" void ItemPlayer_UseThunder_807b7b7c(CpuContext* ctx) {
+    RT_LOGF("item-limits", "race frame %u: a %s racer uses lightning\n", Memory::Read32(Memory::Read32(0x809BD730) + 0x20),
+            Memory::Read8(ctx->gpr[3] + kItemPlayerHuman) != 0 ? "human" : "computer");
     if (UsedByHuman(ctx)) gHumanItemTimers[0] = HumanWait(0);
     MKW_GUEST_NEXT(807B7B7C)(ctx);
 }

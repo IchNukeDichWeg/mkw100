@@ -725,7 +725,14 @@ extern "C" void RrKoModes_KoPrepareNextRace_8180c794(CpuContext* ctx) {
     const uint32_t menu = rd + kMenuScenario;
     const uint32_t count = rd ? std::min<uint32_t>(Memory::Read8(menu + 4), PlayerSlots::kMaxPlayers) : 0;
     if (!KnownOffline() || count <= 12 || !Memory::Read8(mgr + ko::kOffline) || Memory::Read8(mgr + ko::kWinner) != 0xFF) {
+        // Up to 12 its own code drops them and moves the others up, and the series roster has to go along: until 1.2.1
+        // LocalVs::PrepareRace, which comes after this, put them all back.
+        std::vector<uint32_t> left;
+        if (KnownOffline() && count <= 12 && mgr != 0) {
+            for (uint32_t id = 0; id < count; ++id) if (Memory::Read8(mgr + ko::kStatus + 2 * id) != ko::kKod) left.push_back(id);
+        }
         MKW_GUEST_NEXT(8180C794)(ctx);
+        if (!left.empty() && left.size() < count && Memory::Read8(menu + 4) == left.size()) LocalVs::KoKeep(left);
         return;
     }
     const CpuContext saved = *ctx;

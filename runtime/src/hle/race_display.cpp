@@ -305,10 +305,14 @@ RaceDisplay::ItemWarning::~ItemWarning() {
 
 // Effects::Player::UpdateInkEffect(this): the Blooper's ink on the screen (+0x2AC, only the local player has it) starts when the kart of
 // its Kart::Link (+0x118) is inked, thicker the better its racer (+0x12E) is placed. While another racer is filmed: that one's.
+// The game makes the five ink effects (+0x2AC to +0x2BC) for racers 0 to 11 only, and starts them here without asking. Online, a
+// player's own racer can be number 12 or higher, and from 12 on everybody is inked too (blooper_places.cpp): no ink on that screen
+// then, where until 1.2.1 that player's game would have stopped.
 extern "C" void RaceDisplay_Ink_8069fcf0(CpuContext* ctx) {
     const uint32_t effects = ctx->gpr[3];
+    if (Memory::Read32(effects + 0x2AC) == 0) return;
     const int shown = TvCamera::Shown();
-    if (shown <= 0 || Memory::Read32(effects + 0x2AC) == 0 || WideBytes::Read(effects + 0x12E) != 0) {
+    if (shown <= 0 || WideBytes::Read(effects + 0x12E) != 0) {
         MKW_GUEST_NEXT(8069FCF0)(ctx);
         return;
     }

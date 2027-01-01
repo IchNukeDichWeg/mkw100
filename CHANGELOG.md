@@ -11,9 +11,12 @@ Numbers: the middle one goes up with new features, the last one with fixes and s
 - **The installer finds problems before it builds**, not after: too little free space, a processor that is too old, a .NET that is too old, or the game still running. It says what was found.
 - **Moved your WiiCompiled folder?** The installer now says so and asks for the new place. Until now the build stopped with an error that did not help.
 - **Updates no longer build the game again when only texts or pictures are new.**
-- **Much smoother after the finish, and smoother before the countdown.** In the flight over the course and after the finish, the game prepared every kind of kart again for every picture. Now it keeps them, as it does in the race. On our laptop with 1,024 racers that is 60 FPS instead of 40 after the finish, and 50 instead of 39 in the flight. With 250 racers it is 80 instead of 56, and 61 instead of 51.
+- **Much smoother after the finish, and smoother before the countdown.** In the flight over the course and after the finish, the game prepared every kind of kart again for every picture. Now it keeps them, as it does in the race. On our laptop with 1,024 racers that is 60 FPS instead of 40 after the finish, and 50 instead of 39 in the flight. With 250 racers it is 80 instead of 56, and 61 instead of 51. (Normal game, offline, one player, from 100 racers)
 - **Fixed: computer racers who fell came back burning.** After a fall on Rainbow Road, for example, the fire went on when they were put back, and flames stayed on the road where they had been set down. It now ends when they are put back, as in the original game. The fault was there since 1.1.0.
 - **Fixed: "Varied characters, karts and bikes" did nothing past 12 racers when it was switched off** (F10, Racers). Off, each character has one vehicle for the whole series of races, which is faster with many racers: on our laptop 106 instead of 78 FPS with 250, and 74 instead of 66 with 1,024. It stays on by default.
+- **Fixed: online, a Blooper could crash your game in a room of 13 people or more.** The ink on the screen exists for the first 12 only. Whoever comes after them gets no ink on the screen now.
+- **Fixed: Retro Rewind's knockout races from the menus never got smaller with 12 racers or fewer.** Whoever was knocked out was back in the next race. Bigger fields ran into it as well once they were down to 12.
+- **Fixed: in split screen, a Blooper's ink stayed on the screen after you fell and were put back.** It ends there, as in the original game.
 
 ## 1.2.1 (1 January 2027)
 

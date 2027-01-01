@@ -2963,8 +2963,8 @@ REGISTER_NATIVE_WRAPPER_AS(0x807976E0, Netplay_ItemPlayerInit_807976e0, "Netplay
 
 // Blooper ink on a racer whose effects were made for a CPU (06.12.2026, menu-1206-045858: the bot, a
 // joiner as slot 12 of 13 humans, crashed at race frame 4493; the other games then waited for it).
-// Effects::Player keeps eight ink effects at +0x2A0..+0x2BC, which its constructor creates by the
-// racer's raw type: a CPU-type racer has some of them null (the dump: +0x2AC to +0x2BC). In netplay
+// Effects::Player keeps five ink effects at +0x2AC..+0x2BC, which its constructor creates for racers
+// 0 to 11 with a screen only: the joiner had none (the dump). In netplay
 // every human but slot 0 is CPU-type, yet the joiner's own racer has a screen at +0x724, most likely
 // through what counts it as the local player (Item::Player::Init's local number, above).
 // Kart::Movement::DoRespawn (0x80584334) sets the mark +0x69, "just put back": the next
@@ -2978,7 +2978,9 @@ REGISTER_NATIVE_WRAPPER_AS(0x807976E0, Netplay_ItemPlayerInit_807976e0, "Netplay
 // Create228Effect, 0x8069E8AC) burned on at the racer's new place and stayed there when it drove off.
 // The put-back's water and ice (0x8069EB5C) ask for the mark as well, but no difference was measured
 // there (DS Yoshi Falls, N64 Sherbet Land, 100 racers).
-constexpr uint32_t kNetplayEffectsInk = 0x2A0, kNetplayEffectsInkCount = 8, kNetplayEffectsPutBack = 0x69, kNetplayEffectsScreen = 0x724;
+// The three before them (+0x2A0 to +0x2A8) are the speed lines, which nobody has in split screen: asked for as well until 1.2.1, they
+// made every player there one without ink effects, whose ink stayed on the screen after a put-back.
+constexpr uint32_t kNetplayEffectsInk = 0x2AC, kNetplayEffectsInkCount = 5, kNetplayEffectsPutBack = 0x69, kNetplayEffectsScreen = 0x724;
 constexpr uint32_t kNetplayNoScreen = 0xFFFFFFFF;
 // Hidden during this UpdateItemEffect. Only the game's own thread runs that, one racer after the other (effects_ahead.cpp
 // shares out UpdateValues alone); per thread all the same, as 0x806B37CC is called from inside it.

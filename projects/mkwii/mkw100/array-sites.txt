@@ -1769,6 +1769,8 @@
 0x8183FE68  0  index  1  0x818A62FC  0x82D81000  profile=retro-rewind build=bc19e619  # lbzx fallback item flag (sUsedFallbackItem) (6.14.0 0x8183FB00)
 0x8183FE98  0  index  1  0x818A62FC  0x82D81000  profile=retro-rewind build=bc19e619  # stbx fallback item flag (sUsedFallbackItem) (6.14.0 0x8183FB30)
 0x81840700  0  index  1  0x818A62FC  0x82D81000  profile=retro-rewind build=bc19e619  # lbzx fallback item flag (sUsedFallbackItem) (6.14.0 0x81840398)
+0x8183E224  0  lisimm  4096  0x0180  profile=retro-rewind build=bc19e619  # "is this a pointer" (MEM1 24 MB) for the list of objects an object has made
+0x8183E24C  0  lisimm  4096  0x0400  profile=retro-rewind build=bc19e619  # the same, MEM2 64 MB: with more than about 100 racers objects lie past it, and every look made a new list
 
 # mkw100 past 255 racers (docs/mkw100/past-255.md, guest_abi/wide_bytes.h): byte loads and stores
 # of racer counts, ids and places, from the !trace-ubyte research build (128/254/255 racers,

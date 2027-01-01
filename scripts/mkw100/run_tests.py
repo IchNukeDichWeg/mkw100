@@ -173,6 +173,7 @@ class Suite:
         self.seed: Path = options.save or self.work / "save"
         self.stages: dict[tuple[str, int], Stage] = {}
         self.taken: set[tuple[str, int]] = set()
+        self.no_save: set[str] = set()  # games that were asked for a save and made none
         self.processes: dict[int, subprocess.Popen] = {}
         self.started = time.monotonic()
 
@@ -208,6 +209,8 @@ class Suite:
         if game.build:
             kind, play = game.build
             stage = Stage(self.work / "stages" / f"{kind}-installed", find_build(kind, play, None, Path(str(stage.build.paths["dvd_root"]))))
+        if game.base and stage.build.kind != "base" and "base" in self.builds:
+            stage = Stage(self.work / "stages" / "base-save", self.builds["base"])
         if not game.command:
             stage.prepare(game, self.seed, self.mod_settings(stage.build.kind), self.best_shaders(stage.build.kind))
         base = self.folder / (f"{name}.{game.label}" if game.label else name)
@@ -252,7 +255,8 @@ class Suite:
         self.processes.pop(running.process.pid, None)
         text = "\n".join(log.read_text(encoding="utf-8", errors="replace") for log in running.logs)
         gone = system.drive_gone(code, *self.needed(running.stage.build))
-        running.outcome = Outcome(code, seconds, text, late, reached, gone, system.ending(code), running.logs,
+        saved = not running.game.command and any((running.stage.data / "NAND").rglob("rksys.dat"))
+        running.outcome = Outcome(code, seconds, text, late, reached, gone, saved, system.ending(code), running.logs,
                                   Path(str(running.logs[0]).replace(".out.txt", ".paths.bin")) if running.game.paths else None)
         if not gone and not running.game.command:
             self.keep(running)
@@ -340,6 +344,10 @@ class Suite:
             while waiting or active:
                 while waiting and not stop:
                     case = waiting[0]
+                    if case["game"] in self.no_save and not self.has_save() and case["kind"] not in ("first-start", "install"):
+                        results[waiting.pop(0)["name"]] = Result(case, Verdict(SKIPPED, kinds.NO_SAVE))
+                        self.say(f"{SKIPPED:12s} {case['name']}: {kinds.NO_SAVE}")
+                        continue
                     busy = sum(a["weight"] for a in active.values())
                     weight = jobs if case.get("alone") or not self.has_save() else min(jobs, 2 if case["kind"] == "online" else 1)
                     if active and busy + weight > jobs:
@@ -367,6 +375,8 @@ class Suite:
                     for key in entry["stages"]:
                         self.taken.discard(key)
                     del active[name]
+                    if verdict.why == kinds.NO_SAVE:
+                        self.no_save.add(entry["case"]["game"])
                     verdict = self.judge(entry["case"], verdict)
                     seconds = time.monotonic() - entry["started"]
                     results[name] = Result(entry["case"], verdict, seconds, tuple(entry["logs"]), began=entry["started"] - self.started)

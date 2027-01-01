@@ -42,6 +42,7 @@ class Game:
     command: list[str] | None = None  # no game: another program, run in the work folder
     helper: bool = False     # not a game that is judged: stopped when the others have ended
     build: tuple[str, Path] | None = None  # which game and its play folder, when it is none of those given
+    base: bool = False       # the normal game runs this, when it is given, whatever game the case is for
     until: str = ""          # stopped, all right, as soon as this is in its log
     paths: bool = False      # records where every racer is at each step
     until_mod_settings: bool = False  # or as soon as it has written Retro Rewind's settings file
@@ -55,6 +56,7 @@ class Outcome:
     timed_out: bool = False
     reached: bool = False    # what the game was to run until is there
     gone: bool = False       # the drive went away
+    saved: bool = False      # its save folder holds the game's save
     ending: str = ""         # the exit code in words
     logs: tuple[Path, ...] = ()
     paths: Path | None = None  # the recording of Game.paths
@@ -373,15 +375,22 @@ def install(case: dict) -> Steps:
 KINDS = {"install": install, "race": race, "first-start": first_start, "save-disk": save_disk, "online": online, "menus": menus}
 
 
+NO_SAVE = "needs a save, and this game does not make one: give the normal game as well (--game) or a save (--save)"
+
+
 def steps(case: dict, need_save: bool, need_mod_settings: bool) -> Steps:
-    """A case with what has to be there before it: a save, and for some the settings file of Retro Rewind. The game makes both itself."""
+    """A case with what has to be there before it: a save, and for some the settings file of Retro Rewind. The game makes both itself.
+
+    The save comes from the normal game if there is one: Item Fever does not write rksys.dat."""
     if need_save and case["kind"] != "first-start":
         (outcome,) = yield [Game(["--headless", "--race-cpu", "--race-players=12", "--race=0x08", "--lockstep"], {"MKW100_TEST_FRAME_LIMIT": "60", "MKW100_TEST_MENU_PRESS": "90"},
-                                 {"players": 12, "laps": 1}, label="make-save", save="empty", minutes=5)]
+                                 {"players": 12, "laps": 1}, label="make-save", save="empty", minutes=5, base=True)]
         if outcome.gone:
             return Verdict(FAILED, "drive gone: " + outcome.ending, gone=True)
         if not STOPPED_AT_LIMIT.search(outcome.text):
             return Verdict(FAILED, "the game did not make a save of its own (give one with --save)", crash=True)
+        if not outcome.saved:
+            return Verdict(SKIPPED, NO_SAVE)
     if need_mod_settings and "mod_settings" in case:
         (outcome,) = yield [Game(["--headless", "--boot-menu"], {}, {"players": 12}, label="make-settings", minutes=6, until_mod_settings=True)]
         if outcome.gone:

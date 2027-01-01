@@ -214,7 +214,10 @@ class Suite:
         return Running(game, stage, process, logs, time.monotonic())
 
     def reached(self, running: Running) -> bool:
-        """New lines of its log have what it was to run until."""
+        """What it was to run until is there: a file that is no longer being written, or something in the new lines of its log."""
+        if running.game.until_mod_settings:
+            file = running.stage.data / "NAND" / MOD_SETTINGS
+            return file.is_file() and file.stat().st_size > MOD_SETTINGS_FIRST and time.time() - file.stat().st_mtime > 2
         for i, log in enumerate(running.logs):
             with log.open("rb") as file:
                 file.seek(running.read[i])
@@ -232,7 +235,7 @@ class Suite:
         if code is None and (wish := running.game.pictures) and max(wish["from"], running.next_picture) <= seconds <= wish["to"]:
             system.picture(running.process.pid, Path(str(running.logs[0]).replace(".out.txt", f".{int(seconds):03d}.png")))
             running.next_picture = seconds + wish["every"]
-        reached = bool(running.game.until) and self.reached(running)
+        reached = bool(running.game.until or running.game.until_mod_settings) and self.reached(running)
         late = code is None and not reached and seconds > running.game.minutes * 60 * self.options.patience
         if code is None and not reached and not late:
             return False

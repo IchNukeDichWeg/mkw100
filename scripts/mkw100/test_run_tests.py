@@ -30,6 +30,11 @@ print("[runtime-config]", Path("UserData/Config.toml").resolve(), "loaded", flus
 if "MKW100_TEST_FRAME_LIMIT" in os.environ and os.environ["MKW100_TEST_FRAME_LIMIT"] == "60":
     print("[race-oracle] FAIL: no finish after 60 frames, stage 2"); sys.exit(2)
 print("[race-oracle] frame 600 trajectory 3333333333333333 lag 0 finished 0/12", flush=True)
+if "--boot-menu" in sys.argv:
+    time.sleep(1)
+    if "no settings" not in what:
+        pul = Path("UserData/NAND/shared2/Pulsar/RetroRewind6/RRGameSettings.pul"); pul.parent.mkdir(parents=True, exist_ok=True); pul.write_bytes(bytes(300))
+    time.sleep(60)
 if "hang" in what: time.sleep(60)
 if "late" in what: time.sleep(0.5)
 if "crash" in what and (n <= 2 or "once" not in what): os._exit(7)
@@ -120,6 +125,18 @@ class SuiteTest(unittest.TestCase):
         (a,), _ = self.go({"name": "a", "env": {"FAKE": "hang"}, "minutes": 0.01})
         self.assertIn("still running", a.verdict.why)
         self.assertTrue(a.verdict.crash)
+
+    def test_settings_file_is_waited_for(self):
+        """Once the suite went on without it, and the case played another cup."""
+        (a,), _ = self.go({"name": "a", "mod_settings": {"0xAB": 108}})
+        self.assertEqual(a.verdict.status, kinds.PASSED)
+        used = self.root / "work" / "stages" / "base-1" / "UserData" / "NAND" / run_tests.MOD_SETTINGS
+        self.assertEqual(used.read_bytes()[run_tests.MOD_SETTINGS_FIRST + 0xAB], 108)
+
+    def test_settings_file_that_never_comes(self):
+        with mock.patch.dict(os.environ, {"FAKE": "no settings"}):
+            (a,), _ = self.go({"name": "a", "mod_settings": {"0xAB": 108}}, patience="0.01")
+        self.assertIn("did not write Retro Rewind's settings file", a.verdict.why)
 
     def test_drive_gone_repeats_nothing(self):
         with mock.patch.object(system, "drive_gone", lambda code, *needed: code == 7):

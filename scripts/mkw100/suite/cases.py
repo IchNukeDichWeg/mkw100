@@ -38,6 +38,7 @@ class Game:
     command: list[str] | None = None  # no game: another program, run in the work folder
     build: tuple[str, Path] | None = None  # which game and its play folder, when it is none of those given
     until: str = ""          # stopped, all right, as soon as this is in its log
+    until_mod_settings: bool = False  # or as soon as it has written Retro Rewind's settings file
 
 
 @dataclass
@@ -280,7 +281,9 @@ def steps(case: dict, need_save: bool, need_mod_settings: bool) -> Steps:
         if not STOPPED_AT_LIMIT.search(outcome.text):
             return Verdict(FAILED, "the game did not make a save of its own (give one with --save)", crash=True)
     if need_mod_settings and "mod_settings" in case:
-        (outcome,) = yield [Game(["--headless", "--boot-menu"], {}, {"players": 12}, label="make-settings", minutes=1)]
+        (outcome,) = yield [Game(["--headless", "--boot-menu"], {}, {"players": 12}, label="make-settings", minutes=6, until_mod_settings=True)]
         if outcome.gone:
             return Verdict(FAILED, "drive gone: " + outcome.ending, gone=True)
+        if not outcome.reached:  # without it the case would play another cup
+            return Verdict(FAILED, f"the game did not write Retro Rewind's settings file: {outcome.ending}", crash=True)
     return (yield from KINDS[case["kind"]](case))

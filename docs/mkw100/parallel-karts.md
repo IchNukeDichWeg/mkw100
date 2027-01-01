@@ -55,8 +55,8 @@ on the number of cores, so a kart here waits for exactly the earlier karts that 
    - if it asks Ghost Valley 2's blocks and one of them is in the nine cells around it. The shape test there starts from where the
      last kart's test ended, so the order changes the last bits. It also waits if it asks with a radius of exactly 1, because the
      blocks' sphere then keeps the scaled radius of the question before. No caller that does this is known;
-   - at a floor without triangle lists that is not in `kFree`. Nobody waits for the belts of Toad's Factory and the bridge of DK
-     Mountain: an answer changes nothing but what the kart gets.
+   - at a floor without triangle lists that is not in `kFree`. Nobody waits for the belts of Toad's Factory, the bridge of DK
+     Mountain and the waves of Rainbow Road: an answer changes nothing but what the kart gets.
 
    Until 30.12.2026 every kart near a moving floor waited for all earlier karts. Without that, on an M5 Pro with six threads and
    1,000 racers on the course's grid, no window: Toad's Factory 27.6 -> 38.8 steps a second, Coconut Mall 36.3 -> 37.8 (means of two

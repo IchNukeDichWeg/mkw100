@@ -409,13 +409,14 @@ constexpr uint32_t kNoLists = 0x80682914;   // vtable +0xE0 of the classes that 
 //  - Ghost Valley 2's blocks are one floor with a grid. A question looks at the blocks in the nine cells around the kart. It moves a shape
 //    to each, and the shapes keep the direction where the last two met, so there the order matters. Without a block in those cells the
 //    answer is no and nothing is kept;
-//  - the conveyor belts of Toad's Factory and the bridge of DK Mountain: an answer changes nothing but what the kart gets.
+//  - the conveyor belts of Toad's Factory, the bridge of DK Mountain and the road of Rainbow Road that waves: an answer changes nothing
+//    but what the kart gets. The wave is worked out from the time of the race for each question.
 constexpr uint32_t kBlocks = 0x808D5CE8;
 constexpr uint32_t kBlockGrid = 0xB4;  // pointers to blocks or 0, row after row
 constexpr int kBlockColumns = 122, kBlockRows = 116;
 constexpr float kBlockCell = 325.0f, kBlockLeft = -30647.498f - kBlockCell / 2, kBlockTop = -21092.5f - kBlockCell / 2;
 constexpr uint32_t kBlockSphere = 0xB0, kSphereSize = 0x58;  // pointer to the shape a question moves to the kart
-constexpr uint32_t kFree[] = {0x808D43D8, 0x808D4508, 0x808D4638, 0x808D52D8};  // BeltCurveA, BeltCrossing, BeltEasy, the bridge
+constexpr uint32_t kFree[] = {0x808D43D8, 0x808D4508, 0x808D4638, 0x808D52D8, 0x808D42A8};  // BeltCurveA, BeltCrossing, BeltEasy, bridge, wave
 constexpr uint32_t kPlaceSize = 0x68;       // of a controller: its matrices and scale; its lists' KCLController* is at +0
 constexpr uint32_t kControllerSize = 0x74;  // with the way it moves in this frame
 constexpr uint32_t kListsSize = 0x2A4;      // KCLController

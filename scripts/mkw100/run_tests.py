@@ -214,6 +214,8 @@ class Suite:
         logs = (Path(f"{base}.out.txt"), Path(f"{base}.err.txt"))
         environment = {k: v for k, v in os.environ.items() if not k.upper().startswith(("MKW100_", "MKW_"))}
         environment.update({"WIICOMPILED_NO_FATAL_POPUP": "1", **self.options.environment, **game.environment})
+        if game.paths:
+            environment.update({"MKW100_TEST_POSITIONS": "1", "MKW100_TEST_POSITIONS_FILE": f"{base}.paths.bin"})
         command, folder = (game.command, self.work) if game.command else ([str(stage.program), *game.arguments], stage.folder)
         process = system.start(command, folder, environment, *logs)
         self.processes[process.pid] = process
@@ -250,7 +252,8 @@ class Suite:
         self.processes.pop(running.process.pid, None)
         text = "\n".join(log.read_text(encoding="utf-8", errors="replace") for log in running.logs)
         gone = system.drive_gone(code, *self.needed(running.stage.build))
-        running.outcome = Outcome(code, seconds, text, late, reached, gone, system.ending(code), running.logs)
+        running.outcome = Outcome(code, seconds, text, late, reached, gone, system.ending(code), running.logs,
+                                  Path(str(running.logs[0]).replace(".out.txt", ".paths.bin")) if running.game.paths else None)
         if not gone and not running.game.command:
             self.keep(running)
         return True

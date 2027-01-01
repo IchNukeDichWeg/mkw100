@@ -59,7 +59,7 @@ Character skin packs that install into the Retro Rewind folder, such as **Charac
 
 Step by step for a new PC: [INSTALL.md](INSTALL.md).
 
-You need **WiiCompiled** first, installed and run once with the full build kit: the folder with `Base`, `Toolkit`, `BuildWorkspace` (including `Assets` with the clean PAL `main.dol`/`StaticR.rel`, and `Dependencies`) and `GameAssets\DATA`. A copy that only has the executable is not enough.
+You need [**WiiCompiled**](https://github.com/patchzyy/Wiicompiled/releases) first, installed and run once with the full build kit: the folder with `Base`, `Toolkit`, `BuildWorkspace` (including `Assets` with the clean PAL `main.dol`/`StaticR.rel`, and `Dependencies`) and `GameAssets\DATA`. A copy that only has the executable is not enough.
 
 ### The easy way: one file
 
@@ -120,7 +120,7 @@ Each stage reads a `MyStuff\` folder next to its executable (`play\MyStuff\`, `p
 
 ### Updating
 
-Press **Update** in the window of **MKW100.cmd**, or run **Update-MKW100.cmd**. It shows what is new, asks, copies your settings and saves to `play\backups`, then downloads and builds the new version. The window updates every version you have; Update-MKW100.cmd builds the normal game and the mod you installed last. **Previous-Version.cmd** brings back the one you had. (By hand: `git pull`, `git submodule update --init`, then **Install-MKW100.cmd**.) If your folder is on the old `racers-10k` branch, see [INSTALL.md](INSTALL.md#updating-later). The installer remembers your choices, rebuilds what changed and keeps your settings and saves.
+Press **Update** in the window of **MKW100.cmd**, or run **Update-MKW100.cmd**. It shows what is new, asks, copies your settings and saves to `play\backups`, then downloads and builds the new version. The window updates every version you have; Update-MKW100.cmd builds the normal game and the mod you installed last. **Previous-Version.cmd** brings back the one you had. (By hand: `git pull`, `git submodule update --init`, then **Install-MKW100.cmd**.) If your folder is on the old `racers-10k` branch, see [INSTALL.md](INSTALL.md#updating-by-hand). The installer remembers your choices, rebuilds what changed and keeps your settings and saves.
 
 **More than one mod in one folder:** tick them in the window of **MKW100.cmd**, and it builds one after the other. A run of Install-MKW100 builds the normal game and **one** mod, so without the window you run it once for each mod. Every version has a play folder of its own (`play`, `play-rr`, `play-if` and so on), with its own settings and saves.
 

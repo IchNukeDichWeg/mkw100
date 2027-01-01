@@ -188,7 +188,8 @@ namespace Mkw100.Window
         // What was found on the PC fills the gaps, but never replaces what the player has chosen.
         public void Fill(AppState state)
         {
-            if (WiiCompiled == null && state.WiiCompiledFound) WiiCompiled = state.WiiCompiled;
+            // Only a right one, and always the one found last. Without it the script looks for itself and says what is wrong.
+            if (!WiiCompiledChosen) WiiCompiled = state.WiiCompiledFound && state.WiiCompiledProblem == null ? state.WiiCompiled : null;
             foreach (Edition edition in state.Editions)
             {
                 if (edition.SourceFolder == null || Edition.Folders(edition.Id).Length != 1) continue;

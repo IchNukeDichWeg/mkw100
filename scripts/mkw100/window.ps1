@@ -485,10 +485,12 @@ function Find-WiiCompiled($Saved, [string]$Chosen = '') {
         if (!$problem) { return @{ found = $true; path = $place; problem = $null } }
         if (!$first -and ($problem.id -ne 'not-wiicompiled' -or $Chosen)) { $first = @{ found = $problem.id -ne 'not-wiicompiled'; path = $place; problem = $problem } }
     }
-    if ($first) {
+    # The folder used until now is gone (moved, or its drive is not there): that counts first, not what is left of another installation.
+    $gone = $own -and !(Test-Path -LiteralPath $own -PathType Container)
+    if ($first -and !$gone) {
         # Found by itself, for example the rest of an installation that never ended, while the right one is somewhere else.
         if (!$Chosen -and $first.problem.id -eq 'wiicompiled-incomplete') {
-            $first.problem = New-Problem 'wiicompiled-incomplete' "The WiiCompiled in $($first.path) is not complete. Do you have another one? Then choose its folder." $GetWiiCompiled 'get_wiicompiled'
+            $first.problem = New-Problem 'wiicompiled-incomplete' "The WiiCompiled in $($first.path) is not complete. Install it again with its full build kit, or choose the folder of another one." 'Then come back here.' 'get_wiicompiled'
         }
         return $first
     }

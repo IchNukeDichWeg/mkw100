@@ -196,6 +196,10 @@ Part 'install stops before the build' {
     New-Wii (Join-Path $left 'CT-MKWII\Recomp\Install'); [IO.File]::Delete((Join-Path $left 'CT-MKWII\Recomp\Install\Toolkit\Ninja\ninja.exe'))
     $problem = (Get-Event (Invoke-Job $repo 'state' $null @($Tools, $GitFolder) $left) 'state').wiicompiled.problem
     Check ($problem -match 'left\\CT-MKWII\\Recomp\\Install is not complete.*another one') 'an unfinished WiiCompiled that was found by itself is named' $problem
+    Put (Join-Path $repo 'install-options.json') (ConvertTo-Json @{ InstallRoot = (Join-Path $Work 'gone') })
+    $problem = (Get-Event (Invoke-Job $repo 'state' $null @($Tools, $GitFolder) $left) 'state').wiicompiled.problem
+    Check ($problem -match 'not where it was') 'but not when the one used until now was moved' $problem
+    [IO.File]::Delete((Join-Path $repo 'install-options.json'))
     New-Wii (Join-Path $Work 'next') 'RMCP01' '3.9.0'
     Check-Failed (& $try @{ wiicompiled = (Join-Path $Work 'next'); editions = @('base') }) 'wiicompiled-newer' 'update' 'newer' 'a WiiCompiled newer than MKW100 knows'
     Check-Failed (& $try @{ wiicompiled = $Wii; editions = @('base') } @($NoTools)) 'tools-missing' 'install_tools' 'Git and the \.NET SDK are missing' 'no Git, no .NET'

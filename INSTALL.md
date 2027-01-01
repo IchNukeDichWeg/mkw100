@@ -2,6 +2,8 @@
 
 These steps are for a Windows PC that already has **WiiCompiled** (the Mario Kart Wii PC port) but nothing from MKW100 yet. MKW100 is built on your own PC from your own game files. Nothing here is downloaded as a finished game.
 
+You don't have WiiCompiled yet? Get it from [its release page](https://github.com/patchzyy/Wiicompiled/releases) and install it with its full build kit and your own PAL disc. If you have it from Wheel Wizard, the build kit may be missing; step 1 shows what has to be there.
+
 On a Mac, go to [Installing on a Mac](#installing-on-a-mac).
 
 ## What you need
@@ -22,18 +24,20 @@ Open the folder where WiiCompiled is installed, for example `D:\Games\WiiCompile
 | `BuildWorkspace\Dependencies` | libraries the build needs |
 | `GameAssets\DATA` | the game data from your disc |
 
-Use a current WiiCompiled: 0.9 or newer. Older ones (0.2.x) do not fit, and the installer says so before it builds. If one of the things in the table is missing, run the WiiCompiled installer again with its full build kit and let it finish. A copy that only has the game's `.exe` is not enough. Your disc must be the **PAL** version (game ID RMCP01).
+Use a current WiiCompiled: 0.9 or newer. Older ones (0.2.x) do not fit, and the installer says so before it builds. If one of the things in the table is missing, run the [WiiCompiled installer](https://github.com/patchzyy/Wiicompiled/releases) again with its full build kit and let it finish. A copy that only has the game's `.exe` is not enough. Your disc must be the **PAL** version (game ID RMCP01).
 
 Remember where that folder is. MKW100 finds it by itself when it is in the usual place, and asks for it otherwise.
 
 ## Step 2: Get MKW100
 
-1. Download **MKW100-Setup.exe** from [the newest release](https://github.com/vinichenzo279-wq/mkw100/releases/latest). It is under **Assets**. The file is small: it holds no game, it only gets MKW100 and opens its window.
+1. Download **MKW100-Setup.exe** from [the newest release](https://github.com/vinichenzo279-wq/mkw100/releases/latest). It is under **Assets**. The file is small: it holds no game, it only gets MKW100 and opens its window. Your browser may hold it back because few people have downloaded it yet. In Edge: open the list of downloads, click the three dots beside the file, then **Keep**.
 2. Double-click it. Windows probably says "Windows protected your PC", because the file has no paid signature. Click **More info**, then **Run anyway**. Do that only with the file from this page.
 3. Choose where MKW100 should go. If **Git** is missing, press **Install it**: that is the free program that downloads MKW100.
 4. Press **Get MKW100**. When the download is done, the window of your new folder opens by itself.
 
-You don't want that file, or Windows does not let it start? Then take [the way with PowerShell](#get-mkw100-with-powershell) instead. It ends at the same window.
+You don't want that file? Then take [the way with PowerShell](#get-mkw100-with-powershell) instead. It ends at the same window.
+
+Windows blocks the file, and there is no **Run anyway**? Look in **Windows Security**, App & browser control. If **Smart App Control** is on there, MKW100 can't run on this PC while that is on, whichever way you take. If it is off, try the way with PowerShell.
 
 ## Step 3: Install
 
@@ -80,14 +84,14 @@ Start **Update-MKW100.cmd** in `mkw100-beta`. It moves that folder to the newest
 
 ### Updating by hand
 
-**Is there no Update-MKW100.cmd in your folder?** Then you have 1.1.0 or older. Get **MKW100-Setup.exe** ([step 2](#step-2-get-mkw100)), choose your old `mkw100` folder in it and press **Use this folder**: it brings that folder up to date, and your settings and saves stay. Or open PowerShell in the `mkw100` folder once and run these two, then double-click **Install-MKW100.cmd**:
+**Is there no Update-MKW100.cmd in your folder?** Then you have 1.1.0 or older. Get **MKW100-Setup.exe** ([step 2](#step-2-get-mkw100)), press **Change folder**, take your old `mkw100` folder and press **Use this folder**. It gets the newest files, and the window of that folder opens. Press **Update** there: that builds the new version. Until then, **Play** starts the old one. Your settings and saves stay. Or open PowerShell in the `mkw100` folder once and run these two, then double-click **Install-MKW100.cmd**:
 
 ```powershell
 git pull
 git submodule update --init
 ```
 
-**Coming from the racers-10k branch?** It is finished, and `git pull` there brings nothing new any more. Everything in it is now in the main version. Open PowerShell in that `mkw100` folder once and run:
+**Coming from the racers-10k branch?** It is finished, and `git pull` there brings nothing new any more. Everything in it is now in the main version. Open PowerShell in that folder (it is probably called `mkw100-10k`) once and run:
 
 ```powershell
 git fetch origin
@@ -171,7 +175,7 @@ Press **My Mii** in the window and then **Choose a Mii**, or double-click **My-M
 | `dotnet.exe not on PATH`, `no SDK installed` or `The .NET SDK on this PC is too old` | Install the .NET SDK as in [Without the window](#without-the-window), then open a **new** window and rerun. |
 | `Python is needed` | Only for Item Fever's items in Retro Rewind, Gecko codes and 8P Splitscreen: install Python from python.org with "Add python.exe to PATH" ticked, then open a **new** window and rerun. |
 | `git.exe is needed` | Install Git ([how](#get-mkw100-with-powershell)), then open a new window and rerun. |
-| `Aurora source (run "git submodule update --init" ...)` | You cloned without `--recurse-submodules`, or downloaded the code as a ZIP (a ZIP has no submodule). Run `git submodule update --init` in the `mkw100` folder, or clone as in step 3, then rerun. |
+| `Aurora source (run "git submodule update --init" ...)` | You cloned without `--recurse-submodules`: run `git submodule update --init` in the `mkw100` folder, then rerun. Or you downloaded the code as a ZIP, which lacks the graphics library: get MKW100 again in a new folder ([step 2](#step-2-get-mkw100)). |
 | `error NU1100: Unable to resolve 'YamlDotNet'` (or `Tomlyn`) | The .NET SDK could not download its packages. Check that you are online, update to the latest `mkw100` (it brings its own package source), then rerun. |
 | `Your WiiCompiled is newer than this MKW100 knows` | Double-click **Update-MKW100.cmd**. If there is no newer MKW100 yet, one will follow. |
 | `MKW100 needs ... GB of free space` | Make room on that drive and run it again. |

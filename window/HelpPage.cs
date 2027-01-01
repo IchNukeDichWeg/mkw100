@@ -48,7 +48,7 @@ namespace Mkw100.Window
         // The page for reports on GitHub: here and where something went wrong.
         public static Button WriteToUs(Shell shell)
         {
-            return Ui.Button("LineButton", "Write to us", delegate { shell.Go("open", () => shell.OpenWebsite(Places.Website + "/issues")); }, "Open the page for problems and questions on GitHub");
+            return Ui.Button("LineButton", "Write to us", delegate { shell.Go("open", () => shell.OpenWebsite(Places.Website + "/issues/new/choose")); }, "Open the page for problems and questions on GitHub");
         }
 
         static void Add(Panel line, FrameworkElement one)

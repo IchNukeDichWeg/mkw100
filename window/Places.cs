@@ -186,7 +186,7 @@ namespace Mkw100.Window
                 || part.StartsWith("OneDrive - ", StringComparison.OrdinalIgnoreCase));
         }
 
-        // A program that was installed a moment ago is not in this process's PATH yet, so its usual folders count as well.
+        // A program that was installed a moment ago is not in this process's PATH yet, so Windows' own and the usual folders count as well.
         public static string FindGit()
         {
             return FindProgram("git.exe", @"%ProgramW6432%\Git\cmd", @"%ProgramFiles%\Git\cmd", @"%ProgramFiles(x86)%\Git\cmd", @"%LOCALAPPDATA%\Programs\Git\cmd");
@@ -196,7 +196,8 @@ namespace Mkw100.Window
 
         static string FindProgram(string name, params string[] usual)
         {
-            var folders = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(';').Concat(usual.Select(f => Environment.ExpandEnvironmentVariables(f)));
+            var folders = new[] { EnvironmentVariableTarget.Process, EnvironmentVariableTarget.Machine, EnvironmentVariableTarget.User }
+                .SelectMany(of => (Environment.GetEnvironmentVariable("PATH", of) ?? "").Split(';')).Concat(usual).Select(f => Environment.ExpandEnvironmentVariables(f));
             foreach (string folder in folders)
             {
                 string place = folder.Trim().Trim('"');

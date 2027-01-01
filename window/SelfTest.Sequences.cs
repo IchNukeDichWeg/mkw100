@@ -26,6 +26,7 @@ namespace Mkw100.Window
                 Open("half-wii");
                 Shows("Your WiiCompiled is not complete.", "First WiiCompiled has to be right, see above.");
                 Must(!Find("Install").IsEnabled, "Install must be off");
+                Must(shell.Choice.WiiCompiled == null, "one that is not right must not be kept: the next look may find a right one");
                 Press("Get WiiCompiled");
                 Settle();
                 Same(Places.WiiCompiled, host.Opened[0], "page");

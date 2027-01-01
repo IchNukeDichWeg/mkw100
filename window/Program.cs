@@ -15,7 +15,7 @@ namespace Mkw100.Window
 {
     static class Program
     {
-        const string OtherWay = "You can install and play without this window: start Install-MKW100.cmd in the MKW100 folder.";
+        const string OtherWay = "You can install and play without this window: start Install-MKW100.cmd in the MKW100 folder. No such folder yet? INSTALL.md on " + Places.Website + " says how to get it with PowerShell.";
 
         [STAThread]
         static int Main(string[] arguments)

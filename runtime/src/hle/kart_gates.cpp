@@ -493,6 +493,7 @@ void LeaveFloor() {
 }
 
 thread_local uint32_t t_askedAt = 0;  // the running question: pointer to where the kart is
+thread_local float t_askedRadius = 0.0f;  // and how far around it
 
 bool BlockAround(uint32_t floor, uint32_t position) {
     const float x = Memory::ReadFloat32(position) - kBlockLeft, z = Memory::ReadFloat32(position + 8) - kBlockTop;
@@ -510,7 +511,8 @@ bool BlockAround(uint32_t floor, uint32_t position) {
 // one has to wait for all karts before it.
 void AskFloor(Floor& f) {
     if (f.vtable == kBlocks && t_askedAt != 0) {
-        if (BlockAround(f.address, t_askedAt)) KartWorkers::WaitForEarlier();
+        // With a radius of exactly 1 the blocks' sphere keeps the scaled radius of the question before (80836A50).
+        if (t_askedRadius == 1.0f || BlockAround(f.address, t_askedAt)) KartWorkers::WaitForEarlier();
         TakeFloor(f);
         return;
     }
@@ -544,7 +546,8 @@ thread_local int t_floorQuestions = 0;
 thread_local bool t_listsFloors = false;
 
 struct FloorQuestion {
-    explicit FloorQuestion(const CpuContext* ctx, bool knownFirst) : outer(std::exchange(t_askedAt, ctx->gpr[4])) {
+    explicit FloorQuestion(const CpuContext* ctx, bool knownFirst) : outer(std::exchange(t_askedAt, ctx->gpr[4])),
+        outerRadius(std::exchange(t_askedRadius, float(ctx->fpr[1].d))) {
         ++t_floorQuestions;
         if (!knownFirst || KartWorkers::CurrentThread() < 0 || Memory::Read16(ctx->gpr[3] + 4) == 0 || ctx->gpr[7] == 0) return;
         const uint32_t known = Memory::Read32(ctx->gpr[7] + 0x58);
@@ -554,8 +557,10 @@ struct FloorQuestion {
         else if (floor != 0) KartWorkers::WaitForEarlier();
     }
     const uint32_t outer;
+    const float outerRadius;
     ~FloorQuestion() {
         t_askedAt = outer;
+        t_askedRadius = outerRadius;
         if (--t_floorQuestions == 0) LeaveFloor();
     }
 };

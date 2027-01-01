@@ -1204,6 +1204,11 @@ void PrepareRace(uint32_t rd) {
         }
         RT_LOGF("local-vs", "team vs: red %u blue %u\n", size[0], size[1]);
     }
+    static const bool listed = std::getenv("MKW100_TEST_KO_ROSTER") != nullptr;  // rr_ko_modes.cpp
+    for (uint32_t i=0;listed && i<seriesCount;++i) {
+        const uint32_t p=Player(menu,i);
+        RT_LOGF("ko-roster", "race: racer %u character %u vehicle %u points %u\n", i, Memory::Read32(p+0xC), Memory::Read32(p+8), Memory::Read16(p+0xDA));
+    }
     RT_LOGF("local-vs", "menu race: course=0x%02X racers=%u raceNumber=%u humanCharacter=%u series=%u kinds=%u\n",
             Memory::Read32(menu+0xB48),seriesCount,Memory::Read8(menu+0xB6C),Memory::Read32(Player(menu,0)+0xC),
             seriesId.load(),unsigned(std::count(kinds.begin(),kinds.end(),true)));

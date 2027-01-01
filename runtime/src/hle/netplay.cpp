@@ -47,6 +47,7 @@
 #include "runtime_config.h"
 #include "runtime_log.h"
 #include "runtime_product.h"
+#include "guest_abi/wide_bytes.h"
 
 #include <SDL3/SDL_events.h>
 
@@ -2994,11 +2995,33 @@ bool NetplayEffectsHaveInk(uint32_t player) {
     return true;
 }
 
+// Whether one of its five ink effects runs: EGG::Effect keeps a handle at +0x74 (nw4r::ef::HandleBase::IsValid). For the test below.
+bool NetplayEffectsInkRuns(CpuContext* ctx, uint32_t player) {
+    if (!NetplayEffectsHaveInk(player)) return false;
+    const CpuContext saved = *ctx;
+    bool runs = false;
+    for (uint32_t i = 0; i < kNetplayEffectsInkCount && !runs; ++i) {
+        ctx->gpr[3] = Memory::Read32(player + kNetplayEffectsInk + i * 4) + 0x74;
+        InvokeIndirectCpu(0x800375C0u, ctx);
+        runs = ctx->gpr[3] != 0;
+        *ctx = saved;
+    }
+    return runs;
+}
+
 // Effects::Player::UpdateItemEffect(player)
+// MKW100_TEST_INK=1: says whether a local racer who is put back while inked has lost the ink.
 extern "C" void Netplay_EffectsUpdateItem_80694d0c(CpuContext* ctx) {
     const uint32_t player = ctx->gpr[3];
+    static const bool test = std::getenv("MKW100_TEST_INK") != nullptr;
+    const bool inked = test && Memory::Read8(player + kNetplayEffectsPutBack) != 0 &&
+                       Memory::Read32(player + kNetplayEffectsScreen) != kNetplayNoScreen && NetplayEffectsInkRuns(ctx, player);
     g_netplayEffectsScreen = kNetplayNoScreen;
     MKW_GUEST_NEXT(80694D0C)(ctx);
+    static uint32_t told = 0;
+    if (inked && told++ < 20) {
+        RT_LOGF("ink", "racer %u is back on the course: ink %s\n", WideBytes::Read(player + 0x12E), NetplayEffectsInkRuns(ctx, player) ? "still there" : "gone");
+    }
     if (g_netplayEffectsScreen == kNetplayNoScreen) return;
     Memory::Write32(player + kNetplayEffectsScreen, g_netplayEffectsScreen);
     g_netplayEffectsScreen = kNetplayNoScreen;

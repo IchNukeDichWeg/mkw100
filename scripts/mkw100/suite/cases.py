@@ -18,7 +18,7 @@ RACER = re.compile(r"\[race-oracle\] racer +(\d+) place +(\d+) time")
 FINISHED = re.compile(r"\[race-oracle\] finished at race frame (\d+), (\d+) racers")
 PERF = re.compile(r"\[race-perf\] frames=(\d+) .*trajectory=([0-9a-f]{16})")
 # Koopa Cape's own code calls an address that has no function: the game reports it with "prev=(unmapped)" and goes on, as on a Wii.
-BAD = re.compile(r"(?<!prev=\()unmapped|stale generated|\[race-oracle\] FAIL|\bFATAL\b|\bpanic\b|Unhandled|missing racer mesh|Missing indirect|broken page")
+BAD = re.compile(r"(?<!prev=\()(?<!no )unmapped|is not a registered function|crash artifacts written|stale generated|\[race-oracle\] FAIL|\bFATAL\b|\bpanic\b|Unhandled|missing racer mesh|Missing indirect|broken page")
 STOPPED_AT_LIMIT = re.compile(r"\[race-oracle\] FAIL: no finish after (\d+) frames")
 START = re.compile(r"before GO: (\d+) of (\d+) karts moved more than 100 units, the farthest (\d+) .*?(\d+) are off the road", re.S)
 

@@ -171,7 +171,14 @@ class SuiteTest(unittest.TestCase):
         self.assertIn("11 racers in the results instead of 12", b.verdict.why)
 
     def test_harmless_line_of_koopa_cape(self):
-        self.assertEqual(kinds.bad_line("FSqrt prev=(unmapped) x", []), "")
+        self.assertEqual(kinds.bad_line("FSqrt prev=(unmapped) x\n[memory] shutdown summary: no unmapped guest touches", []), "")
+
+    def test_error_far_up_in_the_log_is_shown(self):
+        log = self.root / "long.txt"
+        log.write_text("start\n[FATAL] the reason\nits address\n" + "stack\n" * 300 + "the end\n")
+        lines = run_tests.last_lines(log)
+        self.assertEqual((lines[0], lines[1], lines[-1]), ("[FATAL] the reason", "its address", "the end"))
+        self.assertLess(len(lines), 60)
 
     def test_known_fault_neither_fails_nor_hides(self):
         (a, b), text = self.go({"name": "a", "known_fault": "the fault", "env": {"FAKE": "crash"}}, {"name": "b"})

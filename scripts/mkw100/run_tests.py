@@ -479,10 +479,12 @@ def report(results: list[Result], builds: dict[str, Build], title: str, seconds:
 
 
 def last_lines(log: Path) -> list[str]:
+    """The end of a log, and before it the first error with what follows, when that is further up."""
     try:
-        with log.open("rb") as file:
-            file.seek(max(0, log.stat().st_size - 20000))
-            return file.read().decode("utf-8", "replace").replace("`", "'").splitlines()[-LOG_LINES:]
+        lines = [line for line in log.read_text(encoding="utf-8", errors="replace").replace("`", "'").splitlines() if "lag at race frame" not in line]
+        cut = max(0, len(lines) - LOG_LINES)
+        wrong = next((i for i, line in enumerate(lines[:cut]) if kinds.BAD.search(line)), None)
+        return lines[cut:] if wrong is None else [*lines[wrong:min(wrong + 6, cut)], "...", *lines[cut:]]
     except OSError:
         return []
 

@@ -87,11 +87,15 @@ int LapKoPerLap();  // --race-very-hard / --race-impossible, for this run only
 int DesiredCount();
 // Coin Runners always has 12 racers: with more the game crashes while it loads, or the battle never ends. DesiredCount itself stays.
 constexpr uint32_t kCoinRacers = 12;
-// DesiredCount for what the menus are set to: at most kCoinRacers once Coin Runners is picked. For the battle's team screen (team_ui.cpp).
+// The most racers of a Balloon Battle: ten balloons a racer are made beside the karts, and with more the race's memory was full before the
+// battle began (4,096 in a game started for that many, 10,240 in one started for more; race_heap.cpp). DesiredCount itself stays.
+uint32_t MostBalloonRacers();
+// DesiredCount for what the menus are set to: at most what the picked battle can hold. For the battle's team screen (team_ui.cpp).
 uint32_t MenuRacers();
-// A sentence on the screen for some seconds, a new line at each \n. NoteCoinRacers: why Coin Runners has fewer racers than asked for.
+// A sentence on the screen for some seconds, a new line at each \n. The other two: why a battle has fewer racers than asked for.
 void Note(std::string text);
 void NoteCoinRacers();
+void NoteBalloonRacers();
 // The setting itself and the most it may hold: past MaxRacers it counts from the next start of the game (F10, the racers row of the rules pages).
 int WantedCount();
 int MaxSetting();

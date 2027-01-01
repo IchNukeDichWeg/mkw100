@@ -219,6 +219,11 @@ void SetUpMenuScenario(uint32_t course) {
     }
     const uint32_t scenario = racedata + kMenuScenarioOffset;
     if (std::exchange(g_coinHeld, false)) LocalVs::NoteCoinRacers();
+    if (const uint32_t held = LocalVs::MostBalloonRacers(); g_battle && g_battleType == 0 && g_players > held) {
+        RT_LOGF("boot-race", "Balloon Battle: %u racers instead of %u\n", held, g_players);
+        g_players = held;
+        LocalVs::NoteBalloonRacers();
+    }
     const uint32_t most = static_cast<uint32_t>(LocalVs::MaxRacers());
     if (g_players > most) {
         throw std::invalid_argument("--race-players: this build goes to " + std::to_string(most) + " racers");

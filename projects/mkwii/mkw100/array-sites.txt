@@ -4136,3 +4136,101 @@
 0x8087B298  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8087b228
 0x8087B2AC  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x8087b228
 0x80882C1C  0  wtrunc  0  0x0  # racer id read wide, cut again; 0x80882be8
+
+# Balloon battles past 255 racers (1.3). Until 1.2.1 only the battle manager (balloon_battle.cpp) knew the whole racer numbers: racer 300
+# took part as racer 44, and the racer count was cut as well (1,000 became 232, 1,024 became 0). Up to 255 racers nothing changes.
+# The balloon objects: whose balloon it is (ring of 16 entries of 3 bytes at +0x19C; +0x0 is the racer) and the racer count, which
+# 0x8086F70C and 0x8086F8EC compare it with. A racer at or above the cut count had no kart there, and 0x8086F23C read through the
+# null pointer (the invalid read 0x524D4358). All of these or none.
+0x8086EC78  0  wbyte  0  0x0  # id stb 0x19c balloon attach
+0x8086ED84  0  wbyte  0  0x0  # id stb 0x19c balloon attach, hold
+0x8086EE6C  0  wbyte  0  0x0  # id stb 0x19c balloon steal
+0x8086EF50  0  wbyte  0  0x0  # id stb 0x19c balloon hold (0x8086EF34)
+0x808715A4  0  wbyte  0  0x0  # id stb 0x19c balloon fly in -> hold
+0x808717CC  0  wbyte  0  0x0  # id stb 0x19c balloon change over -> hold
+0x80871A10  0  wbyte  0  0x0  # id stb 0x19c balloon third state -> hold
+0x808714D0  0  wbyte  0  0x0  # id lbz 0x0 balloon fly in
+0x80871504  0  wbyte  0  0x0  # id lbz 0x0 balloon fly in, sound
+0x8087158C  0  wbyte  0  0x0  # id lbz 0x0 balloon fly in -> hold
+0x80871734  0  wbyte  0  0x0  # id lbz 0x0 balloon change over
+0x808717B4  0  wbyte  0  0x0  # id lbz 0x0 balloon change over -> hold
+0x80871934  0  wbyte  0  0x0  # id lbz 0x0 balloon 0x80871900
+0x808719F8  0  wbyte  0  0x0  # id lbz 0x0 balloon 0x80871900 -> hold
+0x80871B70  0  wbyte  0  0x0  # id lbz 0x0 balloon hold
+0x8086F74C  0  wbyte  0  0x0  # count lbz 0x24 balloon 0x8086F70C
+0x8086F970  0  wbyte  0  0x0  # count lbz 0x24 balloon 0x8086F8EC
+0x80872248  0  wbyte  0  0x0  # count lbz 0x24 balloon 0x80872208: the count as 'no racer'
+0x8086F49C  0  wtrunc  0  0x0  # racer rlwinm 0x8086F23C: number of balloons held (+0x3C4), where a balloon hangs
+0x8087018C  0  wtrunc  0  0x0  # racer rlwinm 0x8086F8EC: number of balloons held (+0x3C4), the other balloons of the kart
+0x80870364  0  wtrunc  0  0x0  # racer rlwinm 0x8086F8EC: the same, end of the loop
+0x80579ADC  0  wtrunc  0  0x0  # racer rlwinm Kart::Movement::Respawn: has this racer any balloons left (+0x3C4)
+0x80584580  0  wtrunc  0  0x0  # racer rlwinm Kart::Movement::DoRespawn: +0x4EC[racer]
+0x8058C35C  0  wtrunc  0  0x0  # racer rlwinm 0x8058C0DC: +0x4EC[racer] = 1
+# Points for a hit, a ram, a fall and a course object: GMDataBalloonBattle looks both racers up in Raceinfo. Called through its table of
+# functions, so racer_cuts.py does not find them.
+0x805387D4  0  wtrunc  0  0x0  # racer scale2 GMDataBalloonBattle::OnItemCollision (one racer)
+0x805387D8  0  wtrunc  0  0x0  # racer scale2 GMDataBalloonBattle::OnItemCollision (the other)
+0x805389F8  0  wtrunc  0  0x0  # racer scale2 GMDataBalloonBattle::OnKartCollision (one racer)
+0x805389FC  0  wtrunc  0  0x0  # racer scale2 GMDataBalloonBattle::OnKartCollision (the other)
+0x80538C20  0  wtrunc  0  0x0  # racer scale2 GMDataBalloonBattle::OnOOBCollision
+0x80538D40  0  wtrunc  0  0x0  # racer scale2 0x80538CE0 (course object)
+# The end of a battle: how many racers are left, whether all are done, whether one team is left.
+0x80538F70  0  wbyte  0  0x0  # count lbz 0x24 0x80538F60 (one team left)
+0x80539544  0  wbyte  0  0x0  # count lbz 0x24 0x80539404
+0x805395E4  0  wbyte  0  0x0  # count lbz 0x24 GMDataBalloonBattle::Update (racers left)
+0x805397D8  0  wbyte  0  0x0  # count lbz 0x24 GMDataBalloonBattle::CanRaceEnd
+# Points of the teams: on the screen, for who wins, for the drivers who cheer, for the ceremony.
+0x807ED3B0  0  wbyte  0  0x0  # count lbz 0x24 CtrlRaceBattleTotalPoint::OnUpdate
+0x807ED3C8  0  wtrunc  0  0x0  # u8 loop rlwinm CtrlRaceBattleTotalPoint::OnUpdate
+0x807ED3F0  0  wtrunc  0  0x0  # u8 loop scale2 CtrlRaceBattleTotalPoint::OnUpdate
+0x807ED408  0  wtrunc  0  0x0  # u8 loop scale2 CtrlRaceBattleTotalPoint::OnUpdate
+0x8085E8A0  0  wbyte  0  0x0  # count lbz 0x24 Pages::TeamVSLeaderboardBase::CalcTeamScoreDiff (battles too)
+0x8078D500  0  wbyte  0  0x0  # count lbz 0x24 0x8078D4CC (drivers: does the team lead)
+0x8078D520  0  wtrunc  0  0x0  # u8 loop rlwinm 0x8078D4CC
+0x8078D52C  0  wtrunc  0  0x0  # u8 loop scale2 0x8078D4CC
+0x8052DCF0  0  wbyte  0  0x0  # count lbz 0x24 RacedataScenario::BlueTeamHasMorePoints
+0x8052DD38  0  wbyte  0  0x0  # count lbz 0x24 0x8052DD30 (only Racedata::InitAwards, with teams)
+0x80530A90  0  wtrunc  0  0x0  # count rlwinm Racedata::InitAwards (the same)
+# Items in a battle: the blue shell's target, which item a racer gets, who is inked or struck by lightning, and whether an item
+# belongs to the racer's own team.
+0x807AC1F8  0  wbyte  0  0x0  # id lbz 0x6c Item::ObjKouraTogezo::CalcTargetedPlayerId (battle)
+0x807AC244  0  wbyte  0  0x0  # count lbz 0x0 Item::ObjKouraTogezo::CalcTargetedPlayerId (battle)
+0x807BD3C8  0  wbyte  0  0x0  # count lbz 0x0 0x807BD374 (balloon battle)
+0x807BD3F4  0  wtrunc  0  0x0  # u8 loop rlwinm 0x807BD374 (balloon battle)
+0x807BD448  0  wtrunc  0  0x0  # u8 loop scale2 0x807BD374 (balloon battle)
+0x807A9790  0  wbyte  0  0x0  # count lbz 0x0 Item::GessoMgr::ApplyBlooper (battle)
+0x807A97B4  0  wtrunc  0  0x0  # racer rlwinm Item::GessoMgr::ApplyBlooper (battle, who used it)
+0x807A97D4  0  wtrunc  0  0x0  # u8 loop rlwinm Item::GessoMgr::ApplyBlooper (battle)
+0x807B7C88  0  wtrunc  0  0x0  # racer rlwinm Item::ObjThunder::ApplyToPlayers (team)
+0x807A1460  0  wbyte  0  0x0  # id lbz 0x6c 0x807A139C (item against item, team)
+0x807A1468  0  wbyte  0  0x0  # id lbz 0x6c 0x807A139C (item against item, team)
+0x807A341C  0  wbyte  0  0x0  # id lbz 0x6c 0x807A33E0 (item against racer, team)
+# The computer drivers: which of the two lists is the own team (0x80728A18) and which the other (0x80728A58).
+0x80728A18  0  wtrunc  0  0x0  # racer rlwinm 0x80728A18
+0x80728A58  0  wtrunc  0  0x0  # racer rlwinm 0x80728A58
+# Found with a tracing build and a second reading: the look and the sounds of a team, and the results.
+0x80553FB8  0  wtrunc  0  0x0  # racer rlwinm RaceScene::OnEnter (team: which colours the kart gets)
+0x80553FD8  0  wtrunc  0  0x0  # racer rlwinm RaceScene::OnEnter (two local players: who is one of them)
+0x80554014  0  wtrunc  0  0x0  # racer rlwinm RaceScene::OnEnter (the same with three or four)
+0x807EB8D0  0  wbyte  0  0x0  # id lbz 0x1b4 CtrlRace2DMapCharacter::CalculatePosition (team: colour on the minimap)
+0x80863D2C  0  wbyte  0  0x0  # id lbz 0x6ec Audio::CharacterActor::Link (team)
+0x8079DB94  0  wbyte  0  0x0  # id lbz 0x6c Item::Obj::PrepareLight (light of a Bob-omb)
+0x807ACBA4  0  wbyte  0  0x0  # id lbz 0x6c 0x807ACB24 (size of a flying blue shell)
+0x80727C24  0  wtrunc  0  0x0  # u8 loop rlwinm 0x80727BD8 (computer drivers: racers of each team; too many for a team of 1 to 5)
+0x807F6BD4  0  wbyte  0  0x0  # count lbz 0x24 CtrlRaceResultTeam::InitSelf (results: a racer above the cut count got no row)
+0x807F6CF4  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceResultTeam::InitSelf (the racer of a row)
+0x807F6D00  0  wbyte  0  0x0  # place stb 0xcf8 CtrlRaceResultTeam::InitSelf (a small place over an old one past 255)
+0x807F73E4  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceResultTeam::ComparePlayers (equal points: the local player first)
+0x807F7408  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceResultTeam::ComparePlayers (the other racer)
+0x8079A748  0  wbyte  0  0x0  # count lbz 0x10 0x8079A6D0 (end of a battle: everybody's items go)
+0x807EB1D4  0  wbyte  0  0x0  # id lbz 0x1b4 CtrlRace2DMapCharacter::InitSelf (a Mii's head on the minimap, its edge)
+0x807EB1EC  0  wbyte  0  0x0  # id lbz 0x1b4 CtrlRace2DMapCharacter::InitSelf (the same, second part)
+0x807EB590  0  wbyte  0  0x0  # id lbz 0x1b4 CtrlRace2DMapCharacter::CalculatePosition (arrow of the racer in view)
+# The points of the racer in view, when the race camera shows somebody past 255.
+0x807ECB40  0  wtrunc  0  0x0  # racer scale2 CtrlRaceBattleAddPoint::OnUpdate (display)
+0x807ECC6C  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceBattleAddPoint::OnUpdate (display, team)
+0x807ED168  0  wtrunc  0  0x0  # racer scale2 CtrlRaceBattlePoint::OnUpdate (display)
+0x807ED1A0  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceBattlePoint::OnUpdate (display, team)
+0x807ECA58  0  wtrunc  0  0x0  # racer scale2 CtrlRaceBattleAddPoint (display, start value)
+0x807ED0B4  0  wtrunc  0  0x0  # racer scale2 CtrlRaceBattlePoint (display, start value)
+0x807ED0E4  0  wtrunc  0  0x0  # racer rlwinm CtrlRaceBattlePoint (display, team)

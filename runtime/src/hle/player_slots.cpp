@@ -11,6 +11,7 @@
 #include "guest_function_imports.h"
 #include "guest_abi/wide_bytes.h"
 #include "memory.h"
+#include "runtime_log.h"
 #include "local_vs.h"
 #include "boot_race.h"
 
@@ -199,8 +200,10 @@ extern "C" void RaceConfigScenario_InitRace_8052fb90(CpuContext* ctx) {
     // Expanded interactive VS keeps the complete finishing order and score.
     // GP (mode 0) as well as VS (1): a 100-racer GP showed race 3's totals of racers 12+ as that
     // race's points only (AdvanceRace, 0x8052E770, has no direct caller and did not run there).
+    // Local battles (3) too: up to 1.2.1 racers 13+ began every battle of a series with 0 points.
     const uint32_t gameMode = Memory::Read32(scenario + kSettingsGameModeOffset);
-    if (!BootRace::CpuDriven() && scenario == racedata + kScenarioOffsets[1] && gameMode <= 1 &&
+    constexpr uint32_t kModeBattle = 3;
+    if (!BootRace::CpuDriven() && scenario == racedata + kScenarioOffsets[1] && (gameMode <= 1 || gameMode == kModeBattle) &&
         WideBytes::Read(scenario + 4) > kInlineSlots && Memory::Read8(scenario + 0xB6C) != 0) {
         const uint32_t count = std::min<uint32_t>(WideBytes::Read(scenario + 4), kMaxPlayers);
         for (uint32_t i = 0; i < count; ++i) {
@@ -208,7 +211,7 @@ extern "C" void RaceConfigScenario_InitRace_8052fb90(CpuContext* ctx) {
             Memory::Write16(player + 0xD8, Memory::Read16(player + 0xDA));
             WideBytes::Write(player + 0xE1, WideBytes::Read(player + 0xE2));  // places past 255
         }
-        LocalVs::AdvanceSeriesTotals();
+        if (gameMode != kModeBattle) LocalVs::AdvanceSeriesTotals();
     }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8052FB90, RaceConfigScenario_InitRace_8052fb90, "RaceConfigScenario_InitRace_8052fb90");
@@ -367,11 +370,39 @@ void PrepareAwardSlots(uint32_t racedata) {
     LocalVs::SetAwardTotals(std::move(totals));
 }
 
+// RacedataScenario::BlueTeamHasMorePoints, asked by InitAwards: with local players in both teams the ceremony shows
+// the team with more points. By then the race holds the six racers the ceremony needs, so the game adds up those
+// only, in 16 bits. Past 12 racers the sums of everybody are taken before (CeremonyTeam).
+int g_ceremonyTeam = -1;  // 0 red, 1 blue, -1: the game's own sums
+
+int CeremonyTeam(uint32_t racedata) {
+    const uint32_t menu = racedata + kScenarioOffsets[1], count = WideBytes::Read(racedata + 0x24);
+    if (count <= kInlineSlots || count > kMaxPlayers) return -1;
+    if ((Memory::Read32(menu + kSettingsModeFlagsOffset) & kModeFlagTeams) == 0) return -1;
+    uint32_t sums[2] = {};
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint32_t player = PlayerAddress(racedata, menu, i);
+        const uint32_t team = Memory::Read32(player + kPlayerTeamOffset);
+        if (team < 2) sums[team] += Memory::Read16(player + 0xDA);
+    }
+    RT_LOGF("local-vs", "ceremony: %u racers, red %u points, blue %u\n", count, sums[0], sums[1]);
+    return sums[1] > sums[0] ? 1 : 0;
+}
+
+extern "C" void RaceConfigScenario_BlueTeamHasMorePoints_8052dca8(CpuContext* ctx) {
+    if (g_ceremonyTeam < 0) return MKW_GUEST_NEXT(8052DCA8)(ctx);
+    ctx->gpr[3] = uint32_t(g_ceremonyTeam);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x8052DCA8, RaceConfigScenario_BlueTeamHasMorePoints_8052dca8,
+                           "RaceConfigScenario_BlueTeamHasMorePoints_8052dca8");
+
 extern "C" void Racedata_InitAwards_80530864(CpuContext* ctx) {
     const uint32_t racedata = ctx->gpr[3];
     const MiiRacers::KeepSlots keepMiis;
+    g_ceremonyTeam = CeremonyTeam(racedata);
     PrepareAwardSlots(racedata);
     MKW_GUEST_NEXT(80530864)(ctx);
+    g_ceremonyTeam = -1;
     const uint32_t race = racedata + kScenarioOffsets[0];
     const uint32_t count = WideBytes::Read(racedata + 0x24);
     if (count <= kInlineSlots) return;

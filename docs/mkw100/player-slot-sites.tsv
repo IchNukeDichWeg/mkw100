@@ -338,11 +338,11 @@ address	verdict	detail	function
 807B0D18	racedata	race	ItemObjKouraMidori_807aec64
 807B1328	racedata	race	ItemObjKouraMidori_807aec64
 807B1704	racedata	race	ItemObjKouraMidori_807aec64
-807B1DE8	unproven	no add of the product in the block	ItemObjKouraMidori_807aec64
+807B1DE8	racedata	race	ItemObjKouraMidori_807aec64
 807B1E7C	racedata	race	ItemObjKouraMidori_807aec64
-807B7C34	unproven	no add of the product in the block	Item_807b54f4
+807B7C34	racedata	race	Item_807b54f4
 807B7C8C	racedata	race	Item_807b54f4
-807BD3D8	unproven	sum not dereferenced in the block	_ZN4Item13ItemInventory13resetHeldItemEv
+807BD3D8	racedata	race	_ZN4Item13ItemInventory13resetHeldItemEv
 807BD3F8	racedata	race	_ZN4Item13ItemInventory13resetHeldItemEv
 807BD4E4	unproven	sum not dereferenced in the block	_ZN4Item13ItemInventory13resetHeldItemEv
 807BD514	racedata	race	_ZN4Item13ItemInventory13resetHeldItemEv

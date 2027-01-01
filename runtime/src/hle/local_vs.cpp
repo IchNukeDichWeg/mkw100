@@ -901,6 +901,14 @@ void NoteCoinRacers() {
     Note("Coin Runners has 12 racers: with more it can crash.\nYour racer count stays for all other modes.");
 }
 
+// Block Plaza took 147 of 208 MiB with 3,072 racers and about 112 more for each 1,024 after that.
+uint32_t MostBalloonRacers() { return Memory::HasExtraRam2() ? 7168 : 3072; }
+
+void NoteBalloonRacers() {
+    Note("This Balloon Battle has " + GroupedNumber(int(MostBalloonRacers())) +
+         " racers: more do not fit into memory.\nYour racer count stays for all other modes.");
+}
+
 static void DrawNote() {
     static double until = 0.0;
     std::lock_guard lock(g_noteMutex);
@@ -932,9 +940,15 @@ static void DrawNote() {
 // Coin Runners in the menu scenario's settings: a battle (mode 3) whose type (0 Balloon Battle) is the other one.
 static bool CoinBattle(uint32_t menu) { return Memory::Read32(menu + 0xB50) == 3 && Memory::Read32(menu + 0xB58) != 0; }
 
+// The most racers of the picked mode: only battles have a limit of their own.
+static uint32_t MostRacers(uint32_t menu) {
+    if (Memory::Read32(menu + 0xB50) != 3) return PlayerSlots::kMaxPlayers;
+    return CoinBattle(menu) ? kCoinRacers : MostBalloonRacers();
+}
+
 uint32_t MenuRacers() {
     const uint32_t rd = Memory::Read32(MKW_GADDR(809BD728)), racers = uint32_t(DesiredCount());
-    return rd != 0 && CoinBattle(rd + 0xC10) ? std::min(racers, kCoinRacers) : racers;
+    return rd != 0 ? std::min(racers, MostRacers(rd + 0xC10)) : racers;
 }
 
 void DrawHud() {
@@ -1140,17 +1154,18 @@ void PrepareRace(uint32_t rd) {
                     unsigned(SplitScreen8::kWideMaxRacers), seriesCount);
             seriesCount=SplitScreen8::kWideMaxRacers;
         }
-        const bool held = coin && seriesCount > kCoinRacers;
+        const uint32_t most = MostRacers(menu);
+        const bool held = seriesCount > most;
         if (held) {
-            RT_LOGF("local-vs", "Coin Runners: %u racers instead of %u\n", kCoinRacers, seriesCount);
-            seriesCount = kCoinRacers;
+            RT_LOGF("local-vs", "%s: %u racers instead of %u\n", coin ? "Coin Runners" : "Balloon Battle", most, seriesCount);
+            seriesCount = most;
         }
         { std::lock_guard lock(standingsMutex); standings.clear(); }
         // The course intro (gameType 5) and the race after it are both race 0 and the intro loads
         // the karts: the race keeps the intro's deal, or it waited for karts never loaded (black
         // screen after the intro).
         static bool rosterDealtInPreview = false;
-        if (held && (!rosterDealtInPreview || preview)) NoteCoinRacers();  // once, not again after the intro
+        if (held && (!rosterDealtInPreview || preview)) coin ? NoteCoinRacers() : NoteBalloonRacers();  // once, not again after the intro
         if (!rosterDealtInPreview || preview) DealSeriesRoster(locals, seriesCount);
         rosterDealtInPreview = preview;
     }

@@ -27,7 +27,7 @@ import slot_sites as ss  # noqa: E402
 # Looked at on 29.12.2026 and left as they are.
 LEAVE = {
     0x805189B8,  # table of start positions, indexed by the place on the grid
-    0x80584580, 0x805845A8, 0x8058C35C, 0x8058C388, 0x80579ADC, 0x8086F49C, 0x8087018C, 0x80870364,  # battle
+    0x805845A8, 0x8058C388,  # coins: Coin Runners always has 12 racers
     0x8079C6F8, 0x8058CB04, 0x8058CD6C,  # online records
     0x806DF4C8, 0x806DF4E8,  # Objects::TruckChimSmk: 256 effects; later racers make none (cc200.cpp)
     0x8058D47C,  # a bit in the 32-bit mask of who was hit

@@ -1,5 +1,7 @@
 # Frame rate at high racer counts: where it goes and where it stops
 
+> **Old working notes.** The speeds in this file are from early test builds and no longer true. How fast each size runs today: [README](../../README.md#more-than-255-racers).
+
 Measured 17.11.2026 on branch `perf-high-count` (from `8262bb3`): AMD Ryzen 7 PRO 6850U laptop
 (8 cores, Radeon 680M iGPU), windowed 1920x1111, course 0x08, CPU-only races, base game with
 low-detail CPUs on (`0939b73`), Retro Rewind with its skins (no low-detail models there until 22.12.2026, see the last section). Every

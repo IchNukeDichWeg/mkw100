@@ -1,12 +1,12 @@
 # MKW100
 
-A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races: up to 255 racers, and as an experiment [up to 10,240](#more-than-255-racers-experimental). It builds from source on your own PC, from your own game files.
+A fork of the WiiCompiled Mario Kart Wii (PAL) recompiler for big offline races, with up to **10,240 racers**. [1,000 racers run at about full speed](#more-than-255-racers): 56 of 60 FPS on a laptop, 60 on an Apple M5 Pro. It builds from source on your own PC, from your own game files.
 
 **What is new:** [CHANGELOG.md](CHANGELOG.md). F10 shows which version you have.
 
 ![10,240 racers at the start of Luigi Circuit](docs/mkw100/pictures/start-10240.jpg)
 
-10,240 racers at the start of Luigi Circuit. A race this big runs in slow motion; [these sizes run well](#more-than-255-racers-experimental).
+10,240 racers at the start of Luigi Circuit. A race this big is still slower than normal, about 7.5 FPS on a laptop and 22 on an Apple M5 Pro. [1,000 racers run at about full speed](#more-than-255-racers).
 
 <table>
 <tr>
@@ -30,7 +30,7 @@ How fast 1,000 racers run in each version:
 
 ## What it does
 
-- **VS race**: 1 to 255 racers. Set the count in the new **Racers** row on the VS rules page, or in F10 → Race. Both also go [past 255](#more-than-255-racers-experimental).
+- **VS race**: 1 to 10,240 racers. Set the count in the new **Racers** row on the VS rules page, or in F10 → Race. [How fast each size runs](#more-than-255-racers).
 - **Team VS**: 2 to 12 teams, chosen by team count, by team size, or with a custom size per colour. Races of more than 12 racers use MKW100's team colours, HUD tinting and team results.
 - **Balloon battle**: past 12 players, with red/blue team sizes and your team picked on the battle team screen.
 - **Grand Prix**: past 12 racers through the award ceremony, with points scaled to the field and a GP rank.
@@ -40,7 +40,7 @@ How fast 1,000 racers run in each version:
 - **200cc** in place of Mirror (the class button reads 200cc), with Pulsar's brake drifting, fast falling and cannon cap. A 200cc Grand Prix has Very Hard CPUs.
 - **Harder CPUs**: the CPU row on the rules page offers Hard, Very Hard and Impossible. F10 → Race has the CPU difficulty and, under Advanced, the speed of Very Hard and Impossible (+40 and +80 by default).
 - Position icons for every place past 12th, coloured by how far up the field you are, a speedometer in the race HUD (Pulsar's, as Retro Rewind shows it), instant item boxes, scoring and item-distribution options for big fields, all characters/vehicles/cups unlocked, and optional 30 FPS rendering.
-- **Several CPU cores** (F10 → Race → Advanced, on by default): offline races of more than 12 racers update their karts on up to six cores, for a higher frame rate in big races (on an 8-core laptop 17% with 100 racers, 31% with 255; nothing up to 24). The race should come out the same. Not online, in team races, battles or split screen, or in the mods.
+- **Several CPU cores** (F10 → Race → Advanced, on by default): offline races of more than 12 racers update their karts on up to six cores, and past 255 racers on up to eleven threads, for a higher frame rate in big races (on an 8-core laptop 17% with 100 racers, 31% with 255; nothing up to 24). The race should come out the same. Not online, in team races, battles or split screen, or in the mods.
 - **Race recording** (off by default): F10 → Recording → **Record races as video** saves every race as an MP4 file in `UserData/Recordings`. The video is smooth and at normal speed even when the race runs slower than that on your PC. See `docs/mkw100/race-recording.md`.
 - **Low-detail CPU racers** (F10 → Screen and sound, on by default): in races of more than 12 racers, CPUs use the game's split-screen models, for a higher frame rate. Never online.
 - **Every item can lie on the road** (on with more than 12 racers, offline): whoever is hit also drops a Golden Mushroom, a blue shell, a Bullet Bill and the like, and anybody can pick it up. F10 → Items turns it off, or on for 12 racers too.
@@ -152,26 +152,26 @@ A checkout can also build the base game with **PAL Gecko codes** you already hav
 
 Play with **Play-GeckoCodes.cmd**. It lives in `play-gecko\` with its own `UserData` and starts at 12 racers. The installer says which codes it built in, and why it left any out. Run it again after changing a list. It takes the checkout's one mod slot; `-NoGeckoCodes` turns it off. Which codes work and how to write a list: `docs/mkw100/gecko-codes.md`.
 
-## More than 255 racers (experimental)
+## More than 255 racers
 
-Offline VS races can have up to **10,240 racers** in the normal version; you no longer need the `racers-10k` branch. Set the count in F10 → Race or in the window of **Start-Race.cmd**, or in the Racers row on the game's own rules page. After raising it past what the game was started for, restart the game.
+Offline VS races can have up to **10,240 racers**. Set the count in F10 → Race or in the window of **Start-Race.cmd**, or in the Racers row on the game's own rules page. After raising it past what the game was started for, restart the game.
 
-**What to expect**
+**How fast it runs** (version 1.2.1; 60 FPS is full speed)
 
-| Racers | Tested | Memory the game used |
-|---|---|---|
-| 1,024 | whole races and a Grand Prix | |
-| 2,048 | two races in a row from the menus | |
-| 4,096 | whole races | 5.3 GB with full graphics memory |
-| 10,240 | whole 1-lap races (the last one took 59 minutes); all 32 tracks load | about 5 GB with the memory saving |
+| Racers | Laptop (Ryzen 7 PRO 6850U) | Mac (Apple M5 Pro) | Tested |
+|---|---|---|---|
+| 255 | 60 FPS | 60 FPS | all 32 tracks |
+| 1,000 | 56 FPS | 60 FPS | one lap on all 32 tracks |
+| 2,500 | 35 FPS | 60 FPS | the start on all 32 tracks |
+| 10,240 | about 7.5 FPS | about 22 FPS | a whole race of one lap, 12 minutes on the laptop |
 
-- **Speed:** the biggest races run in slow motion, on slower PCs from a few hundred racers on. On the laptop used for testing, 255 run at full speed, 1,000 with a mix of characters at about 56 of 60 steps a second and 10,240 at about 7 (measured without a window). The [release page of 1.2.1](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.1) compares more computers.
-- **Memory:** a PC with 16 GB can run 10,240 with little else open. On PCs with less than 24 GB, the game saves graphics memory by itself past 2,048 racers (F10 → Screen and sound → Advanced → Graphics memory).
+- **Speed:** below 60 FPS a race runs slower than normal. The numbers are from Luigi Circuit, measured without a game window; some tracks are slower. The Mac's are by IchNukeDichWeg, with almost the same code as 1.2.1. The slowest moments are just before the countdown and after the finish. The [release page of 1.2.1](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.1) compares more computers and the older versions.
+- **Memory:** 10,240 racers take about 5 GB. A PC with 16 GB can run them with little else open. For that, PCs with less than 24 GB save graphics memory by themselves past 2,048 racers (F10 → Screen and sound → Advanced → Graphics memory).
 - **Crowds:** karts always bump, even in a jam. With 600 racers or more, only those near the camera do; far away they pass through each other. F10 → Race → "Karts in a crowd" has two other ways, in case jams hold you too long.
 - **Items:** up to 255 racers a race has the game's 30 items out at once, and more with a bigger field (F10 → Items → "Items out at once").
 - **Past 255 racers:** battles and Linux builds are not tested there, split screen only with two players and 300 racers. Online races and the mod versions stop at 255 or lower.
 
-More: `docs/mkw100/racers-1024.md`.
+Notes for developers: `docs/mkw100/racers-1024.md`.
 
 ## Race tools
 
@@ -189,7 +189,7 @@ More: `docs/mkw100/race-studio.md`.
 ## Roadmap
 
 - **Real online play.** Online works in tests on one PC and on a local network. Next are races between players on different internet connections, friend room modes, and fixes from those tests.
-- **Frame rate at big counts.** The game thread is the limit. Karts are already updated on several processor cores. Next is less waiting between those cores.
+- **Frame rate at big counts.** 1,000 racers went from 13 FPS in 1.1.0 to 56 in 1.2.1 on the same laptop. Next are the slowest moments, just before the countdown and after the finish.
 - **Easier installing.** One simple installer for every version, with updates. It will still build on your own PC from your own files.
 
 ## Development

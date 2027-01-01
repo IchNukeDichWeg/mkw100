@@ -1,5 +1,7 @@
 # Past 255 racers: the racers-1024 build
 
+> **Old working notes.** The speeds in this file are from early test builds and no longer true. How fast each size runs today: [README](../../README.md#more-than-255-racers).
+
 Work in progress, 19 to 20.12.2026, branch `racers-1024` (worktree `MKW100-1K`, from main `24e56f7`
 plus the research commit). Nothing here is on main and nothing is pushed. The plan and the
 measurements behind it are in [past-255.md](past-255.md).

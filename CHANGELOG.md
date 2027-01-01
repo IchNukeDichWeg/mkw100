@@ -18,7 +18,7 @@ Numbers: the middle one goes up with new features, the last one with fixes and s
 - **Fixed: online, a Blooper could crash your game in a room of 13 people or more.** The ink on the screen exists for the first 12 only. Whoever comes after them gets no ink on the screen now.
 - **Fixed: Retro Rewind's knockout races from the menus never got smaller with 12 racers or fewer.** Whoever was knocked out was back in the next race. Bigger fields ran into it as well once they were down to 12.
 - **Fixed: in split screen, a Blooper's ink stayed on the screen after you fell and were put back.** It ends there, as in the original game.
-- **Fixed: Item Fever's Boo Mushroom and Boo.** With a Boo Mushroom you drive straight through the others for as long as you are see-through. Until now you looked like a ghost but still bumped into everybody. The Boo did nothing, and whoever used one could not use another in the same race. Also in Retro Rewind with Item Fever's items.
+- **Fixed: Item Fever's Boo Mushroom and Boo.** With a Boo Mushroom you drive straight through the others for as long as you are see-through. Until now you looked like a ghost but still bumped into everybody. The Boo did nothing, and whoever used one could not use another in the same race. A Boo lying on the road was also gone as soon as one of the racers past the twelfth drove over it. Also in Retro Rewind with Item Fever's items.
 - **Closed one more rare way for the game to freeze in the middle of a race**: two karts that touch two different things on the track at the same moment, such as boulders or mine carts. We found it by reading the code; nobody has reported it.
 
 ## 1.2.1 (1 January 2027)

@@ -183,7 +183,7 @@ Offline VS races can have up to **10,240 racers**. Set the count in F10 → Race
 - **Memory:** 10,240 racers take about 5 GB. A PC with 16 GB can run them with little else open. For that, PCs with less than 24 GB save graphics memory by themselves past 2,048 racers (F10 → Screen and sound → Advanced → Graphics memory).
 - **Crowds:** karts always bump, even in a jam. With 600 racers or more, only those near the camera do; far away they pass through each other. F10 → Race → "Karts in a crowd" has two other ways, in case jams hold you too long.
 - **Items:** up to 255 racers a race has the game's 30 items out at once, and more with a bigger field (F10 → Items → "Items out at once").
-- **Past 255 racers:** balloon battles have a known fault, balloons can show on the wrong racer. Linux builds are not tested there, split screen only with two players and 300 racers. Online races and the mod versions stop at 255 or lower.
+- **Past 255 racers:** Linux builds are not tested there, split screen only with two players and 300 racers. Online races and the mod versions stop at 255 or lower.
 
 Notes for developers: `docs/mkw100/racers-1024.md`.
 

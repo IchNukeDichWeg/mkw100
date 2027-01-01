@@ -1,97 +1,101 @@
-name: Crash / freeze report
-description: The game crashed, froze, or closed on its own.
+name: "The game crashed or froze"
+description: "The game stopped with an error, closed on its own, or hung."
 title: "[Crash] "
-labels: ["crash"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the report! Crashes are almost impossible to fix without logs, so please fill this in fully.
+        Thank you for the report.
+        One thing helps most: the text that **Copy report** makes.
 
-        **Where to find your logs** (paste the path into the File Explorer address bar):
-        - Playing through **WheelWizard** (most people): `%APPDATA%\CT-MKWII\Recomp\UserData\Logs`
-        - Installed with the standalone setup exe: `%LOCALAPPDATA%\WiiCompiled\Logs`
+        - **Windows:** double-click **MKW100.cmd** in your MKW100 folder, press **Help**, then **Copy report**, and paste it into the field "Report". It has your version, your PC and the end of the last log, but not your user name.
+        - **Mac, or without that window:** attach `console.log`, and any file with `crash` in its name, from the newest folder of logs. On Windows it is in `play\UserData\Logs` in your MKW100 folder (`play-rr` for Retro Rewind, `play-if` for Item Fever). On a Mac it is in `~/Library/Application Support/WiiCompiled/Logs`. These files hold folder names, and with them maybe your user name.
 
-        Every run gets its own folder. Open the **newest** one and attach (drag & drop) `console.log` and any `crash_*.txt` file from it.
+        Please attach no parts of the game itself, such as a disc image or a memory dump (`mem1.bin`).
   - type: checkboxes
     id: preflight
     attributes:
-      label: Before you continue
+      label: "Before you continue"
       options:
-        - label: I'm on the latest release of WiiCompiled.
+        - label: "I have the newest MKW100 (**Update** in the window, or Update-MKW100.cmd, says so)."
           required: true
-        - label: I searched the existing issues and nobody has reported this crash yet.
-          required: true
-        - label: This is about the game runtime, not the WheelWizard app itself (WheelWizard problems go to their tracker - see the link on the "New issue" page).
+        - label: "I looked through the existing issues, and nobody has reported this yet."
           required: true
   - type: input
     id: version
     attributes:
-      label: WiiCompiled version
-      description: It's the very first line of `console.log` (the log you're attaching below) - it starts with `[runtime] WiiCompiled v…`.
-      placeholder: "e.g. v0.2.12"
+      label: "Version of MKW100"
+      description: "F10 in the game shows it, and the report has it too. This is not the number of Retro Rewind or WiiCompiled."
+      placeholder: "for example 1.3.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: "Which game did you play?"
+      options:
+        - "The normal game"
+        - "Retro Rewind"
+        - "Item Fever"
+        - "Retro Rewind with Item Fever's items"
+        - "8-player split screen"
+        - "The normal game with my own Gecko codes"
+    validations:
+      required: true
+  - type: input
+    id: racers
+    attributes:
+      label: "How many racers?"
+      placeholder: "for example 100"
     validations:
       required: true
   - type: dropdown
     id: when
     attributes:
-      label: When does it crash?
+      label: "When does it happen?"
       options:
-        - During startup / before the menus
-        - In the menus
-        - When loading a race
-        - During a race (offline)
-        - During a race (online)
-        - After finishing a race / results screen
-        - Randomly / no clear pattern
+        - "When the game starts, before the menus"
+        - "In the menus"
+        - "While a race or battle loads"
+        - "During a race or battle, offline"
+        - "Online"
+        - "After the finish, in the results or at the award ceremony"
+        - "No clear pattern"
     validations:
       required: true
   - type: dropdown
-    id: repro
+    id: often
     attributes:
-      label: How often does it happen?
+      label: "How often?"
       options:
-        - Every time
-        - Most of the time
-        - Sometimes
-        - Happened only once so far
+        - "Every time"
+        - "Most of the time"
+        - "Sometimes"
+        - "Once so far"
     validations:
       required: true
   - type: textarea
     id: doing
     attributes:
-      label: What were you doing when it crashed?
-      description: Game mode, track, character/vehicle, how many players, anything you pressed right before. The more specific, the better.
-      placeholder: "e.g. Retro Rewind online room, playing SNES Mario Circuit 3, crashed right as I crossed the finish line…"
+      label: "What were you doing?"
+      description: "Track, kind of race (VS, Grand Prix, battle), character, and what you changed in F10. The more exact, the better."
+      placeholder: "for example: Grand Prix, second race, Koopa Cape, item rain on. It stopped when I used a Star."
     validations:
       required: true
   - type: textarea
-    id: steps
+    id: report
     attributes:
-      label: Steps to reproduce
-      description: If you can make it crash on purpose, list the steps.
-      placeholder: |
-        1. Start the game
-        2. …
-  - type: textarea
-    id: logs
-    attributes:
-      label: Logs
-      description: Drag & drop `console.log` and any `crash_*.txt` from your newest run folder here, or paste the tail end of them below.
+      label: "Report"
+      description: "The text from **Copy report** (MKW100.cmd, Help). Leave it empty if you attach files instead."
       render: text
-    validations:
-      required: true
-  - type: input
-    id: gpu
+  - type: textarea
+    id: files
     attributes:
-      label: GPU + driver version
-      placeholder: "e.g. RTX 3060, driver 560.94"
-    validations:
-      required: true
+      label: "Files, if you have no report"
+      description: "`console.log` and any file with `crash` in its name. Drag them into this field."
   - type: input
-    id: os
+    id: pc
     attributes:
-      label: Windows version
-      placeholder: "e.g. Windows 11 24H2"
-    validations:
-      required: true
+      label: "Your PC or Mac, if you have no report"
+      placeholder: "for example Windows 11, Ryzen 5 5600, RTX 3060"

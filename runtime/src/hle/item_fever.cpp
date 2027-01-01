@@ -265,7 +265,7 @@ void BooPast12(CpuContext* ctx, bool combinedSite) {
     if (sh.block && sh.pass) BooPassPast12(ctx, code, manager, count, sh);
 }
 
-// MKW100_TEST_BOO=1: the start and the end of every Boo's ghost (item 22: flags u8 [12] at +0xC03A0, 450
+// MKW100_TEST_BOO=1: the start and the end of every Boo's ghost (item 21: flags u8 [12] at +0xC03A0, 450
 // frames). Only racers 0..11 can use one (the guard at +0x5CEA4). Steps: the race steps the flag was seen on.
 std::array<uint32_t, 12> g_booSteps{};
 MKW_SAVE_STATE(g_booSteps);
@@ -728,8 +728,9 @@ REGISTER_NATIVE_WRAPPER_AS(0x818F3824, RrItemFever_SuitContact_818f3824, "RrItem
 // Items on the road (Item Rain, Loot Party, dropped items) for racers 12+. Item Fever's per-frame pickup
 // (module +0x7AAA8) goes over its 19 kinds of ground items and looks for a racer 0..11 on each. Racers 12+
 // are looked at after it, by the same rules, and pick up through Item Fever's own call (+0x7A5A0, its
-// guard and tables past 12). A racer 12+ leaves two kinds alone, as before: the Boo (22), whose hand-over
-// keeps its state for racers 0..11, and the explosive shell (62), whose blast keeps a sound per racer 0..11.
+// guard and tables past 12). A racer 12+ leaves three kinds alone, as before: the Boo (21), which only racers
+// 0..11 can use (+0x5CEA4; taken, it would be gone for nothing), a trap that goes off under whoever drives into
+// it (22, +0x8E238, with state per racer 0..11), and the explosive shell (62), whose blast keeps a sound per racer 0..11.
 namespace {
 void GroundItemsPast12(CpuContext* ctx, bool combinedSite) {
     if (!PastTwelve(combinedSite)) return;
@@ -754,7 +755,7 @@ void GroundItemsPast12(CpuContext* ctx, bool combinedSite) {
     };
     for (uint32_t k = 0; k < 19; ++k) {
         const uint32_t kind = kinds + 0x20 * k, id = Memory::Read32(kind);
-        if (id == 22 || id == 62) continue;
+        if (id == 21 || id == 22 || id == 62) continue;
         const float reach = GuestFloat(kind + 0x10);  // squared
         const uint32_t first = Memory::Read16(ground + 2 * k), places = Memory::Read16(ground + 0x28 + 2 * k);
         for (uint32_t n = 0; n < places; ++n) {

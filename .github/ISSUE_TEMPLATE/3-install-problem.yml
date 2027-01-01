@@ -1,75 +1,70 @@
-name: Install / update problem
-description: Installing or updating WiiCompiled through WheelWizard fails, or the game won't launch at all after installing.
+name: "Installing or updating does not work"
+description: "MKW100 cannot be installed or updated, or the game does not start afterwards."
 title: "[Install] "
-labels: ["setup"]
+labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        **Where to find the setup log** (same place whether you installed through WheelWizard or the setup exe):
-        - Press `Win+R`, type `%TEMP%` and press Enter, then find `WiiCompiled-setup.log` and attach it below.
+        MKW100 is built on your own PC, so the reason is in a file there.
 
-        If the install finished but the game won't start, also grab `console.log` from the newest folder in:
-        - WheelWizard: `%APPDATA%\CT-MKWII\Recomp\UserData\Logs`
-        - Standalone setup exe: `%LOCALAPPDATA%\WiiCompiled\Logs`
+        - **With the window (MKW100.cmd):** press **Copy report** where it stopped, or under **Help**, and paste it into the field "Report". It has the reason, but not your user name.
+        - **With the .cmd files:** attach `build_failure.txt` and `build_steps.txt` from the folder `build-logs` in your MKW100 folder.
+
+        Common errors and what to do are in [INSTALL.md](https://github.com/vinichenzo279-wq/mkw100/blob/main/INSTALL.md#if-something-goes-wrong).
   - type: checkboxes
     id: preflight
     attributes:
-      label: Before you continue
+      label: "Before you continue"
       options:
-        - label: I'm on the latest version (latest WheelWizard, or the latest `MarioKartWiiCompiled-Setup.exe` from the Releases page).
+        - label: "I have my own copy of the European (PAL) game, and WiiCompiled is installed with it."
           required: true
-        - label: I searched the existing issues and nobody has reported this yet.
-          required: true
-        - label: I have a legally obtained copy of the game and it works in Dolphin.
+        - label: "I looked through the existing issues, and nobody has reported this yet."
           required: true
   - type: dropdown
-    id: stage
+    id: how
     attributes:
-      label: Where does it go wrong?
+      label: "How do you install?"
       options:
-        - Starting the install from WheelWizard
-        - Selecting the game file (ISO/WBFS/RVZ rejected)
-        - During compilation / translation
-        - Install finishes but the game won't launch
-        - Updating an existing install
-        - Other
+        - "With the window (MKW100.cmd)"
+        - "With Install-MKW100.cmd or another .cmd file"
+        - "On a Mac, in Terminal"
     validations:
       required: true
   - type: dropdown
-    id: installtype
+    id: where
     attributes:
-      label: How did you install?
+      label: "Where does it stop?"
       options:
-        - Through WheelWizard
-        - Downloaded the setup exe myself
-        - Not sure
+        - "The window does not open"
+        - "Checking my PC (Git, .NET, Python, free space)"
+        - "Choosing a folder (WiiCompiled, Retro Rewind, Item Fever)"
+        - "While building"
+        - "It is built, but the game does not start"
+        - "While updating"
+        - "Somewhere else"
     validations:
       required: true
   - type: textarea
     id: what
     attributes:
-      label: What happens?
-      description: The exact error message (copy the full text or screenshot it) and what you were doing when it appeared.
+      label: "What happens?"
+      description: "The exact words of the error, or a picture of it."
     validations:
       required: true
   - type: textarea
-    id: logs
+    id: report
     attributes:
-      label: Setup log
-      description: Drag & drop `%TEMP%\WiiCompiled-setup.log` here, or paste the tail end of it below.
+      label: "Report"
+      description: "The text from **Copy report** (MKW100.cmd, Help). Leave it empty if you attach files instead."
       render: text
-    validations:
-      required: true
-  - type: input
-    id: os
+  - type: textarea
+    id: files
     attributes:
-      label: Windows version
-      placeholder: "e.g. Windows 11 24H2"
-    validations:
-      required: true
+      label: "Files, if you have no report"
+      description: "`build_failure.txt` and `build_steps.txt`. Drag them into this field."
   - type: input
     id: av
     attributes:
-      label: Antivirus (if any besides Windows Defender)
-      placeholder: "e.g. Avast, none"
+      label: "Antivirus, if you have another one than Windows has"
+      placeholder: "for example Avast"

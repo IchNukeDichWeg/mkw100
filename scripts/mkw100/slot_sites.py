@@ -420,11 +420,22 @@ def load_starts(function_map: Path) -> set[int]:
     return starts
 
 
+# Sites classify_site cannot prove, read by hand: the product leaves the block it is made in, and its
+# only use is the one named here. Up to 1.2.1 racers 13+ had a foreign team there.
+PROVEN_BY_HAND = {
+    0x807B1DE8: "race",  # Item::PowMgr::DeployPow: 807B1E98 adds it to Racedata, 807B1E9C reads the user's team (+0xF4)
+    0x807B7C34: "race",  # Item::ObjThunder::ApplyToPlayers: 807B7C70 adds it, 807B7C74 reads the user's team
+    0x807BD3D8: "race",  # 0x807BD374 (a driver's item choice in balloon battles): 807BD3E8 adds it, 807BD414 reads the own team
+}
+
+
 def find_sites(image: Image) -> list[tuple[int, str, str]]:
     out = []
     for address, word in sorted(image.code.items()):
         if word >> 26 == 7 and (word & 0xFFFF) == STRIDE:
             kind, detail = classify_site(image, address)
+            if kind == "unproven" and address in PROVEN_BY_HAND:
+                kind, detail = "racedata", PROVEN_BY_HAND[address]
             out.append((address, kind, detail))
     return out
 

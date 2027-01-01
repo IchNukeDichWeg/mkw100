@@ -40,6 +40,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <initializer_list>
 #include <vector>
 
@@ -341,50 +343,151 @@ extern "C" void BalloonMgr_Transfer_8086a0dc(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x8086A0DC, BalloonMgr_Transfer_8086a0dc, "BalloonMgr_Transfer_8086a0dc");
 
 // Battle AI (the object at AI::Manager +0x94): 0x80727F60(this, team-0 count, team-1 count, the
-// player count at AI::Manager +0x14) allocates two 0x1C-byte lists at +0xC0 (team 1)
-// and +0xC4 (team 0): KartObject*[6], then the count at +0x18. It stores every racer's kart into
+// player count at AI::Manager +0x14) allocates two 0x1C-byte lists at +0xC0 (team 0)
+// and +0xC4 (team 1): KartObject*[6], then the count at +0x18. It stores every racer's kart into
 // its team's list without a bound, so a 7th teammate overwrites the count (13 players: the AI
 // picked a target with the heap header after the list as its kart, crash at the first frame).
-// With more than 6 on a team the lists are built here with at most 6 karts each: battle CPUs
-// only consider the first 6 of each team (a deliberate simplification; a native list for the
-// whole team needs their 6 readers, 0x80727DA0 .. 0x80728CC8, rewritten).
+// With more than 6 on a team the lists are built here with the first 6 karts of each team, and the
+// readers that need the whole team get it:
+//   0x80727CF8 / 0x80727D50, the opponents of one driver (it keeps room for 6): each driver gets 6 of
+//     its own, spread evenly over the other team. With the first 6 for everybody, the whole team went
+//     for the same six karts, the player's among them.
+//   0x80728088 (the arena's settings for each driver) and 0x807284D0 (draws which drivers play in which
+//     of two ways for a while): the game's code runs once for every 6 karts of a team.
+// The other readers keep the first 6: 0x80727DA0 (which team has more humans: they are the first
+// racers) and the two maps of where a team is (0x80728870 .. 0x80728CC8).
+// Up to 1.2.1 the two lists were the wrong way round: from 13 racers on drivers went for their own team.
 namespace {
 constexpr uint32_t kTeamListSlots = 6;
+
+bool g_battleTeamsNative = false;
+std::vector<uint16_t> g_battleTeam[2];   // the racers of each team
+std::vector<uint16_t> g_battleTeamRank;  // per racer: its place in its team's list
+MKW_SAVE_STATE(g_battleTeamsNative, g_battleTeam, g_battleTeamRank);
+
+uint32_t BattleTeamOf(uint32_t racer) {
+    const uint32_t racedata = Memory::Read32(kBalloonRacedata);
+    return Memory::Read32(PlayerSlots::PlayerAddress(racedata, racedata + 0x20, racer) + 0xCC);
+}
+
+uint32_t BattleKart(CpuContext* ctx, uint32_t racer) {
+    const uint32_t kartPlayer = Guest(ctx, 0x80590100, {Memory::Read32(kBalloonKartManager), racer});
+    return Guest(ctx, 0x805910C0, {kartPlayer});
+}
+
+// Karts first .. first + 5 of a team into its guest list.
+void FillTeamList(CpuContext* ctx, uint32_t list, uint32_t team, uint32_t first) {
+    const std::vector<uint16_t>& racers = g_battleTeam[team];
+    uint32_t n = 0;
+    for (; n < kTeamListSlots && first + n < racers.size(); ++n) Memory::Write32(list + 4 * n, BattleKart(ctx, racers[first + n]));
+    Memory::Write32(list + 0x18, n);
+    for (; n < kTeamListSlots; ++n) Memory::Write32(list + 4 * n, 0);
+}
+
+// This racer's side in the native lists; 2: not in them (a mod's battle without teams), the game decides.
+uint32_t NativeBattleTeam(uint32_t racer) {
+    if (!g_battleTeamsNative || racer >= g_battleTeamRank.size()) return 2;
+    const uint32_t rank = g_battleTeamRank[racer];
+    for (uint32_t team = 0; team < 2; ++team) {
+        if (rank < g_battleTeam[team].size() && g_battleTeam[team][rank] == racer) return team;
+    }
+    return 2;
+}
 }
 
 extern "C" void BattleAI_InitTeamLists_80727f60(CpuContext* ctx) {
-    if (ctx->gpr[4] <= kTeamListSlots && ctx->gpr[5] <= kTeamListSlots) {
+    g_battleTeamsNative = ctx->gpr[4] > kTeamListSlots || ctx->gpr[5] > kTeamListSlots;
+    if (!g_battleTeamsNative) {
         MKW_GUEST_NEXT(80727F60)(ctx);
         return;
     }
     Saved s(ctx);
     const uint32_t self = s.r3;
-    const uint32_t counts[2] = {std::min<uint32_t>(ctx->gpr[5], kTeamListSlots),   // +0xC0: team 1
-                                std::min<uint32_t>(ctx->gpr[4], kTeamListSlots)};  // +0xC4: team 0
     const uint32_t players = Memory::Read32(Memory::Read32(0x809C2BE8) + 0x14);
-    uint32_t lists[2];
-    for (uint32_t l = 0; l < 2; ++l) {
-        lists[l] = Guest(ctx, kBalloonOperatorNew, {0x1C});
-        if (lists[l] != 0) {
-            for (uint32_t k = 0; k < kTeamListSlots; ++k) Memory::Write32(lists[l] + 4 * k, 0);
-            Memory::Write32(lists[l] + 0x18, counts[l]);
-        }
-        Memory::Write32(self + 0xC0 + 4 * l, lists[l]);
-    }
-    const uint32_t racedata = Memory::Read32(kBalloonRacedata);
-    uint32_t filled[2] = {0, 0};
+    for (std::vector<uint16_t>& team : g_battleTeam) team.clear();
+    g_battleTeamRank.assign(players, 0);
     for (uint32_t i = 0; i < players; ++i) {
-        const uint32_t team = Memory::Read32(PlayerSlots::PlayerAddress(racedata, racedata + 0x20, i) + 0xCC);
+        const uint32_t team = BattleTeamOf(i);
         if (team > 1) continue;
-        const uint32_t l = team == 0 ? 1 : 0;
-        if (filled[l] >= counts[l] || lists[l] == 0) continue;
-        const uint32_t kartPlayer = Guest(ctx, 0x80590100, {Memory::Read32(kBalloonKartManager), i});
-        const uint32_t kart = Guest(ctx, 0x805910C0, {kartPlayer});
-        Memory::Write32(lists[l] + 4 * filled[l]++, kart);
+        g_battleTeamRank[i] = uint16_t(g_battleTeam[team].size());
+        g_battleTeam[team].push_back(uint16_t(i));
+    }
+    for (uint32_t team = 0; team < 2; ++team) {
+        const uint32_t list = Guest(ctx, kBalloonOperatorNew, {0x1C});
+        Memory::Write32(self + 0xC0 + 4 * team, list);
+        if (list != 0) FillTeamList(ctx, list, team, 0);
     }
     s.Done(self);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80727F60, BattleAI_InitTeamLists_80727f60, "BattleAI_InitTeamLists_80727f60");
+
+// (this, racer): how many opponents the driver of this racer may choose from.
+extern "C" void BattleAI_OpponentCount_80727cf8(CpuContext* ctx) {
+    const uint32_t team = NativeBattleTeam(ctx->gpr[4]);
+    if (team > 1) return MKW_GUEST_NEXT(80727CF8)(ctx);
+    ctx->gpr[3] = std::min<uint32_t>(uint32_t(g_battleTeam[1 - team].size()), kTeamListSlots);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80727CF8, BattleAI_OpponentCount_80727cf8, "BattleAI_OpponentCount_80727cf8");
+
+// (this, racer, i): the kart of its i-th opponent. Drivers next to each other in their team start next to
+// each other in the other one, and the 6 lie a sixth of that team apart: everybody is the choice of about 6.
+extern "C" void BattleAI_Opponent_80727d50(CpuContext* ctx) {
+    const uint32_t racer = ctx->gpr[4], i = ctx->gpr[5];
+    const uint32_t team = NativeBattleTeam(racer);
+    if (team > 1) return MKW_GUEST_NEXT(80727D50)(ctx);
+    const std::vector<uint16_t>& own = g_battleTeam[team];
+    const std::vector<uint16_t>& other = g_battleTeam[1 - team];
+    Saved s(ctx);
+    const uint32_t choices = std::min<uint32_t>(uint32_t(other.size()), kTeamListSlots);
+    if (i >= choices) return s.Done(0);
+    const uint32_t first = uint32_t(g_battleTeamRank[racer] * other.size() / own.size());
+    const uint32_t opponent = other[(first + i * other.size() / choices) % other.size()];
+    static const bool trace = std::getenv("MKW100_TEST_BATTLE_TARGETS") != nullptr;
+    if (trace) std::printf("[battle-targets] racer %u team %u choice %u: racer %u team %u\n", racer, team, i, opponent, BattleTeamOf(opponent));
+    s.Done(BattleKart(ctx, opponent));
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80727D50, BattleAI_Opponent_80727d50, "BattleAI_Opponent_80727d50");
+
+// (this): the arena's settings (0x808C9A58) for the driver of every kart in the two lists.
+extern "C" void BattleAI_ArenaSettings_80728088(CpuContext* ctx) {
+    Saved s(ctx);
+    MKW_GUEST_NEXT(80728088)(ctx);
+    if (!g_battleTeamsNative) return;
+    const uint32_t lists[2] = {Memory::Read32(s.r3 + 0xC0), Memory::Read32(s.r3 + 0xC4)};
+    if (lists[0] == 0 || lists[1] == 0) return s.Done(s.r3);
+    const uint32_t most = uint32_t(std::max(g_battleTeam[0].size(), g_battleTeam[1].size()));
+    for (uint32_t first = kTeamListSlots; first < most; first += kTeamListSlots) {
+        for (uint32_t team = 0; team < 2; ++team) FillTeamList(ctx, lists[team], team, first);
+        ctx->gpr[3] = s.r3;
+        MKW_GUEST_NEXT(80728088)(ctx);
+    }
+    for (uint32_t team = 0; team < 2; ++team) FillTeamList(ctx, lists[team], team, 0);
+    s.Done(s.r3);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80728088, BattleAI_ArenaSettings_80728088, "BattleAI_ArenaSettings_80728088");
+
+// (list, share f1): that share of the list's karts, drawn by lot, plays the first way (1 at the driver's
+// +0x1B0), the others the second (2).
+extern "C" void BattleAI_DrawWays_807284d0(CpuContext* ctx) {
+    const auto share = ctx->fpr[1];
+    Saved s(ctx);
+    MKW_GUEST_NEXT(807284D0)(ctx);
+    if (!g_battleTeamsNative) return;
+    const uint32_t self = Memory::Read32(Memory::Read32(0x809C2BE8) + 0x94);
+    for (uint32_t team = 0; team < 2; ++team) {
+        if (self == 0 || s.r3 == 0 || Memory::Read32(self + 0xC0 + 4 * team) != s.r3) continue;
+        for (uint32_t first = kTeamListSlots; first < g_battleTeam[team].size(); first += kTeamListSlots) {
+            FillTeamList(ctx, s.r3, team, first);
+            ctx->gpr[3] = s.r3;
+            ctx->fpr[1] = share;
+            MKW_GUEST_NEXT(807284D0)(ctx);
+        }
+        FillTeamList(ctx, s.r3, team, 0);
+        break;
+    }
+    s.Done(s.r3);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807284D0, BattleAI_DrawWays_807284d0, "BattleAI_DrawWays_807284d0");
 
 // ObjectsMgr::__ct (0x8082A38C) gives its object lists fixed arrays of 200 pointers (new[] 0x320
 // at +0x1C, +0x24, +0x2C, +0x34, +0x3C, +0x40, +0x48) and adds without a bound. Balloon battle has

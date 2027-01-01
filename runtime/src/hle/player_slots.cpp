@@ -199,8 +199,10 @@ extern "C" void RaceConfigScenario_InitRace_8052fb90(CpuContext* ctx) {
     // Expanded interactive VS keeps the complete finishing order and score.
     // GP (mode 0) as well as VS (1): a 100-racer GP showed race 3's totals of racers 12+ as that
     // race's points only (AdvanceRace, 0x8052E770, has no direct caller and did not run there).
+    // Local battles (3) too: up to 1.2.1 racers 13+ began every battle of a series with 0 points.
     const uint32_t gameMode = Memory::Read32(scenario + kSettingsGameModeOffset);
-    if (!BootRace::CpuDriven() && scenario == racedata + kScenarioOffsets[1] && gameMode <= 1 &&
+    constexpr uint32_t kModeBattle = 3;
+    if (!BootRace::CpuDriven() && scenario == racedata + kScenarioOffsets[1] && (gameMode <= 1 || gameMode == kModeBattle) &&
         WideBytes::Read(scenario + 4) > kInlineSlots && Memory::Read8(scenario + 0xB6C) != 0) {
         const uint32_t count = std::min<uint32_t>(WideBytes::Read(scenario + 4), kMaxPlayers);
         for (uint32_t i = 0; i < count; ++i) {
@@ -208,7 +210,7 @@ extern "C" void RaceConfigScenario_InitRace_8052fb90(CpuContext* ctx) {
             Memory::Write16(player + 0xD8, Memory::Read16(player + 0xDA));
             WideBytes::Write(player + 0xE1, WideBytes::Read(player + 0xE2));  // places past 255
         }
-        LocalVs::AdvanceSeriesTotals();
+        if (gameMode != kModeBattle) LocalVs::AdvanceSeriesTotals();
     }
 }
 REGISTER_NATIVE_WRAPPER_AS(0x8052FB90, RaceConfigScenario_InitRace_8052fb90, "RaceConfigScenario_InitRace_8052fb90");

@@ -140,6 +140,24 @@ still has none shares one. Up to 12 racers nothing changes. The log says how man
 The place counter of Retro Rewind's battle without teams shows places past 12th too (`LocalVsRank` in `local_vs.cpp`), and past 255 racers the
 ranking no longer cuts places to a byte (`HandlePositionTracking` in `balloon_battle.cpp`).
 
+## Battle drivers and teams
+
+The battle AI keeps a list of six karts for each team (0x80727F60). Past six a team the lists are native (`BattleAI_*` in
+`balloon_battle.cpp`); up to 12 racers the game's code runs untouched.
+
+- Up to 1.2.1 the two lists were the wrong way round, so drivers went for their own team.
+- A driver chooses between six opponents (0x80727CF8, 0x80727D50). With the same six for a whole team everybody would chase the same
+  karts, the player's among them. Each driver gets six of its own, spread over the other team, so about six drivers have any one racer in
+  their choice, as with 12. `MKW100_TEST_BATTLE_TARGETS` writes the choices into the log.
+- The arena's settings for a driver (0x80728088) and the draw of its way to play (0x807284D0) reached the first six of a team only. The
+  game's code now runs once for every six karts.
+- Still the first six of a team: the two maps of where a team is (0x80728870 to 0x80728CC8).
+
+Three reads of a racer's own team went past the player slots from the 13th racer on: lightning (0x807B7C34; Retro Rewind has its own
+version), the POW Block (0x807B1DE8) and the item choice in balloon battles (0x807BD3D8). `slot_sites.py` cannot prove them; they are in its
+`PROVEN_BY_HAND` list. In a series of battles the points before the battle (+0xD8) are now carried on for every racer
+(`RaceConfigScenario_InitRace_8052fb90`).
+
 ## Results
 
 Headless, `build-logs/pr-integration/run-case.ps1` (30 minute timeout for battle: a 255-racer

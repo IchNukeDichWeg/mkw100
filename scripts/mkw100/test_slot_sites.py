@@ -5,6 +5,7 @@ import struct
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -170,6 +171,20 @@ class UnrolledLoopTest(unittest.TestCase):
         verdict, derefs = self.classify([stb(6, 5, 0x28 + 0xE0), li(5, 0), stb(6, 5, 0xB70)])
         self.assertEqual(verdict, ("racedata", "race"))
         self.assertEqual(derefs, [])
+
+
+class ProvenByHandTest(unittest.TestCase):
+    def test_hand_proven_site_is_listed(self):
+        """Without an add in its block a product is unproven, unless it is in PROVEN_BY_HAND."""
+        img = image([mulli(29, 3, 0xF0), BLR])
+        self.assertEqual(sites.find_sites(img)[0][1], "unproven")
+        with unittest.mock.patch.dict(sites.PROVEN_BY_HAND, {START: "race"}):
+            self.assertEqual(sites.find_sites(img), [(START, "racedata", "race")])
+
+    def test_site_list_holds_them(self):
+        listed = (Path(__file__).resolve().parents[2] / "projects/mkwii/mkw100/player-slot-sites.txt").read_text()
+        for address, scenario in sites.PROVEN_BY_HAND.items():
+            self.assertIn(f"0x{address:08X}  # {scenario}\n", listed)
 
 
 class LoadReceiversTest(unittest.TestCase):

@@ -3,10 +3,10 @@
 // The game's Random() and Random::Reset() seed from OSGetTick, the host clock in the recomp. The
 // game itself seeds its race randomness from Racedata, so the base game repeats exactly, but
 // Retro Rewind and Item Fever create clock-seeded Random objects (15 and 14 call sites) for their
-// own features, which made two runs of the same Retro Rewind + Item Fever test race diverge
-// (docs/mkw100/rr-item-fever.md). In a scripted race those seeds come from a fixed sequence
-// instead; normal play keeps clock seeds. Only in the combined build: the other builds keep their
-// recorded headless results (the base game repeats anyway; plain Retro Rewind and Item Fever as before).
+// own features, which made two runs of the same test race diverge (docs/mkw100/rr-item-fever.md).
+// In a scripted race of these builds those seeds come from a fixed sequence instead; normal play
+// keeps clock seeds. Until 1.2.1 only in the combined build, so races of plain Retro Rewind never
+// came out the same twice. The base game repeats anyway.
 
 #include "abi_bridge.h"
 #include "boot_race.h"
@@ -36,7 +36,9 @@ void ReseedScripted(uint32_t random) {
 }
 
 bool Reseeding() {
-    return BootRace::Scripted() && ModBuild::Current() == ModBuild::Kind::RetroRewindItemFever;
+    const ModBuild::Kind kind = ModBuild::Current();
+    return BootRace::Scripted() &&
+           (kind == ModBuild::Kind::RetroRewind || kind == ModBuild::Kind::ItemFever || kind == ModBuild::Kind::RetroRewindItemFever);
 }
 
 } // namespace

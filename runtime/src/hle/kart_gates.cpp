@@ -82,7 +82,12 @@ extern "C" void KartGate_EffectsHit_806a65ec(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806A65EC, KartGate_EffectsHit_806a65ec, "KartGate_EffectsHit_806a65ec");
 
+// Each mega kart calls this in every step. In a race with many items a few hundred are mega at once, nearly all of them out of sight.
 extern "C" void KartGate_EffectsMegaA_806aa1c8(CpuContext* ctx) {
+    if (EffectsOrder_Hidden(ctx->gpr[3])) {
+        Memory::Write8(ctx->gpr[3] + 0x68, 1);  // the kart is mega: the first thing in there
+        return;
+    }
     KartWorkers::WaitForEarlier();
     MKW_GUEST_NEXT(806AA1C8)(ctx);
 }

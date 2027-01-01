@@ -998,8 +998,6 @@ every run). "Varied characters, karts and bikes" off is 24 kinds, one vehicle fo
   balloons (`balloon_battle.cpp`), a POW block reaches the first 12 racers when there are teams
   (`pow_manager.cpp`), computer drivers know six karts of each team, the team totals on the screen
   stop at 999.
-- Team VS past 255 racers still has cut numbers in the blue shell's choice of a target (0x807AC338,
-  0x807AC360, 0x807AC370, 0x807AC388) and in the Blooper (0x807A9870).
 - Not acted on: `Effects::Player::Reset` (0x8068ECC0 to 0x8068ED2C) keeps count / 3, 2 * count / 3
   and the count in bytes (+0x114 to +0x116), which `Effects::Player::UpdateInkEffect` compares with
   the racer's place to pick the Blooper ink splash drawn on the kart: past 255 racers some racers

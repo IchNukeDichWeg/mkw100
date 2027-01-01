@@ -3799,6 +3799,10 @@
 0x807A1FE4  0  scratch  0  0x0  # 809C4330 807A1ED8 0x807a1ed8
 0x8082B450  0  scratch  0  0x0  # 809C4330 8082B42C 0x8082b42c
 0x8082B474  0  scratch  0  0x0  # 809C4330 8082B42C 0x8082b42c
+# Team VS past 255 racers (a scan for reads of a racer's team, Racedata +0xF4, whose racer number is cut): the team of whoever
+# threw an item, for its colour, and of whoever used a Blooper. The blue shell's: runtime/src/hle/blue_shell.cpp.
+0x8079E3BC  0  wbyte  0  0x0  # id lbz 0x6c 0x8079e38c (an item's team colour)
+0x807A9870  0  wtrunc  0  0x0  # racer rlwinm Item::GessoMgr::ApplyBlooper (teams, who used it)
 # Racer ids that a wbyte load reads whole and the code then cuts for an index, a comparison or a call
 # (scripts/mkw100/racer_cuts.py, 29.12): racers 256, 512, ... acted on racer 0. Left out: online and battle
 # code, the start position table, the item hit mask and two camera arrays.
@@ -4203,7 +4207,6 @@
 0x80553FB8  0  wtrunc  0  0x0  # racer rlwinm RaceScene::OnEnter (team: which colours the kart gets)
 0x807EB8D0  0  wbyte  0  0x0  # id lbz 0x1b4 CtrlRace2DMapCharacter::CalculatePosition (team: colour on the minimap)
 0x80863D2C  0  wbyte  0  0x0  # id lbz 0x6ec Audio::CharacterActor::Link (team)
-0x8079E3BC  0  wbyte  0  0x0  # id lbz 0x6c 0x8079E38C (team light of an item on the road or in the air)
 0x8079DB94  0  wbyte  0  0x0  # id lbz 0x6c Item::Obj::PrepareLight (light of a Bob-omb)
 0x807ACBA4  0  wbyte  0  0x0  # id lbz 0x6c 0x807ACB24 (size of a flying blue shell)
 0x80727C24  0  wtrunc  0  0x0  # u8 loop rlwinm 0x80727BD8 (computer drivers: racers of each team; too many for a team of 1 to 5)

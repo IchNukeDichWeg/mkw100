@@ -36,6 +36,7 @@
 #include "hle/rank_icons.h"
 #include "local_vs.h"
 #include "rr_ko_modes.h"
+#include "runtime_log.h"
 #include "save_state.h"
 
 #include <algorithm>
@@ -107,18 +108,21 @@ void Construct(CpuContext* ctx, uint32_t mgr) {
         Memory::Write8(e, 0);
         for (uint32_t k = 0; k < kBalloonsHeld; ++k) Memory::Write32(e + 4 + 4 * k, 0);
     }
-    g_balloons.assign(10 * n, Balloon{});
-    for (uint32_t i = 0; i < g_balloons.size(); ++i) {
+    g_balloons.clear();
+    g_balloons.reserve(10 * n);
+    for (uint32_t i = 0; i < 10 * n; ++i) {
         const uint32_t group = i / (5 * n);
         const uint32_t obj = Guest(ctx, kBalloonOperatorNew, {kBalloonObjSize});
-        if (obj != 0) Guest(ctx, kBalloonObjCtor, {obj, i, group});
-        g_balloons[i] = Balloon{obj, group, n, kBalloonsHeld};
         if (i < kBalloonInlinePool) {
             Memory::Write32(mgr + 4 + 8 * i, obj);
             Memory::Write8(mgr + 4 + 8 * i + 4, group);
         }
+        if (obj == 0) continue;  // no memory left: the racers share the balloons there are
+        Guest(ctx, kBalloonObjCtor, {obj, i, group});
+        g_balloons.push_back(Balloon{obj, group, n, kBalloonsHeld});
         VCall(ctx, obj, 0x20);
     }
+    if (g_balloons.size() < 10 * n) RT_LOGF("race-heap", "balloons: room for %u of %u\n", uint32_t(g_balloons.size()), 10 * n);
 }
 
 void Init(CpuContext* ctx, uint32_t mgr) {
@@ -429,8 +433,9 @@ extern "C" void BattleAI_OpponentCount_80727cf8(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80727CF8, BattleAI_OpponentCount_80727cf8, "BattleAI_OpponentCount_80727cf8");
 
-// (this, racer, i): the kart of its i-th opponent. Drivers next to each other in their team start next to
-// each other in the other one, and the 6 lie a sixth of that team apart: everybody is the choice of about 6.
+// (this, racer, i): the kart of its i-th opponent. All choices of a team in one row (choice 0 of every driver, then
+// choice 1, ...), laid evenly over the other team: whatever the two sizes are, nobody there is the choice of more
+// than one driver more than anybody else. Each driver begins with another of its choices.
 extern "C" void BattleAI_Opponent_80727d50(CpuContext* ctx) {
     const uint32_t racer = ctx->gpr[4], i = ctx->gpr[5];
     const uint32_t team = NativeBattleTeam(racer);
@@ -440,8 +445,9 @@ extern "C" void BattleAI_Opponent_80727d50(CpuContext* ctx) {
     Saved s(ctx);
     const uint32_t choices = std::min<uint32_t>(uint32_t(other.size()), kTeamListSlots);
     if (i >= choices) return s.Done(0);
-    const uint32_t first = uint32_t(g_battleTeamRank[racer] * other.size() / own.size());
-    const uint32_t opponent = other[(first + i * other.size() / choices) % other.size()];
+    const uint32_t rank = g_battleTeamRank[racer];
+    const size_t place = rank + (i + rank) % choices * own.size();
+    const uint32_t opponent = other[place * other.size() / (own.size() * choices)];
     static const bool trace = std::getenv("MKW100_TEST_BATTLE_TARGETS") != nullptr;
     if (trace) std::printf("[battle-targets] racer %u team %u choice %u: racer %u team %u\n", racer, team, i, opponent, BattleTeamOf(opponent));
     s.Done(BattleKart(ctx, opponent));
@@ -467,7 +473,8 @@ extern "C" void BattleAI_ArenaSettings_80728088(CpuContext* ctx) {
 REGISTER_NATIVE_WRAPPER_AS(0x80728088, BattleAI_ArenaSettings_80728088, "BattleAI_ArenaSettings_80728088");
 
 // (list, share f1): that share of the list's karts, drawn by lot, plays the first way (1 at the driver's
-// +0x1B0), the others the second (2).
+// +0x1B0), the others the second (2). The last call takes the last six karts of the team again rather than the rest
+// alone: a share of one kart rounds to none, and that driver would never go after anybody.
 extern "C" void BattleAI_DrawWays_807284d0(CpuContext* ctx) {
     const auto share = ctx->fpr[1];
     Saved s(ctx);
@@ -477,7 +484,7 @@ extern "C" void BattleAI_DrawWays_807284d0(CpuContext* ctx) {
     for (uint32_t team = 0; team < 2; ++team) {
         if (self == 0 || s.r3 == 0 || Memory::Read32(self + 0xC0 + 4 * team) != s.r3) continue;
         for (uint32_t first = kTeamListSlots; first < g_battleTeam[team].size(); first += kTeamListSlots) {
-            FillTeamList(ctx, s.r3, team, first);
+            FillTeamList(ctx, s.r3, team, std::min(first, uint32_t(g_battleTeam[team].size()) - kTeamListSlots));
             ctx->gpr[3] = s.r3;
             ctx->fpr[1] = share;
             MKW_GUEST_NEXT(807284D0)(ctx);

@@ -839,10 +839,6 @@
 0x81852C6C  profile=retro-rewind build=5061374c  # race (added by hand: Retro Rewind character icon loader, Code.pul)
 0x81852D10  profile=retro-rewind build=5061374c  # menu (added by hand: Retro Rewind character icon loader, Code.pul)
 0x81852EF0  profile=retro-rewind build=5061374c  # race (added by hand: Retro Rewind minimap icon, Code.pul)
-# Retro Rewind has its own version of the line at 0x807B7C34 (the team of the racer whose lightning it is), one per build.
-0x81806230  profile=retro-rewind build=5061374c  # race (added by hand: Retro Rewind lightning, Code.pul)
-0x81806E70  profile=retro-rewind build=7a4085f2  # race (added by hand: Retro Rewind lightning, Code.pul)
-0x81806F1C  profile=retro-rewind build=bc19e619  # race (added by hand: Retro Rewind lightning, Code.pul)
 # Item Fever (Code.pul) racer slot reads: every `mulli rD, rA, 0xF0` in its module, all of them
 # Racedata player slots (minimap and character icons showed Mario for racers 12+).
 0x8180D998  profile=item-fever  # race (added by hand: Item Fever, Code.pul)

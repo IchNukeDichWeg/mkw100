@@ -20,6 +20,10 @@
 //  - the object is allocated 0x4EC + count bytes so +0x4EC[count] fits (Kart::Movement::DoRespawn
 //    and 0x8058C0DC write it, the balloon objects read it).
 // Up to 12 players the game's own methods run unchanged.
+//
+// Past 255 players the balloon objects and the battle rules (points, who is left, the teams' totals,
+// items, computer drivers) read whole racer numbers and the whole count through the wbyte / wtrunc
+// lines under "Balloon battles past 255 racers" in array-sites.txt.
 
 #include "abi_bridge.h"
 #include "guest_abi/array_overflow.h"

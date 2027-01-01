@@ -908,8 +908,10 @@ call, so racers 256, 512, 768 ... worked on racer 0. Traces had not found them, 
 what its race reaches: these are boosts from panels, tricks and zippers, damage, stars and lightning, the
 respawn picture (Lakitu and the fade), the computer driver's setup and routes, items made for a racer, and
 objects that act on the kart that touches them. `scripts/mkw100/racer_cuts.py` follows the numbers through
-the code instead and prints what is left; every one it found is now a `wtrunc` line, except 18 that index
-tables of fixed size, are packed into bits, or belong to battle and online code. Nothing changes up to 255
+the code instead and prints what is left; every one it found is now a `wtrunc` line, except 12 that index
+tables of fixed size, are packed into bits, or belong to coin battles (always 12 racers) and online code.
+It follows direct calls only: what the game calls through a table of functions has to be read by hand (the
+battle rules, 1.3). Nothing changes up to 255
 racers. Above, races end differently than before.
 
 A whole number must not index a table with fewer entries. The mine carts of Wario's Gold Mine make smoke effects for 256 racers
@@ -988,6 +990,13 @@ every run). "Varied characters, karts and bikes" off is 24 kinds, one vehicle fo
 - Traced: the VS race (12 to 1024 racers, CPUs only) and a two-race VS series of 300 with racer 0
   human (results pages, the second race). Menus, Grand Prix (standings, awards), battle, Team VS,
   split screen, online and the packs each need their own trace pass.
+- Balloon battle (1.3) was read, not traced: the lines under "Balloon battles past 255 racers" in
+  `array-sites.txt`. Left as they are: the Kart code that walks the balloon pool sees the first 120
+  balloons (`balloon_battle.cpp`), a POW block reaches the first 12 racers when there are teams
+  (`pow_manager.cpp`), computer drivers know six karts of each team, the team totals on the screen
+  stop at 999.
+- Team VS past 255 racers still has cut numbers in the blue shell's choice of a target (0x807AC338,
+  0x807AC360, 0x807AC370, 0x807AC388) and in the Blooper (0x807A9870).
 - Not acted on: `Effects::Player::Reset` (0x8068ECC0 to 0x8068ED2C) keeps count / 3, 2 * count / 3
   and the count in bytes (+0x114 to +0x116), which `Effects::Player::UpdateInkEffect` compares with
   the racer's place to pick the Blooper ink splash drawn on the kart: past 255 racers some racers

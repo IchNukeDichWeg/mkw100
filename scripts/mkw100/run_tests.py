@@ -21,6 +21,7 @@ docs/mkw100/test-suite.md has the rest: how to add a case, where the expected va
 from __future__ import annotations
 
 import argparse
+import functools
 import getpass
 import hashlib
 import json
@@ -306,6 +307,8 @@ class Suite:
         return ""
 
     def wait_for_others(self) -> None:
+        if self.options.beside_others:
+            return
         told = False
         while games := system.running_games(set(self.processes)):
             if not told:
@@ -421,7 +424,9 @@ class Cleaner:
         return text
 
 
+@functools.cache
 def commit() -> str:
+    """Asked once at the start: what is committed later is not what ran."""
     try:
         text = subprocess.run(["git", "describe", "--always", "--dirty", "--exclude=*"], cwd=REPO, capture_output=True, text=True, timeout=30).stdout.strip()
         return text or "unknown"
@@ -462,7 +467,7 @@ def report(results: list[Result], builds: dict[str, Build], title: str, seconds:
         lines += [f"- {r.case['name']}, {r.seconds:.0f} s: {cell(r.case['what'])}" + (f" ({cell(r.verdict.why)})" if r.verdict.why else "") for r in counts[PASSED]]
         lines += ["", "</details>"]
     for r in counts[FAILED]:
-        for log in r.logs:
+        for log in r.logs[-2:] if r.case["kind"] != "online" else r.logs:
             tail = last_lines(log)
             if tail:
                 lines += ["", f"<details><summary>{r.case['name']}: last lines of {log.name}</summary>", "", "```", *(clean(line)[:300] for line in tail), "```", "", "</details>"]
@@ -507,7 +512,7 @@ def save_values(results: list[Result], values: dict) -> int:
     for r in fresh:
         values.setdefault(r.case["name"], {}).setdefault(system.NAME, {}).update(r.verdict.values)
     if fresh:
-        VALUES.write_text(json.dumps(dict(sorted(values.items())), indent=1) + "\n", encoding="utf-8", newline="\n")
+        VALUES.write_text("{\n" + ",\n".join(f" {json.dumps(k)}: {json.dumps(v)}" for k, v in values.items()) + "\n}\n", encoding="utf-8", newline="\n")
     return len(fresh)
 
 
@@ -525,6 +530,7 @@ def options_of(arguments: list[str]) -> argparse.Namespace:
     parser.add_argument("--data", type=Path, help="the folder with the files of your own disc")
     parser.add_argument("--save", type=Path, help="a folder with a save (shared2, title, tmp) to start from; only copied. Default: the game makes one")
     parser.add_argument("--jobs", type=int, help="games side by side (default: 2, with less than 12 GB of memory 1)")
+    parser.add_argument("--beside-others", action="store_true", help="do not wait for other games on this computer to end")
     parser.add_argument("--patience", type=float, default=1.0, help="makes every time limit so many times longer, for a slow computer")
     parser.add_argument("--work", type=Path, default=REPO / "build-tests", help="the suite's own folder")
     parser.add_argument("--install-root", type=Path, help="the WiiCompiled folder, for the case that installs everything anew")
@@ -580,6 +586,7 @@ def main(arguments: list[str] | None = None) -> int:
     folder.mkdir(parents=True)
     values = json.loads(VALUES.read_text(encoding="utf-8")) if VALUES.is_file() else {}
     suite = Suite(options, builds, values, folder)
+    commit()
     suite.say(f"{title}: {len(todo)} cases, {jobs} at a time")
     try:
         results = suite.run(todo, jobs)

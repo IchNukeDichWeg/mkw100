@@ -585,6 +585,7 @@ private:
         started_ = false;
         raceStarted_ = false;
         reopenAsked_ = {};
+        startAsked_ = {};
         humans_ = 0;
         if (++race_ == 0) race_ = 1;
         for (auto& slot : ring_) std::vector<Entry>().swap(slot);
@@ -657,7 +658,10 @@ private:
     // racer goes in, and the room closes.
     void HandleStart(const uint8_t* data, size_t size) {
         if (started_ || reopenAsked_ != Clock::time_point{} || size < sizeof(Header) + sizeof(StartBody)) return;
-        if (!RoundTripsKnown()) return;  // the host repeats its Start
+        if (!RoundTripsKnown()) {  // the host repeats its Start
+            startAsked_ = Clock::now();
+            return;
+        }
         StartBody body{};
         std::memcpy(&body, data + sizeof(Header), sizeof(body));
         const size_t text = std::min<size_t>(body.textLength, size - sizeof(Header) - sizeof(body));
@@ -839,7 +843,8 @@ private:
         if (body.build != 0 && body.pack != options_.pack) {
             RT_LOGF("netplay-relay", "refused %s: a different pack\n", Describe(from).c_str());
             Refuse(from, lagged, "Your game is not the same as the host's, who plays " + options_.packName + ". It is another game or another version "
-                                 "of it, or the files in your My Stuff folders are not the same. Take the folders away on both sides, or use the same files.");
+                                 "of it, or the files in your My Stuff folders are not the same. Take the folders away on both sides, or use the same files. "
+                                 "Then start the game again.");
             return;
         }
         if (started_) {
@@ -849,6 +854,9 @@ private:
             Refuse(from, lagged, "the race has already started");
             return;
         }
+        // The host's Start waits for the round trips. It was made for the players who were here when the host pressed the button, so
+        // nobody comes in now: no answer, the newcomer asks again and hears that the race has started.
+        if (startAsked_ != Clock::time_point{} && Clock::now() - startAsked_ < std::chrono::seconds(1)) return;
         const uint32_t count = std::max<uint32_t>(header.count, 1);
         uint32_t first = kNoFrame;
         if (header.slot == kAnySlot) {
@@ -1322,6 +1330,7 @@ private:
     std::atomic<bool> ended_{false};      // Run has returned
     std::atomic<uint32_t> known_{0};      // NetplayRelay::ClientsKnowUpTo, written by the relay thread
     uint8_t race_ = 1;                    // the race the room is in (or opens for next)
+    Clock::time_point startAsked_{};      // the host's Start came last, and RoundTripsKnown() held it back
     Clock::time_point reopenAsked_{};     // the host's Reopen, waiting for racing games
     uint32_t humans_ = 0;  // set at the start
     uint32_t lastRaceHumans_ = 0;  // the last start's (the series' slots), kept when the room reopens

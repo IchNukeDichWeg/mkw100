@@ -477,6 +477,15 @@ bool g_netplayEchoHeard = false;    // this race: the relay measures round trips
 bool g_netplayDesyncTold = false;   // this race
 bool g_netplayWaitNoted = false;    // this race: "Waiting until everybody has loaded the race"
 
+// On the picture: this player is out of the race.
+void NetplayDropNote(uint32_t slot) {
+    if (slot == g_netplaySlot && !g_watching) {  // a watcher has slot 0 and no racer
+        LocalVs::Note("The host took you out of this race: nothing came from your game\nfor some seconds, or it was too slow. You can drive in the next race.");
+    } else {
+        LocalVs::Note(NetplayNameOf(slot) + "'s game does not answer any more.\nThe race goes on without them.");
+    }
+}
+
 void NetplayReceiveAll() {
     std::array<uint8_t, 2048> buffer{};
     sockaddr_in from{};
@@ -554,15 +563,14 @@ void NetplayReceiveAll() {
                 const bool late = g_netplayLastFrame != UINT32_MAX && g_netplayLastFrame >= from &&
                                   g_netplayDropFrom[slot] == UINT32_MAX;
                 g_netplayDropFrom[slot] = from;
-                if (slot == g_netplaySlot) {
+                if (slot == g_netplaySlot && !g_watching) {
                     RT_LOGF("netplay", "the host dropped this game from race frame %u (its input stopped, or it held the race back); "
                             "its racer gets no input from there, as on every other game\n", from);
-                    LocalVs::Note("The host took you out of this race: nothing came from your game\nfor some seconds, or it was too slow. You can drive in the next race.");
                 } else {
                     RT_LOGF("netplay", "the host dropped slot %u from race frame %u (its input stopped); its racer gets no input from there\n",
                             slot, from);
-                    LocalVs::Note(NetplayNameOf(slot) + "'s game does not answer any more.\nThe race goes on without them.");
                 }
+                NetplayDropNote(slot);
                 if (late) {
                     RT_LOGF("netplay", "  (this game was already at race frame %u: its race may differ from the others' now)\n",
                             g_netplayLastFrame);
@@ -726,6 +734,11 @@ void NetplayStartBarrier() {
         NetplayWaitReadable(8);
     }
     LocalVs::Note("");  // "Waiting for the others" (Netplay_InputManagerUpdate_805238f0)
+    // Who was dropped while loading: no picture was drawn since, and the relay's repeats say nothing new. This game's own last.
+    for (uint32_t slot = 0; slot < g_netplayHumans; ++slot) {
+        if (slot != g_netplaySlot && g_netplayDropFrom[slot] != UINT32_MAX) NetplayDropNote(slot);
+    }
+    if (g_netplayDropFrom[g_netplaySlot] != UINT32_MAX) NetplayDropNote(g_netplaySlot);
     const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
     RT_LOGF("netplay", "every human is ready after %lld ms; countdown starts\n", (long long)waited.count());
 }
@@ -1075,10 +1088,7 @@ void NetplayParseValue(std::optional<T>& value, std::string_view text) {
     }
 }
 
-// From the file as it is now: F10 writes every change there and into the running game, while RuntimeConfigFile::Get() still
-// holds what the file said when the game started. A host that changed Laps in F10 sent the old number, and the races came apart.
-std::string NetplayLocalVsText() {
-    const auto config = RuntimeConfigFile::LoadConfigFile();
+std::string NetplayLocalVsText(const RuntimeUserConfig& config) {
     std::string text;
 #define NETPLAY_LOCAL_VS_FORMAT(key, field) \
     if (config.field) text += std::string("local_vs:") + key + "=" + NetplayFormatValue(config.field) + "\n";
@@ -1087,7 +1097,26 @@ std::string NetplayLocalVsText() {
     return text;
 }
 
-// The host's settings replace this game's (unset ones too), before LocalVs::Initialize reads them.
+// From the file as it is now: F10 writes every change there and into the running game, while RuntimeConfigFile::Get() still
+// holds what the file said when the game started. A host that changed Laps in F10 sent the old number, and the races came apart.
+// Nothing when the file can't be read: edited by hand with a typo in it, or held by another program.
+std::optional<std::string> NetplayLocalVsFileText() {
+    std::string error;
+    try {
+        std::error_code ec;
+        const auto path = RuntimeConfigFile::ResolveConfigPath();
+        const auto config = RuntimeConfigFile::LoadConfigFile();
+        if (!config.loadError.empty()) error = config.loadError;
+        else if (std::filesystem::exists(path, ec) && !std::ifstream(path)) error = "it can't be opened";
+        else return NetplayLocalVsText(config);
+    } catch (const std::exception& exception) {
+        error = exception.what();
+    }
+    RT_LOGF("netplay", "the settings file can't be read (%s); the race settings stay as this game knew them\n", error.c_str());
+    return std::nullopt;
+}
+
+// The host's settings replace this game's (unset ones too), before LocalVs::TakeRaceSettings reads them.
 void NetplayApplyLocalVs(const std::vector<std::pair<std::string, std::string>>& values) {
     auto& config = RuntimeConfigFile::Mutable();
 #define NETPLAY_LOCAL_VS_RESET(key, field) config.field.reset();
@@ -1154,7 +1183,7 @@ uint64_t NetplayPackHash() {
 }
 
 // The host's Start: its race (boot-race arguments and [local_vs] settings) and every human's racer.
-// The host's own race already is that race; a joiner drops its own race options for the host's.
+// The host's own race already is that race; a joiner drops its own race options for the host's. Every game takes the settings.
 void NetplayApplyStart(const uint8_t* data, size_t size) {
     NetplayWire::StartBody body{};
     std::memcpy(&body, data, sizeof(body));
@@ -1184,10 +1213,13 @@ void NetplayApplyStart(const uint8_t* data, size_t size) {
         }
     }
     std::string race;
-    if (!g_netplayHosting) {
-        BootRace::ResetSetup();
-        g_netplayRaceSeconds = 0;
-        g_netplayGpRaces = Netplay::kWfcGpRaces;  // a host without the setting: the stock 4
+    {
+        if (!g_netplayHosting) {
+            BootRace::ResetSetup();
+            g_netplayRaceSeconds = 0;
+            g_netplayGpRaces = Netplay::kWfcGpRaces;  // a host without the setting: the stock 4
+        }
+        // The [local_vs] settings hold for the host too: whatever its running game had, every game races with the ones that were sent.
         std::vector<std::pair<std::string, std::string>> localVs;
         size_t at = 0;
         while (at < text.size()) {
@@ -1199,6 +1231,8 @@ void NetplayApplyStart(const uint8_t* data, size_t size) {
             if (line.starts_with("local_vs:")) {
                 const size_t equals = line.find('=');
                 if (equals != std::string::npos) localVs.emplace_back(line.substr(9, equals - 9), line.substr(equals + 1));
+            } else if (g_netplayHosting) {
+                continue;  // its own race already is that one
             } else if (line.starts_with("netplay:race_seconds=")) {
                 g_netplayRaceSeconds = uint32_t(std::strtoul(line.c_str() + 21, nullptr, 10));
             } else if (line.starts_with("netplay:gp_races=")) {
@@ -1210,11 +1244,11 @@ void NetplayApplyStart(const uint8_t* data, size_t size) {
         // The in-game room: this game's own settings come back when it leaves (NetplayRoomClose), and
         // LocalVs takes the host's now (at the command line it reads them once the game starts).
         if (g_room.menu && !g_localVsSaved) {
-            g_savedLocalVs = NetplayLocalVsText();
+            g_savedLocalVs = NetplayLocalVsFileText().value_or(NetplayLocalVsText(RuntimeConfigFile::Get()));
             g_localVsSaved = true;
         }
         NetplayApplyLocalVs(localVs);
-        if (g_room.menu) LocalVs::Initialize();
+        if (g_room.menu) LocalVs::TakeRaceSettings();
     }
     for (uint32_t slot = 0; slot < body.humans; ++slot) {
         const uint8_t character = choices[slot * 2], vehicle = choices[slot * 2 + 1];
@@ -1388,7 +1422,7 @@ void NetplayRoomOpen(bool menu) {
 void NetplayBuildStart() {
     std::string text;
     for (const std::string& arg : BootRace::SetupArguments()) text += arg + "\n";
-    text += NetplayLocalVsText();
+    text += NetplayLocalVsFileText().value_or(NetplayLocalVsText(RuntimeConfigFile::Get()));
     // Tests (MKW100_NETPLAY_TEST_RACE_SECONDS=N, the host's): every game of the race ends it N s after
     // its start (play-test 18.12.2026: bots racing 100 racers at 15 fps for minutes).
     static const uint32_t testSeconds = [] {
@@ -1610,12 +1644,8 @@ void NetplayRoomClose(bool tell) {
     BootRace::ResetSetup();
     BootRace::EndMenuRace();
     if (g_localVsSaved) {
-        // What this player changed in F10 while in the room counts too.
-        try {
-            g_savedLocalVs = NetplayLocalVsText();
-        } catch (const std::exception& error) {
-            RT_LOGF("netplay", "the settings file can't be read (%s); the race settings from before the room come back\n", error.what());
-        }
+        // What this player changed in F10 while in the room counts too, unless the file can't be read now.
+        if (std::optional<std::string> now = NetplayLocalVsFileText()) g_savedLocalVs = std::move(*now);
         std::vector<std::pair<std::string, std::string>> values;
         size_t at = 0;
         while (at < g_savedLocalVs.size()) {
@@ -1627,7 +1657,7 @@ void NetplayRoomClose(bool tell) {
             if (line.starts_with("local_vs:") && equals != std::string::npos) values.emplace_back(line.substr(9, equals - 9), line.substr(equals + 1));
         }
         NetplayApplyLocalVs(values);
-        LocalVs::Initialize();
+        LocalVs::TakeRaceSettings();
         g_localVsSaved = false;
     }
 }
@@ -1741,6 +1771,7 @@ void NetplayPublishPanel() {
     state.racing = g_menuRace;
     state.roomOpen = state.welcomed && g_room.roomRace != 0 && g_room.roomRace != g_room.playedRace;
     state.starting = state.inRoom && (g_room.sendStart || g_room.started);
+    state.thisPcOnly = state.hosting && g_netplayHostBind.starts_with("127.");
     state.wfc = state.inRoom && g_wfcRoom;
     state.watching = g_watching && g_menuRace;
     state.catchingUp = state.watching && !g_watchLive;
@@ -3666,6 +3697,13 @@ Netplay::PanelState Netplay::PanelSnapshot() {
     std::lock_guard lock(g_panelMutex);
     return g_panelState;
 }
+
+bool Netplay::RaceStarting() {
+    std::lock_guard lock(g_panelMutex);
+    return g_panelState.starting;
+}
+
+bool Netplay::MenuDriftAutomatic() { return NetplayMenuDriftAutomatic(); }
 
 bool Netplay::PanelOpenRequested() {
     std::lock_guard lock(g_panelMutex);

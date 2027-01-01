@@ -232,20 +232,35 @@ bool LargeField() {
 bool DrawsTogether() { return Memory::Read32(MKW_GADDR(809BD730)) && FieldFrom(DrawTogetherFrom()); }
 bool SharesKarts() { return WideBytes::Enabled() || FieldFrom(DrawTogetherFrom()); }
 
-void Initialize() {
+void TakeRaceSettings() {
     const auto& c = RuntimeConfigFile::Get();
-    local_vs_detail::desiredCount = std::clamp(int(c.localVsPlayers.value_or(100)), 1, int(PlayerSlots::kMaxPlayers));
-    if (NeedsWideBytes(uint32_t(local_vs_detail::desiredCount))) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
     local_vs_detail::unlocks = c.localVsUnlocks.value_or(true);
     local_vs_detail::diversity = c.localVsDiversity.value_or(true);
+    local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
+    local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
+    local_vs_detail::cpuDifficulty = std::clamp(int(c.localVsCpuDifficulty.value_or(0)), 0, 5);
+    local_vs_detail::veryHardBoost = std::clamp(int(c.localVsVeryHardBoost.value_or(40)), 0, local_vs_detail::kMaxCpuBoost);
+    local_vs_detail::impossibleBoost = std::clamp(int(c.localVsImpossibleBoost.value_or(80)), 0, local_vs_detail::kMaxCpuBoost);
+    local_vs_detail::lapKoPerLap = std::clamp(int(c.localVsLapKoPerLap.value_or(0)), 0, local_vs_detail::kMaxLapKoPerLap);
+    local_vs_detail::scoring = local_vs_detail::ParseKey(c.localVsScoring, local_vs_detail::scoringKeys);
+    local_vs_detail::itemDistribution = c.localVsItemDistribution
+        ? local_vs_detail::ParseKey(c.localVsItemDistribution, local_vs_detail::itemKeys)
+        : uint32_t(LocalVs::ItemDistribution::Generous);
+    local_vs_detail::itemCycler = local_vs_detail::ParseKey(c.localVsItemCycler, local_vs_detail::cyclerKeys);
+    Teams::TakeRaceSettings();
+}
+void Initialize() {
+    const auto& c = RuntimeConfigFile::Get();
+    TakeRaceSettings();
+    Teams::TakePlayerColours();
+    local_vs_detail::desiredCount = std::clamp(int(c.localVsPlayers.value_or(100)), 1, int(PlayerSlots::kMaxPlayers));
+    if (NeedsWideBytes(uint32_t(local_vs_detail::desiredCount))) WideBytes::Enable(true);  // guest_abi/wide_bytes.h
     local_vs_detail::halfPicturesFrom = std::clamp(int(c.localVsHalfPicturesFrom.value_or(kHalfPicturesFrom)), 0, int(PlayerSlots::kMaxPlayers));
     local_vs_detail::adaptiveFps = c.localVsAdaptiveFps.value_or(false);
     local_vs_detail::plainMap = c.localVsPlainMap.value_or(false);
     local_vs_detail::simplePlace = c.localVsSimplePlace.value_or(false);
     local_vs_detail::bigRaceNames = c.localVsBigRaceNames.value_or(false);
     KartWorkers::SetAllowed(c.localVsSeveralCores.value_or(true));
-    local_vs_detail::instantBoxes = c.localVsInstantBoxes.value_or(true);
-    local_vs_detail::laps = std::clamp(int(c.localVsLaps.value_or(0)), 0, 99);
     local_vs_detail::startPosition = std::clamp(int(c.localVsStartPosition.value_or(0)), 0, local_vs_detail::kRandomStart);
     local_vs_detail::crowd = c.localVsCrowd ? CrowdRuleOf(*c.localVsCrowd)
         : c.localVsCrowdThrough.value_or(true) ? local_vs_detail::kCrowdDefault : CrowdRule::Solid;
@@ -257,20 +272,10 @@ void Initialize() {
     local_vs_detail::racerTotal = c.localVsRacerTotal.value_or(false);
     local_vs_detail::placeSound = c.localVsPlaceSound.value_or(true);
     RaceDisplay::SetLabelFromConfig(c.localVsViewLabel.value_or(""));
-    local_vs_detail::cpuDifficulty = std::clamp(int(c.localVsCpuDifficulty.value_or(0)), 0, 5);
-    local_vs_detail::veryHardBoost = std::clamp(int(c.localVsVeryHardBoost.value_or(40)), 0, local_vs_detail::kMaxCpuBoost);
-    local_vs_detail::impossibleBoost = std::clamp(int(c.localVsImpossibleBoost.value_or(80)), 0, local_vs_detail::kMaxCpuBoost);
-    local_vs_detail::lapKoPerLap = std::clamp(int(c.localVsLapKoPerLap.value_or(0)), 0, local_vs_detail::kMaxLapKoPerLap);
     local_vs_detail::speedometer = c.localVsSpeedometer.value_or(true);
     if (c.localVsWarnings) local_vs_detail::itemWarnings = local_vs_detail::ParseKey(c.localVsWarnings, local_vs_detail::warningKeys);
     local_vs_detail::minimap = c.localVsMinimap.value_or(true);
     local_vs_detail::megaCloud = c.localVsMegaCloud.value_or(false);
-    local_vs_detail::scoring = local_vs_detail::ParseKey(c.localVsScoring, local_vs_detail::scoringKeys);
-    local_vs_detail::itemDistribution = c.localVsItemDistribution
-        ? local_vs_detail::ParseKey(c.localVsItemDistribution, local_vs_detail::itemKeys)
-        : uint32_t(LocalVs::ItemDistribution::Generous);
-    local_vs_detail::itemCycler = local_vs_detail::ParseKey(c.localVsItemCycler, local_vs_detail::cyclerKeys);
-    Teams::Initialize(c.localVsTeams.value_or(0));
 }
 int CpuTier() { return std::max(local_vs_detail::cpuTier.load(), local_vs_detail::bootTier.load()); }
 bool ImpossibleCpus() { return CpuTier() > 0; }
@@ -677,7 +682,7 @@ void DrawTeamSizes(float width) {
         ImGui::PushID(int(k));
         ImGui::SetNextItemWidth(std::min(width * 0.6f, ImGui::GetFontSize() * 18.0f));
         ImGui::PushStyleColor(ImGuiCol_Text, TeamColourText(colour));
-        if (ImGui::SliderInt(colour.name, &racers, 0, int(PlayerSlots::kMaxPlayers))) Teams::SetColourSize(k, uint32_t(std::max(racers, 0)));
+        if (ImGui::SliderInt(colour.name, &racers, 0, int(PlayerSlots::kMaxPlayers)) && !SettingsMenu::RacesLocked()) Teams::SetColourSize(k, uint32_t(std::max(racers, 0)));
         ImGui::PopStyleColor();
         ImGui::PopID();
         sum += uint32_t(std::max(racers, 0));
@@ -756,7 +761,7 @@ void BindSettings() {
     MenuValue points = WordSetting(scoring, "scoring", scoringKeys, uint32_t(Scoring::Steps));
     points.note = ScoringNote;
     bind("scoring", points);
-    bind("results", {.shown = HaveResults, .draw = DrawResults});
+    bind("results", {.shown = HaveResults, .draw = DrawResults, .shows = true});
     bind("several_cores", {.get = [] { return KartWorkers::Allowed() ? 1 : 0; },
                            .set = [](int to) { KartWorkers::SetAllowed(to != 0); SaveSetting("several_cores", to != 0 ? "true" : "false"); }, .normal = 1});
     bind("finish_now", {.set = [](int) { finishRaceNow = true; }});
@@ -776,7 +781,7 @@ void BindSettings() {
                          .set = [](int to) { Teams::SetPlayerColour(to == 0 ? Teams::kNoTeam : uint32_t(to - 1)); }, .high = int(Teams::kMaxTeams)});
     bind("team_scoring", {.get = [] { return Teams::ScoreByAverage() ? 0 : 1; }, .set = [](int to) { Teams::SetScoreByAverage(to == 0); }});
     bind("team_hits", {.get = [] { return Teams::TeamHits() ? 1 : 0; }, .set = [](int to) { Teams::SetTeamHits(to != 0); }, .normal = 1});
-    bind("team_standings", {.shown = [] { return !Teams::LastStandings().empty(); }, .draw = DrawTeamStandings});
+    bind("team_standings", {.shown = [] { return !Teams::LastStandings().empty(); }, .draw = DrawTeamStandings, .shows = true});
 
     MenuValue spread = WordSetting(itemDistribution, "item_distribution", itemKeys, uint32_t(ItemDistribution::Generous));
     spread.note = DistributionNote;

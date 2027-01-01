@@ -118,6 +118,7 @@ struct PanelState {
     std::string address;    // the host's address (joined), or the port (hosting)
     std::string error;      // why the last action or room failed
     bool menuAutomatic = false;  // the drift type chosen last in the game's own menus
+    bool thisPcOnly = false;     // hosting: only games on this computer reach the room
     std::vector<PanelMember> members;
 };
 void PanelHost(uint16_t port, bool thisPcOnly, uint32_t delay, const PanelPlayer& player);
@@ -126,6 +127,8 @@ void PanelSetPlayer(const PanelPlayer& player);  // a new name or racer, for the
 void PanelStartRace(const PanelRace& race);      // host
 void PanelLeave();
 PanelState PanelSnapshot();
+bool RaceStarting();  // PanelSnapshot().starting: from the host's press of Start (its settings are on their way) to the race
+bool MenuDriftAutomatic();  // the drift type chosen last in the game's own menus (game thread)
 // True once after one of the menus' online buttons was pressed (they open the panel).
 bool PanelOpenRequested();
 // SectionMgr::SetNextSection (race_oracle.cpp): the online buttons (Nintendo WFC) go back to the main

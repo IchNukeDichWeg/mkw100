@@ -142,12 +142,8 @@ constexpr uint32_t kTeamsFieldBase = 3;
 
 namespace Teams {
 
-void Initialize(uint32_t teamsFromConfig) {
+void TakePlayerColours() {
     const auto& c = RuntimeConfigFile::Get();
-    g_count = Clamp(teamsFromConfig);
-    g_teamSize = std::min<uint32_t>(c.localVsTeamSize.value_or(0), PlayerSlots::kMaxPlayers);
-    g_byAverage = c.localVsTeamScoring.value_or("average") != "total";
-    g_teamHits = c.localVsTeamHits.value_or(true);
     const std::optional<std::string>* colours[4] = {&c.localVsTeamColour, &c.localVsTeamColourP2, &c.localVsTeamColourP3,
                                                     &c.localVsTeamColourP4};
     for (uint32_t p = 0; p < 4; ++p) {
@@ -155,6 +151,14 @@ void Initialize(uint32_t teamsFromConfig) {
         for (uint32_t k = 0; k < kMaxTeams; ++k)
             if (colours[p]->value_or("random") == kTeamsColourKeys[k]) g_playerColour[p] = k;
     }
+}
+
+void TakeRaceSettings() {
+    const auto& c = RuntimeConfigFile::Get();
+    g_count = Clamp(c.localVsTeams.value_or(0));
+    g_teamSize = std::min<uint32_t>(c.localVsTeamSize.value_or(0), PlayerSlots::kMaxPlayers);
+    g_byAverage = c.localVsTeamScoring.value_or("average") != "total";
+    g_teamHits = c.localVsTeamHits.value_or(true);
     g_custom = c.localVsTeamCustom.value_or(false);
     g_battleRed = std::min<uint32_t>(c.localVsBattleRed.value_or(0), PlayerSlots::kMaxPlayers);
     const std::string battleTeam = c.localVsBattleTeam.value_or("random");

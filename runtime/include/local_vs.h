@@ -8,6 +8,9 @@
 struct CpuContext;
 namespace LocalVs {
 void Initialize();
+// The part of it that an online race takes from its host (netplay.cpp, NETPLAY_LOCAL_VS_KEYS), and nothing else: what the player set
+// since the start, Racers for example, is in the running game and in the file, but not in RuntimeConfigFile::Get().
+void TakeRaceSettings();
 // Offline races of this many racers and more, of the normal game and with one player, take the shortcuts patchzyy made for the largest ones.
 // 256: measured 30.12.2026 on Luigi Circuit, real grid: 384 racers 42 -> 60 steps a second, 504 racers 26 -> 54. A race of up to 255 stays
 // step for step what it is without them.

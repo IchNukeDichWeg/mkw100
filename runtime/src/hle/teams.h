@@ -22,7 +22,8 @@ struct Colour {
     const char* name;
 };
 
-void Initialize(uint32_t teamsFromConfig);
+void TakeRaceSettings();   // from Config.toml, or an online race's host
+void TakePlayerColours();  // from Config.toml: each player's own, which no other game gets
 // Team VS teams past 12 racers, 2..kMaxTeams (Config.toml local_vs.teams; 0 or 1 there means 2).
 uint32_t Count();
 void SetCount(uint32_t teams);  // F10; writes Config.toml

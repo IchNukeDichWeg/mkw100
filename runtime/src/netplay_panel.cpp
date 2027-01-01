@@ -207,16 +207,24 @@ const char* AddressReach(const std::string& address) {
     if (a == 100 && b >= 64 && b < 128) return "for friends in your Tailscale network";
     if (a == 10 || (a == 172 && b >= 16 && b < 32) || (a == 192 && b == 168)) return "only inside your own home network, or your ZeroTier network";
     if (a == 169 && b == 254) return "not connected";
-    return "for everybody";
+    if (a == 25 || a == 26) return "for friends in the same Hamachi or Radmin VPN network";
+    return "over the internet, if your router and firewall let it through";
 }
 
 void DrawRoom(const Netplay::PanelState& state) {
     if (state.hosting) {
-        ImGui::Text("Your room, UDP port %s. Others join with one of these:", state.address.c_str());
-        for (const std::string& address : g_addresses) ImGui::BulletText("%s:%s  (%s)", address.c_str(), state.address.c_str(), AddressReach(address));
-        NetplayWrap();
-        ImGui::TextDisabled("Without Tailscale or ZeroTier, friends outside need your public address, and your router has to send UDP port %s here.", state.address.c_str());
-        ImGui::PopTextWrapPos();
+        if (state.thisPcOnly) {
+            ImGui::Text("Your room. Only this PC can join it: 127.0.0.1:%s", state.address.c_str());
+            NetplayWrap();
+            ImGui::TextDisabled("For friends, close the room and take the tick off \"Only this PC\".");
+            ImGui::PopTextWrapPos();
+        } else {
+            ImGui::Text(g_addresses.empty() ? "Your room, UDP port %s." : "Your room, UDP port %s. Others join with one of these:", state.address.c_str());
+            for (const std::string& address : g_addresses) ImGui::BulletText("%s:%s  (%s)", address.c_str(), state.address.c_str(), AddressReach(address));
+            NetplayWrap();
+            ImGui::TextDisabled("Without Tailscale or ZeroTier, friends outside need your public address, and your router has to send UDP port %s here.", state.address.c_str());
+            ImGui::PopTextWrapPos();
+        }
         if (const int ago = NetplayRelay::OtherVersionTried(); ago >= 0 && ago < 120) {
             NetplayWrap();
             ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "Somebody with another version of MKW100 tried to join. Compare the online version below.");
@@ -337,7 +345,7 @@ void DrawInMenu(float) {
 } // namespace
 
 void BindSettings() {
-    SettingsMenu::LockRaces([] { return Netplay::Active(); });
+    SettingsMenu::LockRaces([] { return Netplay::Active() || Netplay::RaceStarting(); });
     SettingsMenu::Bind("netplay.room", {.draw = DrawInMenu, .leave = [] { g_menuNoRoom = false; }});
 }
 

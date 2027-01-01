@@ -253,17 +253,20 @@ between two computers):**
 
 - The host's Start takes the `[local_vs]` keys from Config.toml as it is at that moment. It used to
   take them from memory, as the file was when the game started, so a host that changed Laps in F10
-  raced with other laps than it sent.
+  raced with other laps than it sent. The host takes the sent ones too (`LocalVs::TakeRaceSettings`),
+  so its running game can't differ from what it sent.
 - `LocalVs::PrepareRace` returned before it set the CPUs' tier, so a game kept Very Hard or
   Impossible from its last offline race. Online the tier and the game's own CPU level now come from
   the sent `cpu_difficulty`.
 - The drift type goes with the Join and the Start (bit 31 of the VR, `kVrAutomatic`), and a wrapper on
   Kart::Status's constructor (0x805943B4) writes it for every human. The game reads it from the
   controller, and slot 0 is player 1's own controller in every game.
-- F10 shows the groups Race to Chaos but does not change them while `Netplay::Active()`
-  (`SettingsMenu::LockRaces`).
-- The pack hash also has the Retro Rewind version and the files in My Stuff that can change a race
-  (`MyStuff::RaceFilesHash`: .szs, .arc, .bin and .rel, without the menus' and the HUD's archives).
+- F10 shows the groups Race to Chaos but does not change them while `Netplay::Active()`, and from the
+  press of Start on (`Netplay::RaceStarting`): the relay holds the Start back until it knows the round
+  trips, up to 4 s after the last join, and takes no newcomers in that time.
+- The pack hash also has the Retro Rewind version and the files of the game that My Stuff replaces, if
+  they can change a race (`MyStuff::RaceFilesHash`: .szs, .arc, .bin and .rel, without the menus' and
+  the HUD's archives), by their disc path.
 - The fixed seeds of Retro Rewind and Item Fever start again with each race (`ScriptedRandom::Restart`),
   and team races of more than 12 racers ignore each player's own team colour and a deal made on the
   offline team screen.

@@ -265,9 +265,28 @@ void BooPast12(CpuContext* ctx, bool combinedSite) {
     if (sh.block && sh.pass) BooPassPast12(ctx, code, manager, count, sh);
 }
 
+// MKW100_TEST_BOO=1: the start and the end of every Boo's ghost (item 22: flags u8 [12] at +0xC03A0, 450
+// frames). Only racers 0..11 can use one (the guard at +0x5CEA4). Steps: the race steps the flag was seen on.
+std::array<uint32_t, 12> g_booSteps{};
+MKW_SAVE_STATE(g_booSteps);
+void LogBoos(bool combinedSite) {
+    static const bool test = std::getenv("MKW100_TEST_BOO") != nullptr;
+    if (!test || !BooSite(combinedSite)) return;
+    const uint32_t flags = 0x818C03A0 + ModBuild::ItemFeverOffset();
+    for (uint32_t p = 0; p < g_booSteps.size(); ++p) {
+        if (Memory::Read8(flags + p)) {
+            if (g_booSteps[p]++ == 0) RT_LOGF("item-fever", "Boo of racer %u: ghost begins\n", p);
+        } else if (g_booSteps[p]) {
+            RT_LOGF("item-fever", "Boo of racer %u: ghost over after %u steps\n", p, g_booSteps[p]);
+            g_booSteps[p] = 0;
+        }
+    }
+}
+
 // Its race reset (+0x581AC, on Pulsar's race-load list) clears racers 0..11; the shadows with it.
 void BooReset(bool combinedSite) {
     if (!BooSite(combinedSite)) return;
+    g_booSteps.fill(0);
     const BooShadows sh = Shadows();
     if (!sh.ghost || !sh.block || !sh.frames || !sh.spin || !sh.pass) return;
     for (uint32_t i = 0; i < kFeverShadowRacers; ++i) {
@@ -284,6 +303,7 @@ void BooReset(bool combinedSite) {
 extern "C" void ItemFever_BooPass_81858414(CpuContext* ctx) {
     MKW_GUEST_NEXT(81858414)(ctx);
     BooPast12(ctx, false);
+    LogBoos(false);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x81858414, ItemFever_BooPass_81858414, "ItemFever_BooPass_81858414");
 
@@ -296,6 +316,7 @@ REGISTER_NATIVE_WRAPPER_AS(0x818581AC, ItemFever_BooReset_818581ac, "ItemFever_B
 extern "C" void RrItemFever_BooPass_81918414(CpuContext* ctx) {
     MKW_GUEST_NEXT(81918414)(ctx);
     BooPast12(ctx, true);
+    LogBoos(true);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x81918414, RrItemFever_BooPass_81918414, "RrItemFever_BooPass_81918414");
 

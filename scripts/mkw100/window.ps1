@@ -198,9 +198,10 @@ function Show-Progress([double]$Fraction, [string]$Text, $Seconds = $null) {
     $Bar.fraction = $Fraction; $Bar.text = $Text; $Bar.sent = $now
     Send ([ordered]@{ event = 'progress'; fraction = $Fraction; text = $Text; seconds_left = $(if ($null -eq $Seconds) { $null } else { [int][Math]::Round($Seconds) }) })
 }
-function Complete-Job([string]$Text) {
+# $Note: what the player has to know beside that.
+function Complete-Job([string]$Text, [string]$Note = '') {
     if (Test-Path -LiteralPath $FailureFile) { Remove-Item -LiteralPath $FailureFile -Force -ErrorAction SilentlyContinue }
-    Send ([ordered]@{ event = 'done'; text = $Text })
+    Send ([ordered]@{ event = 'done'; text = $Text; note = $Note })
     exit 0
 }
 
@@ -492,6 +493,9 @@ function Get-DiscState([string]$WiiCompiled) {
     $data = Join-Path $WiiCompiled 'GameAssets\DATA'
     $header = Get-MkwDiscHeader $data
     if ($header -and $header.GameId -cmatch '^RMC[A-Z]' -and $header.GameId -cnotmatch '^RMCP') { return @{ ok = $false; problem = (New-DiscProblem "Another version: the disc is $(Get-MkwVersionName $header.GameId).") } }
+    # The build needs only the two program files, but the game stops at its start without these.
+    $lost = @(@('files', 'sys\fst.bin') | Where-Object { !(Test-Path -LiteralPath (Join-Path $data $_)) })
+    if ($lost.Count -gt 0) { Write-Log "Missing in $data : $($lost -join ', ')"; return @{ ok = $false; problem = (New-DiscProblem "Damaged: $($lost -join ', ') is missing.") } }
     # As the build does it: its own copies count, or else the ones of WiiCompiled.
     $text = $null
     foreach ($assets in @((Join-Path $Repo 'Assets'), (Join-Path $WiiCompiled 'BuildWorkspace\Assets'))) {
@@ -549,13 +553,29 @@ function Get-Mods($Saved, [string]$WiiCompiled, $Chosen = $null) {
     }
     return $mods
 }
-# A text in the settings of a play folder, or ''.
-function Get-Setting([string]$Stage, [string]$Section, [string]$Name) {
+# A text in the settings of a play folder: @{ value; raw; at; length }, or $null. raw is what really stands between the quotes: a path
+# with single \ in it is a mistake that makes the whole file unreadable, and then it is the right one.
+function Find-Setting([string]$Stage, [string]$Section, [string]$Name) {
     $config = Join-Path $Stage 'UserData\Config.toml'
-    if (!(Test-Path -LiteralPath $config)) { return '' }
-    $own = [regex]::Match([IO.File]::ReadAllText($config), ('(?ms)^\s*\[' + $Section + '\][^\[]*?^\s*' + $Name + '\s*=\s*(?:"((?:[^"\\]|\\.)*)"|''([^'']*)'')'))
-    if ($own.Groups[1].Success) { return $own.Groups[1].Value -replace '\\(.)', '$1' }
-    return $own.Groups[2].Value
+    if (!(Test-Path -LiteralPath $config)) { return $null }
+    # A section ends with the next line that begins with [.
+    $own = [regex]::Match([IO.File]::ReadAllText($config), ('(?m)^[ \t]*\[[ \t]*' + $Section + '[ \t]*\][^\n]*\n(?:(?![ \t]*\[)[^\n]*\n)*?[ \t]*' + $Name +
+        '[ \t]*=[ \t]*(?<all>"(?<a>(?:[^"\\\r\n]|\\.)*)"|''(?<b>[^''\r\n]*)''|"(?<c>[^"\r\n]*)")'))
+    if (!$own.Success) { return $null }
+    $raw = $own.Groups['a'].Value + $own.Groups['b'].Value + $own.Groups['c'].Value
+    $value = if ($own.Groups['a'].Success) { $raw -replace '\\(.)', '$1' } else { $raw }
+    return @{ value = $value; raw = $raw; at = $own.Groups['all'].Index; length = $own.Groups['all'].Length }
+}
+function Get-Setting([string]$Stage, [string]$Section, [string]$Name) { $one = Find-Setting $Stage $Section $Name; if ($one) { $one.value } else { '' } }
+# A folder from the settings, as the game understands it, or '' when Windows can't make anything of it.
+function Get-SettingFolder([string]$Stage, [string]$Written) {
+    if (!$Written) { return '' }
+    try { return [IO.Path]::GetFullPath([IO.Path]::Combine((Join-Path $Stage 'UserData'), $Written)) } catch { return '' }
+}
+function Set-SettingFolder([string]$Stage, $One, [string]$Folder) {
+    $config = Join-Path $Stage 'UserData\Config.toml'
+    $text = [IO.File]::ReadAllText($config)
+    [IO.File]::WriteAllText($config, $text.Substring(0, $One.at) + '"' + $Folder.Replace('\', '/') + '"' + $text.Substring($One.at + $One.length), $Utf8)
 }
 # The folder a stage keeps its races in that were saved to disk.
 function Get-SavedRaces([string]$Stage) {
@@ -588,7 +608,7 @@ function Get-LastCrash {
     $said = $null
     try { $said = [IO.File]::ReadAllText($file.FullName) | ConvertFrom-Json } catch { }
     return [ordered]@{
-        id = "$($run.id)/$($run.folder.Name)"; edition = $run.id; at = $file.LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss')
+        id = "$($run.id)/$($run.folder.Name)"; edition = $run.id; at = $file.LastWriteTime.ToString('yyyy-MM-ddTHH:mm:ss', $English)
         kind = "$(Get-Value $said 'kind')"; happened = "$(Get-Value $said 'happened')"; advice = "$(Get-Value $said 'advice')"
     }
 }
@@ -789,7 +809,13 @@ function Invoke-Runs([string[]]$Runs, $Ready, [double]$From) {
         Write-Log ''
         Write-Log "--- $(if ($id -eq 'base') { 'MKW100' } else { "MKW100 and $title" }) ---"
         if ($i -gt 0) { Start-Step "build-$id" }
-        $result = Invoke-Script 'Install-MKW100.ps1' (Get-InstallerChoices $id $Ready) {
+        $sums = @{}
+        foreach ($kind in @(Get-Kinds $id)) { $sums[$kind] = $Ready.mods[$kind].sha }
+        $choices = Get-InstallerChoices $id $Ready
+        # The same mod as the last time: with the same version of MKW100 it is no new game, and the version before stays.
+        $last = Get-Value (Get-Value (Get-Saved) 'Built') $id
+        if ($last -and $sums.Count -gt 0 -and @($sums.Keys | Where-Object { !$sums[$_] -or (Get-Value $last $_) -ne $sums[$_] }).Count -eq 0) { $choices.SameMod = $true }
+        $result = Invoke-Script 'Install-MKW100.ps1' $choices {
             param($Line)
             if ($Line -match '^\[mkw100\] Starting (\S+)') {
                 if (!$BuildSteps.ContainsKey($Matches[1])) { return }
@@ -823,8 +849,6 @@ function Invoke-Runs([string[]]$Runs, $Ready, [double]$From) {
         $built = @{}
         $before = Get-Value (Get-Saved) 'Built'
         if ($before) { foreach ($one in $before.PSObject.Properties) { $built[$one.Name] = $one.Value } }
-        $sums = @{}
-        foreach ($kind in @(Get-Kinds $id)) { $sums[$kind] = $Ready.mods[$kind].sha }
         $built[$id] = $sums
         Save-Choices @{ Built = $built }
         Show-Progress $From $(if ($i -lt $Runs.Count - 1) { "$title is done" } else { 'Done' })
@@ -864,21 +888,82 @@ function Get-AskedEditions($Asked, [string[]]$Default) {
 }
 function Get-InstalledEditions { return @($Editions | ForEach-Object { $_.id } | Where-Object { Get-GameExe $_ }) }
 
-# "Repair", after the game could not read its settings or find its saves ($Kind, as the window was told it by Get-LastCrash): the
-# damaged file goes aside, and the installer makes a new one. What was changed since then is left alone.
-function Start-Afresh([string[]]$Ids, [string]$Kind) {
-    $crash = if ($Kind) { Get-LastCrash } else { $null }
-    if (!$crash -or $crash.kind -ne $Kind -or $crash.edition -notin $Ids) { return }
-    $userData = Join-Path (Get-StagePath $crash.edition) 'UserData'
-    if ($crash.kind -eq 'settings') {
-        $file = Get-Item -LiteralPath (Join-Path $userData 'Config.toml') -ErrorAction SilentlyContinue
-        if (!$file -or $file.LastWriteTime -gt [DateTime]$crash.at) { return }
-        Move-Item -LiteralPath $file.FullName -Destination (Join-Path $userData 'Config.damaged.toml') -Force
-        Write-Log 'The game could not read its settings: they are in Config.damaged.toml now, and new ones are made.'
-    } elseif ($crash.kind -eq 'saves') {
-        $folder = Get-Setting (Get-StagePath $crash.edition) 'paths' 'nand_root'
-        if ($folder) { New-Item -ItemType Directory -Force -Path ([IO.Path]::Combine($userData, $folder)) -ErrorAction SilentlyContinue | Out-Null }
+# Puts a file aside that the game can't read, and says how it is called now. One from an earlier time stays as it is.
+function Move-Aside([IO.FileInfo]$Damaged) {
+    for ($i = 1; ; ++$i) {
+        $name = "$($Damaged.BaseName).damaged$(if ($i -gt 1) { "-$i" })$($Damaged.Extension)"
+        if (!(Test-Path -LiteralPath (Join-Path $Damaged.DirectoryName $name))) { break }
     }
+    Move-Item -LiteralPath $Damaged.FullName -Destination (Join-Path $Damaged.DirectoryName $name)
+    return $name
+}
+# What the game itself asks of its files at the start (runtime/src/hle/storage/dvd.cpp).
+function Test-GameData([string]$Folder) {
+    if (!$Folder -or !(Test-Path -LiteralPath (Join-Path $Folder 'files') -PathType Container) -or !(Test-Path -LiteralPath (Join-Path $Folder 'sys\fst.bin') -PathType Leaf)) { return $false }
+    $header = Get-MkwDiscHeader $Folder
+    return $null -ne $header -and $header.GameId -cmatch '^RMCP'
+}
+# "Repair", after the game could not read its settings or find its files or saves ($Kind, as the window was told it by Get-LastCrash):
+# a damaged file goes aside, and the installer or the game makes a new one. Places that are wrong are put right. What was changed since
+# then is left alone. Gives what the player has to know about it, or ''.
+function Start-Afresh([string[]]$Ids, [string]$Kind, [string]$WiiCompiled) {
+    $crash = if ($Kind) { Get-LastCrash } else { $null }
+    if (!$crash -or $crash.kind -ne $Kind -or $crash.edition -notin $Ids) { return '' }
+    $stage = Get-StagePath $crash.edition
+    $play = Split-Path -Leaf $stage
+    $userData = Join-Path $stage 'UserData'
+    $ownNand = Join-Path $userData 'NAND'
+    $before = { param($File) $item = Get-Item -LiteralPath $File -ErrorAction SilentlyContinue; if ($item -and $item.LastWriteTime -le [DateTime]$crash.at) { $item } }
+    if ($crash.kind -in 'settings', 'saves') {
+        $saves = Find-Setting $stage 'paths' 'nand_root'
+        $places = @($(if ($saves) { $saves.value, $saves.raw }) | Where-Object { Get-SettingFolder $stage $_ } | Select-Object -Unique)
+        $found = @($places | ForEach-Object { Get-SettingFolder $stage $_ } | Where-Object { Test-Path -LiteralPath $_ -PathType Container }) | Select-Object -First 1
+        # The place this very folder had before MKW100 was moved or renamed.
+        $moved = @($places | Where-Object { ($_.Replace('\', '/').TrimEnd('/')) -like "*/$play/UserData/NAND" }).Count -gt 0
+    }
+    switch ($crash.kind) {
+        'settings' {
+            $file = & $before (Join-Path $userData 'Config.toml')
+            if (!$file) { return '' }
+            $name = Move-Aside $file
+            Write-Log "The game could not read its settings: they are in $name now, and new ones are made."
+            # The one thing in them that must not get lost is where the saves are. The installer adds the rest to these.
+            if ($found -and $found -ne $ownNand) {
+                [IO.File]::WriteAllText($file.FullName, "[paths]`r`nnand_root = `"$($found.Replace('\', '/'))`"`r`n`r`n[network]`r`nenabled = false`r`n`r`n[discord]`r`nenabled = false`r`n", $Utf8)
+            } elseif (!$found -and $places.Count -gt 0 -and !$moved) {
+                return "Your saves were in $(if ($saves.raw.Contains('\\')) { $saves.value } else { $saves.raw }), which is not there now. To use them again, write that folder as nand_root into $play\UserData\Config.toml."
+            }
+        }
+        'saves' {
+            if ($found -or $places.Count -eq 0) { return '' }
+            $folder = Get-SettingFolder $stage $places[0]
+            $drive = [IO.Path]::GetPathRoot($folder)
+            $hasSaves = @(Get-ChildItem -LiteralPath (Join-Path $ownNand 'title\00010004') -Recurse -Filter 'rksys.dat' -File -ErrorAction SilentlyContinue).Count -gt 0
+            if ($moved -and ($hasSaves -or (Test-Path -LiteralPath $drive))) {
+                Set-SettingFolder $stage $saves $ownNand
+                Write-Log "MKW100 was in another folder before. The settings name its saves in $ownNand now."
+                if ($hasSaves) { return 'It has your saves again.' }
+            } elseif (!(Test-Path -LiteralPath $drive)) {
+                Stop-Job (New-Problem 'saves-drive' "The drive with your saves is not connected: $drive" "Connect it, then start the game. If you don't have it any more, delete the line nand_root in $play\UserData\Config.toml: then the game starts with new, empty saves." 'none')
+            } else {
+                New-Item -ItemType Directory -Force -Path $folder -ErrorAction SilentlyContinue | Out-Null
+                return "The folder of your saves was gone: it is a new, empty one now ($folder)."
+            }
+        }
+        'save-settings' {
+            $file = & $before (Join-Path (Get-StageNand $stage) 'title\00000001\00000002\data\setting.txt')
+            if ($file) { Write-Log "The game could not read setting.txt beside the saves: it is in $(Move-Aside $file) now, and the game makes a new one." }
+        }
+        'game-files' {
+            $from = Find-Setting $stage 'paths' 'dvd_root'
+            $data = Join-Path $WiiCompiled 'GameAssets\DATA'
+            # None at all: the installer adds it.
+            if (!$from -or (Test-GameData (Get-SettingFolder $stage $from.value)) -or (Get-SettingFolder $stage $from.value) -eq $data) { return '' }
+            Set-SettingFolder $stage $from $data
+            Write-Log "The settings named $($from.value) for the game files, and it is not complete or not the European version. Now it is $data."
+        }
+    }
+    return ''
 }
 function Start-Install($Asked) {
     $saved = Get-Saved
@@ -904,10 +989,10 @@ function Start-Install($Asked) {
         Get-Library $ready.tools
     }
     Save-Folders $ready $ids @($Editions | ForEach-Object { $_.id } | Where-Object { $_ -in $ids -or ($_ -in @(Get-KeptEditions $saved) -and (Get-GameExe $_)) })
-    Start-Afresh $ids ([string](Get-Value $Asked 'repair'))
+    $note = [string](Start-Afresh $ids ([string](Get-Value $Asked 'repair')) $ready.wii)
     Invoke-Runs $runs $ready 0.02
     $names = Join-Words @($Editions | Where-Object { $_.id -in $ids } | ForEach-Object { $_.title })
-    Complete-Job "$names $(Get-SourceNumber) $(if ($ids.Count -gt 1) { 'are' } else { 'is' }) ready."
+    Complete-Job "$names $(Get-SourceNumber) $(if ($ids.Count -gt 1) { 'are' } else { 'is' }) ready." $note
 }
 
 # --- updating ---------------------------------------------------------------------------------------

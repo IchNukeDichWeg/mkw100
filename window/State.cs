@@ -67,13 +67,14 @@ namespace Mkw100.Window
         }
 
         // Something is missing or damaged, and installing the same version again puts it right.
-        public bool CanRepair { get { return Kind == "game-files" || Kind == "saves" || Kind == "settings"; } }
+        public bool CanRepair { get { return Kind == "game-files" || Kind == "saves" || Kind == "save-settings" || Kind == "settings"; } }
 
         public string Note(string game, DateTime now)
         {
             string what = "*" + game + " had to close" + Texts.When(At, now) + ".* ";
             if (Kind == "settings") return what + Happened + " Repair gives you new settings, and your saves stay.";
-            if (Kind == "saves") return what + Happened + " If it is on a drive that is not connected, connect it. Repair makes a new, empty one.";
+            if (Kind == "saves") return what + Happened + " If it is on a drive that is not connected, connect it. If you moved the MKW100 folder, Repair finds your saves again. Otherwise it makes a new, empty folder.";
+            if (Kind == "save-settings") return what + Happened + " Repair puts it aside, and the game makes a new one. Your licences and records stay.";
             if (CanRepair) return what + Happened + " If they are on a drive that is not connected, connect it. Otherwise press Repair: your saves and settings stay.";
             if (Happened.Length > 0 && Kind != "start") return what + Happened + " " + Advice;
             return what + "Press Copy report and send it to us, please, so that we can repair it.";

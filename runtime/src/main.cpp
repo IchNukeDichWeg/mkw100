@@ -1018,8 +1018,8 @@ void ShowRuntimeFatalPopup(std::string_view category, std::string_view details) 
     }
 
     try {
-        const std::string message = CrashText::Window(category, details);
 #if defined(_WIN32)
+        const std::string message = CrashText::Window(category, details);
         if (FatalPopupSuppressedByLauncher()) {
             RT_LOGF(RT_TAG_RUNTIME, "fatal dialog (shown by the launcher instead): %s\n", message.c_str());
         } else {
@@ -1034,7 +1034,8 @@ void ShowRuntimeFatalPopup(std::string_view category, std::string_view details) 
 #else
         // The shipped product is Windows-first. Keep non-Windows builds safe
         // and retain the console diagnostic when no native dialog is available.
-        RT_LOGF(RT_TAG_RUNTIME, "fatal dialog: %s\n", message.c_str());
+        // The words of crash_text.h send players to MKW100.cmd, which is for Windows only.
+        RT_LOGF(RT_TAG_RUNTIME, "fatal dialog: %s\n%s\n", std::string(category).c_str(), std::string(details).c_str());
 #endif
     } catch (...) {
         // Reporting a crash must never throw or mask the original failure.

@@ -434,6 +434,10 @@ try {
         -ResourceCompiler (Join-Path $bin 'x86_64-w64-mingw32-windres.exe') `
         -DependenciesDirectory (Join-Path $Repo 'Dependencies') -NativePrebuiltDirectory $prebuilt `
         -AdditionalArguments @('-DMKW_TRANSLATED_COMPILE_JOBS=4','-DMKW_X86_CPU_PROFILE=v3',('-DMKW_AURORA_DIR=' + $auroraDir.Replace('\','/')),('-DMKW100_SOURCE_ID=' + $sourceId),('-DMKW100_VERSION=' + $versionName))
+    # CMake refuses to go on in a folder that was moved or renamed since. Everything is compiled anew then.
+    $cache = Join-Path $NativeBuild 'CMakeCache.txt'
+    $madeIn = if (Test-Path -LiteralPath $cache) { [regex]::Match([IO.File]::ReadAllText($cache), '(?m)^CMAKE_CACHEFILE_DIR:INTERNAL=([^\r\n]+)').Groups[1].Value.Replace('/', '\').TrimEnd('\') }
+    if ($madeIn -and $madeIn -ne $NativeBuild.TrimEnd('\')) { Record "MKW100 was moved from $madeIn : the build starts anew."; $configure = @('--fresh') + @($configure) }
     InvokeTool $cmake $configure '06_configure'
     $targets = @('WiiCompiled') + $(if ($ModPack) { @('RetroRewind') } else { @() })
     InvokeTool $cmake (@('--build',$NativeBuild,'--target') + $targets + @('--parallel',"$threads")) '07_compile'

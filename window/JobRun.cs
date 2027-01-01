@@ -21,7 +21,7 @@ namespace Mkw100.Window
         readonly Work work;
         bool posted, processEnded, cancelled, timedOut, decided;
         int code;
-        string problem;
+        string problem, note = "";
         Failure failure;
         Dictionary<string, object> state;
 
@@ -112,14 +112,14 @@ namespace Mkw100.Window
             {
                 case "state": state = one; break;
                 case "failed": failure = Failure.From(one); decided = true; break;
-                case "done": decided = true; if (work != null) work.Progress(1, Json.Text(one, "text"), null); break;
+                case "done": decided = true; note = Json.Text(one, "note") ?? ""; if (work != null) work.Progress(1, Json.Text(one, "text"), null); break;
                 default: if (work != null) work.Apply(one); break;
             }
         }
 
         void Finish()
         {
-            var end = new JobResult { Cancelled = cancelled && !timedOut, State = state };
+            var end = new JobResult { Cancelled = cancelled && !timedOut, State = state, Note = note };
             if (timedOut) end.Failure = new Failure { Id = "timeout", Title = "Windows did not answer in time.", Hint = "Try again. If it happens again, start your PC anew.", Action = "retry" };
             else if (!cancelled) end.Failure = failure ?? WithoutReason();
             end.Ok = !cancelled && end.Failure == null;

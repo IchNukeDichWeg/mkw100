@@ -558,7 +558,7 @@ exit 0
     # "Repair", with what the game says about its own settings and saves. What is in the files afterwards, and the text beside it.
     $config = Join-Path $repo 'play\UserData\Config.toml'
     $names = "dvd_root = `"$($moved.Replace('\', '/'))/GameAssets/DATA`"`r`nnand_root = `"$($repo.Replace('\', '/'))/play/UserData/NAND`""
-    $ended = { param($Kind) $file = Join-Path $repo "play\UserData\Logs\$Kind\crash_summary.json"; Put $file "{ `"kind`": `"$Kind`" }"; (Get-Item -LiteralPath $file).LastWriteTime = (Get-Date).AddSeconds(2) }
+    $ended = { param($Kind) $file = Join-Path $repo "play\UserData\Logs\$Kind\crash_summary.json"; Put $file "{ `"kind`": `"$Kind`" }"; foreach ($one in @($file, (Split-Path -Parent $file))) { (Get-Item -LiteralPath $one).LastWriteTime = (Get-Date).AddSeconds(2) } }
     $repair = { param($Kind) Invoke-Job $repo 'install' @{ wiicompiled = $moved; editions = @('base'); repair = $Kind } }
     Put $config "# WiiCompiled user configuration`n[video]`nvsync = false`n`n[paths]`n# dvd_root = `"D:\\MarioKartWii\\DATA`"`n# nand_root = `"D:\\WiiNand`"`n"
     $ran = & $repair
@@ -566,9 +566,11 @@ exit 0
     Put $config "[video]`r`nvsync = false`r`n[local_vs]`r`nplayers = 7`r`n"
     $ran = & $repair
     Check ($ran.code -eq 0 -and (Get-Text $config) -eq "[video]`r`nvsync = false`r`n[local_vs]`r`nplayers = 7`r`n`r`n[paths]`r`n$names`r`n") '... also without that section, and the rest stays' (Get-Text $config)
-    Put $config "paths.dvd_root = `"somewhere`"`r`n"
-    $ran = & $repair
-    Check ((Get-Text $config) -eq "paths.dvd_root = `"somewhere`"`r`n") '... and a place written in another way is left alone' (Get-Text $config)
+    foreach ($other in @("paths.dvd_root = `"somewhere`"`r`n", "[`"paths`"]`r`n'dvd_root' = `"somewhere`"`r`n", "paths = { dvd_root = `"somewhere`" }`r`n", "'paths'.nand_root = `"x`"`r`n", "[video]`r`nvsync = true`r`n[`"local_vs`"]`r`nplayers = 7`r`n")) {
+        Put $config $other
+        $ran = & $repair
+        Check ($ran.code -eq 0 -and (Get-Text $config) -eq $other -and ($ran.log -match 'names no place for your game files') -eq ($other -notmatch 'somewhere')) "... and settings written in another way are left alone: $(($other -split "`r`n")[0])" "$(Get-Text $config)`n$(Show-Ran $ran)"
+    }
     Put $config ([string][char]0 * 40); & $ended 'settings'
     $ran = & $repair ''
     Check ($ran.code -eq 0 -and (Get-Text $config).StartsWith([string][char]0 * 40) -and !(Test-Path -LiteralPath (Join-Path $repo 'play\UserData\Config.damaged.toml'))) 'without the question for new settings, none are put aside' (Show-Ran $ran)
@@ -577,7 +579,54 @@ exit 0
     Check ($ran.code -eq 0 -and (Get-Text $config) -match 'players = 100' -and (Get-Text (Join-Path $repo 'play\UserData\Config.damaged.toml')) -eq [string][char]0 * 40) 'repair: settings that can''t be read go aside, and there are new ones' (Show-Ran $ran)
     Put $config "[paths]`r`ndvd_root = `"x`"`r`nnand_root = `"$($Work.Replace('\', '\\'))\\my saves [6]\\NAND`"`r`n"; & $ended 'saves'
     $ran = & $repair 'saves'
-    Check ($ran.code -eq 0 -and (Test-Path -LiteralPath (Join-Path $Work 'my saves [6]\NAND')) -and (Get-Text $config) -match 'my saves') 'repair: a folder for the saves that is gone is made again' (Show-Ran $ran)
+    Check ($ran.code -eq 0 -and (Test-Path -LiteralPath (Join-Path $Work 'my saves [6]\NAND')) -and (Get-Text $config) -match 'my saves' -and (Get-Event $ran 'done').note -match 'a new, empty one now') 'repair: a folder for the saves that is gone is made again' (Show-Ran $ran)
+    # MKW100 was moved, and its saves came along.
+    $nand = Join-Path $repo 'play\UserData\NAND'
+    $old = "$env:SystemDrive/not there/mkw100/play/UserData/NAND"
+    Put (Join-Path $nand 'title\00010004\524d4350\data\rksys.dat') 'records'
+    Put $config "[paths]`r`ndvd_root = `"x`"`r`nnand_root = `"$old`" # mine`r`n[video]`r`nvsync = false`r`n"; & $ended 'saves'
+    $ran = & $repair 'saves'
+    Check ($ran.code -eq 0 -and (Get-Text $config) -eq "[paths]`r`ndvd_root = `"x`"`r`nnand_root = `"$($nand.Replace('\', '/'))`" # mine`r`n[video]`r`nvsync = false`r`n" -and !(Test-Path -LiteralPath "$env:SystemDrive/not there") -and (Get-Event $ran 'done').note -eq 'It has your saves again.') 'repair: MKW100 was moved, and its settings find the saves again' "$(Get-Text $config)`n$(Show-Ran $ran)"
+    $drive = @('Q', 'X', 'Y', 'B' | Where-Object { !(Test-Path -LiteralPath "${_}:\") })[0]
+    Put $config "[paths]`r`ndvd_root = `"x`"`r`nnand_root = `"${drive}:/NAND`"`r`n"; & $ended 'saves'
+    Check-Failed (& $repair 'saves') 'saves-drive' 'none' 'drive with your saves is not connected' 'repair: the drive with the saves is not connected'
+    Check ((Get-Text $config) -match "${drive}:/NAND") '... and the settings keep it'
+    # Settings that can't be read, but say where the saves are: a path with single \ is such a mistake.
+    $mine = Join-Path $Work 'my saves [6]\NAND'
+    Put $config "[paths]`r`ndvd_root = `"x`"`r`nnand_root = `"$mine`"`r`n"; & $ended 'settings'
+    $ran = & $repair 'settings'
+    $text = Get-Text $config
+    Check ($ran.code -eq 0 -and $text.Contains("nand_root = `"$($mine.Replace('\', '/'))`"") -and $text.Contains("dvd_root = `"$($moved.Replace('\', '/'))/GameAssets/DATA`"") -and $text -match 'players = 100' -and $text -match '(?s)\[network\].*\[discord\]' -and !(Get-Event $ran 'done').note) 'repair: new settings keep the place of the saves' "$text`n$(Show-Ran $ran)"
+    Check ((Get-Text (Join-Path $repo 'play\UserData\Config.damaged.toml')) -eq [string][char]0 * 40 -and (Get-Text (Join-Path $repo 'play\UserData\Config.damaged-2.toml')).Contains($mine)) '... and what was put aside before is still there'
+    Put $config "[paths]`r`nnand_root = `"$Work\gone saves`"`r`n"; & $ended 'settings'
+    $ran = & $repair 'settings'
+    Check ($ran.code -eq 0 -and (Get-Text $config).Contains("nand_root = `"$($nand.Replace('\', '/'))`"") -and (Get-Event $ran 'done').note.Contains("Your saves were in $Work\gone saves, which is not there now.")) 'repair: a place for the saves that is not there any more is named' "$(Get-Text $config)`n$(Show-Ran $ran)"
+    # The small file beside the saves.
+    $setting = Join-Path $nand 'title\00000001\00000002\data\setting.txt'
+    Put $setting 'damaged'; & $ended 'save-settings'
+    $ran = & $repair 'save-settings'
+    Check ($ran.code -eq 0 -and !(Test-Path -LiteralPath $setting) -and (Get-Text (Join-Path (Split-Path -Parent $setting) 'setting.damaged.txt')) -eq 'damaged' -and (Get-Text (Join-Path $nand 'title\00010004\524d4350\data\rksys.dat')) -eq 'records') 'repair: a damaged setting.txt goes aside, and the licences stay' (Show-Ran $ran)
+    # The place of the game files.
+    $good = Join-Path $Work 'own disc'; $lost = Join-Path $Work 'half a disc'
+    foreach ($one in @($good, $lost)) { Put (Join-Path $one 'sys\boot.bin') ('RMCP01' + [char]0 + [char]0); Put (Join-Path $one 'files\a.szs') 'file' }
+    Put (Join-Path $good 'sys\fst.bin') 'list'
+    foreach ($one in @($good, $lost)) {
+        Put $config "[paths]`r`ndvd_root = '$one'`r`n"; & $ended 'game-files'
+        $ran = & $repair 'game-files'
+        $now = if ($one -eq $good) { "'$good'" } else { "`"$($moved.Replace('\', '/'))/GameAssets/DATA`"" }
+        Check ($ran.code -eq 0 -and (Get-Text $config) -eq "[paths]`r`ndvd_root = $now`r`n") "repair: the settings name $(Split-Path -Leaf $one)" "$(Get-Text $config)`n$(Show-Ran $ran)"
+    }
+    # A list in the settings is no new section.
+    Put (Join-Path $Work 'races [7]\a.mkwstate') 'race'
+    Put $config "[save_states]`r`nkeys = [`"F5`", `"F8`"]`r`nfolder = `"$($Work.Replace('\', '/'))/races [7]`"`r`n[x]`r`nfolder = `"y`"`r`n"
+    Check ((Get-Event (Invoke-Job $repo 'state') 'state').saved_races -eq 1) 'saved races in a folder of their own are found'
+    Put $config "[save_states]`r`nkeys = 1`r`n[x]`r`nfolder = `"$($Work.Replace('\', '/'))/races [7]`"`r`n"
+    Check ((Get-Event (Invoke-Job $repo 'state') 'state').saved_races -eq 0) '... and a folder in another section is not theirs'
+    Move-Item -LiteralPath (Join-Path $moved 'GameAssets\DATA\sys\fst.bin') -Destination (Join-Path $Work 'fst.bin')
+    Check-Failed (& $repair) 'wrong-disc' 'get_wiicompiled' 'damaged: a part of them is missing' 'a WiiCompiled without its list of files'
+    & $install -PreflightOnly
+    Check ($script:code -ne 0 -and $script:said -match 'Damaged: ') '... and the installer alone says it as well' $script:said
+    Move-Item -LiteralPath (Join-Path $Work 'fst.bin') -Destination (Join-Path $moved 'GameAssets\DATA\sys\fst.bin')
     & $ended 'settings'; Put $config "[paths]`r`ndvd_root = `"corrected`"`r`n"; (Get-Item -LiteralPath $config).LastWriteTime = (Get-Date).AddMinutes(5)
     $ran = & $repair 'settings'
     Check ($ran.code -eq 0 -and (Get-Text $config) -match 'corrected') 'repair: settings that were corrected since are left alone' (Show-Ran $ran)
@@ -621,6 +670,12 @@ Part 'folders and links' {
     Put $new 'four'; Put (Join-Path $links 'built\version.txt') '4'
     Save-PreviousVersion $stage 'WiiCompiled.exe' $new
     Check ((Get-Text (Join-Path $stage 'previous\WiiCompiled.exe')) -eq 'three') '... a new one is'
+    foreach ($same in @($true, $false)) {
+        $stage = Join-Path $links "mod $same"
+        Put (Join-Path $stage 'ItemFever.exe') 'three'; Put (Join-Path $stage 'version.txt') '4'; Put (Join-Path $stage 'previous\ItemFever.exe') 'two'; Put (Join-Path $stage 'previous\version.txt') '3'
+        Save-PreviousVersion $stage 'ItemFever.exe' $new $same
+        Check ((Get-Text (Join-Path $stage 'previous\ItemFever.exe')) -eq $(if ($same) { 'two' } else { 'three' })) "a mod built again, and it is the same mod: $same"
+    }
 }
 
 Write-Host ''

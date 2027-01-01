@@ -339,8 +339,8 @@ function Remove-StageFolder([string]$Stage, [string]$Name) {
 }
 
 # Copies the game in $Stage to $Stage\previous before $NewExe replaces it. Installing the same exe
-# again keeps the older one that is there.
-function Save-PreviousVersion([string]$Stage, [string]$ExeName, [string]$NewExe) {
+# again keeps the older one that is there. $SameMod: the game in $Stage was built from the mod that $NewExe was built from.
+function Save-PreviousVersion([string]$Stage, [string]$ExeName, [string]$NewExe, [bool]$SameMod = $false) {
     $current = Join-Path $Stage $ExeName
     if (!(Test-Path -LiteralPath $current)) { return }
     $hash = (Get-FileHash -LiteralPath $current).Hash
@@ -351,8 +351,9 @@ function Save-PreviousVersion([string]$Stage, [string]$ExeName, [string]$NewExe)
         if ((Get-StageVersion (Join-Path $Stage 'previous')) -and !(Get-StageVersion $Stage)) { return }
         # An installation that was stopped while it copied: this game is kept already, and by now other files are mixed in here.
         if ($hash -eq (Get-FileHash -LiteralPath $kept).Hash) { return }
-        # The normal game is built again beside every mod, a little differently each time. It is still this version.
-        if ($ExeName -eq 'WiiCompiled.exe') {
+        # The normal game is built again beside every mod, a little differently each time. It is still this version, like a mod that
+        # is repaired.
+        if ($SameMod -or $ExeName -eq 'WiiCompiled.exe') {
             $version = Get-StageVersion $Stage
             if ($version -and $version -notlike '*-changed' -and $version -eq (Get-StageVersion (Split-Path -Parent $NewExe))) { return }
         }

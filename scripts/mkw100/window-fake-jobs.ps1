@@ -82,6 +82,7 @@ function Send-State {
             'game-files' { "The game can't find the files of your Mario Kart Wii disc.", 'x' }
             'settings' { "There is a mistake in the game's settings file.", 'x' }
             'saves' { "The game can't open the folder with your saves.", 'x' }
+            'save-settings' { 'A small file beside your saves is damaged: setting.txt.', 'x' }
             default { '', 'Start it again.' }
         }
         $crash = @{ id = 'base/run-1'; edition = 'base'; at = (Get-Date).ToString('yyyy-MM-ddTHH:mm:ss'); kind = "$(($word -split ':')[1])"; happened = $said[0]; advice = $said[1] }
@@ -136,7 +137,7 @@ function Invoke-LongJob([string[]]$Steps, [scriptblock]$End) {
         }
     }
     & $End
-    Send @{ event = 'done'; text = 'Done.' }
+    Send @{ event = 'done'; text = 'Done.'; note = $(if (Test-Word 'note') { 'It has your saves again.' } else { '' }) }
     if (Test-Word 'late') {
         Send @{ event = 'progress'; fraction = 0.2; text = 'too late' }
         Send @{ event = 'failed'; id = 'late'; title = 'Too late to fail'; hint = ''; action = 'retry'; game_ok = $false }

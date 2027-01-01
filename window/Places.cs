@@ -69,14 +69,20 @@ namespace Mkw100.Window
 
         public static void Remember(string folder) { Keep("folder", folder); }
 
-        // The note about this crash was closed.
-        public static string SeenCrash()
+        // The crashes whose note was closed. Several, because there can be more than one MKW100 folder on a PC.
+        public static List<string> SeenCrashes()
         {
-            try { return Kept("seen_crash"); }
-            catch (Exception e) { if (!IsDiskTrouble(e)) throw; return null; }
+            try { return (Kept("seen_crash") ?? "").Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries).ToList(); }
+            catch (Exception e) { if (!IsDiskTrouble(e)) throw; return new List<string>(); }
         }
 
-        public static void SawCrash(string id) { Keep("seen_crash", id); }
+        public static void SawCrash(string id)
+        {
+            List<string> all = SeenCrashes();
+            all.Remove(id);
+            all.Add(id);
+            Keep("seen_crash", string.Join("|", all.Skip(all.Count - 20)));
+        }
 
         static string Kept(string name) { return Json.Text(Json.Read(File.ReadAllText(SettingsFile, Encoding.UTF8)), name); }
 

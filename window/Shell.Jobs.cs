@@ -19,7 +19,7 @@ namespace Mkw100.Window
         const string InstallNote = "You can keep using your PC, it is only a bit slower.\nThe very first start of the game takes one to three minutes. That happens only once.";
         readonly List<JobRun> quiet = new List<JobRun>();
         DateTime lastLook = DateTime.MinValue;
-        string seenCrash;           // null: not looked up yet
+        List<string> seenCrashes;       // null: not looked up yet
         ICollection<string> lastEditions = new string[0];   // of the last installation or update
         bool lastWasUpdate;
         Action cancelWork;          // ends the job of the working page; null when there is none
@@ -108,8 +108,9 @@ namespace Mkw100.Window
             if (!result.Ok || result.State == null)
                 return result.Failure ?? new Failure { Id = "no-state", Title = "The MKW100 folder gave no answer.", Hint = "Try again. If it happens again, press Copy report.", Action = "retry" };
             AppState found = AppState.From(result.State);
-            if (found.Crash != null && seenCrash == null) seenCrash = await Task.Run(() => Places.SeenCrash()) ?? "";
-            if (found.Crash != null && found.Crash.Id == seenCrash) found.Crash = null;
+            if (found.Crash != null && seenCrashes == null) seenCrashes = await Task.Run(() => Places.SeenCrashes());
+            if (found.Crash != null && seenCrashes.Contains(found.Crash.Id)) found.Crash = null;
+            if (found.Crash != null && Notice == FirstStartText) Notice = null;     // it would hide what became of that start
             State = found;
             Choice.Fill(State);
             return null;
@@ -218,20 +219,21 @@ namespace Mkw100.Window
         }
 
         // repair: the kind of the crash this is the answer to, if any. Then also settings that can't be read are replaced.
-        public async Task Install(List<string> editions, string repair = "")
+        // codes: the list of Gecko codes that was just picked. Without it the one from last time counts, wherever it is.
+        public async Task Install(List<string> editions, string repair = "", string codes = null)
         {
             lastEditions = editions;
             lastWasUpdate = false;
             var folders = new Dictionary<string, string>();
             foreach (string kind in editions.SelectMany(Edition.Folders).Distinct()) if (Choice.Folders.ContainsKey(kind)) folders[kind] = Choice.Folders[kind].Folder;
-            if (editions.Contains("gecko")) folders["gecko"] = PickedCodes;
+            if (codes != null) folders["gecko"] = codes;
             var options = new Dictionary<string, object> { { "wiicompiled", Choice.WiiCompiled }, { "editions", editions }, { "folders", folders } };
             if (repair.Length > 0) options["repair"] = repair;
             string what = editions.Count == 1 && editions[0] != "base" ? State.Title(editions[0]) : "MKW100 " + Texts.Version(State.Version);
             bool first = State.Main == null;
             JobResult result = await RunMain("install", options, "Installing " + what, "installing", InstallNote);
             await Replaced(result, editions);
-            await After(result, "The installation stopped", () => Install(editions, repair),
+            await After(result, "The installation stopped", () => Install(editions, repair, codes),
                 "*" + what + " is ready.* " + (first ? "The first start takes one to three minutes. In the game, first create a licence." : "The first start takes one to three minutes."));
         }
 
@@ -239,8 +241,16 @@ namespace Mkw100.Window
         public async Task Repair(string id)
         {
             string kind = State.Crash != null && State.Crash.Edition == id ? State.Crash.Kind : "";
-            string text = "MKW100 checks your game files, then builds and copies this version again. Your saves " + (kind == "settings" ? "stay, and you get new settings." : "and settings stay.") + " You can keep using your PC.";
-            if (await Ask("Repair " + State.Title(id) + "?", text, "Repair", "Cancel") == 0) await Install(new List<string> { id }, kind);
+            Edition edition = State.Find(id);
+            string text = "MKW100 checks your game files, then " + (edition == null || edition.Current ? "builds and copies this version again." : "installs MKW100 " + Texts.Version(State.Version) + ", which this folder has.")
+                + " Your saves " + (kind == "settings" ? "stay, and you get new settings." : "and settings stay.") + " You can keep using your PC.";
+            if (await Ask("Repair " + State.Title(id) + "?", text, "Repair", "Cancel") == 0 && await SavedRaceMayGo("Repair anyway")) await Install(new List<string> { id }, kind);
+        }
+
+        // Only the very same game can go on with a saved race, and the normal game is built along with every mod.
+        async Task<bool> SavedRaceMayGo(string anyway)
+        {
+            return State.SavedRaces == 0 || await Ask(0, "You have a saved race", "The normal game may be built anew for this, and then it can't go on with that race. Finish it first if you want to keep it.", "Later", anyway) == 1;
         }
 
         // The last crash of a game that was replaced is no news any more. Its files can't tell: what was not built again keeps its date.
@@ -258,7 +268,7 @@ namespace Mkw100.Window
                 if (await Look() == null) Refresh();    // there may be a version before now, or none
                 return;
             }
-            Notice = result.Cancelled ? "*Stopped.* " + (State != null && State.Main != null ? Keeps : "Nothing was lost.") : notice;
+            Notice = result.Cancelled ? "*Stopped.* " + (State != null && State.Main != null ? Keeps : "Nothing was lost.") : notice == null || result.Note.Length == 0 ? notice : notice + " " + result.Note;
             Work log = Work;
             AppState before = State;
             Failure failure = await Look();
@@ -288,7 +298,7 @@ namespace Mkw100.Window
             string text = InstallTime(new[] { id }) + " You can keep using your PC. " + (State.Main == null ? "" : Keeps);
             int chosen = await Ask("Install " + State.Title(id) + "?", text, "Install", "Other folder", "Not now");
             if (chosen == 1 && await ChooseFolders(id, true)) await AddEdition(id);
-            else if (chosen == 0) await Install(new List<string> { id });
+            else if (chosen == 0 && await SavedRaceMayGo("Install anyway")) await Install(new List<string> { id });
         }
 
         async Task<bool> ToolsAreThere(string id)
@@ -455,7 +465,9 @@ namespace Mkw100.Window
 
         async Task ForgetCrash()
         {
-            string id = seenCrash = State.Crash.Id;
+            string id = State.Crash.Id;
+            if (seenCrashes == null) seenCrashes = new List<string>();
+            seenCrashes.Add(id);
             State.Crash = null;
             await Task.Run(() => Places.SawCrash(id));
         }
@@ -464,8 +476,7 @@ namespace Mkw100.Window
         public async Task ReportCrash()
         {
             ShowPage("Help");
-            await CopyReport();
-            await CloseCrash();
+            if (await CopyReport()) await CloseCrash();
         }
 
         // ---- playing
@@ -554,7 +565,7 @@ namespace Mkw100.Window
             else Go("main", InstallCodes);
         }
 
-        async Task InstallCodes() { if (await ToolsAreThere("gecko")) await Install(new List<string> { "gecko" }); }
+        async Task InstallCodes() { if (await ToolsAreThere("gecko")) await Install(new List<string> { "gecko" }, "", PickedCodes); }
 
         // What a script said, without the lines that PowerShell adds to an error.
         internal static string PlainText(IEnumerable<string> lines)
@@ -593,7 +604,8 @@ namespace Mkw100.Window
             return await Task.Run(() => Report.Build(fromScript, shownVersion, what, log));
         }
 
-        public async Task CopyReport()
+        // Whether the player has it now.
+        public async Task<bool> CopyReport()
         {
             ReportNote = "One moment...";
             Refresh();
@@ -602,7 +614,8 @@ namespace Mkw100.Window
             try { await host.Copy(text); }
             catch (ExternalException) { copied = false; }
             ReportNote = copied ? "*Copied.* Now press *Write to us* and paste it there with Ctrl+V." : null;
-            if (!copied && await Ask("The report was not copied", "Another program is using the clipboard.", "Save as file", "Cancel") == 0) await Save(text);
+            if (!copied && await Ask("The report was not copied", "Another program is using the clipboard.", "Save as file", "Cancel") == 0) return await Save(text);
+            return copied;
         }
 
         public async Task SaveReport()
@@ -612,15 +625,16 @@ namespace Mkw100.Window
             await Save(await MakeReport());
         }
 
-        async Task Save(string text)
+        async Task<bool> Save(string text)
         {
             ReportNote = null;
             string file = host.PickFileToSave("MKW100 report.txt");
-            if (file == null) return;
+            if (file == null) return false;
             string problem = null;
             try { await Task.Run(() => Report.Save(file, text)); ReportNote = "*Saved* as " + Path.GetFileName(file) + "."; }
             catch (Exception e) { if (!Places.IsDiskTrouble(e)) throw; problem = e.Message; }
             if (problem != null) await Ask("The report was not saved", "Windows says: " + problem, "OK");
+            return problem == null;
         }
     }
 }

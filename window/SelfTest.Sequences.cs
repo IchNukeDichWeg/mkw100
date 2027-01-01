@@ -68,7 +68,7 @@ namespace Mkw100.Window
                 Tile("rrif");
                 Tile("if");
             });
-            Test("a full installation, with two clicks on the button", delegate
+            Then("a full installation, with two clicks on the button", delegate
             {
                 double last = 0;
                 bool back = false;
@@ -147,7 +147,20 @@ namespace Mkw100.Window
                 Press("Close this note");
                 Wait(() => !shell.IsBusy("crash"), "the note");
                 ShowsNot("had to close");
-                Same("base/run-1", Places.SeenCrash(), "what is remembered");
+                Same("base/run-1", string.Join("|", Places.SeenCrashes()), "what is remembered");
+                Places.SawCrash("another folder");
+                Places.SawCrash("base/run-1");
+                Same("another folder|base/run-1", string.Join("|", Places.SeenCrashes()), "what is remembered of two folders");
+                File.Delete(Places.SettingsFile);
+                Open("installed crash");
+                host.ClipboardInUse = true;
+                Press("Copy report");
+                Wait(() => shell.IsAsking, "the word about the clipboard");
+                Press("Cancel");
+                Wait(() => !shell.IsBusy("report"), "no report");
+                GoTo("Play");
+                Shows("had to close");                          // nobody has the report yet
+                host.ClipboardInUse = false;
                 File.Delete(Places.SettingsFile);
                 Open("installed crash");
                 Press("Play MKW100");
@@ -156,10 +169,10 @@ namespace Mkw100.Window
             });
             Test("repair: asked first, and it is an installation of that version alone", delegate
             {
-                foreach (string kind in new[] { "game-files", "saves", "settings" })
+                foreach (string kind in new[] { "game-files", "save-settings", "saves", "settings" })
                 {
                     Open("installed crash:" + kind);
-                    Shows("had to close today at ", kind == "game-files" ? "can't find the files of your Mario Kart Wii disc" : kind == "saves" ? "the folder with your saves" : "a mistake in the game's settings file");
+                    Shows("had to close today at ", kind == "game-files" ? "can't find the files of your Mario Kart Wii disc" : kind == "saves" ? "If you moved the MKW100 folder, Repair finds your saves again." : kind == "save-settings" ? "Your licences and records stay." : "a mistake in the game's settings file");
                     Press("Repair MKW100");
                     Wait(() => shell.IsAsking, "the question");
                     Shows(kind == "settings" ? "you get new settings" : "Your saves and settings stay.");
@@ -199,6 +212,32 @@ namespace Mkw100.Window
                 Wait(() => !shell.IsBusy("main"), "the repair");
                 Press("Close this note");
                 Shows("MKW100 had to close today at ");        // another version was repaired, not this one
+            });
+            Test("repair: a saved race may not go on afterwards, and what the scripts have to say", delegate
+            {
+                Open("installed saved-race note crash:saves");
+                Press("Repair MKW100");
+                Wait(() => shell.IsAsking, "the question");
+                Press("Repair");
+                Wait(() => shell.IsAsking && Now.Contains("You have a saved race"), "the word about the race");
+                Press("Later");
+                Wait(() => !shell.IsBusy("main"), "no repair");
+                Same(View.Ready, shell.View, "page");
+                Shows("had to close");
+                Press("Repair MKW100");
+                Wait(() => shell.IsAsking, "the question");
+                Press("Repair");
+                Wait(() => shell.IsAsking && Now.Contains("You have a saved race"), "the word about the race");
+                Press("Repair anyway");
+                Wait(() => shell.View == View.Working, "the working page");
+                Wait(() => !shell.IsBusy("main"), "the repair");
+                Shows("MKW100 1.3 is ready.", "It has your saves again.");
+                Open("installed update");
+                shell.Go("main", () => shell.Repair("if"));
+                Wait(() => shell.IsAsking, "the question");
+                Shows("Repair Item Fever?", "then installs MKW100 1.3, which this folder has.");
+                Press("Cancel");
+                Wait(() => !shell.IsBusy("main"), "no repair");
             });
             Test("news, a question about the saved race, and the update", delegate
             {

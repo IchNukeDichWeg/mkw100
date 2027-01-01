@@ -31,6 +31,8 @@ param(
     # again after changing a list. Remembered like -ItemFever; -NoGeckoCodes turns it off.
     [string]$GeckoCodes,
     [switch]$NoGeckoCodes,
+    # The mod is the one its installed game was built from (the MKW100 window knows that): the version before it stays.
+    [switch]$SameMod,
     [switch]$AllowSourceDependencies,
     [switch]$PreflightOnly
 )
@@ -66,6 +68,10 @@ $InstallRoot = (Resolve-Path -LiteralPath $InstallRoot).ProviderPath
 if ($InstallRoot -ne [IO.Path]::GetPathRoot($InstallRoot)) { $InstallRoot = $InstallRoot.TrimEnd('\') }
 $dvd = Join-Path $InstallRoot 'GameAssets\DATA'
 if (!(Test-Path -LiteralPath $dvd)) { throw "Missing game data: $dvd (is this the WiiCompiled installation folder?)" }
+# The build needs only the two program files, but the game stops at its start without these.
+foreach ($part in @('files', 'sys\fst.bin')) {
+    if (!(Test-Path -LiteralPath (Join-Path $dvd $part))) { throw "The game files are not the ones needed. Damaged: $dvd has no $part. Run the WiiCompiled installer again with an unmodified PAL disc image, then this one." }
+}
 # Another region is known from the disc's header, before any question or build step.
 . (Join-Path $Repo 'Launcher\NativeBuildFlags.ps1')
 $disc = Get-MkwDiscHeader $dvd
@@ -221,7 +227,7 @@ function Copy-Runtime([string]$Stage, [string]$ExeName, [string]$StageName = '')
     New-Item -ItemType Directory -Force $Stage | Out-Null
     # The version that is there now goes to <Stage>\previous (Previous-Version.cmd brings it back).
     # version.txt is missing while files are being replaced, so a half-done install shows.
-    Save-PreviousVersion $Stage $StageName (Join-Path $native $ExeName)
+    Save-PreviousVersion $Stage $StageName (Join-Path $native $ExeName) ($SameMod -and $ExeName -eq 'RetroRewind.exe')
     $versionFile = Join-Path $Stage 'version.txt'
     # A virus scanner may be looking at the new game, or still at the old one: every step here waits for it.
     Wait-FolderFree { if (Test-Path -LiteralPath $versionFile) { Remove-Item -LiteralPath $versionFile -Force -ErrorAction Stop } }
@@ -272,12 +278,17 @@ function Write-DefaultConfig([string]$Stage, [int]$Players, [string]$ExtraPaths)
     New-Item -ItemType Directory -Force $nand | Out-Null
     if (Test-Path -LiteralPath $config) {
         $own = [IO.File]::ReadAllText($config)
+        # The same things written in one of TOML's other ways. A second [paths] beside them would make the file unreadable.
+        $inQuotes = '["''](?:paths|local_vs)["'']'; $either = '["'']?(?:paths|local_vs)["'']?'
+        $otherWay = $own -match "(?m)^[ \t]*(?:\[[ \t]*$inQuotes[ \t]*\]|$either[ \t]*[.=])" -or $own -match '(?m)^[ \t]*["'']dvd_root["''][ \t]*='
         $line = [regex]::Match($own, '(?m)^[ \t]*dvd_root[ \t]*=[ \t]*"((?:[^"\\\r\n]|\\.)*[\\/]GameAssets[\\/]+DATA)[\\/]*"')
         if ($line.Success -and !(Test-Path -LiteralPath ($line.Groups[1].Value -replace '\\(.)', '$1'))) {
             $own = $own.Substring(0, $line.Index) + "dvd_root = `"$(TomlPath $dvd)`"" + $own.Substring($line.Index + $line.Length)
             [IO.File]::WriteAllText($config, $own, (New-Object Text.UTF8Encoding $false))
             Write-Host "$config now names the new place of WiiCompiled."
-        } elseif ($own -notmatch '(?m)^[ \t]*(?:paths[ \t]*\.[ \t]*)?dvd_root[ \t]*=') {
+        } elseif ($otherWay) {
+            if ($own -notmatch '(?m)^[^#\r\n]*dvd_root["'']?[ \t]*=') { Write-Host "$config names no place for your game files. Add it to its paths: dvd_root = `"$(TomlPath $dvd)`"" }
+        } elseif ($own -notmatch '(?m)^[ \t]*dvd_root[ \t]*=') {
             $new = @("dvd_root = `"$(TomlPath $dvd)`"", "nand_root = `"$(TomlPath $nand)`"") + @($ExtraPaths -split "`r?`n") |
                 Where-Object { $_ -and $own -notmatch "(?m)^[ \t]*$([regex]::Escape(($_ -split ' ')[0]))[ \t]*=" }
             $head = [regex]::Match($own, '(?m)^[ \t]*\[[ \t]*paths[ \t]*\][^\r\n]*')

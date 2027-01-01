@@ -38,14 +38,25 @@ int main(int argc, char** argv) {
         Check("saved-race", "the saved race could not be loaded", "std::bad_alloc. The file is as it was: close other programs and try again.");
         Check("graphics", "Aurora reported a fatal renderer error", "VK_ERROR_DEVICE_LOST\nThe graphics API was switched back to Automatic, which uses Direct3D 12. Start the game again.");
         Check("graphics", "Aurora reported a fatal renderer error", "Device lost: DXGI_ERROR_DEVICE_HUNG");
-        Check("graphics", "Aurora reported a fatal renderer error", "invalid blend factor 12");
-        Check("graphics", "the game called an unimplemented graphics function", "GXSetCoPlanar");
+        // What the graphics library (Dawn) says when it notices the lost card while it makes a texture.
+        Check("graphics", "Aurora reported a fatal renderer error", "Device lost: DXGI_ERROR_DEVICE_REMOVED\n - handling unexpected error type DeviceLost when allowed errors are (Validation|OutOfMemory).");
+        Check("graphics", "Aurora reported a fatal renderer error", "WebGPU error 2: [Texture] usage is not valid");
+        Check("", "Aurora reported a fatal renderer error", "invalid blend factor 12");
+        Check("", "the game called an unimplemented graphics function", "GXSetCoPlanar");
+        Check("memory", "Aurora reported a fatal renderer error", "fifo::write_data: failed to allocate 4096 bytes");
         Check("graphics", "it could not start", "No supported graphics backend is available: Failed to create adapter");
         Check("settings", "Config.toml is invalid", "Edit Config.toml at line 3, column 1.");
         Check("game-files", "DVD data is unavailable", "No DVD root is configured");
         Check("game-files", "DVD region mismatch", "The game files are from another region.");
         Check("damaged-file", "corrupt compressed file", "The game stopped decoding a malformed Yaz0 file.");
-        Check("saves", "NAND initialization failed", "The configured NAND could not be initialized.");
+        Check("saves", "NAND initialization failed", "Configured NAND root is not an existing directory\n\nPath: D:/mkw100/play/UserData/NAND");
+        Check("save-settings", "NAND initialization failed", "Existing NAND setting.txt is unreadable or invalid (file is all zeros); restore it from this console's backup");
+        Check("saves-locked", "NAND initialization failed", "Cannot persist NAND setting.txt; check NAND directory permissions");
+        Check("saved-race", "it could not start", "The saved races were made by another version of the game. Only the version that saved a race can go on with it.");
+        Check("saved-race", "it could not start", "The system was updated after this race was saved, so the game cannot go on with it (a.mkwstate).");
+        Check("saved-race", "it could not start", "There is no saved race in D:/mkw100/play/UserData/SaveStates.");
+        Check("online", "it could not start", "netplay host: cannot use UDP port 7100 (in use?)");
+        Check("online", "it could not start", "online play is off in the game with your own Gecko codes; use a game without them");
         Check("online", "it could not start", "netplay: no answer from the host at 192.0.2.1:7777");
         Check("start", "it could not start", "No translated function registered at address 0x80006044");
 

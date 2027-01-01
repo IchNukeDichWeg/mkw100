@@ -32,8 +32,10 @@ inline Words For(std::string_view category, std::string_view details) {
         return {"drive", "The drive with the game did not answer any more.",
                 "Check the drive and its cable, then start the game again.", false};
     }
-    // C++'s, the graphics part's and Windows' words for it.
-    const bool noMemory = HasAny(details, {"bad_alloc", "out of memory", "OutOfMemory", "OUT_OF_HOST_MEMORY", "OUT_OF_DEVICE_MEMORY",
+    // C++'s, the graphics part's and Windows' words for it. A lost graphics card that is noticed while a texture is made ends
+    // with "when allowed errors are (Validation|OutOfMemory)": that is no lack of memory.
+    const std::string_view reason = details.substr(0, details.find("when allowed errors are"));
+    const bool noMemory = HasAny(reason, {"bad_alloc", "out of memory", "OutOfMemory", "OUT_OF_HOST_MEMORY", "OUT_OF_DEVICE_MEMORY", "failed to allocate",
                                            "0xC0000017", "0xC000012D", "GetLastError=8)", "GetLastError=14)", "GetLastError=1450)", "GetLastError=1455)"});
     if (Has(category, "saved race")) {
         return {"saved-race", "The saved race could not be loaded.",
@@ -45,7 +47,8 @@ inline Words For(std::string_view category, std::string_view details) {
                 "Close other programs or choose fewer racers, then start the game again."};
     }
     if (Has(details, "switched back to Automatic")) {
-        return {"graphics", "Vulkan does not work on this PC.", "The game uses Direct3D 12 again from now on. Start it again.", false};
+        return {"graphics", "Vulkan stopped working.",
+                "The game uses Direct3D 12 from now on. Start it again. In F10 (Screen and sound, Advanced, Graphics API) you can choose Vulkan again.", false};
     }
     if (HasAny(details, {"No supported graphics backend", "No graphics card driver"})) {
         return {"graphics", "The game found no graphics card that it can use.",
@@ -55,7 +58,8 @@ inline Words For(std::string_view category, std::string_view details) {
         return {"graphics", "The graphics card stopped answering.",
                 "Start the game again. If that does not help, install the newest driver of your graphics card, and don't overclock it."};
     }
-    if (HasAny(category, {"renderer error", "graphics function"})) {
+    // The other ones are our own mistakes, and no driver helps.
+    if (Has(category, "renderer error") && HasAny(details, {"WebGPU", "VK_ERROR", "D3D12", "DXGI"})) {
         return {"graphics", "The picture could not be drawn.", "Start the game again. The newest driver of your graphics card may help."};
     }
     if (Has(category, "Config.toml")) {
@@ -76,14 +80,36 @@ inline Words For(std::string_view category, std::string_view details) {
                 "If you play with a mod, install the mod again. Otherwise extract your disc again with WiiCompiled."};
     }
     if (Has(category, "NAND")) {
+        // nand_settings.h and console_identity.h
+        if (HasAny(details, {"unreadable or invalid", "invalid console identity"})) {
+            return {"save-settings", "A small file beside your saves is damaged: setting.txt.",
+                    "Your licences and records are not in it. Start MKW100.cmd and press Repair: that file is put aside, and the game makes a new one."};
+        }
+        if (HasAny(details, {"setting.txt", "not writable", "Unable to finish"})) {
+            return {"saves-locked", "The game can't write into the folder with your saves.",
+                    "Look whether its drive is full or write-protected, then start the game again."};
+        }
         return {"saves", "The game can't open the folder with your saves.",
-                "If it is on a drive that is not connected, connect it. If the folder is gone, start MKW100.cmd and press Repair: you get a new, empty one."};
+                "If it is on a drive that is not connected, connect it. Otherwise start MKW100.cmd and press Repair: if you moved the MKW100 folder, "
+                "it finds your saves again. If they are gone, you get a new, empty folder."};
+    }
+    // save_state.cpp and save_state_disk.cpp: the game refuses to go on with a saved race, before it starts.
+    if (HasAny(details, {"made by another version", "race cannot go on here", "race was saved, so"})) {
+        return {"saved-race", "This saved race can't go on.",
+                "Only the same game can go on with it: not another version, and not after an update of Windows. Its file is still there.", false};
+    }
+    if (Has(details, "saved race")) {
+        return {"saved-race", "The saved race can't be used.", "Its file is damaged or not there any more. You can start the game without it.", false};
+    }
+    if (HasAny(details, {"netplay host:", "online play is off"})) {
+        return {"online", "Online play could not start.",
+                "Close the other MKW100 game, if one is open, and try again. The game with your own Gecko codes can't play online.", false};
     }
     if (Has(details, "netplay:")) {
         return {"online", "The online race did not work.",
                 "The reason is named below. Check the address and whether the host's game is open, then try again."};
     }
-    if (Has(category, "could not start")) return {"start", "The game could not start.", "Start it again."};
+    if (Has(category, "could not start")) return {"start", "The game could not start.", "The reason is named below."};
     return {"", "", "Start it again."};
 }
 
@@ -100,8 +126,10 @@ inline std::string Window(std::string_view category, std::string_view details) {
     text.append("\n\n").append(words.advice);
     if (words.report) {
         const bool known = !words.happened.empty() && words.kind != "start";
-        text.append(known ? "\n\nDoes it keep happening? Then send us a report, please: start MKW100.cmd, press Copy report (under Help) and paste it here:"
-                          : " And please send us a report, so that we can repair it: start MKW100.cmd, press Copy report (under Help) and paste it here:");
+        text.append(known                   ? "\n\nDoes it keep happening? Then send us a report, please:"
+                    : words.kind == "start" ? " If you can't put that right, please send us a report:"
+                                            : " And please send us a report, so that we can repair it:");
+        text.append(" start MKW100.cmd, press Copy report (under Help) and paste it here:");
         text.append("\ngithub.com/vinichenzo279-wq/mkw100/issues");
     }
     text.append("\n\nTechnical details:\n").append(category.empty() ? "a fatal error occurred" : category);

@@ -30,6 +30,7 @@ namespace Mkw100.Window
         public bool Ok, Cancelled;
         public Failure Failure;
         public Dictionary<string, object> State;
+        public string Note = "";        // what the player has to know beside that it worked
     }
 
     // What the working page shows: the steps, how far it is, and the text for "Show details".

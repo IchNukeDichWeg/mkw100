@@ -51,7 +51,7 @@ $GitFolder = Split-Path -Parent $RealGit
 # Prints what Build-MKW100.ps1 prints, and "builds" games out of game.txt with the real functions for the play folders.
 $Installer = @'
 param([string]$InstallRoot, [string]$RetroRewind, [string]$ItemFever, [string]$ItemFeverItems, [string]$SplitScreen8, [string]$GeckoCodes,
-    [switch]$NoRetroRewind, [switch]$NoItemFever, [switch]$NoItemFeverItems, [switch]$NoSplitScreen8, [switch]$NoGeckoCodes, [int]$Jobs = 4)
+    [switch]$NoRetroRewind, [switch]$NoItemFever, [switch]$NoItemFeverItems, [switch]$NoSplitScreen8, [switch]$NoGeckoCodes, [switch]$SameMod, [int]$Jobs = 4)
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 . (Join-Path $PSScriptRoot 'scripts\mkw100\stage-files.ps1')
@@ -96,7 +96,7 @@ foreach ($stage in @(, @('', 'play', 'WiiCompiled.exe')) + @(if ($mod) { , $mod 
     $new = Join-Path $logs 'new.exe'
     [IO.File]::WriteAllText($new, $stage[1] + [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'runtime\game.txt')))
     New-Item -ItemType Directory -Force $folder | Out-Null
-    Save-PreviousVersion $folder $stage[2] $new
+    Save-PreviousVersion $folder $stage[2] $new ($SameMod -and $stage[1] -ne 'play')
     Copy-Item -LiteralPath $new -Destination (Join-Path $folder $stage[2]) -Force
     [IO.File]::WriteAllText((Join-Path $folder 'initial_pipeline_cache.db'), 'x')
     [IO.File]::WriteAllText((Join-Path $folder 'portable.txt'), '')
@@ -136,6 +136,8 @@ function New-Wii([string]$Folder, [string]$Id = 'RMCP01', [string]$Sdl = '3.4.0'
         @('clang', 'clang++', 'windres' | ForEach-Object { "Toolkit\llvm-mingw\bin\x86_64-w64-mingw32-$_.exe" })) { Put (Join-Path $Folder $file) 'rel' }
     Put (Join-Path $Folder 'BuildWorkspace\Assets\main.dol') $Dol
     Put (Join-Path $Folder 'GameAssets\DATA\sys\boot.bin') ($Id + [char]0 + [char]0)
+    Put (Join-Path $Folder 'GameAssets\DATA\sys\fst.bin') 'list'
+    Put (Join-Path $Folder 'GameAssets\DATA\files\a.szs') 'file'
     $version = $Sdl -split '\.'
     Put (Join-Path $Folder 'BuildWorkspace\Dependencies\SDL\include\SDL3\SDL_version.h') "#define SDL_MAJOR_VERSION   $($version[0])`n#define SDL_MINOR_VERSION   $($version[1])`n#define SDL_MICRO_VERSION   $($version[2])`n"
 }

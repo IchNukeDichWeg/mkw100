@@ -5,6 +5,7 @@
 #include "abi_bridge.h"
 #include "guest_abi/access_trace.h"
 #include "guest_function_imports.h"
+#include "hle/chaos.h"
 #include "kart_workers.h"
 #include "memory.h"
 #include "start_grid.h"
@@ -15,6 +16,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <deque>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -333,15 +335,152 @@ extern "C" void KartGate_ItemSlotReset_80798848(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x80798848, KartGate_ItemSlotReset_80798848, "KartGate_ItemSlotReset_80798848");
 
+// Karts at an item. In the game's order each finds the item as the karts before left it. But most of these karts do not touch it: what
+// decides is the box an item has in the entity index, and a ticking Bob-omb's is as large as its blast will be. In a race with many
+// Bob-ombs a hundred karts round each one waited for each other. What a kart does to an item that lies, flies or rolls on its own:
+//  - flags of a hit or a pick-up, and it is gone. A kart that missed it misses it then as well. So one that misses goes on, and one that
+//    hits waits for all karts before it and looks again.
+//  - a Bob-omb or a blue shell that a kart drives into also sinks by its own height (0x807A5F6C, 0x807AE414; 92 units at most in five
+//    races): a miss can become a hit. Whoever is not far from one waits before looking at all.
+//  - a Bob-omb that went off before the loop stays as it is. It hits every kart inside the blast again in each step, but nearly all of
+//    them spin already: then the hit does nothing to the kart, which goes on at once, and the bomb only notes speed, direction and
+//    number of the kart that hit it last, in the game's order the one with the highest number.
+// An item that somebody holds can come off while another kart looks, and a kart that was just hit is safe from held ones only: there
+// the order stays. An item's owner waits for the karts at it that come before, as the owner of a hit is told (EntityManager_KartPairs).
+namespace {
+constexpr uint32_t kObjKind = 0x4, kObjPlace = 0x44, kObjState = 0x78, kObjMore = 0x7C, kObjSink = 0xB4, kObjRadius = 0xB8, kBombState = 0x1A8, kBomb = 9, kBlueShell = 5;
+std::unordered_map<uint32_t, uint32_t> g_burstBombs;  // went off before the loop: the last kart that hit it in this one; with g_burstTurn
+KartWorkers::Turn g_burstTurn;
+
+// The running kart's look at all items (0x80799CAC). The game goes on with the first kListed of the items it hit.
+constexpr uint32_t kListed = 15;
+struct ItemLook { uint32_t skipped = 0; bool hit = false; };  // blasts that did nothing, all before the first other hit
+thread_local ItemLook t_look;
+
+// Item::Obj::OnPlayerCollision (0x807A3790) only notes the kart then.
+bool BombBurst(uint32_t item) {
+    constexpr uint32_t kKinds = 0x809C2F48, kKindBytes = 0x74;  // +0x58 to +0x5A: what a kart does to this kind
+    if (Memory::Read32(item + kObjKind) != kBomb || Memory::Read16(item + kBombState) != 2) return false;
+    const uint32_t state = Memory::Read32(item + kObjState), more = Memory::Read32(item + kObjMore), kind = kKinds + kBomb * kKindBytes;
+    // hit or going off (0xC0), nobody holds it (1), its speed is not added up (8), nothing is sent to others (0x20)
+    return (state & 0xC0) != 0 && (state & 9) == 0 && (more & 0x20) == 0 && Memory::Read8(kind + 0x58) != 0 && Memory::Read8(kind + 0x59) != 0 &&
+           Memory::Read8(kind + 0x5A) != 0;
+}
+
+// Whether the blast of such a bomb changes nothing at this kart: what Kart::Damage::SetDamage (0x805675DC) turns down. Not for a mega
+// kart, a star or a Bullet Bill: those take another way through the game's code.
+bool BlastDoesNothing(uint32_t item, uint32_t kart) {
+    if (Chaos::Value(Chaos::kRandomHits) != 0 || Chaos::Value(Chaos::kKnockoutHit) != 0) return false;
+    constexpr uint32_t kRacedata = 0x809BD728, kMode = 0xB70, kHits = 0x808B4C58, kHitBytes = 12;  // hits by kind: +8 how strong
+    const uint32_t pointers = Memory::Read32(kart), state = Memory::Read32(pointers + 4), damage = Memory::Read32(pointers + 0x2C);
+    const uint32_t f4 = Memory::Read32(state + 4), f8 = Memory::Read32(state + 8), fc = Memory::Read32(state + 0xC);
+    if ((Memory::Read32(state + 0x14) & 8) != 0 || (f8 & 0x80000000) != 0 || (fc & 0x08008000) != 0) return false;
+    if (Memory::Read32(Memory::Read32(damage + 0xC) + 0xC) != 0x805675DC) return false;
+    if (Memory::Read32(Memory::Read32(kRacedata) + kMode) > 2) return false;  // Grand Prix, VS, time trial
+    if ((f8 & 0x112) != 0 || (fc & 0x020C6100) != 0 || (f4 & 0x10) != 0) return true;
+    const uint32_t kind = Memory::Read8(item + 0x1D8) == 0 ? 7 : 0;  // 0x805731C8: in the blast or at its edge
+    return Memory::Read32(damage + 0x1C) != 0xFFFFFFFF && Memory::Read16(kHits + kind * kHitBytes + 8) <= Memory::Read16(damage + 0xF6);
+}
+
+// Too far from a Bob-omb or blue shell to hit it, wherever it sinks to meanwhile. The game adds the two radii as well (0x807A1584).
+bool FarFromItem(uint32_t item, uint32_t kart) {
+    constexpr float kMargin = 500;
+    const uint32_t pointers = Memory::Read32(kart), body = Memory::Read32(Memory::Read32(Memory::Read32(pointers + 8) + 0x90) + 4);
+    const float reach = Memory::ReadFloat32(item + kObjRadius) + Memory::ReadFloat32(Memory::Read32(pointers + 0x30) + 0x14) + kMargin;
+    float distance = 0;
+    for (uint32_t i = 0; i < 12; i += 4) {
+        const float way = Memory::ReadFloat32(item + kObjPlace + i) - Memory::ReadFloat32(body + 0x68 + i);
+        distance += way * way;
+    }
+    return distance > reach * reach;
+}
+}  // namespace
+
+// For the plan of a frame's loops (EntityManager_KartPairs), on the game's thread: a new frame begins; whether the karts at this item have
+// to keep their order. radius: of its box. crowded: one of them must not find it gone too early or too late; a bomb that went off does
+// not vanish by a hit. What sinks also moves sideways on a slope, and the search must find it before as after: a ticking Bob-omb's box of
+// 1044 leaves room for that, a fresh one's is as small as the bomb.
+void KartGates_BeginItems() { g_burstBombs.clear(); }
+bool KartGates_ItemInOrder(uint32_t item, float radius, bool crowded) {
+    constexpr uint32_t kKindsSeen = 14;  // the kinds whose hits were looked at: shells, bananas, boxes and what rains, up to the Bullet Bill
+    const uint32_t kind = Memory::Read32(item + kObjKind);
+    if (kind >= kKindsSeen || (Memory::Read32(item + kObjState) & 1) != 0) return true;
+    if (BombBurst(item)) {
+        g_burstBombs.emplace(item, 0);
+        return false;
+    }
+    if (kind != kBomb && kind != kBlueShell) return crowded;
+    return crowded || !(radius >= Memory::ReadFloat32(item + kObjRadius) + Memory::ReadFloat32(item + kObjSink));
+}
+
+// Item::Obj::OnPlayerCollision(this, kart, the kart is mega): what happens to the item.
+extern "C" void KartGate_ItemReacts_807a3790(CpuContext* ctx) {
+    const uint32_t item = ctx->gpr[3], kart = ctx->gpr[4];
+    const auto burst = KartWorkers::CurrentThread() >= 0 && ctx->gpr[5] == 0 ? g_burstBombs.find(item) : g_burstBombs.end();
+    if (burst == g_burstBombs.end()) {
+        MKW_GUEST_NEXT(807A3790)(ctx);
+        return;
+    }
+    KartWorkers::TakeTurn(g_burstTurn);
+    const uint32_t self = KartWorkers::CurrentKart();
+    const bool last = burst->second <= self;
+    if (last) {
+        burst->second = self;
+        MKW_GUEST_NEXT(807A3790)(ctx);
+    }
+    KartWorkers::EndTurn();
+    if (last) return;
+    ctx->gpr[3] = kart;
+    MKW_GUEST_FUNC(80590570)(ctx);  // the last thing in there: a star or a Bullet Bill sounds
+}
+REGISTER_NATIVE_WRAPPER_AS(0x807A3790, KartGate_ItemReacts_807a3790, "KartGate_ItemReacts_807a3790");
+
+// Item::Manager::CheckKartCollision(this, kart): asks all items near the kart and returns how many it hit, kListed at most.
+extern "C" void KartGate_ItemsHit_80799cac(CpuContext* ctx) {
+    t_look = {};
+    MKW_GUEST_NEXT(80799CAC)(ctx);
+    ctx->gpr[3] = std::min(ctx->gpr[3], kListed - std::min(t_look.skipped, kListed));
+    t_look = {};
+}
+REGISTER_NATIVE_WRAPPER_AS(0x80799CAC, KartGate_ItemsHit_80799cac, "KartGate_ItemsHit_80799cac");
+
 // Item::Obj::CheckKartCollision(this, kart, distance only): only a hit goes on to change items. For the exact shape it fills in one
 // ball that all items share (*0x809C3628), so one kart at a time; nothing in there waits for another kart.
 extern "C" void KartGate_ItemHit_807a14d4(CpuContext* ctx) {
     static std::atomic<bool> busy{false};
-    const bool shared = KartWorkers::CurrentThread() >= 0 && ctx->gpr[5] == 0;
-    if (shared) while (busy.exchange(true, std::memory_order_acquire)) KartWorkers::Relax();
-    MKW_GUEST_NEXT(807A14D4)(ctx);
-    if (shared) busy.store(false, std::memory_order_release);
-    if (ctx->gpr[3] != 0) KartWorkers::WaitForEarlier();
+    const uint32_t item = ctx->gpr[3], kart = ctx->gpr[4];
+    if (KartWorkers::CurrentThread() < 0 || ctx->gpr[5] != 0) {
+        MKW_GUEST_NEXT(807A14D4)(ctx);
+        if (ctx->gpr[3] != 0) KartWorkers::WaitForEarlier();
+        return;
+    }
+    const auto hits = [&] {
+        ctx->gpr[3] = item, ctx->gpr[4] = kart, ctx->gpr[5] = 0;
+        while (busy.exchange(true, std::memory_order_acquire)) KartWorkers::Relax();
+        MKW_GUEST_NEXT(807A14D4)(ctx);
+        busy.store(false, std::memory_order_release);
+        return ctx->gpr[3] != 0;
+    };
+    const uint32_t kind = Memory::Read32(item + kObjKind);
+    const bool burst = g_burstBombs.contains(item);
+    if ((kind == kBomb && !burst) || kind == kBlueShell) {
+        if (FarFromItem(item, kart)) {
+            ctx->gpr[3] = 0;
+            return;
+        }
+        KartWorkers::WaitForEarlier();
+    }
+    if (!hits()) return;
+    // A hit before this one may still change the kart, so what the blast does is known only without one.
+    if (burst && !t_look.hit && BlastDoesNothing(item, kart)) {
+        ++t_look.skipped;
+        ctx->gpr[3] = item, ctx->gpr[4] = kart, ctx->gpr[5] = 0;
+        KartGate_ItemReacts_807a3790(ctx);
+        ctx->gpr[3] = 0;  // not into the game's list
+        return;
+    }
+    KartWorkers::WaitForEarlier();
+    t_look.hit = hits() || t_look.hit;
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807A14D4, KartGate_ItemHit_807a14d4, "KartGate_ItemHit_807a14d4");
 

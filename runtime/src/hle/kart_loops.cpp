@@ -9,8 +9,8 @@
 //  - karts that do not touch each other can run on several threads.
 //
 // How the loops run on several threads (kart_workers.h keeps every kart's view that of the game's order):
-//  - Which karts wait for which: EntityManager_KartPairs. A kart moves another one only after the search, or through an item or a
-//    course object both are at. In the first loop CPU drivers also look at karts elsewhere: KartLoops_DriverPairs.
+//  - Which karts wait for which: EntityManager_KartPairs. A kart moves another one only after the search, or through a course
+//    object or a held item both are at; at any other item only a kart that hits it waits. In the first loop CPU drivers also look at karts elsewhere: KartLoops_DriverPairs.
 //  - UpdateSlipStream (0x80586FA8) looks at every kart, but only for the kart that Raceinfo +0x38 names: that one runs alone.
 //  - A helper thread has its own CPU context, guest stack, search results and copy of the scratch memory (kart_scratch.h).
 //  - Sounds, effects, items and random numbers wait for the karts before; one kart at a time asks a moving floor (kart_gates.cpp).
@@ -69,7 +69,8 @@ void KartOrdered();
 }  // namespace AccessTrace
 // entity_manager.cpp
 void EntityManager_OwnResults(int thread, bool on);
-void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std::pair<uint32_t, uint32_t>>& pairs);
+void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std::pair<uint32_t, uint32_t>>& pairs,
+                             std::vector<std::pair<uint32_t, uint32_t>>& owners);
 // kart_gates.cpp
 void KartGates_BeginFloors(CpuContext* ctx, uint32_t karts);
 void KartGates_NoteClouds(uint32_t karts);
@@ -562,11 +563,14 @@ void KartLoops_FillPlan(KartWorkers::Plan& plan, const KartLoops_Pairs& pairs, u
 struct KartLoops_Plans { KartWorkers::Plan drive, physics; };
 KartLoops_Plans& KartLoops_MakePlans(uint32_t players, uint32_t count, KartLoops_Inputs& inputs) {
     static KartLoops_Plans plans;
-    static KartLoops_Pairs pairs;
-    EntityManager_KartPairs(inputs.units, pairs);
+    static KartLoops_Pairs pairs, owners;
+    EntityManager_KartPairs(inputs.units, pairs, owners);
     KartLoops_Neighbours(pairs, count);
+    const size_t both = pairs.size();
+    pairs.insert(pairs.end(), owners.begin(), owners.end());
     plans.physics.fences.clear();
     KartLoops_FillPlan(plans.physics, pairs, count);
+    pairs.resize(both);
     plans.drive.fences.clear();
     const uint32_t info = Memory::Read32(KartLoops_Raceinfo);
     if (Memory::IsObjectRam(info)) {

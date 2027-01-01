@@ -165,7 +165,7 @@ Offline VS races can have up to **10,240 racers** in the normal version; you no 
 | 4,096 | whole races | 5.3 GB with full graphics memory |
 | 10,240 | whole 1-lap races (the last one took 59 minutes); all 32 tracks load | about 5 GB with the memory saving |
 
-- **Speed:** the biggest races run in slow motion, on slower PCs from a few hundred racers on. On the laptop used for testing, 255 run at full speed, 1,000 with a mix of characters at about 56 of 60 steps a second and 10,240 at about 7 (measured without a window). The [release page of 1.2.0](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.0) compares more PCs.
+- **Speed:** the biggest races run in slow motion, on slower PCs from a few hundred racers on. On the laptop used for testing, 255 run at full speed, 1,000 with a mix of characters at about 56 of 60 steps a second and 10,240 at about 7 (measured without a window). The [release page of 1.2.1](https://github.com/vinichenzo279-wq/mkw100/releases/tag/v1.2.1) compares more computers.
 - **Memory:** a PC with 16 GB can run 10,240 with little else open. On PCs with less than 24 GB, the game saves graphics memory by itself past 2,048 racers (F10 → Screen and sound → Advanced → Graphics memory).
 - **Crowds:** karts always bump, even in a jam. With 600 racers or more, only those near the camera do; far away they pass through each other. F10 → Race → "Karts in a crowd" has two other ways, in case jams hold you too long.
 - **Items:** up to 255 racers a race has the game's 30 items out at once, and more with a bigger field (F10 → Items → "Items out at once").

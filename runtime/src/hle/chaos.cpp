@@ -432,6 +432,14 @@ float Chaos::FieldSize() { return g_chaosOn ? float(g_chaos[kSize]) / 100.0f * (
 
 float Chaos::RacerSize(uint32_t racer) { return g_chaosOn ? ChaosSize(racer) : 1.0f; }
 float Chaos::OwnSize() { return g_chaosOn ? ChaosSize(0) : 1.0f; }  // the size wave is at its middle until GO
+float Chaos::SmallestSize() {
+    if (!g_chaosOn) return 1.0f;
+    int percent = g_chaos[kSize];
+    for (const Option one : {kMySize, kBulletSize}) if (g_chaos[one] != 0) percent = std::min(percent, int(g_chaos[one]));
+    float size = float(percent) / 100.0f;
+    for (const Option half : {kSizeMix, kSizeWave, kMegaSwap}) if (g_chaos[half] != 0) size *= 0.5f;  // ChaosSize
+    return size;
+}
 
 float Chaos::Gravity() { return ChaosIs(kGravity) ? float(g_chaos[kGravity]) / 100.0f : 1.0f; }
 

@@ -60,8 +60,9 @@ on the number of cores, so a kart here waits for exactly the earlier karts that 
      if none of them asks. Which floors move is looked up before each loop;
    - if it asks a floor of which it has not listed the triangles in this loop;
    - if it asks Ghost Valley 2's blocks and one of them is in the nine cells around it. The shape test there starts from where the
-     last kart's test ended, so the order changes the last bits. It also waits if it asks with a radius of exactly 1, because the
-     blocks' sphere then keeps the scaled radius of the question before. No caller that does this is known;
+     last kart's test ended, so the order changes the last bits. With a radius of exactly 1 the blocks'
+     sphere keeps the scaled radius of the question before. Only tiny karts ask with that (Chaos, 1 or 2 %), so if the options can
+     make a kart smaller than 40 %, all karts ask the blocks in the game's order;
    - at a floor without triangle lists that is not in `kFree`. Nobody waits for the belts of Toad's Factory and the bridge of DK
      Mountain: an answer changes nothing but what the kart gets.
 

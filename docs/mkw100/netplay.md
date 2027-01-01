@@ -51,11 +51,14 @@ the transport, room setup and test harness built here.
     skins, which decide who does, are dealt at random on each PC.
   - Blooper ink (06.12.2026, `netplay.cpp`): `Effects::Player`'s constructor makes the ink effects
     (+0x2A0..+0x2BC, 8 objects) by the raw racer type, so a CPU-type racer has only some of them.
-    When a remote human was inked, `UpdateItemEffect` (0x80694D0C) and
-    `UpdateGessoEffectsVisibility` (0x806B37CC) used the missing ones: a crash (the bot of play-test
-    menu-1206-045858, racer 12 of 24, which froze the 13-human room). Netplay clears the ink flag
-    (+0x69) of a racer without all 8 and skips the visibility update for it: no ink is drawn on that
-    screen, and the race is the same (effects only).
+    When such a racer with a screen of its own (+0x724) was put back on the road, `UpdateItemEffect`
+    (0x80694D0C) cleared the ink on it through the missing ones, and `UpdateGessoEffectsVisibility`
+    (0x806B37CC) used them as well: a crash (the bot of play-test menu-1206-045858, racer 12 of 24,
+    which froze the 13-human room). For a racer without all 8 the visibility update is skipped and
+    the screen is hidden from that one branch: no ink is drawn on that screen, and the race is the
+    same (effects only). Until 1.2.1 the mark +0x69 was cleared instead, taken for an ink flag. It is
+    the mark of the put-back, and every computer racer lost it, offline too: the fire of its fall
+    burned on for the rest of the race.
   - `Kart::Link::IsCPU` reports them as not CPU for its Kart callers only (return address
     0x80570000-0x805A0000: Kart::Move 0x8057A8B4, where a CPU's boost speed factor jumps to its
     target and a human's ramps up; 0x8057B9BC, 0x80587D68, Kart::Status 0x805959D4, 0x80597A88).

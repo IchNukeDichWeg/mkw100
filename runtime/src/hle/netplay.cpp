@@ -2992,8 +2992,6 @@ bool NetplayEffectsHaveInk(uint32_t player) {
 // Effects::Player::UpdateItemEffect(player)
 extern "C" void Netplay_EffectsUpdateItem_80694d0c(CpuContext* ctx) {
     const uint32_t player = ctx->gpr[3];
-    static const char* const before = std::getenv("MKW100_TEST_FALL_END");  // measuring only: 0 as until 1.2.1
-    if (before && before[0] == '0' && NetplayGuestRam(player) && !NetplayEffectsHaveInk(player)) Memory::Write8(player + kNetplayEffectsPutBack, 0);
     g_netplayEffectsScreen = kNetplayNoScreen;
     MKW_GUEST_NEXT(80694D0C)(ctx);
     if (g_netplayEffectsScreen == kNetplayNoScreen) return;

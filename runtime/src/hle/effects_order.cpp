@@ -237,8 +237,7 @@ void EffectsOrder_Step(bool begins) { g_effectsLargeField = begins ? LocalVs::La
 
 // The fire of a fall (+0x228) ends in the holder's first full update while the racer is put back (+0x69, raised every step until it lands).
 static bool FallFireOutlivesPutBack(uint32_t holder) {
-    static const bool late = [] { const char* v = std::getenv("MKW100_TEST_FALL_SKIP"); return v && v[0] == '0'; }();  // measuring only: as until 1.2.1
-    if (late || Memory::Read8(holder + 0x69) == 0) return false;
+    if (Memory::Read8(holder + 0x69) == 0) return false;
     const uint32_t fire = Memory::Read32(holder + 0x228), effect = fire != 0 ? Memory::Read32(fire + 0x78) : 0;
     return effect != 0 && Memory::Read32(effect + 0x8) == Memory::Read32(fire + 0x74);  // the handle {number, effect} still holds
 }

@@ -1,0 +1,60 @@
+using System.Windows;
+using System.Windows.Controls;
+
+namespace Mkw100.Window
+{
+    // The report to send, the folders, and the few things a new player has to know.
+    sealed class HelpPage : Page
+    {
+        readonly TextBlock copied = Ui.Text("P", "");
+        readonly StackPanel folders = new StackPanel();
+        readonly WrapPanel folderButtons = new WrapPanel();
+
+        public HelpPage(Shell shell) : base(shell)
+        {
+            Body.Margin = new Thickness(30, 22, 30, 22);
+            Body.Children.Add(Ui.Text("H1", "Help"));
+            Body.Children.Add(Ui.Text("H2", "Something does not work?"));
+            Body.Children.Add(Ui.Text("P", "Press *Copy report* and paste it into your message to us. It has your version, your PC and the end of the log, but not your user name."));
+            var report = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
+            Button copy = Ui.Button("YellowButton", "Copy report", delegate { Shell.Go("report", Shell.CopyReport); });
+            Add(report, copy);
+            Add(report, Ui.Button("Button", "Save as file", delegate { Shell.Go("report", Shell.SaveReport); }, "Save the report as a file"));
+            Add(report, Ui.Button("LineButton", "Write to us", delegate { Shell.Go("open", () => Shell.OpenWebsite(Places.Website + "/issues")); }, "Open the page for problems and questions on GitHub"));
+            Body.Children.Add(report);
+            copied.Margin = new Thickness(0, 10, 0, 0);
+            Body.Children.Add(copied);
+
+            folders.Children.Add(Ui.Text("H2", "Your folders"));
+            Folder("Saves", "saves");
+            Folder("Recordings", "recordings");
+            Folder("Game logs", "logs");
+            Folder("Game folder", "folder");
+            folderButtons.Margin = new Thickness(0, -8, 0, 0);
+            folders.Children.Add(folderButtons);
+            Body.Children.Add(folders);
+
+            Body.Children.Add(Ui.Text("H2", "Good to know"));
+            Body.Children.Add(Ui.Text("P", "*F10* in the game opens the menu for racers, items and everything else.\n"
+                + "Start with about 100 racers. More need a faster PC.\n"
+                + "The first start after an installation takes one to three minutes.\n"
+                + "In the game, first create a licence. Your saves from Dolphin are not changed."));
+            Main = copy;
+        }
+
+        void Folder(string text, string what) { Add(folderButtons, Ui.Button("LineButton", text, delegate { Shell.Go("open", () => Shell.Open(what)); }, "Open the folder: " + text)); }
+
+        static void Add(Panel line, FrameworkElement one)
+        {
+            one.Margin = new Thickness(0, 8, 12, 0);
+            line.Children.Add(one);
+        }
+
+        public override void Refresh()
+        {
+            folders.Visibility = Shell.State == null ? Visibility.Collapsed : Visibility.Visible;
+            Ui.Write(copied, Shell.ReportNote);
+            copied.Visibility = string.IsNullOrEmpty(Shell.ReportNote) ? Visibility.Collapsed : Visibility.Visible;
+        }
+    }
+}

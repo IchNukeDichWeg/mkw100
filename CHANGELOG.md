@@ -4,6 +4,14 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
+## 1.3 (not released yet)
+
+- **New: one window for installing, playing and updating.** Double-click **MKW100.cmd**. It shows what your PC has and what is missing, installs Git, .NET and Python when you press the button, and builds the versions you click: the normal game, Retro Rewind, Item Fever and the others. A bar shows how far it is, and you can stop at any time without losing the game you have. After that the same window has the Play buttons, says when there is a newer version, and can go back to the one before. The `.cmd` files are still there and work as before.
+- **New: Copy report.** When something goes wrong, the window says what happened and what to do. One button puts the version, the reason and the end of the log into one text that you can send us. Your user name is not in it.
+- **The installer finds problems before it builds**, not after: too little free space, a processor that is too old, a .NET that is too old, or the game still running. It says what was found.
+- **Moved your WiiCompiled folder?** The installer now says so and asks for the new place. Until now the build stopped with an error that did not help.
+- **Updates no longer build the game again when only texts or pictures are new.**
+
 ## 1.2.1 (1 January 2027)
 
 Races of more than 12 racers can end differently than in 1.2.0. Races of 12 stay as in the original game.

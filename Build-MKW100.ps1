@@ -30,7 +30,7 @@ param(
 # Standalone, isolated Windows fork build. Never calls LocalBuild.ps1, never
 # modifies original Install\Base or the older R13/R23 build cache.
 $ErrorActionPreference = 'Stop'
-. (Join-Path $PSScriptRoot 'scripts\mkw100\stage-files.ps1')   # Wait-FolderFree, Rename-StageFolder
+. (Join-Path $PSScriptRoot 'scripts\mkw100\stage-files.ps1')   # Wait-FolderFree, Rename-StageFolder, the checks
 Set-StrictMode -Version Latest
 if (@($RetroRewind, $ItemFever, $SplitScreen8, $GeckoCodes | Where-Object { $_ }).Count -gt 1) { throw 'Pass only one of -RetroRewind, -ItemFever, -SplitScreen8, -GeckoCodes.' }
 if ($ItemFeverItems -and -not $RetroRewind) { throw '-ItemFeverItems goes with -RetroRewind.' }
@@ -112,20 +112,19 @@ function InvokeTool([string]$Executable, [string[]]$Arguments, [string]$Name) {
 }
 function MakeJunction([string]$Target, [string]$Link) {
     Require $Target 'shared dependency directory'
-    if (Test-Path -LiteralPath $Link) {
-        $item = Get-Item -LiteralPath $Link -Force
+    $item = Get-Item -LiteralPath $Link -Force -ErrorAction SilentlyContinue
+    if ($item) {
         if ($item.LinkType -eq 'Junction') {
-            $got = @($item.Target)[0]
-            if ([IO.Path]::GetFullPath($got).TrimEnd('\') -ine [IO.Path]::GetFullPath($Target).TrimEnd('\')) {
-                throw ('Junction points to unexpected directory: ' + $Link + ' -> ' + $got)
-            }
-            return
-        }
-        if (($item -is [IO.DirectoryInfo]) -and @([IO.Directory]::EnumerateFileSystemEntries($Link)).Count -eq 0) {
+            $got = [string]@($item.Target)[0]
+            if ($got -and [IO.Path]::GetFullPath($got).TrimEnd('\') -ieq [IO.Path]::GetFullPath($Target).TrimEnd('\')) { return }
+            # WiiCompiled was moved, or another one was chosen. This removes the link only, never what it leads to.
+            [IO.Directory]::Delete($Link, $false)
+            Record ('The link ' + (Split-Path -Leaf $Link) + ' led to another WiiCompiled folder; it is made anew.')
+        } elseif (($item -is [IO.DirectoryInfo]) -and @([IO.Directory]::EnumerateFileSystemEntries($Link)).Count -eq 0) {
             Remove-Item -LiteralPath $Link -Force
         } else { throw ('Refusing to replace nonempty directory: ' + $Link) }
     }
-    New-Item -ItemType Junction -Path $Link -Target $Target -ErrorAction Stop | Out-Null
+    New-Junction $Link $Target
 }
 function SyncPatchedAurora([string]$Shared, [string]$Private, [object[]]$Patches) {
     # mkw100 needs aurora changes (larger per-frame GPU buffers for 128 racers), but aurora-main is
@@ -172,27 +171,12 @@ function GetPinnedAurora([string]$Pinned) {
     }
     Rename-StageFolder $temp (Split-Path -Leaf $Pinned)
 }
-# The install's SDL source must be the version aurora is made for: aurora patches it during configure and
-# stops with "SDL3 patch ... does not apply" on another one. WiiCompiled 0.2.x shipped an older SDL.
-function CheckSdlVersion([string]$Dependencies, [string]$Aurora) {
-    $header = Join-Path $Dependencies 'SDL\include\SDL3\SDL_version.h'
-    $versions = Join-Path $Aurora 'cmake\AuroraDependencyVersions.cmake'
-    if (-not (Test-Path -LiteralPath $header) -or -not (Test-Path -LiteralPath $versions)) { return }
-    if ((Get-Content -LiteralPath $versions -Raw) -notmatch 'AURORA_SDL3_VERSION\s+"([\d.]+)"') { return }
-    $want = $Matches[1]
-    $text = Get-Content -LiteralPath $header -Raw
-    $have = (@('MAJOR','MINOR','MICRO') | ForEach-Object { if ($text -match "#define\s+SDL_${_}_VERSION\s+(\d+)") { $Matches[1] } }) -join '.'
-    if ($have -and $have -ne $want) {
-        throw ("Your WiiCompiled install does not fit this MKW100: it has SDL $have, and MKW100 needs SDL $want. " +
-            'Update WiiCompiled with its full build kit (the newest release from https://github.com/patchzyy/Wiicompiled/releases), then run Install-MKW100.cmd again.')
-    }
-}
 function PackageBuildEvidence { Write-Host ("Build logs: " + $Logs) }
 try {
     ('MKW100 BUILD ATTEMPT: ' + (Get-Date -Format o)) | Set-Content -LiteralPath $BuildLog -Encoding UTF8
     Record $BuildTitle
-    if (Test-Path $BuildMarker) { Remove-Item $BuildMarker -Force }
-    if (Test-Path (Join-Path $Logs 'build_failure.txt')) { Remove-Item (Join-Path $Logs 'build_failure.txt') -Force }
+    if (Test-Path -LiteralPath $BuildMarker) { Remove-Item -LiteralPath $BuildMarker -Force }
+    if (Test-Path -LiteralPath (Join-Path $Logs 'build_failure.txt')) { Remove-Item -LiteralPath (Join-Path $Logs 'build_failure.txt') -Force }
     # Aurora: the repo's aurora-main submodule (git clone --recurse-submodules) when it is checked
     # out, else a junction to the WiiCompiled install's BuildWorkspace\aurora-main (older checkouts).
     $repoAurora = Join-Path $Repo 'aurora-main'
@@ -204,17 +188,19 @@ try {
     }
     # The checkout keeps its own copies in Assets\ (copied below on the first build, hash-checked);
     # only a checkout without them needs the install's.
-    if (-not (Test-Path (Join-Path $Repo 'Assets\main.dol'))) { Require (Join-Path $OriginalWorkspace 'Assets\main.dol') 'user-owned main.dol' }
-    if (-not (Test-Path (Join-Path $Repo 'Assets\StaticR.rel'))) { Require (Join-Path $OriginalWorkspace 'Assets\StaticR.rel') 'user-owned StaticR.rel' }
+    if (-not (Test-Path -LiteralPath (Join-Path $Repo 'Assets\main.dol'))) { Require (Join-Path $OriginalWorkspace 'Assets\main.dol') 'user-owned main.dol' }
+    if (-not (Test-Path -LiteralPath (Join-Path $Repo 'Assets\StaticR.rel'))) { Require (Join-Path $OriginalWorkspace 'Assets\StaticR.rel') 'user-owned StaticR.rel' }
     Require (Join-Path $OriginalWorkspace 'Dependencies') 'original cached dependencies'
-    CheckSdlVersion (Join-Path $OriginalWorkspace 'Dependencies') $(if ($useSubmodule) { $repoAurora } else { Join-Path $OriginalWorkspace 'aurora-main' })
+    $sdlProblem = Get-SdlProblem (Join-Path $OriginalWorkspace 'Dependencies') $(if ($useSubmodule) { $repoAurora } else { Join-Path $OriginalWorkspace 'aurora-main' })
+    if ($sdlProblem) { throw $sdlProblem }
     foreach ($f in @('CMake\bin\cmake.exe','Ninja\ninja.exe','llvm-mingw\bin\x86_64-w64-mingw32-clang.exe','llvm-mingw\bin\x86_64-w64-mingw32-clang++.exe','llvm-mingw\bin\x86_64-w64-mingw32-windres.exe')) {
         Require (Join-Path $Toolkit $f) 'bundled native toolchain'
     }
     $dotnet = Get-Command dotnet.exe -ErrorAction SilentlyContinue
     if (-not $dotnet) { throw 'dotnet.exe not on PATH: fork needs a .NET SDK to compile its modified translator (the old bundled Translator.Cli.exe is incompatible).' }
-    $sdkList = & $dotnet.Source --list-sdks
-    if (-not $sdkList) { throw 'dotnet is present but no SDK installed. Install a .NET 8+ SDK, then rerun.' }
+    $sdkList = @(& $dotnet.Source --list-sdks)
+    $sdkProblem = Get-SdkProblem $sdkList
+    if ($sdkProblem) { throw $sdkProblem }
     Record ('dotnet SDKs: ' + (($sdkList | Select-Object -Last 3) -join '; '))
     Require (Join-Path $Repo 'projects\mkwii\mkw100\player-slot-sites.txt') 'mkw100 translation rewrite table'
     Require (Join-Path $Repo 'runtime\src\hle\boot_race.cpp') 'mkw100 race harness'
@@ -222,8 +208,8 @@ try {
     New-Item -ItemType Directory -Path $assets -Force | Out-Null
     $dol = Join-Path $assets 'main.dol'
     $rel = Join-Path $assets 'StaticR.rel'
-    if (-not (Test-Path $dol)) { Copy-Item -LiteralPath (Join-Path $OriginalWorkspace 'Assets\main.dol') -Destination $dol }
-    if (-not (Test-Path $rel)) { Copy-Item -LiteralPath (Join-Path $OriginalWorkspace 'Assets\StaticR.rel') -Destination $rel }
+    if (-not (Test-Path -LiteralPath $dol)) { Copy-Item -LiteralPath (Join-Path $OriginalWorkspace 'Assets\main.dol') -Destination $dol }
+    if (-not (Test-Path -LiteralPath $rel)) { Copy-Item -LiteralPath (Join-Path $OriginalWorkspace 'Assets\StaticR.rel') -Destination $rel }
     . (Join-Path $Repo 'Launcher\NativeBuildFlags.ps1')
     $discData = Join-Path $InstallRoot 'GameAssets\DATA'
     $problem = Get-MkwGameFilesProblem $Repo $assets $discData 'RMCP01'

@@ -59,20 +59,34 @@ Character skin packs that install into the Retro Rewind folder, such as **Charac
 
 Step by step for a new PC: [INSTALL.md](INSTALL.md).
 
-You need:
+You need two things first:
 
 1. **WiiCompiled**, installed and run once with the full build kit: the folder with `Base`, `Toolkit`, `BuildWorkspace` (including `Assets` with the clean PAL `main.dol`/`StaticR.rel`, and `Dependencies`) and `GameAssets\DATA`. A copy that only has the executable is not enough.
-2. **A .NET SDK**, 8 or newer (`dotnet --list-sdks` must list one).
-3. **Git**.
-4. For Retro Rewind: a **Retro Rewind 6** folder, meaning the `RetroRewind6` folder that holds `Binaries\Code.pul`. If you let the WiiCompiled installer set up Retro Rewind, it already recorded that folder.
+2. **Git**. In PowerShell: `winget install Git.Git`, then open a new PowerShell.
 
-Then clone the repository with its submodule into any folder (spaces in the path are fine):
+Then download MKW100 into any folder (spaces in the path are fine):
 
 ```
 git clone --recurse-submodules https://github.com/vinichenzo279-wq/mkw100
 ```
 
-Double-click **Install-MKW100.cmd** in that folder. It asks for your WiiCompiled folder and whether to build Retro Rewind too. Or run it from PowerShell:
+### The easy way: MKW100.cmd
+
+Double-click **MKW100.cmd** in that folder. A window opens that installs, plays and updates MKW100:
+
+- It finds your WiiCompiled folder or asks for it, and installs what is missing (.NET, and Python for some versions) when you press the button.
+- You click what you want to play: the normal game, Retro Rewind, Item Fever and the others. Press **Install**, then **Play**.
+- It says when there is a newer version, and can go back to the one before.
+- It also opens the windows for starting a race, your own Mii and Gecko codes, and the folders with your saves and recordings.
+- If something goes wrong, it says what happened and what to do. **Copy report** puts everything we need to help you into one text, without your user name.
+
+Create a new licence in the game's menus on the first launch.
+
+### The second way: the .cmd files
+
+Everything also works without the window. You need a **.NET SDK**, 8 or newer (`dotnet --list-sdks` must list one), and for Retro Rewind the `RetroRewind6` folder that holds `Binaries\Code.pul`. If you let the WiiCompiled installer set up Retro Rewind, it already recorded that folder.
+
+Double-click **Install-MKW100.cmd**. It asks for your WiiCompiled folder and whether to build Retro Rewind too. Or run it from PowerShell:
 
 ```powershell
 ./Install-MKW100.ps1 -InstallRoot 'D:\Games\WiiCompiled'                        # base game only
@@ -80,7 +94,7 @@ Double-click **Install-MKW100.cmd** in that folder. It asks for your WiiCompiled
 ./Install-MKW100.ps1 -InstallRoot 'D:\Games\WiiCompiled' -RetroRewind 'D:\RR\RetroRewind6'
 ```
 
-Play with **Play-MKW100.cmd**, or **Play-RetroRewind.cmd** for Retro Rewind. Create a new licence in the game's menus on the first launch.
+Play with **Play-MKW100.cmd**, or **Play-RetroRewind.cmd** for Retro Rewind.
 
 The first build takes a while: it translates the game, builds aurora (the graphics layer) with MKW100's patches, then compiles everything. Logs go to `build-logs\`. Later builds are incremental.
 
@@ -104,7 +118,7 @@ Each stage reads a `MyStuff\` folder next to its executable (`play\MyStuff\`, `p
 
 ### Updating
 
-Run **Update-MKW100.cmd**. It shows what is new, asks, copies your settings and saves to `play\backups`, then downloads and builds the new version. **Previous-Version.cmd** brings back the one you had. (By hand: `git pull`, `git submodule update --init`, then **Install-MKW100.cmd**.) If your folder is on the old `racers-10k` branch, see [INSTALL.md](INSTALL.md#updating-later). The installer remembers your choices, rebuilds what changed and keeps your settings and saves. Once you add Retro Rewind, keep building it in that checkout (the installer does this for you). Switching it off and on again forces a full rebuild. `-NoRetroRewind` turns it off.
+Press **Update** in the window of **MKW100.cmd**, or run **Update-MKW100.cmd**. It shows what is new, asks, copies your settings and saves to `play\backups`, then downloads and builds the new version. **Previous-Version.cmd** brings back the one you had. (By hand: `git pull`, `git submodule update --init`, then **Install-MKW100.cmd**.) If your folder is on the old `racers-10k` branch, see [INSTALL.md](INSTALL.md#updating-later). The installer remembers your choices, rebuilds what changed and keeps your settings and saves. Once you add Retro Rewind, keep building it in that checkout (the installer does this for you). Switching it off and on again forces a full rebuild. `-NoRetroRewind` turns it off.
 
 ### Item Fever
 

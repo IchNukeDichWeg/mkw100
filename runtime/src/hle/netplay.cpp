@@ -1037,15 +1037,9 @@ uint64_t NetplayBuildHash() {
         const uint64_t hash = NetplayWire::Fnv1a(text.data(), text.size());
         return hash > 1 ? hash : 2;
     }
-#ifdef _WIN32
-    std::wstring path(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr, path.data(), DWORD(path.size()));
-    if (length == 0 || length >= path.size()) return 1;
-    path.resize(length);
-    std::ifstream file(std::filesystem::path(path), std::ios::binary);
-#else
-    std::ifstream file("/proc/self/exe", std::ios::binary);
-#endif
+    const std::optional<std::filesystem::path> exe = RuntimePlatform::ExecutablePath();
+    if (!exe) return 1;
+    std::ifstream file(*exe, std::ios::binary);
     if (!file) return 1;
     uint64_t hash = 0xCBF29CE484222325ull;
     std::vector<char> chunk(1 << 20);

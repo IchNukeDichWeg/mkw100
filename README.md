@@ -205,7 +205,7 @@ More: `docs/mkw100/race-studio.md`.
 
 ## Roadmap
 
-- **Real online play.** Online works in tests on one PC and on a local network. Next are races between players on different internet connections, friend room modes, and fixes from those tests.
+- **Real online play.** Online works in tests on one PC, with a simulated slow connection. Next are races between two computers on different internet connections, also between Windows and Mac, friend room modes, and fixes from those tests.
 - **Frame rate at big counts.** 1,000 racers went from 13 FPS in 1.1.0 to 56 in 1.2.1 on the same laptop. Since 1.3 it no longer drops after the finish. Next are the tracks with moving floors and parts, such as Toad's Factory, Coconut Mall and Rainbow Road.
 - **Better computer drivers.** With many racers some still fall, get stuck or take the wrong road.
 

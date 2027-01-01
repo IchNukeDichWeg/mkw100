@@ -283,11 +283,18 @@ set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/hle/netplay.cpp" PROP
 set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/src/race_video_file.cpp" PROPERTIES
     SKIP_UNITY_BUILD_INCLUSION ON
     SKIP_PRECOMPILE_HEADERS ON)
-# An id of the source this build was made from (Build-MKW100.ps1; empty for a changed checkout): netplay
-# matches games built on different PCs by it.
+# An id of the source this build was made from (from Build-MKW100.ps1, else from git here; empty for a
+# changed checkout): netplay matches games built on different PCs by it.
 set(MKW100_SOURCE_ID "" CACHE STRING "id of an unchanged MKW100 checkout's source, for netplay")
+set(MKW100_NETPLAY_ID "${MKW100_SOURCE_ID}")
+if(NOT MKW100_NETPLAY_ID)
+    include("${CMAKE_CURRENT_LIST_DIR}/cmake/SourceId.cmake")
+    get_filename_component(MKW100_CHECKOUT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+    mkw100_source_id("${MKW100_CHECKOUT}" MKW100_NETPLAY_ID)
+endif()
+message(STATUS "Online version: ${MKW100_NETPLAY_ID}")
 set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/hle/netplay.cpp" APPEND PROPERTY
-    COMPILE_DEFINITIONS "MKW100_SOURCE_ID=\"${MKW100_SOURCE_ID}\"")
+    COMPILE_DEFINITIONS "MKW100_SOURCE_ID=\"${MKW100_NETPLAY_ID}\"")
 # Match the optimization policy of the translated callers as well as their FP policy.
 set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/ppc_quantized.cpp" APPEND PROPERTY
     COMPILE_OPTIONS -O2 -fno-slp-vectorize)

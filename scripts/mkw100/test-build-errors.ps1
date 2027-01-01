@@ -17,6 +17,25 @@ try {
     if (!$python) { throw "This test needs Python. $PythonHelp" }
     $program = Join-Path $work 'step.py'
 
+    # Python in a folder with letters that no code page, or only some, have: python.org's installer puts it below C:\Users\<name>.
+    $before = $env:PATH
+    try {
+        foreach ($name in @(('J' + [char]0xF6 + 'rg'), ('Jos' + [char]0xE9), ([string][char]0x418 + [char]0x432 + [char]0x430 + [char]0x43D), 'Jane Doe')) {
+            $own = Join-Path $work $name
+            & $python -I -m venv --without-pip $own
+            $env:PATH = (Join-Path $own 'Scripts') + ';' + $before
+            Check "Python is found in the folder of a user named $name" ((Find-Python) -ieq (Join-Path $own 'Scripts\python.exe'))
+        }
+    } finally { $env:PATH = $before }
+
+    # A typed folder with a backslash at its end reaches the program as one argument, and the next one stays its own.
+    [IO.File]::WriteAllText($program, "import sys`nprint('|'.join(sys.argv[1:]))`n")
+    foreach ($typed in @(($work + '\My Packs\RetroRewind6\'), ('"' + $work + '\My Packs\RetroRewind6\" '), ($work.Replace('\', '/') + '/My Packs/RetroRewind6/'))) {
+        $lines = @(Invoke-Kept $python @('-I', $program, '--rr-pack', (Get-TypedPath $typed), '--if-pack', 'x'))
+        Check "a folder typed as $typed" ($lines[0] -ceq ('--rr-pack|' + $work + '\My Packs\RetroRewind6|--if-pack|x'))
+    }
+    Check 'a drive stays a drive' ((Get-TypedPath 'D:\') -ceq 'D:\')
+
     # A step that prints to both outputs, with an empty line, and fails.
     [IO.File]::WriteAllText($program, "import sys, os`nprint('first line', flush=True)`nprint('the real reason', file=sys.stderr)`nprint('', file=sys.stderr)`nprint('second line of it in ' + os.path.expanduser('~') + '\\Downloads', file=sys.stderr)`nsys.exit(3)`n")
     $lines = @(Invoke-Kept $python @('-I', $program))

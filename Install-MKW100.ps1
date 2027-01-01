@@ -75,7 +75,7 @@ function Get-RecordedRetroRewind {
 }
 # Accepts the RetroRewind6 folder itself or the folder holding it; returns the RetroRewind6 path.
 function Resolve-RetroRewindPack([string]$Path) {
-    $Path = [IO.Path]::GetFullPath($Path.Trim('"'))
+    $Path = Get-TypedPath $Path
     foreach ($candidate in @($Path, (Join-Path $Path 'RetroRewind6'))) {
         if (Test-Path -LiteralPath (Join-Path $candidate 'Binaries\Code.pul')) { return $candidate }
     }
@@ -120,7 +120,7 @@ if ($NoRetroRewind) {
 # Item Fever: the folder holding ItemFever\ and riivolution\, or ItemFever\ itself; returns ItemFever\.
 # A ZIP is often unpacked into a folder of its own, so one folder further down is looked at too.
 function Resolve-ItemFeverPack([string]$Path) {
-    $Path = [IO.Path]::GetFullPath($Path.Trim().Trim('"'))
+    $Path = Get-TypedPath $Path
     $below = @(Get-ChildItem -LiteralPath $Path -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'ItemFever' })
     foreach ($candidate in @((Join-Path $Path 'ItemFever'), $Path) + $below) {
         $xml = Join-Path (Split-Path -Parent $candidate) 'riivolution\ItemFever.xml'
@@ -145,7 +145,7 @@ if ($ItemFever) { $ItemFever = Resolve-ItemFeverPack $ItemFever }
 
 # MKWii 8P Splitscreen: the unzipped release folder (holding payload\mkw\Code.pul), or the folder above it.
 function Resolve-SplitScreen8Release([string]$Path) {
-    $Path = [IO.Path]::GetFullPath($Path.Trim('"'))
+    $Path = Get-TypedPath $Path
     $candidates = @($Path) + @(Get-ChildItem -LiteralPath $Path -Directory -Filter 'mkwii-8p-splitscreen-*' -ErrorAction SilentlyContinue |
         ForEach-Object { $_.FullName })
     foreach ($candidate in $candidates) {
@@ -175,7 +175,7 @@ if ($GeckoCodes -and ($RetroRewind -or $ItemFever -or $SplitScreen8)) {
     throw 'One checkout builds one mod: -GeckoCodes goes with none of -RetroRewind, -ItemFever, -SplitScreen8 (use a second clone, or -NoRetroRewind and the like).'
 }
 if ($GeckoCodes) {
-    $GeckoCodes = [IO.Path]::GetFullPath($GeckoCodes.Trim('"'))
+    $GeckoCodes = Get-TypedPath $GeckoCodes
     if (!(Test-Path -LiteralPath $GeckoCodes)) { throw "No such code list or folder: $GeckoCodes" }
 }
 

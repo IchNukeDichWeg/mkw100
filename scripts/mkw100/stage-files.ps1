@@ -46,8 +46,12 @@ function Find-Python {
         foreach ($name in @('python.exe', 'py.exe')) {
             foreach ($tool in @(Get-Command $name -CommandType Application -All -ErrorAction SilentlyContinue)) {
                 try {
-                    $path = @(& $tool.Source -I -c "import sys; print(sys.executable if sys.version_info >= (3, 8) else '')" 2>$null) | Select-Object -Last 1
-                    if ($LASTEXITCODE -eq 0 -and $path -and (Test-Path -LiteralPath $path)) { return [string]$path }
+                    # In hex: Python prints in Windows' code page and PowerShell reads in the console's, and the two
+                    # have different numbers for the accent in C:\Users\J(o-umlaut)rg.
+                    $hex = [string](@(& $tool.Source -I -c "import sys; print(sys.executable.encode('utf-8').hex() if sys.version_info >= (3, 8) else '')" 2>$null) | Select-Object -Last 1)
+                    if ($LASTEXITCODE -ne 0 -or $hex -notmatch '^([0-9a-f]{2})+$') { continue }
+                    $path = [Text.Encoding]::UTF8.GetString([byte[]]@([regex]::Matches($hex, '..') | ForEach-Object { [Convert]::ToByte($_.Value, 16) }))
+                    if (Test-Path -LiteralPath $path) { return $path }
                 } catch { }
             }
         }
@@ -56,6 +60,14 @@ function Find-Python {
         $env:PYTHON_MANAGER_AUTOMATIC_INSTALL = $automatic
     }
     return $null
+}
+
+# A folder as the player typed or dragged it, as a full path without a backslash at the end: Windows PowerShell 5.1
+# hands "D:\My Packs\RetroRewind6\" to a program in a way that joins it with the next argument.
+function Get-TypedPath([string]$Path) {
+    $full = [IO.Path]::GetFullPath($Path.Trim().Trim('"'))
+    if ($full -eq [IO.Path]::GetPathRoot($full)) { return $full }
+    return $full.TrimEnd('\')
 }
 
 # What a step of the installation printed, kept until the next step, so that build-logs\build_failure.txt can say why

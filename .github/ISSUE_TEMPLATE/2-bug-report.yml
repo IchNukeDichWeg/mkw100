@@ -19,7 +19,7 @@ body:
     attributes:
       label: "Before you continue"
       options:
-        - label: "I have the newest MKW100 (**Update** in the window, or Update-MKW100.cmd, says so)."
+        - label: "I have the newest MKW100. The window says 'up to date' at the bottom left; Update-MKW100.cmd says it too, and on a Mac `git pull`."
           required: true
         - label: "I looked through the existing issues, and nobody has reported this yet."
           required: true
@@ -102,3 +102,8 @@ body:
       label: "Report"
       description: "The text from **Copy report** (MKW100.cmd, Help). Leave it empty if you attach files instead."
       render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Files, if you have no report"
+      description: "`console.log` and any file with `crash` in its name. Drag them into this field."

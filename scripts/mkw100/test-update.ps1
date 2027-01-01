@@ -119,7 +119,16 @@ $backup = @(Get-ChildItem (Join-Path $play 'backups') -Directory | Sort-Object N
 Check ([IO.File]::ReadAllText((Join-Path $backup 'UserData\NAND\title\rksys.dat')) -eq 'save' -and [IO.File]::ReadAllText((Join-Path $backup 'riivolution\save\rr.dat')) -eq 'rrsave' -and (Test-Path (Join-Path $backup 'UserData\Config.toml'))) 'saves and settings are copied'
 Check ([IO.File]::ReadAllText((Join-Path $play 'UserData\NAND\title\rksys.dat')) -eq 'save') 'the saves in use are untouched'
 Run $update @('-Yes')
-Check ($status -eq 0 -and $text -match 'You have the newest version') 'nothing new: says so'
+Check ($status -eq 0 -and $text -match 'You have the newest version' -and $text -notmatch 'is still') 'nothing new: says so'
+# A mod that somebody installed before the one the updater builds.
+$older = Join-Path $player 'play-rr'
+Put (Join-Path $older 'portable.txt') ''
+Put (Join-Path $older 'RetroRewind.exe') 'mod'
+Put (Join-Path $older 'version.txt') '1.1.0+2026-12-29-abcdef1'
+Run $update @('-Yes')
+$said = $text -replace '\s+', ' '
+Check ($status -eq 0 -and $said -match 'You have the newest version\. The game in play-rr is still 1\.1\.0\. MKW100\.cmd brings' -and $said -notmatch 'The game in play is still') 'an older game next to it: says which'
+Remove-Item -LiteralPath $older -Recurse
 
 $swap = Join-Path $player 'scripts\mkw100\previous-version.ps1'
 Run $swap @('-Yes')

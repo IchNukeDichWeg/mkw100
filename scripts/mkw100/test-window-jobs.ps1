@@ -403,6 +403,11 @@ Part 'report and open' {
     Check ($report.text -notmatch 'somebody|secret-host|203\.0\.113' -and $report.text -notmatch "\\$([regex]::Escape($env:USERNAME))\b") '... without names and addresses'
     Check ($report.text -match 'main\.cpp:120: std::vector at 12:30:15') '... and code and times are left alone'
     Check ((Get-Text $report.file) -eq $report.text) '... and is in the file'
+    # Played on after the crash: a newer run of another version, in which all was well.
+    (Get-Item -LiteralPath $log).LastWriteTime = (Get-Date).AddHours(-5)
+    Put (Join-Path $repo 'play-rr\UserData\Logs\2027-01-01_18-00-00\console.log') 'a good evening'
+    $later = (Get-Event (Invoke-Job $repo 'report') 'state').text
+    Check ($later -match '--- Crash of the game, play of .* ---\s+\{ "reason": "made up" \}' -and $later -match '--- End of the log of that crash, play of ' -and $later -match "the last line $Accent" -and $later -match "newest log, play-rr of .* ---\s+a good evening") 'the report still has a crash from before the newest start'
     $open = { param($What, $Edition) Get-Event (Invoke-Job $repo 'open' @{ what = $What; edition = $Edition }) 'state' }
     Check ((& $open 'folder' 'base').path -eq (Join-Path $repo 'play') -and (& $open 'logs' 'base').path -eq (Join-Path $repo 'play\UserData\Logs')) 'open: folder and logs'
     $none = & $open 'recordings' 'base'
@@ -452,7 +457,7 @@ Part 'every stop of the scripts is known' {
     $functions = Join-Path $Work 'functions.ps1'
     Put $functions ($text.Substring(0, $text.IndexOf('# --- start ---')).Replace('$PSScriptRoot', "'$($PSScriptRoot.Replace("'", "''"))'") +
         ". '$($PSScriptRoot.Replace("'", "''"))\stage-files.ps1'`n" + {
-            $general = 'Pass only one of|goes with -RetroRewind|Unsupported quote|robocopy of shared|One checkout builds one mod|Refusing surprise|Build failed;|Staging Item Fever|is there already|Not a version folder|is a link; not touching|No earlier version in'
+            $general = 'Pass only one of|goes with -RetroRewind|Unsupported quote|robocopy of shared|One run builds one mod|Refusing surprise|Build failed;|Staging Item Fever|is there already|Not a version folder|is a link; not touching|No earlier version in'
             foreach ($file in @('Build-MKW100.ps1', 'Install-MKW100.ps1', 'scripts\mkw100\stage-files.ps1')) {
                 $tree = [Management.Automation.Language.Parser]::ParseFile((Join-Path $Repo $file), [ref]$null, [ref]$null)
                 foreach ($stop in $tree.FindAll({ param($n) $n -is [Management.Automation.Language.ThrowStatementAst] }, $true)) {

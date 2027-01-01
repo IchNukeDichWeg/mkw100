@@ -601,7 +601,7 @@ namespace Mkw100.Window
             bool copied = true;
             try { await host.Copy(text); }
             catch (ExternalException) { copied = false; }
-            ReportNote = copied ? "*Copied.* Now paste it into your message with Ctrl+V." : null;
+            ReportNote = copied ? "*Copied.* Now press *Write to us* and paste it there with Ctrl+V." : null;
             if (!copied && await Ask("The report was not copied", "Another program is using the clipboard.", "Save as file", "Cancel") == 0) await Save(text);
         }
 

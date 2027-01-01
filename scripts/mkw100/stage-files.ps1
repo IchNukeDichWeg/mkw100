@@ -23,6 +23,16 @@ function Get-RetiredNotes([string]$Repo) {
     }
 }
 
+# One line for each game that is still older after an update without the window, which builds only the normal game and the
+# mod that was installed last.
+function Get-OlderNotes([string]$Repo, [string]$Git, [string]$Commit, [string]$Name) {
+    foreach ($stage in @(Get-PlayStages $Repo | Where-Object { !(Test-Retired $_) })) {
+        $version = Get-StageVersion $stage
+        if (Test-SameGame $Repo $Git $version $Commit $Name) { continue }
+        "The game in $(Split-Path -Leaf $stage) is still $(if ($version) { $version -replace '\+.*$', '' } else { 'an older one' }). MKW100.cmd brings every game in this folder up to date: press Update there."
+    }
+}
+
 # A game running from one of these folders, or nothing.
 function Get-RunningGames([string[]]$Stages) {
     $roots = @($Stages | ForEach-Object { [IO.Path]::GetFullPath($_).TrimEnd('\') + '\' })
@@ -145,6 +155,12 @@ function Get-CpuProblem {
         if ($type.CreateType()::IsProcessorFeaturePresent(40)) { return '' }
     } catch { return '' }
     return 'The processor of this PC is too old for MKW100. It needs an Intel processor from 2013 or an AMD processor from 2015, or a newer one.'
+}
+# Windows 11 can refuse every program that is not signed or widely known, and one that was built on this PC is neither.
+$SmartAppControlText = 'Smart App Control is on in Windows. It blocks programs that are built on your own PC, and MKW100 is one, so the build or the game will probably be stopped. Windows Security, App & browser control, shows it.'
+function Test-SmartAppControl {
+    $key = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue
+    return $null -ne $key -and $key.PSObject.Properties['VerifiedAndReputablePolicyState'] -and $key.VerifiedAndReputablePolicyState -eq 1
 }
 # $Lines: what "dotnet --list-sdks" prints, a line like "10.0.400 [C:\Program Files\dotnet\sdk]" for each.
 function Get-SdkProblem([string[]]$Lines) {

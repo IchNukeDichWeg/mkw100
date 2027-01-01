@@ -182,7 +182,12 @@ function Say-Result {
     if ($offered -and $haveNumber -eq $newNumber -and $newName -match '(\d{4}-\d\d-\d\d)-') { $newNumber += " of $($Matches[1])" }
     Say-Window @{ result = @{ available = $offered; current = $haveNumber; newest = $newNumber; notes = @($notes); saved_race = $races.Count -gt 0 } }
 }
-if (!$sourceNew -and !$buildOld -and $branch -eq 'main') { Write-Host 'You have the newest version.'; Say-Result; exit 0 }
+if (!$sourceNew -and !$buildOld -and $branch -eq 'main') {
+    Write-Host 'You have the newest version.'
+    if (!$Window) { Get-OlderNotes $Repo $gitTool.Source $new $newName | ForEach-Object { Write-Host $_ -ForegroundColor Yellow } }
+    Say-Result
+    exit 0
+}
 if ($beta -and !$toMain) {
     Write-Host ''
     Write-Host "This folder has the beta of $beta. The finished $beta is not out yet."
@@ -287,3 +292,4 @@ if ($status -ne 0) {
 }
 Write-Host ''
 Write-Host "Updated to $newName. Previous-Version.cmd brings back the version you had." -ForegroundColor Green
+Get-OlderNotes $Repo $gitTool.Source $new $newName | ForEach-Object { Write-Host $_ -ForegroundColor Yellow }

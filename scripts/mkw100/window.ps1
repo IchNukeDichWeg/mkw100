@@ -133,10 +133,6 @@ $KnownOutput = @(
 )
 $NoMemory = New-Problem 'no-memory' 'The PC ran out of memory.' 'Close other programs, then try again. It does not start from zero.' 'retry'
 
-function Test-SmartAppControl {
-    $key = Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\CI\Policy' -ErrorAction SilentlyContinue
-    return $null -ne $key -and $key.PSObject.Properties['VerifiedAndReputablePolicyState'] -and $key.VerifiedAndReputablePolicyState -eq 1
-}
 # The first line that looks like the reason, for the sentence under a general title.
 function Get-RealReason([string]$Message, [string[]]$Lines) {
     $line = @($Lines | Where-Object { $_ -match '\berror\b|\bfatal\b|\bFAILED\b|Exception' -and $_ -notmatch '^\s*0 Error' } | Select-Object -First 1)
@@ -567,12 +563,14 @@ function Get-SavedRaces([string]$Stage) {
     if (!$folder) { $folder = Join-Path $Stage 'UserData\SaveStates' }
     return @(Get-ChildItem -LiteralPath $folder -Filter '*.mkwstate' -File -ErrorAction SilentlyContinue)
 }
-# The logs of the last game that ran, of all versions: @{ id; folder }, or $null.
-function Get-LastRun {
+# The logs of the last game that ran, of all versions: @{ id; folder }, or $null. -Crashed: of the last one that had to close.
+function Get-LastRun([switch]$Crashed) {
     $newest = $null
     foreach ($edition in $Editions) {
         foreach ($folder in Get-ChildItem -LiteralPath (Join-Path (Get-StagePath $edition.id) 'UserData\Logs') -Directory -ErrorAction SilentlyContinue) {
-            if (!$newest -or $folder.LastWriteTime -gt $newest.folder.LastWriteTime) { $newest = @{ id = $edition.id; folder = $folder } }
+            if ($newest -and $folder.LastWriteTime -le $newest.folder.LastWriteTime) { continue }
+            if ($Crashed -and !(Test-Path -LiteralPath (Join-Path $folder.FullName 'crash_summary.json'))) { continue }
+            $newest = @{ id = $edition.id; folder = $folder }
         }
     }
     return $newest
@@ -1142,13 +1140,15 @@ function Start-Report {
     $parts = New-Object 'Collections.Generic.List[string]'
     $parts.Add($lines -join "`r`n")
     $files = @(@('What went wrong last', $FailureFile, 3KB), @('build_failure.txt', (Join-Path $Logs 'build_failure.txt'), 14KB), @('End of build_steps.txt', (Join-Path $Logs 'build_steps.txt'), 10KB))
-    $run = Get-LastRun
-    if ($run) {
-        $named = "$(Split-Path -Leaf (Get-StagePath $run.id)) of $($run.folder.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))"
-        $crash = Join-Path $run.folder.FullName 'crash_summary.json'
-        if (Test-Path -LiteralPath $crash) { $files += , @("Crash of the game, $named", $crash, 8KB) }
-        $files += , @("End of the game's newest log, $named", (Join-Path $run.folder.FullName 'console.log'), 24KB)
+    $run = Get-LastRun; $crashed = Get-LastRun -Crashed
+    $named = { param($Of) "$(Split-Path -Leaf (Get-StagePath $Of.id)) of $($Of.folder.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))" }
+    # Somebody may play on after a crash and report it later: then the newest log knows nothing of it.
+    $since = $crashed -and $crashed.folder.FullName -ne $run.folder.FullName
+    if ($crashed) {
+        $files += , @("Crash of the game, $(& $named $crashed)", (Join-Path $crashed.folder.FullName 'crash_summary.json'), 8KB)
+        if ($since) { $files += , @("End of the log of that crash, $(& $named $crashed)", (Join-Path $crashed.folder.FullName 'console.log'), 16KB) }
     }
+    if ($run) { $files += , @("End of the game's newest log, $(& $named $run)", (Join-Path $run.folder.FullName 'console.log'), $(if ($since) { 6KB } else { 24KB })) }
     foreach ($file in $files) {
         if (!(Test-Path -LiteralPath $file[1])) { continue }
         $text = Get-End $file[1] $file[2]

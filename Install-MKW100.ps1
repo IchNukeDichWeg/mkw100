@@ -9,8 +9,8 @@ param(
     [string]$RetroRewind,
     [switch]$NoRetroRewind,
     # Or build Item Fever and stage it into play-if\: the unzipped Item Fever download (the folder
-    # holding ItemFever\ and riivolution\) or its ItemFever folder. One checkout builds one mod
-    # (both use the mod executable); remembered like -RetroRewind, -NoItemFever turns it off.
+    # holding ItemFever\ and riivolution\) or its ItemFever folder. One run builds one mod, and each has its
+    # own play folder; remembered like -RetroRewind, -NoItemFever turns it off.
     [string]$ItemFever,
     [switch]$NoItemFever,
     # Experimental, with -RetroRewind: an Item Fever download (as for -ItemFever) whose items join
@@ -118,7 +118,7 @@ if ($NoItemFever) {
     $ItemFever = Read-Host 'Item Fever folder (the unzipped download) to build it instead, or Enter to skip'
 }
 if ($ItemFever -and $RetroRewind) {
-    throw 'One checkout builds one mod: pass -RetroRewind or -ItemFever (use a second clone for the other, or -NoRetroRewind / -NoItemFever).'
+    throw 'One run builds one mod: pass -RetroRewind or -ItemFever. For both, run it once for each, or use MKW100.cmd.'
 }
 if ($ItemFever) { $ItemFever = Resolve-ItemFeverPack $ItemFever }
 
@@ -130,7 +130,7 @@ if ($NoSplitScreen8) {
     $SplitScreen8 = Read-Host 'MKWii 8P Splitscreen release folder (the unzipped mkwii-8p-splitscreen-1.2.0) to build it instead, or Enter to skip'
 }
 if ($SplitScreen8 -and ($RetroRewind -or $ItemFever)) {
-    throw 'One checkout builds one mod: pass only one of -RetroRewind, -ItemFever, -SplitScreen8 (use a second clone for another, or -NoRetroRewind / -NoItemFever / -NoSplitScreen8).'
+    throw 'One run builds one mod: pass only one of -RetroRewind, -ItemFever, -SplitScreen8. For more, run it once for each, or use MKW100.cmd.'
 }
 if ($SplitScreen8) { $SplitScreen8 = Resolve-SplitScreen8Release $SplitScreen8 }
 
@@ -140,7 +140,7 @@ if ($NoGeckoCodes) {
     $GeckoCodes = $saved.GeckoCodes
 }
 if ($GeckoCodes -and ($RetroRewind -or $ItemFever -or $SplitScreen8)) {
-    throw 'One checkout builds one mod: -GeckoCodes goes with none of -RetroRewind, -ItemFever, -SplitScreen8 (use a second clone, or -NoRetroRewind and the like).'
+    throw 'One run builds one mod: -GeckoCodes goes with none of -RetroRewind, -ItemFever, -SplitScreen8. For more, run it once for each, or use MKW100.cmd.'
 }
 if ($GeckoCodes) {
     $GeckoCodes = Get-TypedPath $GeckoCodes
@@ -186,6 +186,7 @@ if (!$PreflightOnly) {
     $running = @(Get-RunningGames @($targets | ForEach-Object { Join-Path $Repo $_ }))
     if ($running.Count -gt 0) { throw "Close $($running[0].Path), then rerun the installer. Nothing was changed." }
     foreach ($problem in @((Get-CpuProblem), (Get-SpaceProblem $Repo (Get-NeededSpace $Repo)))) { if ($problem) { throw "$problem Nothing was changed." } }
+    if (Test-SmartAppControl) { Write-Warning $SmartAppControlText }
 }
 
 $chosen = [ordered]@{ InstallRoot = $InstallRoot; RetroRewind = $RetroRewind; ItemFever = $ItemFever; ItemFeverItems = $ItemFeverItems; SplitScreen8 = $SplitScreen8; GeckoCodes = $GeckoCodes }
@@ -331,7 +332,7 @@ function Mirror-Pack([string]$Pack, [string]$Stage) {
 }
 
 # A mod product: native-build-win\RetroRewind.exe (the mod target, whatever the pack) plus its
-# pack. One checkout builds at most one mod product, so another needs its own clone. In the stage
+# pack. One run builds at most one mod product; another one is another run, with a stage of its own. In the stage
 # the exe is named after the mod ($ExeName) and the window shows $Name (UserData\window-title.txt,
 # read by runtime/src/main.cpp); the runtime only uses the exe's folder, never its name.
 function Install-ModProduct([string]$Name, [string]$Stage, [string]$Pack, [int]$Players, [string]$ConfigKey, [string]$ExeName, [string]$ExtraPaths = '') {
@@ -408,4 +409,5 @@ $launchers = if ($RetroRewind -and $ItemFeverItems) { 'Play-MKW100.cmd or Play-R
              elseif ($SplitScreen8) { 'Play-MKW100.cmd or Play-SplitScreen8.cmd' }
              elseif ($GeckoCodes) { 'Play-MKW100.cmd or Play-GeckoCodes.cmd' } else { 'Play-MKW100.cmd' }
 Write-Host "Installed. Run $launchers. Settings and saves are kept on updates (Update-MKW100.cmd). Your own Mii: My-Mii.cmd."
+Write-Host 'Or double-click MKW100.cmd: one window for playing, updating, your Mii and more versions of the game.'
 Get-RetiredNotes $Repo | ForEach-Object { Write-Host $_ }

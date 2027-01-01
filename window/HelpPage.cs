@@ -15,12 +15,12 @@ namespace Mkw100.Window
             Body.Margin = new Thickness(30, 22, 30, 22);
             Body.Children.Add(Ui.Text("H1", "Help"));
             Body.Children.Add(Ui.Text("H2", "Something does not work?"));
-            Body.Children.Add(Ui.Text("P", "Press *Copy report* and paste it into your message to us. It has your version, your PC and the end of the log, but not your user name."));
+            Body.Children.Add(Ui.Text("P", "Press *Copy report*, then *Write to us*, and paste it there. It has your version, your PC and the end of the log, but not your user name."));
             var report = new WrapPanel { Margin = new Thickness(0, 6, 0, 0) };
             Button copy = Ui.Button("YellowButton", "Copy report", delegate { Shell.Go("report", Shell.CopyReport); });
             Add(report, copy);
             Add(report, Ui.Button("Button", "Save as file", delegate { Shell.Go("report", Shell.SaveReport); }, "Save the report as a file"));
-            Add(report, Ui.Button("LineButton", "Write to us", delegate { Shell.Go("open", () => Shell.OpenWebsite(Places.Website + "/issues")); }, "Open the page for problems and questions on GitHub"));
+            Add(report, WriteToUs(Shell));
             Body.Children.Add(report);
             copied.Margin = new Thickness(0, 10, 0, 0);
             Body.Children.Add(copied);
@@ -43,6 +43,12 @@ namespace Mkw100.Window
         }
 
         void Folder(string text, string what) { Add(folderButtons, Ui.Button("LineButton", text, delegate { Shell.Go("open", () => Shell.Open(what)); }, "Open the folder: " + text)); }
+
+        // The page for reports on GitHub: here and where something went wrong.
+        public static Button WriteToUs(Shell shell)
+        {
+            return Ui.Button("LineButton", "Write to us", delegate { shell.Go("open", () => shell.OpenWebsite(Places.Website + "/issues")); }, "Open the page for problems and questions on GitHub");
+        }
 
         static void Add(Panel line, FrameworkElement one)
         {

@@ -15,6 +15,7 @@ namespace Mkw100.Window
             if (git == null) { output.WriteLine("left out: getting MKW100, because this PC has no Git"); return; }
             OnlyOurGitSettings();
             string source = Path.Combine(scratch, "source"), library = Path.Combine(scratch, "library"), target = Path.Combine(scratch, "My Games " + Accents, "MKW100"), old = Path.Combine(scratch, "old");
+            Places.Repository = source;     // nothing here reaches the network, whatever goes wrong
             Test("made-up source for the download", delegate
             {
                 Git(git, null, "init", "-q", "-b", "main", library);
@@ -28,7 +29,6 @@ namespace Mkw100.Window
                 PutScript(source, File.ReadAllText(fake));
                 File.WriteAllText(Places.BuildScript(source), "$f = Join-Path $PSScriptRoot '..\\..\\build-window\\0123abcd'; [void](New-Item -ItemType Directory -Force $f); [IO.File]::WriteAllText(\"$f\\MKW100.exe\", ''); Write-Output \"$f\\MKW100.exe\"; exit 0");
                 Commit(git, source);
-                Places.Repository = source;
             });
             Then("the program alone gets MKW100 and opens its window", delegate
             {
@@ -60,7 +60,9 @@ namespace Mkw100.Window
             });
             Then("foreign files are refused, and a new folder inside is offered", delegate
             {
-                string full = Path.Combine(scratch, @"places\full");
+                string full = Path.Combine(scratch, "photos");
+                Directory.CreateDirectory(full);
+                File.WriteAllText(Path.Combine(full, "photo.jpg"), "x");
                 OpenAlone(full);
                 Shows("This folder is not empty.", "First choose a folder above.");
                 Must(!Find("Get MKW100").IsEnabled, "the button must be off");

@@ -25,7 +25,7 @@ namespace Mkw100.Window
         public const string Website = "https://github.com/vinichenzo279-wq/mkw100";
         public const string WiiCompiled = "https://github.com/patchzyy/Wiicompiled/releases";     // with the build kit, which Wheel Wizard may leave out
         public const string UsualFolder = @"C:\MKW100";
-        public const double DownloadNeedsGb = 8;
+        public const double DownloadNeedsGb = 5;
 
         // Tests put their own in place.
         public static string Repository = Website;
@@ -164,7 +164,7 @@ namespace Mkw100.Window
                 catch (Exception e) { if (!IsDiskTrouble(e)) throw; }
             }
             if (target.FreeGb < DownloadNeedsGb && !target.Existing)
-                target.Warnings.Add("Only " + Texts.Gigabytes(target.FreeGb.Value) + " are free on drive " + root.Substring(0, 1) + ". MKW100 needs about 8 GB.");
+                target.Warnings.Add("Only " + Texts.Gigabytes(target.FreeGb.Value) + " are free on drive " + root.Substring(0, 1) + ". MKW100 needs about " + DownloadNeedsGb + " GB.");
             if (IsInOneDrive(target.Folder)) target.Warnings.Add("This folder is in OneDrive, which would upload thousands of files. A folder outside OneDrive is better.");
             if (network) target.Warnings.Add("This folder is on the network, where building is slow and may fail. A folder on this PC is better.");
         }

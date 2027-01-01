@@ -10,7 +10,7 @@ body:
         One thing helps most: the text that **Copy report** makes.
 
         - **Windows:** double-click **MKW100.cmd** in your MKW100 folder, press **Help**, then **Copy report**, and paste it into the field "Report". It has your version, your PC and the end of the last log, but not your user name.
-        - **Mac, or without that window:** attach `console.log`, and any file with `crash` in its name, from the newest folder of logs. On Windows it is in `play\UserData\Logs` in your MKW100 folder (`play-rr` for Retro Rewind, `play-if` for Item Fever). On a Mac it is in `~/Library/Application Support/WiiCompiled/Logs`. These files hold folder names, and with them maybe your user name.
+        - **Mac, or without that window:** attach `console.log`, and any file with `crash` in its name, from the folder of logs of that start: the newest one, if you have not started the game since. On Windows it is in `play\UserData\Logs` in your MKW100 folder (`play-rr` for Retro Rewind, `play-if` for Item Fever). On a Mac it is in `~/Library/Application Support/WiiCompiled/Logs`. These files hold folder names, and with them maybe your user name.
 
         Please attach no parts of the game itself, such as a disc image or a memory dump (`mem1.bin`).
   - type: checkboxes
@@ -18,7 +18,7 @@ body:
     attributes:
       label: "Before you continue"
       options:
-        - label: "I have the newest MKW100 (**Update** in the window, or Update-MKW100.cmd, says so)."
+        - label: "I have the newest MKW100. The window says 'up to date' at the bottom left; Update-MKW100.cmd says it too, and on a Mac `git pull`."
           required: true
         - label: "I looked through the existing issues, and nobody has reported this yet."
           required: true

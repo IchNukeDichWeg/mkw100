@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        F10, Screen and sound, can show the FPS. Settings that cost a lot say so in red there.
+        F10, Screen and sound, can show the FPS. Settings that cost a lot of it say so in red, in the groups Race, Racers and Items.
 
         One thing helps most: the text that **Copy report** makes.
 
@@ -19,7 +19,7 @@ body:
     attributes:
       label: "Before you continue"
       options:
-        - label: "I have the newest MKW100 (**Update** in the window, or Update-MKW100.cmd, says so)."
+        - label: "I have the newest MKW100. The window says 'up to date' at the bottom left; Update-MKW100.cmd says it too, and on a Mac `git pull`."
           required: true
         - label: "I looked through the existing issues, and nobody has reported this yet."
           required: true

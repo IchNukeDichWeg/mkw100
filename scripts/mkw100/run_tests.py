@@ -601,7 +601,9 @@ def main(arguments: list[str] | None = None) -> int:
         return 0
     todo = choose(cases, options)
     jobs = options.jobs or (2 if system.memory_gb() >= 12 else 1)
-    default = next((p for p in (REPO / "play", REPO / "build-macos") if system.program_in(p, PROGRAMS["base"])), None) if not options.game else options.game
+    # On a Mac the command in INSTALL.md leaves the plain program in native-build-macos-arm64, docs/building-macos.md in build-macos.
+    usual = (REPO / "play", REPO / "build-macos", *sorted(REPO.glob("native-build-macos-*")))
+    default = options.game or next((p for p in usual if system.program_in(p, PROGRAMS["base"])), None)
     wanted = {"base": (default, options.files), "rr": (options.rr, options.rr_files), "if": (options.item_fever, None), "rr-if": (options.rr_if, None)}
     try:
         builds = {kind: find_build(kind, given, files, options.data) for kind, (given, files) in wanted.items() if given}

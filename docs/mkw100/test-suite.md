@@ -16,7 +16,7 @@ python scripts/mkw100/run_tests.py quick
 
 ## What it needs
 
-- **A built game.** By default the folder `play` of the checkout, on a Mac `build-macos`. Another one: `--game <folder>`. If you give only the program
+- **A built game.** By default the folder `play` of the checkout, on a Mac `build-macos` or `native-build-macos-arm64`. Another one: `--game <folder>`. If you give only the program
   (`--game some.exe`), `--files <play folder>` names the folder with the files that belong next to it.
 - **The files of your own disc.** It takes the folder that the game's own settings name, or `--data <folder>`. Nothing of them is in the repository.
 - **Memory:** two games run side by side. With less than 12 GB it is one at a time, or as you say with `--jobs`.

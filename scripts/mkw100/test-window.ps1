@@ -1,7 +1,7 @@
 # Tests the whole MKW100 window in one go: compiles it, presses its buttons against the made-up jobs (window-fake-jobs.ps1) and
 # against the real ones (window.ps1) in a made-up MKW100 folder, and draws every page as a picture.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\mkw100\test-window.ps1 [-Pictures <folder>]
-# No game, no build of it, no network, no sound, and no window opens. Three to four minutes. It ends with "passed n of m" and code 0 or 1.
+# No game, no build of it, no network, no sound, and no window opens. About two minutes. It ends with "passed n of m" and code 0 or 1.
 # It works in a new folder in Windows' folder for temporary files, and deletes it. -Work <new folder> keeps everything there.
 # The jobs by themselves: test-window-jobs.ps1.
 param([string]$Work = '', [string]$Pictures = '')

@@ -62,7 +62,7 @@ namespace Mkw100.Window
             Picture("09-get-warnings", delegate(Shell s)
             {
                 s.Target = new Target { Folder = @"D:\OneDrive\MKW100", FreeGb = 3.2 };
-                s.Target.Warnings.Add("Only 3.2 GB are free on drive D. MKW100 needs about 8 GB.");
+                s.Target.Warnings.Add("Only 3.2 GB are free on drive D. MKW100 needs about 5 GB.");
                 s.Target.Warnings.Add("This folder is in OneDrive, which would upload thousands of files. A folder outside OneDrive is better.");
                 s.Pose(View.Get);
             });
@@ -114,7 +114,7 @@ namespace Mkw100.Window
             Picture("31-versions-newer", delegate(Shell s) { s.News = Newer(); s.Pose(View.Ready, Made("everything"), "Versions"); });
             Picture("32-versions-offline-smallest", delegate(Shell s) { s.News = new News { Problem = "GitHub could not be reached. Check that you are online.", Notes = new List<string>() }; s.Pose(View.Ready, Made("everything"), "Versions"); }, Smallest);
             Picture("33-help", s => s.Pose(View.Ready, Made("installed"), "Help"));
-            Picture("34-help-copied", delegate(Shell s) { s.Pose(View.Ready, Made("installed"), "Help"); s.ReportNote = "*Copied.* Now paste it into your message with Ctrl+V."; s.Refresh(); });
+            Picture("34-help-copied", delegate(Shell s) { s.Pose(View.Ready, Made("installed"), "Help"); s.ReportNote = "*Copied.* Now press *Write to us* and paste it there with Ctrl+V."; s.Refresh(); });
             Picture("35-question-stop", delegate(Shell s) { Working(s); s.Pose(View.Working, Made("installed")); Later(s.Ask("Stop now?", "The game you have now stays as it is. You can start again at any time.", "Go on working", "Stop")); });
             Picture("36-question-news", delegate(Shell s) { s.News = Newer(); s.Pose(View.Ready, Made("installed")); Later(s.ShowNews()); });
             Picture("36-question-news-long-smallest", delegate(Shell s) { s.News = NewerLong(); s.Pose(View.Ready, Made("installed")); Later(s.ShowNews()); }, Smallest);

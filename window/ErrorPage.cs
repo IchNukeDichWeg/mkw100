@@ -37,7 +37,11 @@ namespace Mkw100.Window
             Body.Children.Add(Ui.Text("H2", "What happened"));
             Body.Children.Add(what);
             words.Children.Add(Ui.Text("H2", "Does it happen again?"));
-            words.Children.Add(Ui.Text("P", "Press *Copy report* and paste it into your message to us. It has the version, the reason and the end of the log, but not your user name."));
+            words.Children.Add(Ui.Text("P", "Press *Copy report*, then *Write to us*, and paste it there. It has the version, the reason and the end of the log, but not your user name."));
+            Button write = HelpPage.WriteToUs(shell);
+            write.HorizontalAlignment = HorizontalAlignment.Left;
+            write.Margin = new Thickness(0, 8, 0, 0);
+            words.Children.Add(write);
             Body.Children.Add(words);
             copied.Margin = new Thickness(0, 10, 0, 0);
             Body.Children.Add(copied);

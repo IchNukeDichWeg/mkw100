@@ -6,7 +6,7 @@ On a Mac, go to [Installing on a Mac](#installing-on-a-mac).
 
 ## What you need
 
-- About **3 GB** of free disk space.
+- About **5 GB** of free disk space: 3 GB for the build, the rest for the download, Git and .NET.
 - An internet connection for the first build.
 - Time: the first build takes about 12 minutes on a laptop with 16 threads, and longer on a slower PC.
 
@@ -22,7 +22,7 @@ Open the folder where WiiCompiled is installed, for example `D:\Games\WiiCompile
 | `BuildWorkspace\Dependencies` | libraries the build needs |
 | `GameAssets\DATA` | the game data from your disc |
 
-Use a current WiiCompiled: 0.9 or newer. Older ones (0.2.x) come with an older SDL library, and the build stops at `06_configure`. If any of them is missing, run the WiiCompiled installer again with its full build kit and let it finish. A copy that only has the game's `.exe` is not enough. Your disc must be the **PAL** version (game ID RMCP01).
+Use a current WiiCompiled: 0.9 or newer. Older ones (0.2.x) do not fit, and the installer says so before it builds. If one of the things in the table is missing, run the WiiCompiled installer again with its full build kit and let it finish. A copy that only has the game's `.exe` is not enough. Your disc must be the **PAL** version (game ID RMCP01).
 
 Remember where that folder is. MKW100 finds it by itself when it is in the usual place, and asks for it otherwise.
 
@@ -53,14 +53,14 @@ Open the `mkw100` folder in Explorer and double-click **MKW100.cmd**. A window o
 
 1. **WiiCompiled**: if it was not found, press **Choose folder** and take the folder from step 1.
 2. **.NET**: if it is missing, press **Install it**. That is a free Microsoft program that the build needs.
-3. **What do you want to play?** The normal game is always part of it. Click Retro Rewind, Item Fever or another one to add it, if you have its folder. You can also do that later.
+3. **What do you want to play?** The normal game is always part of it. What was found on your PC is ticked already. Click another one to add it, if you have its folder, or a ticked one to leave it out. You can also add them later.
 4. Press **Install**. A bar shows how far it is. You can keep using your PC.
 
 MKW100 is built on your own PC, so this takes a while. If something stops it, the window says why and has a button for what to do.
 
 Your WiiCompiled folder is only read from; nothing in it is changed, and your normal WiiCompiled saves are left alone.
 
-Does no window open? Then take the other way: [Without the window](#without-the-window).
+Does no window open? Look in **Windows Security**, App & browser control. If **Smart App Control** is on there, Windows blocks programs that are built on your own PC, and MKW100 is one: it can't run on this PC while that is on. Otherwise take the other way: [Without the window](#without-the-window).
 
 ## Step 5: Play
 
@@ -75,9 +75,11 @@ Press **Play** in the window. Next time, double-click **MKW100.cmd** again.
 
 ## Updating later
 
+**You have 1.2.1 or older?** Then there is no **MKW100.cmd** in your folder yet. Double-click **Update-MKW100.cmd** once; after that it is there.
+
 Close the game. The window says when there is a newer version: press **Update**. To go back to the version you had, open the page **Versions** and press **Back to** with its number.
 
-Without the window, double-click **Update-MKW100.cmd**. It shows what is new and asks before it does anything. Then it downloads the new version and builds it with the choices you made before. When only texts or pictures are new, it just gets them; there is nothing to build.
+Without the window, double-click **Update-MKW100.cmd**. It shows what is new and asks before it does anything. Then it downloads the new version and builds it with the choices you made before. When only texts or pictures are new, it just gets them; there is nothing to build. Do you have more than one mod in this folder? Then use the window: it updates all of them, Update-MKW100.cmd only the normal game and the mod you installed last.
 
 - Your settings and saves stay. Copies of them go to `play\backups` first (the last three are kept).
 - The version you had is kept too: **Previous-Version.cmd** switches back to it, and forward again.
@@ -86,7 +88,7 @@ Without the window, double-click **Update-MKW100.cmd**. It shows what is new and
 
 ### You have the beta of 1.2.0
 
-Start **Update-MKW100.cmd** in `mkw100-beta`. It moves that folder to the finished 1.2.0; settings and saves stay. If it stops with "Access to the path … is denied", start it once more: another program, such as a virus scanner, was looking at the files. The updater of 1.2.0 waits for that by itself.
+Start **Update-MKW100.cmd** in `mkw100-beta`. It moves that folder to the newest finished version; settings and saves stay. If it stops with "Access to the path … is denied", start it once more: another program, such as a virus scanner, was looking at the files. Newer versions wait for that by themselves.
 
 ### Updating by hand
 
@@ -127,7 +129,7 @@ It must list at least one version that starts with 8 or higher; this command ins
 **Build and install.** Open the `mkw100` folder in Explorer and double-click **Install-MKW100.cmd**. A window opens and asks:
 
 1. **WiiCompiled installation folder**: paste the path from step 1 and press Enter.
-2. **Retro Rewind**: press Enter to skip it (or see the README if you have Retro Rewind 6).
+2. **Retro Rewind, Item Fever and 8P Splitscreen**, one after the other: press Enter each time to skip them. What each one needs is in the README.
 
 Then it builds. It translates the game, builds the graphics layer, then compiles everything. Leave the window open until it says:
 
@@ -139,11 +141,11 @@ Installed. Run Play-MKW100.cmd. Settings and saves are kept on updates.
 
 ## Your own Mii
 
-Press **My Mii** in the window, or double-click **My-Mii.cmd**. Choose your Mii and click **Use this Mii**. It lists the Miis Dolphin has on this PC, and opens Wii Mii files (`.mii`, `.miigx`, `.mae`, `.rsd`, `RFL_DB.dat`). Then choose it in the game: licence settings, Change Mii. Dolphin's and WheelWizard's files are only read. Miis from a 3DS, Wii U or Switch don't work.
+Press **My Mii** in the window and then **Choose a Mii**, or double-click **My-Mii.cmd**. Pick your Mii and click **Use this Mii**. It lists the Miis Dolphin has on this PC, and opens Wii Mii files (`.mii`, `.miigx`, `.mae`, `.rsd`, `RFL_DB.dat`). Then choose it in the game: licence settings, Change Mii. Dolphin's and WheelWizard's files are only read. Miis from a 3DS, Wii U or Switch don't work.
 
 ## If something goes wrong
 
-**In the MKW100 window:** it says what happened and has a button for what to do. If it happens again, press **Copy report** and paste it into your message to us. It has the version, the reason and the end of the log, but not your user name.
+**In the MKW100 window:** it says what happened and has a button for what to do. If it happens again, press **Copy report**, then **Write to us** (or open [a new report](https://github.com/vinichenzo279-wq/mkw100/issues/new/choose)), and paste it there. It has the version, the reason and the end of the log, but not your user name.
 
 **When the game closes with an error:** its window says what happened and what helps, and the MKW100 window shows it as well. **Repair** there, or under **Versions**, checks your game files and installs the same version again, for files that are gone or damaged. Your saves and settings stay. If the game can't read its settings file, Repair puts that file aside as `Config.damaged.toml` and makes a new one.
 
@@ -162,9 +164,10 @@ Press **My Mii** in the window, or double-click **My-Mii.cmd**. Choose your Mii 
 | `error NU1100: Unable to resolve 'YamlDotNet'` (or `Tomlyn`) | The .NET SDK could not download its packages. Check that you are online, update to the latest `mkw100` (it brings its own package source), then rerun. |
 | `Your WiiCompiled is newer than this MKW100 knows` | Double-click **Update-MKW100.cmd**. If there is no newer MKW100 yet, one will follow. |
 | `MKW100 needs ... GB of free space` | Make room on that drive and run it again. |
+| `Your WiiCompiled install does not fit this MKW100` | Your WiiCompiled is too old. Get the newest one with its full build kit (step 1), then run this installer again. |
 | `The processor of this PC is too old` | MKW100 can't run on this PC. |
 | `Close ...WiiCompiled.exe, then rerun the installer` | The game is still open. Close it and run the installer again. |
-| `Build failed` | Something went wrong while building. The reason is in `build_failure.txt` in the folder `mkw100\build-logs\`: send it, and `build_steps.txt` from the same folder, to whoever helps you. |
+| `Build failed` | Something went wrong while building. The reason is in `build_failure.txt` in the folder `mkw100\build-logs\`: attach it, and `build_steps.txt` from the same folder, to [a report to us](https://github.com/vinichenzo279-wq/mkw100/issues/new/choose). |
 
 If you want to start over, delete the `install-options.json` file in the `mkw100` folder. The installer then asks for your WiiCompiled folder again.
 

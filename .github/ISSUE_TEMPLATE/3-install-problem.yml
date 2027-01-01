@@ -10,6 +10,8 @@ body:
 
         - **With the window (MKW100.cmd):** press **Copy report** where it stopped, or under **Help**, and paste it into the field "Report". It has the reason, but not your user name.
         - **With the .cmd files:** attach `build_failure.txt` and `build_steps.txt` from the folder `build-logs` in your MKW100 folder.
+        - **On a Mac:** paste the last lines from Terminal.
+        - **It is built, but the game does not start?** Without the window, attach `console.log`, and any file with `crash` in its name, from the newest folder of logs: `play\UserData\Logs` in your MKW100 folder, on a Mac `~/Library/Application Support/WiiCompiled/Logs`. They hold folder names, and with them maybe your user name.
 
         Common errors and what to do are in [INSTALL.md](https://github.com/vinichenzo279-wq/mkw100/blob/main/INSTALL.md#if-something-goes-wrong).
   - type: checkboxes
@@ -17,7 +19,7 @@ body:
     attributes:
       label: "Before you continue"
       options:
-        - label: "I have my own copy of the European (PAL) game, and WiiCompiled is installed with it."
+        - label: "I have my own copy of the European (PAL) game. On Windows, WiiCompiled is installed with it."
           required: true
         - label: "I looked through the existing issues, and nobody has reported this yet."
           required: true
@@ -62,7 +64,7 @@ body:
     id: files
     attributes:
       label: "Files, if you have no report"
-      description: "`build_failure.txt` and `build_steps.txt`. Drag them into this field."
+      description: "`build_failure.txt` and `build_steps.txt`, or `console.log` if it was built and does not start. Drag them into this field."
   - type: input
     id: av
     attributes:

@@ -988,10 +988,13 @@ every run). "Varied characters, karts and bikes" off is 24 kinds, one vehicle fo
 - Racer 255 is the game's "none" (0xFF) and stays a plain byte, so it can read as "no racer"
   wherever the game checks for 0xFF.
 - Traced: the VS race (12 to 1024 racers, CPUs only) and a two-race VS series of 300 with racer 0
-  human (results pages, the second race). Menus, Grand Prix (standings, awards), battle, Team VS,
+  human (results pages, the second race). Menus, Grand Prix (standings, awards), Team VS,
   split screen, online and the packs each need their own trace pass.
-- Balloon battle (1.3) was read, not traced: the lines under "Balloon battles past 255 racers" in
-  `array-sites.txt`. Left as they are: the Kart code that walks the balloon pool sees the first 120
+- Traced for 1.3: the balloon battle (1,000 racers on Thwomp Desert to the results, 300 there with
+  a human racer 0 and both results pages, 300 on Block Plaza with only two reds; items for everybody
+  every 5 seconds). The lines are under "Balloon battles past 255 racers" in `array-sites.txt`; some
+  of them come from reading the code only (a Mii's head on the minimap, the points of a racer the
+  race camera shows). Left as they are: the Kart code that walks the balloon pool sees the first 120
   balloons (`balloon_battle.cpp`), a POW block reaches the first 12 racers when there are teams
   (`pow_manager.cpp`), computer drivers know six karts of each team, the team totals on the screen
   stop at 999.

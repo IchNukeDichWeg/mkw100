@@ -68,8 +68,8 @@ the transport, room setup and test harness built here.
     game's own. Offline it is still the game's own: with the player not inked, some racers from
     number 12 on are left out.
   - Input from slot 12 on (01.01.2027, `NetplayHolderOf`): these racers' input holders lie in the
-    overflow windows, outside the game's memory. Since 22.12.2026 a check refused them, so the
-    people there got no input at all and their karts stopped after the start.
+    overflow windows, outside the game's memory. A check refused them from the start of rooms past
+    4 people (30.11.2026), so the people there got no input and their karts stopped after the start.
   - `Kart::Link::IsCPU` reports them as not CPU for its Kart callers only (return address
     0x80570000-0x805A0000: Kart::Move 0x8057A8B4, where a CPU's boost speed factor jumps to its
     target and a human's ramps up; 0x8057B9BC, 0x80587D68, Kart::Status 0x805959D4, 0x80597A88).

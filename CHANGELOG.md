@@ -4,7 +4,7 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
-## 1.3 (not released yet)
+## 1.3.0 (1 January 2027)
 
 Races of more than 12 racers can end differently than in 1.2.1. Races of 12 stay as in the original game.
 

@@ -63,7 +63,7 @@ the transport, room setup and test harness built here.
     racers 0 to 11 had their turn and no screen of its own shows ink. Racers from number 12 on whose
     turn comes later are then never inked, and until it stops, another Blooper does nothing. Who has a
     screen is another racer in every game, so the races came apart (a room of 16 or 20 with the second
-    game's racer ahead of slot 0's Blooper, at race frame 2098 and 2122). Online the clock runs 215
+    game's racer ahead of slot 0's Blooper, at race frame 2098 and 2122). Online the clock runs 262
     frames in every game now. `MKW100_TEST_BLOOPER=1` logs it, `MKW100_TEST_BLOOPER_CLOCK=0` is the
     game's own. Offline it is still the game's own: with the player not inked, some racers from
     number 12 on are left out.

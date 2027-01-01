@@ -2726,8 +2726,8 @@ constexpr uint32_t kNetplayKartSettings = 0x4;        // Kart pointers: settings
 // The kart pointers of `camera`'s racer when it is this client's own racer and not its real local one.
 uint32_t NetplayOwnKartPointers(uint32_t camera) {
     if (!g_netplayRequested || g_netplaySlot == Netplay::LocalRacer() || !NetplayGuestRam(camera)) return 0;
-    const int32_t racer = int8_t(Memory::Read8(camera + kNetplayCameraPlayer));
-    if (racer != int32_t(g_netplaySlot)) return 0;
+    const uint32_t racer = Memory::Read8(camera + kNetplayCameraPlayer);  // the game's s8, -1 for none; rooms go up to slot 254
+    if (racer != g_netplaySlot) return 0;
     const uint32_t manager = Memory::Read32(kNetplayKartManager);
     if (!NetplayGuestRam(manager)) return 0;
     const uint32_t karts = Memory::Read32(manager + 0x20);
@@ -2900,7 +2900,7 @@ extern "C" void Netplay_ScreenWatches_80531fc8(CpuContext* ctx) {
     const uint32_t screen = ctx->gpr[4];
     if (g_netplayRequested && g_netplaySlot != Netplay::LocalRacer() && screen < 4 &&
         Memory::Read32(racedata + 0xB74) < 2 &&  // camera mode: normal race
-        int8_t(Memory::Read8(racedata + 0xB84 + screen)) == int32_t(g_netplaySlot)) {
+        Memory::Read8(racedata + 0xB84 + screen) == g_netplaySlot) {
         ctx->gpr[3] = 0;
         return;
     }
@@ -3272,7 +3272,10 @@ extern "C" void Netplay_ResultFill_807f5fec(CpuContext* ctx) {
 // (Fill calls it statically, which never reaches a wrapper; Fill's own wrapper covers that).
 extern "C" void Netplay_ResultFillName_807f52f4(CpuContext* ctx) {
     const uint32_t control = ctx->gpr[3], racer = ctx->gpr[4];
-    MKW_GUEST_NEXT(807F52F4)(ctx);
+    {
+        NetplayOwnTypeSwap swap;  // your own name, not your character's
+        MKW_GUEST_NEXT(807F52F4)(ctx);
+    }
     NetplayResultCharacterName(ctx, control, racer);
     NetplayResultName(ctx, control, racer);
 }

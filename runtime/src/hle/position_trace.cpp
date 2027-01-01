@@ -85,7 +85,8 @@ void FinishLine(uint32_t frame, uint32_t kart, uint32_t player) {
     const uint32_t pointers = Memory::IsObjectRam(kart) ? Object(kart) : 0;
     const uint32_t state = pointers ? Object(pointers + 4) : 0, movement = pointers ? Object(pointers + 0x28) : 0;
     const uint32_t controller = pointers ? Object(pointers + 0x38) : 0, ai = controller ? Object(controller + 0x10) : 0;
-    const uint32_t holder = Object(player + 0x48), inputs = ai ? Object(ai + 0x140) : 0;
+    const uint32_t held = Memory::Read32(player + 0x48), holder = Memory::Contains(held, 0x40) ? held : 0;  // racer 12+: not in the game's memory
+    const uint32_t inputs = ai ? Object(ai + 0x140) : 0;
     const uint32_t pad = holder ? Object(holder + 4) : 0;
     if (!state || !movement || !ai || !holder || !inputs) return;
     char line[512];

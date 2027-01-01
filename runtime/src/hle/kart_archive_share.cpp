@@ -364,6 +364,9 @@ void LogRacers() {
 // What is recorded keeps the light as that camera saw it (the lights are in its space; the shader turns only the karts to the camera of
 // now). In those two parts of a race the camera jumps and turns, so there a model is recorded again when the camera has turned by more
 // than kRenewTurn since, at once when it jumps, and every 16 pictures in any case. The countdown and the race stay as they were.
+// Measured 01.01.2027, 288 kinds, no 60 limit: after the finish 40 -> 60 pictures a second with 1,024 racers, 56 -> 80 with 250; the flight 39 -> 50
+// and 51 -> 61. Seen side by side: no difference while the camera turns. All karts of a kind have the light of the one that was recorded, so
+// out of a shadow they get brighter up to 16 pictures late (in the race up to 64).
 // Not in the award ceremony (game mode 11), which has other models. MKW100_TEST_KEEP_MODELS=0: as until 1.2.1.
 constexpr uint32_t kRenewRacing = 64, kRenewOutside = 16;
 constexpr float kRenewTurn = 8.0f;       // degrees at most, for some kinds half: not all of them in the same picture

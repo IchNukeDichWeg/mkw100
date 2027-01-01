@@ -234,6 +234,7 @@ struct NetplayRoom {
     uint32_t members = 0, capacity = 0;
     std::string summary;      // the room as last logged
     std::vector<NetplayRoomEntry> list, building;
+    std::vector<NetplayRoomEntry> next;  // came while this game's race or its results were still on: for the race after it
     std::vector<uint8_t> join, start;
     std::string error;        // why the room ends (a refusal, the host gone)
     NetplayClock::time_point begin{}, lastSend{}, lastPing{}, lastHeard{}, lastNote{};
@@ -268,7 +269,11 @@ bool g_wfcVoteDone = false;  // the vote's page asked for the stock race: its ro
 bool g_heldSceneChange = false;  // that SetNextSection was skipped: skip its RequestSceneChange too
 // After a race of the room, as online: its results pages stay this long, then the game goes back to
 // the room by itself, so nobody on them holds up the next race.
-constexpr auto kNetplayResultsTime = std::chrono::seconds(30);  // 15 s was too short (ww-play-g)
+// 15 s was too short (ww-play-g). Test: MKW100_NETPLAY_TEST_RESULTS=<seconds>.
+const auto kNetplayResultsTime = [] {
+    const char* text = std::getenv("MKW100_NETPLAY_TEST_RESULTS");
+    return std::chrono::seconds(text != nullptr && std::atoi(text) > 0 ? std::atoi(text) : 30);
+}();
 NetplayClock::time_point g_resultsSince{};  // the race ended (Raceinfo stage 4) at
 std::string g_savedLocalVs;  // a joiner's own [local_vs] race settings while the host's apply
 bool g_localVsSaved = false;
@@ -487,6 +492,8 @@ void NetplayDropNote(uint32_t slot) {
     }
 }
 
+void NetplayRoomTake(const NetplayHeader& reply, const uint8_t* body, size_t bodySize);
+
 void NetplayReceiveAll() {
     std::array<uint8_t, 2048> buffer{};
     sockaddr_in from{};
@@ -515,6 +522,9 @@ void NetplayReceiveAll() {
                 g_room.error = std::string(reinterpret_cast<const char*>(body), bodySize);
                 RT_LOGF("netplay", "the host: %s\n", g_room.error.c_str());
             }
+            break;
+        case NetplayKind::Room:  // open again while this game still shows its results. The next race may start before they are over
+            if (g_room.open && g_menuRace && header.race != g_netplayRace) NetplayRoomTake(header, body, bodySize);
             break;
         case NetplayKind::Input:  // direct play: one peer's states
             if (header.count == 0 || header.count > kNetplaySendWindow || bodySize != header.count * kNetplayStateBytes ||
@@ -1480,20 +1490,10 @@ void NetplayRoomSend(NetplayClock::time_point now) {
     }
 }
 
-void NetplayRoomTake(const NetplayHeader& reply, const uint8_t* body, size_t bodySize) {
-    g_room.roomRace = reply.race;
-    g_room.capacity = reply.slot;
-    if (reply.ack == 0) g_room.building.clear();
-    if (reply.ack != g_room.building.size()) return;  // a piece got lost: the next round brings it all
-    for (uint32_t i = 0; i < reply.count && (i + 1) * sizeof(NetplayWire::RoomEntry) <= bodySize; ++i) {
-        NetplayWire::RoomEntry entry{};
-        std::memcpy(&entry, body + i * sizeof(entry), sizeof(entry));
-        entry.name[sizeof(entry.name) - 1] = 0;
-        g_room.building.push_back({entry.slot, entry.name, entry.character, entry.vehicle, entry.flags});
-    }
-    if (g_room.building.size() < reply.newest) return;
-    g_room.list = g_room.building;
-    g_room.members = reply.newest;
+// `list` is the room from now on, and the one of the next race: the slots close up at each start, in this order.
+void NetplayRoomSet(std::vector<NetplayRoomEntry> list) {
+    g_room.list = std::move(list);
+    g_room.members = uint32_t(g_room.list.size());
     std::string summary, names;
     for (size_t i = 0; i < g_room.list.size(); ++i) {
         const NetplayRoomEntry& entry = g_room.list[i];
@@ -1504,6 +1504,22 @@ void NetplayRoomTake(const NetplayHeader& reply, const uint8_t* body, size_t bod
         g_room.summary = summary;
         RT_LOGF("netplay", "room: %u in it (%s%s)\n", g_room.members, names.c_str(), g_room.members > 8 ? ", ..." : "");
     }
+}
+
+void NetplayRoomTake(const NetplayHeader& reply, const uint8_t* body, size_t bodySize) {
+    if (!g_menuRace) g_room.roomRace = reply.race;
+    g_room.capacity = reply.slot;
+    if (reply.ack == 0) g_room.building.clear();
+    if (reply.ack != g_room.building.size()) return;  // a piece got lost: the next round brings it all
+    for (uint32_t i = 0; i < reply.count && (i + 1) * sizeof(NetplayWire::RoomEntry) <= bodySize; ++i) {
+        NetplayWire::RoomEntry entry{};
+        std::memcpy(&entry, body + i * sizeof(entry), sizeof(entry));
+        entry.name[sizeof(entry.name) - 1] = 0;
+        g_room.building.push_back({entry.slot, entry.name, entry.character, entry.vehicle, entry.flags});
+    }
+    if (g_room.building.size() < reply.newest) return;
+    if (g_menuRace) g_room.next = g_room.building;  // the results still on the screen keep their names
+    else NetplayRoomSet(g_room.building);
 }
 
 void NetplayRoomStart(const NetplayHeader& reply, const uint8_t* body, size_t bodySize) {
@@ -1714,6 +1730,7 @@ void NetplayMenuBeginRace(CpuContext* ctx) {
     g_room.playedRace = g_netplayRace;
     g_netplayRequested = true;
     g_menuRace = true;
+    g_room.next.clear();
     g_menuRaceSeen = false;
     g_wfcVoteDone = false;
     g_heldSceneChange = false;
@@ -1742,6 +1759,7 @@ void NetplayMenuRaceOver() {
     BootRace::EndMenuRace();
     if (g_netplayHosting) g_room.sendReopen = true;
     g_room.building.clear();
+    if (!g_room.next.empty()) NetplayRoomSet(std::exchange(g_room.next, {}));
     // Room datagrams were not read during the race: the host's silence clock starts again here.
     g_room.lastHeard = NetplayClock::now();
     // Test (MKW100_NETPLAY_WFC_TEST_LEAVE_AFTER=N or N:SLOT): a joiner (only the one racing at SLOT)

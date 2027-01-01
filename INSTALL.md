@@ -75,7 +75,7 @@ Press **Play** in the window. Next time, double-click **MKW100.cmd** again.
 
 ## Updating later
 
-**You have 1.2.1 or older?** Then there is no **MKW100.cmd** in your folder yet. Double-click **Update-MKW100.cmd** once; after that it is there.
+**You have 1.2.0 or 1.2.1?** Then there is no **MKW100.cmd** in your folder yet. Double-click **Update-MKW100.cmd** once; after that it is there. 1.1.0 or older: see [Updating by hand](#updating-by-hand).
 
 Close the game. The window says when there is a newer version: press **Update**. To go back to the version you had, open the page **Versions** and press **Back to** with its number.
 

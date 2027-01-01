@@ -72,7 +72,7 @@ git clone --recurse-submodules https://github.com/vinichenzo279-wq/mkw100
 
 ### The easy way: MKW100.cmd
 
-Double-click **MKW100.cmd** in that folder (Windows; for a Mac see [INSTALL.md](INSTALL.md#installing-on-a-mac)). You have 1.2.1 or older, and there is no MKW100.cmd? Double-click **Update-MKW100.cmd** once, then it is there. A window opens that installs, plays and updates MKW100:
+Double-click **MKW100.cmd** in that folder (Windows; for a Mac see [INSTALL.md](INSTALL.md#installing-on-a-mac)). You have 1.2.0 or 1.2.1, and there is no MKW100.cmd? Double-click **Update-MKW100.cmd** once, then it is there. With 1.1.0 or older see [Updating by hand](INSTALL.md#updating-by-hand). A window opens that installs, plays and updates MKW100:
 
 - It finds your WiiCompiled folder or asks for it, and installs what is missing (.NET, and Python for some versions) when you press the button.
 - You click what you want to play: the normal game, Retro Rewind, Item Fever and the others. All of them fit into this one folder. Press **Install**, then **Play**.

@@ -1695,6 +1695,7 @@ void KeepPageOpen(uint32_t pg, Clock::time_point now) {
     if (count <= kRows || Netplay::MenuRace() || expired) return;
     if (Seconds(keptSince, now) >= kPageSeconds) {
         expired = true;
+        if (standingsPage) rollDone = teamsSeen = true;  // the last page: a recording ends with it
         RT_LOGF("local-vs", "results page of %u rows ends: %.0f s without a scroll\n", count, kPageSeconds);
         return;
     }
@@ -1884,7 +1885,10 @@ extern "C" void LocalVs_LeaderboardScroll_8085c0c4(CpuContext* ctx) {
     static const bool testHold = std::getenv("MKW100_TEST_RESULTS_HOLD") != nullptr;
     const float stickY = testHold && offset + kRows < count ? -1.0f : Memory::ReadFloat32(holder + 0x64);
     const auto pressed = [&](uint32_t bit) { return (now & bit) != 0 && (before & bit) == 0; };
-    if (pressed(0x1)) LocalVsFinishCounting(pg, true);  // A: skip the count-up
+    if (pressed(0x1)) {  // A: skip the count-up; the page closes
+        LocalVsFinishCounting(pg, true);
+        if (standingsPage) rollDone = teamsSeen = true;
+    }
     int step = 0;
     // Pulsar packs (Retro Rewind, Item Fever) switch the rows between names and times with L, R or any
     // D-pad press. Here the D-pad scrolls and L/R still switch; a Wii Remote has no L/R, so its

@@ -128,8 +128,9 @@ constexpr uint32_t kMapCharacters = 24;
 
 // Racers whose markers show the same picture have the same number: the character's, or with a custom character for everyone
 // (base_skins.cpp) its own. MapHeadCount() and up: a picture nobody shares.
-// Teams with chosen skins (rivals.h) have a rim in their colour (team_ui.cpp), so there the same head in another team is another one.
-bool MapTeams() { return BaseSkins::SkinsChosen() && Teams::Active(); }
+// With teams the markers of the player's side, or with chosen skins (rivals.h) of every side, have a rim in their colour and another depth
+// (team_ui.cpp), so there the same head in another team is another one.
+bool MapTeams() { return Teams::Active(); }
 uint32_t MapHeadCount() { return (kMapCharacters + BaseSkins::HeadGroups()) * (MapTeams() ? Teams::kMaxTeams : 1u); }
 uint32_t MapHeadOf(uint32_t racedata, uint32_t racer, bool teams) {
     uint32_t team = 0;

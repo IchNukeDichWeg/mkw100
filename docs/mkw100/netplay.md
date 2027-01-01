@@ -67,6 +67,13 @@ the transport, room setup and test harness built here.
     frames in every game now. `MKW100_TEST_BLOOPER=1` logs it, `MKW100_TEST_BLOOPER_CLOCK=0` is the
     game's own. Offline it is still the game's own: with the player not inked, some racers from
     number 12 on are left out.
+  - Pictures of a racer from slot 12 on (01.01.2027): the POW Block's warning is made for racers 0 to 11
+    only, so `pow_manager.cpp` lends racer 0's place to the own racer for that call; the Blooper on
+    the own screen leaves by the own racer's star, not the stand-in's (`blooper_places.cpp`); the
+    camera's racer number is read unsigned, so slots 128 to 254 have one.
+  - Names in the results (01.01.2027, `netplay.cpp`): a joiner's own row had its character's name in
+    rooms of every size. It takes the name the room knows. With the real local type the row stayed
+    empty: the page has the licence Mii at racer 0's place only.
   - Input from slot 12 on (01.01.2027, `NetplayHolderOf`): these racers' input holders lie in the
     overflow windows, outside the game's memory. A check refused them from the start of rooms past
     4 people (30.11.2026), so the people there got no input and their karts stopped after the start.

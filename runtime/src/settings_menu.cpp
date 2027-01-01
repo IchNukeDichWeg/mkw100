@@ -117,7 +117,11 @@ bool MenuWaiting(const MenuEntry& e) {
     if (e.value->waiting) return e.value->waiting();
     return e.row->restart && e.value->get && e.value->get() != e.atFirst;
 }
+// Race to Chaos in an online race: everybody races with the host's settings, and a change here would be a change in one game only.
+std::function<bool()> g_menuRacesLocked;
+bool MenuLocked(Group group) { return group <= Group::Chaos && g_menuRacesLocked && g_menuRacesLocked(); }
 bool MenuLive(const MenuEntry& e) {
+    if (MenuLocked(e.row->group)) return false;
     if (e.value->live && !e.value->live()) return false;
     if (e.row->under == nullptr) return true;
     std::string_view keys = e.row->under;
@@ -135,6 +139,7 @@ int MenuCount(Group group, bool advancedOnly = false) {
     }));
 }
 void MenuReset(Group group) {
+    if (MenuLocked(group)) return;
     for (MenuEntry& e : g_menuEntries) {
         if (e.row->group != group || !MenuShown(e) || !MenuChanged(e)) continue;
         if (e.value->reset) e.value->reset();
@@ -344,10 +349,11 @@ void MenuDrawPage() {
     ImGui::SameLine();
     ImGui::SetCursorPos(ImVec2(ImGui::GetCursorPosX() + std::max(0.0f, ImGui::GetContentRegionAvail().x - wide),
                                ImGui::GetCursorPosY() + std::max(0.0f, (high - ImGui::GetFrameHeight()) * 0.5f)));
-    ImGui::BeginDisabled(changed == 0);
+    ImGui::BeginDisabled(changed == 0 || MenuLocked(g_menuGroup));
     if (ImGui::Button(reset.c_str())) ImGui::OpenPopup("reset");
     ImGui::EndDisabled();
     MenuAskReset(changed);
+    if (MenuLocked(g_menuGroup)) Warning("You are in an online race: everybody has the host's settings until it ends.");
 
     ImGui::PushID(name);
     std::string_view section;
@@ -461,6 +467,7 @@ void MenuDrawHelp() {
     }
     const Row& row = *g_menuPointed->row;
     const Value& value = *g_menuPointed->value;
+    if (MenuLocked(row.group)) Warning("It can't be changed during an online race.");
     if (row.restart && MenuWaiting(*g_menuPointed)) Warning("Restart the game to use this change.");
     if (row.fps != nullptr) ImGui::TextColored(kMenuFps, "FPS: %s", row.fps);
     if (row.help[0] != '\0') ImGui::TextUnformatted(row.help);
@@ -545,6 +552,7 @@ constexpr int kMenuColours = 32, kMenuVars = 9;
 } // namespace
 
 void Bind(const std::string& key, Value value) { g_menuValues[key] = std::move(value); }
+void LockRaces(std::function<bool()> locked) { g_menuRacesLocked = std::move(locked); }
 
 void Show(Group group, const char* unfold) {
     MenuSetGroup(group);

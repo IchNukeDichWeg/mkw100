@@ -19,6 +19,7 @@
 #include "hle/my_stuff.h"
 #include "hle/race_display.h"
 #include "hle/rivals.h"
+#include "hle/scripted_random.h"
 #include "hle/tv_camera.h"
 #include "hle/mod_build.h"
 #include "hle/netplay.h"
@@ -490,6 +491,10 @@ int Laps() { return local_vs_detail::bootLaps.load() ? local_vs_detail::bootLaps
 void SetBootLaps(int n) { local_vs_detail::bootLaps = std::clamp(n, 1, 99); }
 int BootLaps() { return local_vs_detail::bootLaps.load(); }
 int BootCpuTier() { return local_vs_detail::bootTier.load(); }
+uint32_t OnlineCpuMode() {
+    const int difficulty = local_vs_detail::cpuDifficulty.load();
+    return difficulty > 0 ? uint32_t(std::min(difficulty - 1, 2)) : 2;
+}
 void ResetBootOptions() {
     local_vs_detail::bootLaps = 0;
     local_vs_detail::bootTier = 0;
@@ -1024,7 +1029,12 @@ void TestItems(CpuContext* ctx, uint32_t info) {
 void PrepareRace(uint32_t rd) {
     using namespace local_vs_detail;
     const uint32_t lastFirstRaceStart = std::exchange(firstRaceStart, 0u);
-    if (BootRace::Requested()) return; // keep the deterministic direct-boot instrument separate
+    if (BootRace::Requested()) {  // keep the deterministic direct-boot instrument separate
+        // The host's "CPU difficulty" for everyone (boot_race.cpp writes the game's own part of it); not what an offline race left here.
+        cpuTier = Netplay::Active() ? std::max(cpuDifficulty.load() - 3, 0) : 0;
+        if (Netplay::Active()) ScriptedRandom::Restart();
+        return;
+    }
     const uint32_t menu = rd + 0xC10;
     RT_LOGF("local-vs", "prepare: mode=%u type=%u flags=0x%X p0=%u p1=%u raceNumber=%u\n",
         Memory::Read32(menu+0xB50),Memory::Read32(menu+0xB54),Memory::Read32(menu+0xB70),

@@ -277,7 +277,7 @@ void SetUpMenuScenario(uint32_t course) {
     Memory::Write32(settings + 0x08, g_battle ? kGameModeBattle : g_gp ? kGameModeGp : kGameModeVs);
     Memory::Write32(settings + 0x0C, 0);
     Memory::Write32(settings + 0x10, g_battleType);
-    Memory::Write32(settings + 0x14, kCpuHard);
+    Memory::Write32(settings + 0x14, Netplay::Active() ? LocalVs::OnlineCpuMode() : kCpuHard);
     Memory::Write32(settings + 0x18, kItemsBalanced);
     Memory::Write8(settings + 0x24, 0);
     Memory::Write8(settings + 0x25, 3);

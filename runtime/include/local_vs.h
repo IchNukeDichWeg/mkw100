@@ -148,6 +148,7 @@ void HideListDpad(uint32_t holder);  // a pad was updated: its D-pad moves the r
 // none (netplay applies the host's instead).
 int BootLaps();
 int BootCpuTier();
+uint32_t OnlineCpuMode();  // an online race's computer drivers, as the game stores it (0 Easy, 1 Normal, 2 Hard): the host's "CPU difficulty"
 void ResetBootOptions();
 // Expanded (13+) offline VS balancing, F10 and Config.toml [local_vs] scoring / item_distribution.
 enum class Scoring : uint32_t { Steps, ClassicSpread, ClassicTop12, Linear };

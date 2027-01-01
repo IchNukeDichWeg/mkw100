@@ -107,8 +107,10 @@ struct JoinBody {
     uint8_t character;      // the player's racer (game ids), kNoChoice for the host's roster
     uint8_t vehicle;
     uint16_t reserved;
-    uint32_t vr;  // the player's VR (1..1,000,000, netplay_vr.h), 0: none (5000 is used)
+    uint32_t vr;  // the player's VR (1..1,000,000, netplay_vr.h), 0: none (5000 is used); | kVrAutomatic
 };
+// In the VR of Join and Start: this player drifts automatically. The relay passes the number on as it is.
+constexpr uint32_t kVrAutomatic = 0x80000000u;
 static_assert(sizeof(JoinBody) == 40);
 struct WelcomeBody {
     uint16_t capacity;  // the most humans the host takes (0: up to 255)

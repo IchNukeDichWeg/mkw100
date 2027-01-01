@@ -63,6 +63,8 @@ struct Value {
     std::function<void()> leave{};             // the page is left or the menu closed: keep what was typed. Makes no ImGui calls
 };
 void Bind(const std::string& key, Value value);
+// While `locked` says so, the settings of the groups Race to Chaos can be read but not changed: an online race has the host's.
+void LockRaces(std::function<bool()> locked);
 
 struct Wishes { bool hide = false, quit = false; };
 Wishes Draw(const std::string& version, const std::string& build);

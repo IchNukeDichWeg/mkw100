@@ -12,6 +12,7 @@
 #include "boot_race.h"
 #include "guest_function_imports.h"
 #include "hle/mod_build.h"
+#include "hle/scripted_random.h"
 #include "memory.h"
 #include "save_state.h"
 
@@ -19,12 +20,18 @@
 
 namespace {
 
+// Fixed start, advanced per seeded Random. (No digit separators in this file: the native-source scanner
+// of the translator reads a single quote as a character literal and would miss the registrations.)
+constexpr uint64_t kScriptedStart = 0x6D6B773130303031ull;
+uint64_t& ScriptedState() {
+    static uint64_t state = kScriptedStart;
+    MKW_SAVE_STATE_OWN(state);
+    return state;
+}
+
 // The value the game stores is (tick rotated left 16) & 0x0FFFFFFF, at +0xC and again at +0x14.
 void ReseedScripted(uint32_t random) {
-    // Fixed start, advanced per seeded Random. (No digit separators in this file: the translator's
-    // native-source scanner reads a ' as a character literal and would miss the registrations.)
-    static uint64_t state = 0x6D6B773130303031ull;
-    MKW_SAVE_STATE_OWN(state);
+    uint64_t& state = ScriptedState();
     state += 0x9E3779B97F4A7C15ull;                  // splitmix64
     uint64_t z = state;
     z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
@@ -42,6 +49,8 @@ bool Reseeding() {
 }
 
 } // namespace
+
+void ScriptedRandom::Restart() { ScriptedState() = kScriptedStart; }
 
 // Random::Random()
 extern "C" void Random_ct_80555464(CpuContext* ctx) {

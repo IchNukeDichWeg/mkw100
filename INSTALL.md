@@ -70,7 +70,7 @@ Press **Play** in the window. Next time, double-click **MKW100.cmd** again.
 - On the first launch, create a new licence in the game's menus.
 - Set the number of racers in **F10**, Race, or in the **Racers** row of the VS rules page.
 - Press **F10** in the game for MKW100's settings (racers, teams, items, elimination, chaos, picture, sound, controls and more). They are saved in `play\UserData\Config.toml`.
-- Online play is turned off.
+- Online play is still being tested: in the main menu press **F10**, Online, to open a room or join a friend's. Everybody needs the same version. [How it works](docs/mkw100/netplay-tester.md), also between Windows and a Mac.
 - Big races are heavy. Start with about 100 racers and go up while "Game speed" at the bottom right stays near 100%.
 
 ## Updating later

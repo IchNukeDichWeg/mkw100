@@ -38,7 +38,8 @@ namespace Mkw100.Window
             Body.Children.Add(Ui.Text("P", "*F10* in the game opens the menu for racers, items and everything else.\n"
                 + "Start with about 100 racers. More need a faster PC.\n"
                 + "The first start after an installation takes one to three minutes.\n"
-                + "In the game, first create a licence. Your saves from Dolphin are not changed."));
+                + "In the game, first create a licence. Your saves from Dolphin are not changed.\n"
+                + "Online with friends (still being tested): press *F10* in the main menu, then Online. Everybody needs the same version."));
             Main = copy;
         }
 

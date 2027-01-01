@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -81,6 +82,7 @@ struct PanelPlayer {
     std::string name;
     uint32_t character = 0xFF;  // game ids; 0xFF: the host's roster
     uint32_t vehicle = 0xFF;
+    std::optional<bool> automatic{};  // the drift type; none: the last one chosen in the game's menus
 };
 struct PanelRace {
     uint32_t course = 0x08;
@@ -115,6 +117,7 @@ struct PanelState {
     uint32_t capacity = 0;
     std::string address;    // the host's address (joined), or the port (hosting)
     std::string error;      // why the last action or room failed
+    bool menuAutomatic = false;  // the drift type chosen last in the game's own menus
     std::vector<PanelMember> members;
 };
 void PanelHost(uint16_t port, bool thisPcOnly, uint32_t delay, const PanelPlayer& player);

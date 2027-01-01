@@ -23,10 +23,17 @@
 #include "settings_menu.h"
 
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <cctype>
 #include <cstdlib>
+#include <fstream>
+#include <map>
 #include <string>
+#include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace MyStuff {
 namespace {
@@ -74,6 +81,61 @@ std::optional<std::filesystem::path> MyStuff::ActiveFolder() {
     if (folder.empty() || !fs::is_directory(folder, ec)) return std::nullopt;
     g_applied = true;
     return folder;
+}
+
+namespace MyStuff {
+namespace {
+
+std::string Lower(std::string text) {
+    std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+    return text;
+}
+
+// By its name, as the folder is used (dvd.cpp): archives of the menus and of the picture over the race change no race.
+bool ChangesRaces(const fs::path& file) {
+    const std::string extension = Lower(RuntimeConfigFile::PathToUtf8(file.extension()));
+    if (extension != ".szs" && extension != ".arc" && extension != ".bin" && extension != ".rel") return false;
+    static constexpr std::array<std::string_view, 12> kPictures = {"race",  "title", "menusingle", "menumulti", "menuother", "channel",
+                                                                   "event", "globe", "present",    "award",     "font",      "competition"};
+    std::string name = Lower(RuntimeConfigFile::PathToUtf8(file.stem()));
+    name = name.substr(0, name.find('_'));  // without the language
+    return std::find(kPictures.begin(), kPictures.end(), name) == kPictures.end();
+}
+
+uint64_t Mix(uint64_t hash, const char* data, size_t size) {  // FNV-1a
+    for (size_t i = 0; i < size; ++i) hash = (hash ^ uint8_t(data[i])) * 0x100000001B3ull;
+    return hash;
+}
+
+} // namespace
+} // namespace MyStuff
+
+uint64_t MyStuff::RaceFilesHash() {
+    const std::optional<fs::path> folder = ActiveFolder();
+    if (!folder) return 0;
+    std::map<std::string, fs::path> files;  // in the same order everywhere, which folders are not listed in
+    std::error_code ec;
+    for (fs::recursive_directory_iterator at(*folder, fs::directory_options::skip_permission_denied, ec), end; !ec && at != end; at.increment(ec)) {
+        std::error_code unreadable;
+        if (at->is_regular_file(unreadable) && ChangesRaces(at->path())) {
+            std::string name = Lower(RuntimeConfigFile::PathToUtf8(at->path().lexically_relative(*folder)));
+            std::replace(name.begin(), name.end(), '\\', '/');
+            files[name] = at->path();
+        }
+    }
+    if (files.empty()) return 0;
+    uint64_t hash = 0xCBF29CE484222325ull;
+    std::vector<char> chunk(1 << 20);
+    for (const auto& [name, path] : files) {
+        hash = Mix(hash, name.c_str(), name.size() + 1);
+        std::ifstream file(path, std::ios::binary);
+        while (file) {
+            file.read(chunk.data(), std::streamsize(chunk.size()));
+            hash = Mix(hash, chunk.data(), size_t(file.gcount()));
+        }
+    }
+    RT_LOGF("my-stuff", "%zu files there change races: online, everybody needs the same ones (%016llx)\n", files.size(), (unsigned long long)hash);
+    return hash != 0 ? hash : 1;
 }
 
 void MyStuff::SetReplacedCount(unsigned replaced, unsigned unmatched) {

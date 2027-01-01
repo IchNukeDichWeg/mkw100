@@ -39,7 +39,9 @@
 #include "hle/custom_messages.h"
 #include "hle/gecko_codes.h"
 #include "hle/mii_racers.h"
+#include "hle/my_stuff.h"
 #include "guest_abi/player_slots.h"
+#include "guest_abi/rr_versions.h"
 #include "guest_function_imports.h"
 #include "local_vs.h"
 #include "memory.h"
@@ -50,6 +52,7 @@
 #include "guest_abi/wide_bytes.h"
 
 #include <SDL3/SDL_events.h>
+#include <SDL3/SDL_video.h>
 
 #include <algorithm>
 #include <array>
@@ -109,6 +112,9 @@ constexpr int kNetplayRelayResendMs = 30;
 constexpr int kNetplayFirstFrameTimeoutMs = 120000;
 // A client can stall for seconds (shader compiles, a busy PC); in lockstep that is only a pause.
 constexpr int kNetplayTimeoutMs = 60000;
+// Through a host: its relay sends something every second (Echo), so after this long without a word its game is gone.
+// Longer than the relay's own patience with a player (kDropStall, 5 s): one whose connection comes back in between stays in step.
+constexpr auto kNetplaySilence = std::chrono::seconds(15);
 // Joining a host: how long to keep asking (the host may still be starting its game), and to wait in
 // the room for the start.
 constexpr int kNetplayJoinTimeoutMs = 120000;
@@ -151,6 +157,8 @@ std::optional<std::pair<uint32_t, uint32_t>> g_netplayRacer;  // --netplay-racer
 uint32_t g_netplayComplete = UINT32_MAX;  // every human's state is known up to this race frame
 std::array<bool, kNetplaySlots> g_netplayHuman{};    // slot is a human (own or a peer's)
 std::array<uint32_t, kNetplaySlots> g_netplayVr{};   // each human's VR for this race (the host's Start)
+std::array<bool, kNetplaySlots> g_netplayAutomatic{};  // ... and whether they drift automatically
+bool g_netplayOwnAutomatic = false;                  // this game's human does (sent with the Join)
 // A dropped human's first race frame with no input (UINT32_MAX: racing). Through a host the relay
 // drops a human whose input stopped while others waited (Kind::Drop), from the same frame on every
 // game; the local timeout (NetplayResolve) is the last resort, mostly for direct play.
@@ -273,6 +281,7 @@ struct NetplayAuto {
     enum class Mode { Off, Host, Join };
     Mode mode = Mode::Off;
     uint16_t port = Netplay::kPanelDefaultPort;
+    bool thisPcOnly = true;
     std::string address;  // join: HOST[:PORT]
     uint32_t start = 2;   // host: members in the room before each race
     uint32_t races = 0;   // races before leaving; 0: until the room closes
@@ -458,6 +467,16 @@ void NetplayStoreRun(uint32_t slot, uint32_t newest, uint32_t count, const uint8
     }
 }
 
+// The name of the human in `slot`: the room's list is in slot order, and the slots close up at the start.
+std::string NetplayNameOf(uint32_t slot) {
+    return slot < g_room.list.size() && !g_room.list[slot].name.empty() ? g_room.list[slot].name : "Player " + std::to_string(slot + 1);
+}
+
+std::chrono::steady_clock::time_point g_netplayHeard{};  // the last datagram from the host's relay
+bool g_netplayEchoHeard = false;    // this race: the relay measures round trips, so it is never silent for long
+bool g_netplayDesyncTold = false;   // this race
+bool g_netplayWaitNoted = false;    // this race: "Waiting until everybody has loaded the race"
+
 void NetplayReceiveAll() {
     std::array<uint8_t, 2048> buffer{};
     sockaddr_in from{};
@@ -467,6 +486,7 @@ void NetplayReceiveAll() {
         if (!NetplayWire::ParseHeader(buffer.data(), size_t(received), header)) continue;
         const uint8_t* body = buffer.data() + sizeof(header);
         const size_t bodySize = size_t(received) - sizeof(header);
+        g_netplayHeard = std::chrono::steady_clock::now();
         // Through a host: race traffic of another race (a late datagram of the last one) is dropped.
         if (g_netplayRelay && header.race != g_netplayRace &&
             (header.kind == NetplayKind::Bundle || header.kind == NetplayKind::ReadySet || header.kind == NetplayKind::Desync ||
@@ -475,6 +495,7 @@ void NetplayReceiveAll() {
         }
         switch (header.kind) {
         case NetplayKind::Echo: {  // through a host: straight back, for its round trip (auto input delay)
+            g_netplayEchoHeard = true;
             const NetplayHeader echo = NetplayMakeHeader(NetplayKind::Echo, 0, header.newest);
             NetplaySendTo(&echo, int(sizeof(echo)));
             break;
@@ -517,13 +538,14 @@ void NetplayReceiveAll() {
                 }
             }
             break;
-        case NetplayKind::Desync:
-            if (bodySize >= sizeof(NetplayWire::DesyncBody)) {
+        case NetplayKind::Desync:  // sent a few times, for a lost datagram
+            if (bodySize >= sizeof(NetplayWire::DesyncBody) && !std::exchange(g_netplayDesyncTold, true)) {
                 NetplayWire::DesyncBody desync{};
                 std::memcpy(&desync, body, sizeof(desync));
                 RT_LOGF("netplay", "DESYNC at race frame %u: slot %u's race (%016llx) differs from slot %u's (%016llx)\n", desync.frame,
                         unsigned(desync.slot), (unsigned long long)desync.hash, unsigned(desync.reference),
                         (unsigned long long)desync.referenceHash);
+                LocalVs::Note("This race is no longer the same on every computer.\nThe places can differ. Please keep everybody's log of it.");
             }
             break;
         case NetplayKind::Drop:  // through a host: a human whose input stopped while the others waited
@@ -535,9 +557,11 @@ void NetplayReceiveAll() {
                 if (slot == g_netplaySlot) {
                     RT_LOGF("netplay", "the host dropped this game from race frame %u (its input stopped, or it held the race back); "
                             "its racer gets no input from there, as on every other game\n", from);
+                    LocalVs::Note("The host took you out of this race: nothing came from your game\nfor some seconds, or it was too slow. You can drive in the next race.");
                 } else {
                     RT_LOGF("netplay", "the host dropped slot %u from race frame %u (its input stopped); its racer gets no input from there\n",
                             slot, from);
+                    LocalVs::Note(NetplayNameOf(slot) + "'s game does not answer any more.\nThe race goes on without them.");
                 }
                 if (late) {
                     RT_LOGF("netplay", "  (this game was already at race frame %u: its race may differ from the others' now)\n",
@@ -565,6 +589,38 @@ void NetplayWaitReadable(int timeoutMs) {
         SDL_PumpEvents();
     }
 }
+
+// While the game thread waits for another game the picture stands still: the window's title says for whom, from two seconds on.
+class NetplayWaitTitle {
+public:
+    explicit NetplayWaitTitle(std::chrono::steady_clock::time_point since) : since_(since) {}
+    ~NetplayWaitTitle() {
+        if (window_ != nullptr) SDL_SetWindowTitle(window_, title_.c_str());
+    }
+    NetplayWaitTitle(const NetplayWaitTitle&) = delete;
+    NetplayWaitTitle& operator=(const NetplayWaitTitle&) = delete;
+    void Show(uint32_t slot) {
+        const long long seconds = (long long)std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - since_).count();
+        if (seconds < 2 || seconds == shown_) return;
+        shown_ = seconds;
+        if (window_ == nullptr) {
+            int count = 0;
+            SDL_Window** const windows = SDL_GetWindows(&count);
+            if (windows != nullptr && count > 0) window_ = windows[0];
+            SDL_free(windows);
+            if (window_ == nullptr) return;
+            const char* const title = SDL_GetWindowTitle(window_);
+            title_ = title != nullptr ? title : "";
+        }
+        SDL_SetWindowTitle(window_, ("Waiting for " + NetplayNameOf(slot) + " (" + std::to_string(seconds) + " s)").c_str());
+    }
+
+private:
+    std::chrono::steady_clock::time_point since_;
+    SDL_Window* window_ = nullptr;
+    std::string title_;
+    long long shown_ = -1;
+};
 
 // Through a host, from the Start to the start barrier: a thread pings the relay every second, since
 // loading the race (and compiling its shaders) can hold the game thread for half a minute (room test
@@ -625,6 +681,11 @@ void NetplaySendCheck(uint32_t frame) {
     NetplaySendTo(datagram.data(), int(datagram.size()));
 }
 
+// A joiner's game: the host's own ended in the race. A closed or crashed game says no goodbye, and its relay goes with it.
+bool NetplayHostGone() {
+    return g_netplayRelay && !g_netplayHosting && g_netplayEchoHeard && std::chrono::steady_clock::now() - g_netplayHeard > kNetplaySilence;
+}
+
 // Start barrier, at the first countdown frame: every client holds there until all humans are in
 // the race scene, so no countdown runs while a client is still loading or compiling shaders. Peers
 // already past it count as ready through their race datagrams.
@@ -638,6 +699,7 @@ void NetplayStartBarrier() {
     // fast as the round trip (about 4,800 datagrams/s on one PC, relay-c).
     const auto every = std::chrono::milliseconds(g_netplayRelay ? 50 : kNetplayResendMs);
     auto lastReady = start - every;
+    NetplayWaitTitle title(start);
     for (;;) {
         NetplayReceiveAll();
         // Announce before checking, so the last one to arrive still tells the waiting ones (and a
@@ -646,17 +708,24 @@ void NetplayStartBarrier() {
             NetplaySendTo(&ready, int(sizeof(ready)));
             lastReady = std::chrono::steady_clock::now();
         }
-        bool all = true;
-        for (uint32_t slot = 0; slot < g_netplayHumans; ++slot) {
-            if (g_netplayHuman[slot] && slot != g_netplaySlot && !g_netplayReady[slot]) all = false;
+        uint32_t loading = UINT32_MAX;
+        for (uint32_t slot = 0; slot < g_netplayHumans && loading == UINT32_MAX; ++slot) {
+            if (g_netplayHuman[slot] && slot != g_netplaySlot && !g_netplayReady[slot]) loading = slot;
         }
-        if (all) break;
+        if (loading == UINT32_MAX) break;
+        if (NetplayHostGone()) {
+            RT_LOGF("netplay", "no word from the host for %lld s; starting without waiting for the others\n",
+                    (long long)kNetplaySilence.count());
+            break;
+        }
+        title.Show(loading);
         if (std::chrono::steady_clock::now() - start > std::chrono::milliseconds(kNetplayFirstFrameTimeoutMs)) {
             RT_LOGF("netplay", "a human never reached the countdown; starting anyway\n");
             break;
         }
         NetplayWaitReadable(8);
     }
+    LocalVs::Note("");  // "Waiting for the others" (Netplay_InputManagerUpdate_805238f0)
     const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
     RT_LOGF("netplay", "every human is ready after %lld ms; countdown starts\n", (long long)waited.count());
 }
@@ -689,6 +758,7 @@ void NetplayResolve(uint32_t frame) {
     NetplayReceiveAll();
     bool waited = false;
     uint32_t lastMissing = UINT32_MAX;
+    NetplayWaitTitle title(start);
     for (uint32_t missing = NetplayMissing(frame); missing != UINT32_MAX; missing = NetplayMissing(frame)) {
         waited = true;
         lastMissing = missing;
@@ -698,9 +768,15 @@ void NetplayResolve(uint32_t frame) {
             RT_LOGF("netplay", "race frame %u: still waiting for slot %u (%lld s)\n", frame, missing,
                     (long long)std::chrono::duration_cast<std::chrono::seconds>(now - start).count());
         }
+        title.Show(missing);
         // Dropping a human desyncs the race for good, so it is the last resort: read once more
         // first, in case this thread itself was the one held up.
-        if (now - start > std::chrono::milliseconds(timeoutMs) && (NetplayReceiveAll(), NetplayMissing(frame) != UINT32_MAX)) {
+        const bool late = now - start > std::chrono::milliseconds(timeoutMs);
+        if (late || NetplayHostGone()) NetplayReceiveAll();
+        const bool hostGone = NetplayHostGone();
+        if ((late || hostGone) && NetplayMissing(frame) != UINT32_MAX) {
+            LocalVs::Note(hostGone ? std::string("The host's game does not answer any more.\nYou finish this race without the others.")
+                                   : NetplayNameOf(missing) + "'s game does not answer any more.\nThe race goes on without them.");
             for (uint32_t slot = 0; slot < g_netplayHumans; ++slot) {
                 if (g_netplayHuman[slot] && !NetplayDroppedAt(slot, frame) && !NetplayHas(slot, frame)) {
                     g_netplayDropFrom[slot] = frame;
@@ -999,8 +1075,10 @@ void NetplayParseValue(std::optional<T>& value, std::string_view text) {
     }
 }
 
+// From the file as it is now: F10 writes every change there and into the running game, while RuntimeConfigFile::Get() still
+// holds what the file said when the game started. A host that changed Laps in F10 sent the old number, and the races came apart.
 std::string NetplayLocalVsText() {
-    const auto& config = RuntimeConfigFile::Get();
+    const auto config = RuntimeConfigFile::LoadConfigFile();
     std::string text;
 #define NETPLAY_LOCAL_VS_FORMAT(key, field) \
     if (config.field) text += std::string("local_vs:") + key + "=" + NetplayFormatValue(config.field) + "\n";
@@ -1060,6 +1138,19 @@ uint64_t NetplayBuildHash() {
     }
     hash = (hash ^ total) * 0x100000001B3ull;
     return hash ? hash : 1;
+}
+
+// What else has to be the same: the pack, its version (the source is the same for every Retro Rewind), and the player's own
+// files that change races (My Stuff: another course, other karts).
+uint64_t NetplayPackHash() {
+    static const uint64_t pack = [] {
+        const std::string name(RuntimeProduct::Active().displayName);
+        uint64_t hash = NetplayWire::Fnv1a(name.data(), name.size());
+        const std::array<uint64_t, 2> more{uint64_t(RrVersions::Current()), MyStuff::RaceFilesHash()};
+        if (more[0] != 0 || more[1] != 0) hash = NetplayWire::Fnv1a(more.data(), sizeof(more), hash);
+        return hash;
+    }();
+    return pack;
 }
 
 // The host's Start: its race (boot-race arguments and [local_vs] settings) and every human's racer.
@@ -1130,12 +1221,14 @@ void NetplayApplyStart(const uint8_t* data, size_t size) {
         if (character != NetplayWire::kNoChoice && vehicle != NetplayWire::kNoChoice) BootRace::SetRacer(slot, character, vehicle);
     }
     for (uint32_t slot = 0; slot < body.humans; ++slot) g_netplayHuman[slot] = true;
-    // Each human's VR (Worldwide scores it): after the racers when the host's relay sent them.
+    // Each human's VR (Worldwide scores it) and drift type: after the racers when the host's relay sent them.
     // Protocol 6: u32 each (VR up to 1,000,000), little-endian.
     const bool vrs = sizeof(body) + textLength + body.humans * 6u <= size;
     for (uint32_t slot = 0; slot < body.humans; ++slot) {
         const uint8_t* vr = choices + body.humans * 2 + slot * 4;
-        g_netplayVr[slot] = vrs ? uint32_t(vr[0]) | (uint32_t(vr[1]) << 8) | (uint32_t(vr[2]) << 16) | (uint32_t(vr[3]) << 24) : 0;
+        const uint32_t sent = vrs ? uint32_t(vr[0]) | (uint32_t(vr[1]) << 8) | (uint32_t(vr[2]) << 16) | (uint32_t(vr[3]) << 24) : 0;
+        g_netplayVr[slot] = sent & ~NetplayWire::kVrAutomatic;
+        g_netplayAutomatic[slot] = (sent & NetplayWire::kVrAutomatic) != 0;
     }
     g_netplayHumans = body.humans;
     // Through a host, the Start's delay holds for every game, the host's too: the relay may have
@@ -1159,6 +1252,11 @@ void NetplayResetRace() {
     g_netplayComplete = UINT32_MAX;
     g_netplayHuman.fill(false);
     g_netplayDropFrom.fill(UINT32_MAX);
+    g_netplayAutomatic.fill(false);
+    g_netplayHeard = std::chrono::steady_clock::now();
+    g_netplayEchoHeard = false;
+    g_netplayDesyncTold = false;
+    g_netplayWaitNoted = false;
     g_netplayHumans = 0;
     g_netplayWaits = g_netplayWaitUs = g_netplayMaxWaitUs = g_netplayFrames = 0;
     g_netplaySlotWaitUs.clear();
@@ -1220,18 +1318,17 @@ uint32_t NetplayOwnVr() {
 // already), it changes this member's name and racer.
 std::vector<uint8_t> NetplayJoinDatagram(uint32_t wanted) {
     static const uint64_t build = NetplayBuildHash();
-    const std::string packName(RuntimeProduct::Active().displayName);
     std::optional<std::pair<uint32_t, uint32_t>> racer = g_netplayRacer;
     if (!racer && wanted != NetplayWire::kAnySlot) racer = BootRace::RacerFor(wanted);
     std::vector<uint8_t> join(sizeof(NetplayHeader) + sizeof(NetplayWire::JoinBody));
     const NetplayHeader header = NetplayWire::MakeHeader(NetplayKind::Join, wanted, 1, 0, NetplayWire::kNoFrame, g_netplayToken);
     NetplayWire::JoinBody body{};
     body.build = build;
-    body.pack = NetplayWire::Fnv1a(packName.data(), packName.size());
+    body.pack = NetplayPackHash();
     std::memcpy(body.name, g_netplayName.data(), std::min(g_netplayName.size(), sizeof(body.name) - 1));
     body.character = racer ? uint8_t(racer->first) : NetplayWire::kNoChoice;
     body.vehicle = racer ? uint8_t(racer->second) : NetplayWire::kNoChoice;
-    body.vr = NetplayOwnVr();
+    body.vr = NetplayOwnVr() | (g_netplayOwnAutomatic ? NetplayWire::kVrAutomatic : 0u);
     std::memcpy(join.data(), &header, sizeof(header));
     std::memcpy(join.data() + sizeof(header), &body, sizeof(body));
     return join;
@@ -1258,7 +1355,7 @@ void NetplayRoomOpen(bool menu) {
     if (g_netplayHosting && !g_netplayRelayElsewhere) {
         const std::string packName(RuntimeProduct::Active().displayName);
         NetplayRelay::Start({g_netplayHostBind, g_netplayHostPort, g_netplayHumansWanted, g_netplayDelay, NetplayBuildHash(),
-                             NetplayWire::Fnv1a(packName.data(), packName.size()), packName});
+                             NetplayPackHash(), packName});
         g_netplayJoinHost = g_netplayHostBind == "0.0.0.0" ? "127.0.0.1" : g_netplayHostBind;
         g_netplayJoinPort = g_netplayHostPort;
     }
@@ -1513,6 +1610,12 @@ void NetplayRoomClose(bool tell) {
     BootRace::ResetSetup();
     BootRace::EndMenuRace();
     if (g_localVsSaved) {
+        // What this player changed in F10 while in the room counts too.
+        try {
+            g_savedLocalVs = NetplayLocalVsText();
+        } catch (const std::exception& error) {
+            RT_LOGF("netplay", "the settings file can't be read (%s); the race settings from before the room come back\n", error.what());
+        }
         std::vector<std::pair<std::string, std::string>> values;
         size_t at = 0;
         while (at < g_savedLocalVs.size()) {
@@ -1529,7 +1632,15 @@ void NetplayRoomClose(bool tell) {
     }
 }
 
+// The drift type the player chose last in the game's own menus (SectionPad::IsDriftAuto 0x8061B440: player 1's controller, +0x51).
+bool NetplayMenuDriftAutomatic() {
+    const uint32_t manager = Memory::Read32(kNetplayInputManager);
+    const uint32_t controller = NetplayGuestRam(manager) ? Memory::Read32(manager + kNetplayRealHolders + 4) : 0;
+    return NetplayGuestRam(controller) && Memory::Read8(controller + 0x51) != 0;
+}
+
 void NetplaySetPlayer(const Netplay::PanelPlayer& player) {
+    g_netplayOwnAutomatic = player.automatic ? *player.automatic : NetplayMenuDriftAutomatic();
     g_netplayName = player.name.empty() ? std::string("Player") : player.name.substr(0, NetplayWire::kNameBytes - 1);
     if (player.character <= 0x2F && player.vehicle <= 0x23) g_netplayRacer = std::make_pair(player.character, player.vehicle);
     else g_netplayRacer.reset();
@@ -1661,6 +1772,7 @@ void NetplayPublishPanel() {
         state.address = state.hosting ? std::to_string(g_netplayHostPort) : g_netplayJoinHost + ":" + std::to_string(g_netplayJoinPort);
     }
     state.error = g_panelError;
+    state.menuAutomatic = NetplayMenuDriftAutomatic();
     for (const NetplayRoomEntry& entry : g_room.list) {
         state.members.push_back({entry.slot, entry.name, entry.character, entry.vehicle, (entry.flags & NetplayWire::kRoomTool) != 0,
                                  (entry.flags & NetplayWire::kRoomInRoom) != 0});
@@ -1868,8 +1980,8 @@ void NetplayAutoFrame() {
             player.vehicle = g_netplayRacer->second;
         }
         if (g_auto.mode == NetplayAuto::Mode::Host) {
-            RT_LOGF("netplay", "auto: hosting a room on 127.0.0.1:%u from the main menu\n", unsigned(g_auto.port));
-            Netplay::PanelHost(g_auto.port, true, g_auto.race.delay, player);
+            RT_LOGF("netplay", "auto: hosting a room on %s:%u from the main menu\n", g_auto.thisPcOnly ? "127.0.0.1" : "0.0.0.0", unsigned(g_auto.port));
+            Netplay::PanelHost(g_auto.port, g_auto.thisPcOnly, g_auto.race.delay, player);
         } else {
             RT_LOGF("netplay", "auto: joining the room at %s from the main menu\n", g_auto.address.c_str());
             Netplay::PanelJoin(g_auto.address, player);
@@ -2450,6 +2562,19 @@ void NetplayWatchPace(CpuContext* ctx, uint32_t frame) {
 }
 }  // namespace
 
+// Kart::Status's constructor (0x805943B4): bit 0x10 of its flags (+0x14) is automatic drift, read from the racer's controller
+// (0x805944CC). Slot 0 is every game's own player 1, so the host's kart drifted as each player had it set on their own computer, and
+// the races came apart. The Start says it for every human (Netplay::PanelPlayer's automatic).
+extern "C" void Netplay_KartStatus_805943b4(CpuContext* ctx) {
+    constexpr uint32_t kStatusFlags = 0x14, kAutomaticDrift = 0x10;
+    const uint32_t status = ctx->gpr[3], racer = Memory::Read8(ctx->gpr[4] + 0x10);
+    MKW_GUEST_NEXT(805943B4)(ctx);
+    if (!g_netplayRequested || racer >= g_netplayHumans || !g_netplayHuman[racer]) return;
+    const uint32_t flags = Memory::Read32(status + kStatusFlags);
+    Memory::Write32(status + kStatusFlags, g_netplayAutomatic[racer] ? flags | kAutomaticDrift : flags & ~kAutomaticDrift);
+}
+REGISTER_NATIVE_WRAPPER_AS(0x805943B4, Netplay_KartStatus_805943b4, "Netplay_KartStatus_805943b4");
+
 // Input::Manager::Update (0x805238F0): once per frame, after it read the controllers into the real
 // controller holders. (RealControllerHolder::Update itself is reached only through a vtable the
 // translated game does not route through the native table.)
@@ -2468,6 +2593,11 @@ extern "C" void Netplay_InputManagerUpdate_805238f0(CpuContext* ctx) {
     if (g_menuRace && raceinfo && Memory::Read32(raceinfo + kNetplayRaceinfoStage) >= 1) g_menuRaceSeen = true;
     if (raceinfo) NetplayPatchRaceEnd(raceinfo);
     if (g_netplayRelay && !g_netplayBarrierPassed) NetplayPing();
+    // The barrier stops the picture at the first countdown frame: this is written on the ones before it, and stays there.
+    if (!g_netplayBarrierPassed && !g_watching && raceinfo && Memory::Read32(raceinfo + kNetplayRaceinfoStage) == 0 &&
+        !std::exchange(g_netplayWaitNoted, true)) {
+        LocalVs::Note("Waiting until everybody has loaded the race.\nThis can take up to two minutes the first time.");
+    }
     if (!g_netplayBarrierPassed && raceinfo && Memory::Read32(raceinfo + kNetplayRaceinfoStage) >= 1) {
         NetplayStartBarrier();
     }
@@ -3258,7 +3388,11 @@ bool Netplay::ParseArgument(std::string_view arg) {
     // The automated room (NetplayAutoFrame), from the main menu (--boot-menu): no boot race.
     if (arg.starts_with("--netplay-auto-host=")) {
         g_auto.mode = NetplayAuto::Mode::Host;
-        g_auto.port = uint16_t(NetplayParseNumber(arg.substr(20), 65535, "--netplay-auto-host"));
+        std::string address;
+        if (!NetplayWire::ParseHostPort(arg.substr(20), address, g_auto.port)) {
+            throw std::invalid_argument("--netplay-auto-host expects PORT (this PC only) or 0.0.0.0:PORT (every network)");
+        }
+        g_auto.thisPcOnly = address.empty() || address.starts_with("127.");
         return true;
     }
     if (arg.starts_with("--netplay-auto-join=")) {
@@ -3425,8 +3559,14 @@ void Netplay::FilterPads(PADStatus* statuses) {
 // The in-game room (netplay_panel.cpp). The panel's actions run at the next game frame
 // (NetplayMenuFrame), on the game thread, like everything else here.
 
+// The room's races start from the main menu, and a room opened anywhere else waited for it with its window over the game.
+void NetplayNeedMainMenu() {
+    if (!NetplayInMainMenu()) throw std::runtime_error("Go to the game's main menu first, then open or join the room.");
+}
+
 void Netplay::PanelHost(uint16_t port, bool thisPcOnly, uint32_t delay, const PanelPlayer& player) {
     NetplayPanelCommand([=] {
+        NetplayNeedMainMenu();
         if (g_room.open) NetplayRoomClose(true);
         g_netplayHosting = true;
         g_netplayHostBind = thisPcOnly ? "127.0.0.1" : "0.0.0.0";
@@ -3453,8 +3593,9 @@ void NetplayParseRoomAddress(const std::string& address, std::string& host, uint
     if (host.empty()) throw std::invalid_argument("type the host's address first");
 }
 
-void Netplay::PanelJoin(const std::string& address, const PanelPlayer& player) {
+void NetplayPanelJoin(const std::string& address, const Netplay::PanelPlayer& player, bool mainMenuOnly) {
     NetplayPanelCommand([=] {
+        if (mainMenuOnly) NetplayNeedMainMenu();
         if (g_room.open) NetplayRoomClose(true);
         std::string host;
         uint16_t port = 0;
@@ -3467,6 +3608,10 @@ void Netplay::PanelJoin(const std::string& address, const PanelPlayer& player) {
         NetplaySetPlayer(player);
         NetplayRoomOpen(true);
     });
+}
+
+void Netplay::PanelJoin(const std::string& address, const PanelPlayer& player) {
+    NetplayPanelJoin(address, player, true);
 }
 
 void Netplay::PanelSetPlayer(const PanelPlayer& player) {
@@ -3590,7 +3735,7 @@ uint32_t Netplay::RouteSection(uint32_t id) {
 
 void Netplay::WfcRoomJoin(const std::string& address, const PanelPlayer& player, bool host, bool friendRoom) {
     if (!host) {
-        PanelJoin(address, player);
+        NetplayPanelJoin(address, player, false);
     } else {
         // The host of a room the online lobby runs: slot 0, and it starts the races (PanelStartRace).
         NetplayPanelCommand([=] {
@@ -3780,8 +3925,7 @@ uint64_t Netplay::BuildHash() {
 }
 
 uint64_t Netplay::PackHash() {
-    const std::string packName(RuntimeProduct::Active().displayName);
-    return NetplayWire::Fnv1a(packName.data(), packName.size());
+    return NetplayPackHash();
 }
 
 std::string Netplay::PlayerName() {

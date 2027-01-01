@@ -245,8 +245,36 @@ mouse.
   joiner that hears nothing from the host for 30 s leaves it.
 - **Between races** players can join (until the host starts) and leave. At each start the slots
   close up (0 to players-1, the host 0), and the start tells each game its slot for that race.
-- **Remembered** in Config.toml's `[netplay]`: name, racer, port, "Only this PC", the address last
-  joined, course, racers and input delay.
+- **Remembered** in Config.toml's `[netplay]`: name, racer, drift type, port, "Only this PC", the
+  address last joined, course, racers and input delay.
+
+**What keeps the race the same everywhere (01.01.2027, from reading the code before the first race
+between two computers):**
+
+- The host's Start takes the `[local_vs]` keys from Config.toml as it is at that moment. It used to
+  take them from memory, as the file was when the game started, so a host that changed Laps in F10
+  raced with other laps than it sent.
+- `LocalVs::PrepareRace` returned before it set the CPUs' tier, so a game kept Very Hard or
+  Impossible from its last offline race. Online the tier and the game's own CPU level now come from
+  the sent `cpu_difficulty`.
+- The drift type goes with the Join and the Start (bit 31 of the VR, `kVrAutomatic`), and a wrapper on
+  Kart::Status's constructor (0x805943B4) writes it for every human. The game reads it from the
+  controller, and slot 0 is player 1's own controller in every game.
+- F10 shows the groups Race to Chaos but does not change them while `Netplay::Active()`
+  (`SettingsMenu::LockRaces`).
+- The pack hash also has the Retro Rewind version and the files in My Stuff that can change a race
+  (`MyStuff::RaceFilesHash`: .szs, .arc, .bin and .rel, without the menus' and the HUD's archives).
+- The fixed seeds of Retro Rewind and Item Fever start again with each race (`ScriptedRandom::Restart`),
+  and team races of more than 12 racers ignore each player's own team colour and a deal made on the
+  offline team screen.
+
+**What a player sees.** `LocalVs::Note` tells of a race that came apart, a player who was dropped and a
+host that is gone. While a game waits, its picture stands still; the window's title says for whom
+(`NetplayWaitTitle`), and at the start barrier a note written during the flight over the course stays
+on the picture. A joiner gives up on the host after 15 s without a datagram (the relay sends an Echo
+every second). The relay drops a player who left at once, repeats a desync five times, sends every
+human's last 7 frames again in rooms of up to 4 humans, and starts a race only when it has measured
+two round trips to every game (at most 4 s after it joined).
 
 How it hooks: `SectionMgr::SetNextSection` (race_oracle.cpp's wrapper, `Netplay::RouteSection`)
 turns the online sections (0x55 and 0x5A) into the main menu (0x41) and asks for the panel, and
@@ -280,7 +308,7 @@ join `127.0.0.1` from the window).
 [-Games 2-4] [-Races 2] [-Players 12]` starts every game headless in its main menu
 (`--boot-menu[=LICENSE]`: the game's own developer boot arguments `-s -l -p`, as Pulsar's "boot into
 Wiimmfi", so no title screen), one hosts and the others join through the panel's own actions
-(`--netplay-auto-host=PORT`, `--netplay-auto-join=HOST[:PORT]`, `--netplay-auto-start=N`,
+(`--netplay-auto-host=PORT` (this PC only; `0.0.0.0:PORT` for other computers too), `--netplay-auto-join=HOST[:PORT]`, `--netplay-auto-start=N`,
 `--netplay-auto-race=COURSE:RACERS`, `--netplay-auto-races=K`), the host starts each race from the
 main menu, the scripted drivers tap through the results, and everyone comes back to the room for
 the next race. It passes when every game raced every race and the race oracle's lines of every

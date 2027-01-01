@@ -12,9 +12,10 @@
  "online-settings": {"windows": {"race 1": "b6a66c31fbca1ea6/48af80772fa98d82"}},
  "peach-2500": {"windows": {"step 300": "5de78fb1f8cb8a36"}},
  "series-100": {"windows": {"race 1": "76329b1c686707b9/c726cdf699708c7f", "race 2": "283c2508164912d9/2ec7c2d44a604734", "race 3": "94ed10de6ad3b259/ebe9036ca126bc2a"}},
- "balloon-100": {"windows": {"step 600": "d24b0a8b1b417005"}},
- "balloon-1000": {"windows": {"step 600": "989bc9fab8ba6b01"}},
  "coin-100": {"windows": {"step 600": "b9c34424aecaeee5"}},
  "split-300": {"windows": {"race 1": "1cff8fe5645c0e66/406f6927cefac8d3", "race 2": "83d03d29aef06686/6a4ababad4a48b16"}},
- "balloon-12": {"windows": {"race 1": "b43215ff343ca601/e336a5458266ae65"}}
+ "balloon-12": {"windows": {"race 1": "b43215ff343ca601/e336a5458266ae65"}},
+ "balloon-100": {"windows": {"step 600": "5dda25eeceef5de5"}},
+ "balloon-1000": {"windows": {"step 600": "c6d5b0f01ca45bc1"}},
+ "balloon-1024": {"windows": {"race 1": "3ae07898297703cd/7a1ebf0df2054f85"}}
 }

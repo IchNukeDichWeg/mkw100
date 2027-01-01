@@ -78,6 +78,7 @@ class SuiteTest(unittest.TestCase):
         (result,), text = self.go({"name": "a"})
         self.assertEqual(result.verdict.status, kinds.PASSED)
         self.assertIn("nothing failed", text)
+        self.assertRegex(text, r"\| a \| 1 \| 0:00:\d\d \|")
 
     def test_wrong_value_fails_and_the_round_goes_on(self):
         (a, b), text = self.go({"name": "a", "env": {"FAKE": "other"}}, {"name": "b"})

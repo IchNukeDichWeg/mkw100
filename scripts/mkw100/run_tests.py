@@ -163,6 +163,7 @@ class Result:
     seconds: float = 0
     logs: tuple[Path, ...] = ()
     again: Verdict | None = None
+    began: float = 0  # seconds after the start of the round
 
 
 class Suite:
@@ -365,7 +366,7 @@ class Suite:
                     del active[name]
                     verdict = self.judge(entry["case"], verdict)
                     seconds = time.monotonic() - entry["started"]
-                    results[name] = Result(entry["case"], verdict, seconds, tuple(entry["logs"]))
+                    results[name] = Result(entry["case"], verdict, seconds, tuple(entry["logs"]), began=entry["started"] - self.started)
                     values = "" if verdict.status != NEW else " " + ", ".join(f"{k} {v}" for k, v in verdict.values.items())
                     self.say(f"{verdict.status:12s} {name} ({seconds:.0f} s){': ' + verdict.why if verdict.why else ''}{values}")
                     if verdict.status == FAILED and (verdict.crash or verdict.gone) and not stop:
@@ -442,6 +443,10 @@ def commit() -> str:
         return "unknown"
 
 
+def clock(seconds: float) -> str:
+    return f"{int(seconds) // 3600}:{int(seconds) // 60 % 60:02d}:{int(seconds) % 60:02d}"
+
+
 def report(results: list[Result], builds: dict[str, Build], title: str, seconds: float, clean: Cleaner) -> str:
     """Markdown for a pull request."""
     def cell(text: str) -> str:
@@ -473,6 +478,17 @@ def report(results: list[Result], builds: dict[str, Build], title: str, seconds:
     if counts[PASSED]:
         lines += ["", f"<details><summary>Passed ({len(counts[PASSED])})</summary>", ""]
         lines += [f"- {r.case['name']}, {r.seconds:.0f} s: {cell(r.case['what'])}" + (f" ({cell(r.verdict.why)})" if r.verdict.why else "") for r in counts[PASSED]]
+        lines += ["", "</details>"]
+    parts: dict[str, list[Result]] = {}
+    for r in results:
+        if r.seconds:
+            parts.setdefault(r.case.get("part", r.case["name"]), []).append(r)
+    if parts:
+        lines += ["", "<details><summary>How long each part took</summary>", "", "| Part | Cases | From the first start to the last end | All games together | Longest |", "|---|---|---|---|---|"]
+        for name, rows in parts.items():
+            longest = max(rows, key=lambda r: r.seconds)
+            lines.append(f"| {name} | {len(rows)} | {clock(max(r.began + r.seconds for r in rows) - min(r.began for r in rows))} | {clock(sum(r.seconds for r in rows))}"
+                         f" | {clock(longest.seconds)}{' ' + longest.case['name'] if len(rows) > 1 else ''} |")
         lines += ["", "</details>"]
     for r in counts[FAILED]:
         for log in r.logs[-2:] if r.case["kind"] != "online" else r.logs:
@@ -508,7 +524,7 @@ def load_cases() -> list[dict]:
             continue
         for number in (range(0x20) if chosen == "all" else [int(t, 16) for t in chosen]):
             special = entry.get("special", {}).get(f"0x{number:02X}", {})
-            found.append({**book["defaults"], **entry, **special, "name": f"{entry['name']}-{number:02x}", "course": f"0x{number:02X}",
+            found.append({**book["defaults"], **entry, **special, "name": f"{entry['name']}-{number:02x}", "part": entry["name"], "course": f"0x{number:02X}",
                           "what": entry["what"].replace("{track}", f"0x{number:02X} {tracks[number]}")})
     for case in found:
         case["env"] = {**book["defaults"].get("env", {}), **case.get("env", {})}

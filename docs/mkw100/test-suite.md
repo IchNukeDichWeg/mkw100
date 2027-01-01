@@ -45,7 +45,7 @@ The game gets the suite's own settings, always the same ones, because settings c
 At the first crash or standstill it stops, runs that one case again, alone, and says whether it happened again. A different value does not stop the round.
 If the drive with the game went away (Windows: exit code 0xC0000006), that is not the game's fault: it says so and repeats nothing.
 
-The report is `build-tests/runs/<time>/report.md`, with all logs next to it. It has no user names and no folders of your computer in it; the logs do, so don't
+The report is `build-tests/runs/<time>/report.md`, with all logs next to it. It also says how long each part took. It has no user names and no folders of your computer in it; the logs do, so don't
 post those without a look.
 
 Exit codes: 0 nothing failed, 1 something failed, 2 the suite could not run, 3 the drive went away.

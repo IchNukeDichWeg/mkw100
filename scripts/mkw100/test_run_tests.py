@@ -38,6 +38,7 @@ if "--boot-menu" in sys.argv:
 if "hang" in what or "--slots" in sys.argv: time.sleep(60)
 if "late" in what: time.sleep(0.5)
 if "crash" in what and (n <= 2 or "once" not in what): os._exit(7)
+print(os.environ.get("FAKE_SAY", ""), flush=True)
 if "bad" in what: print("[FATAL] unmapped guest read")
 for i in range(players - ("lost" in what)): print(f"[race-oracle] racer {i:2d} place {i + 1:2d} time 1:40.000")
 print("[race-oracle] result", "9" * 16 if "other" in what else "1" * 16, "trajectory", "2" * 16)
@@ -146,6 +147,29 @@ class SuiteTest(unittest.TestCase):
         self.assertEqual((a.verdict.status, b.verdict.status), (kinds.PASSED, kinds.FAILED))
         self.assertIn("not in the log", b.verdict.why)
         self.assertLess(time.monotonic() - started, 30)
+
+    def test_knockout_series(self):
+        """Who is out stays out, and who is left keeps everything. A crash stays a crash, whatever the size of the field was."""
+        def race(number, racers, *kinds_of):
+            rows = [f"[ko-roster] race: racer {i} character {c} vehicle {v} points {p}" for i, (c, v, p) in enumerate(kinds_of)]
+            return "\n".join((rows + [f"[local-vs] menu race: course=0x08 racers={racers} raceNumber={number} humanCharacter=1"]) * 2) + "\n"
+        left = "[ko-roster] left: racer 0 character 1 vehicle 2 points 15\n[ko-roster] left: racer 2 character 3 vehicle 4 points 10\n"
+        first = race(0, 3, (1, 2, 0), (5, 6, 0), (3, 4, 0))
+        says = {"right": first + left + race(1, 2, (1, 2, 15), (3, 4, 10)), "back": first + left + race(1, 3, (1, 2, 15), (5, 6, 8), (3, 4, 10)),
+                "changed": first + left + race(1, 2, (1, 2, 15), (3, 5, 10)), "points": first + left + race(1, 2, (1, 2, 15), (3, 4, 0)),
+                "short": first, "silent": "\n".join(line for line in (first + race(1, 2)).splitlines() if "ko-roster" not in line)}
+        case = {"kind": "menus", "fields": [3, 2], "survivors": True}
+        cases = [{"name": name, **case, "env": {"MKW100_TEST_MENU_KEYS": "A", "FAKE_SAY": say}} for name, say in says.items()]
+        results, _ = self.go(*cases, {"name": "crash", **case, "env": {"MKW100_TEST_MENU_KEYS": "A", "FAKE_SAY": says["back"], "FAKE": "crash late"}}, jobs=2)
+        why = {r.case["name"]: r.verdict.why for r in results}
+        self.assertIn(results[0].verdict.status, (kinds.PASSED, kinds.NEW), why["right"])
+        self.assertTrue(all(r.verdict.status == kinds.FAILED for r in results[1:]), why)
+        self.assertIn("race 2 has 3 racers instead of 2", why["back"])
+        self.assertIn("character 3 vehicle 4 points 10", why["changed"])
+        self.assertIn("character 3 vehicle 4 points 10", why["points"])
+        self.assertIn("race 2 of the series did not come", why["short"])
+        self.assertIn("does not say who is left", why["silent"])
+        self.assertTrue(results[-1].verdict.crash)
 
     def test_game_that_cannot_be_started(self):
         with mock.patch.object(system, "start", side_effect=PermissionError(13, "Permission denied")):

@@ -10,7 +10,7 @@ python scripts/mkw100/run_tests.py quick
 | Round | For | Time on a laptop with 8 cores |
 |---|---|---|
 | `quick` | every change | 10 minutes |
-| `full` | a release, overnight | a night (not measured yet) |
+| `full` | a release | 2 hours 10 minutes, two games at a time |
 
 `--list` shows every case, `--only lap-100 online-settings` runs just those, `--only lap-1000-*` all that begin like that.
 

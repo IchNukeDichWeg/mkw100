@@ -3273,7 +3273,9 @@ extern "C" void Netplay_ResultFill_807f5fec(CpuContext* ctx) {
 extern "C" void Netplay_ResultFillName_807f52f4(CpuContext* ctx) {
     const uint32_t control = ctx->gpr[3], racer = ctx->gpr[4];
     {
-        NetplayOwnTypeSwap swap;  // your own name, not your character's
+        // Your own name, not your character's. A race started from the command line has no licence to take it from.
+        std::optional<NetplayOwnTypeSwap> swap;
+        if (!BootRace::StartedInRace()) swap.emplace();
         MKW_GUEST_NEXT(807F52F4)(ctx);
     }
     NetplayResultCharacterName(ctx, control, racer);

@@ -22,7 +22,7 @@ Races of more than 12 racers can end differently than in 1.2.1. Races of 12 stay
 - **Fixed: "Varied characters, karts and bikes" did nothing past 12 racers when it was switched off** (F10, Racers). Off, each character has one vehicle for the whole series of races, which is faster with many racers: on our laptop 106 instead of 78 FPS with 250, and 74 instead of 66 with 1,024. It stays on by default.
 - **Fixed: online, nobody from the 13th person of a room on could drive.** They got away at the start, and then their karts stood still for the rest of the race. It was so in every version with rooms that big.
 - **Fixed: online, the 13th person of a room and everyone after got no warning of a POW Block**, although it hit them. They see it now as everybody else does.
-- **Fixed: online with more than 12 racers, your own row in the results had your character's name** and not yours, unless you were the host.
+- **Fixed: online, your own row in the results had your character's name** and not yours, unless you were the host.
 - **Fixed: online, the race could come apart after a Blooper** in races of more than 12 racers, when somebody in the room was ahead of whoever used it. Their game slowed down racers that the other games left alone.
 - **Fixed: online, a Blooper could crash your game in a room of 13 people or more.** The ink on the screen exists for the first 12 only. Whoever comes after them gets no ink on the screen now.
 - **Fixed: Retro Rewind's knockout races from the menus never got smaller with 12 racers or fewer.** Whoever was knocked out was back in the next race. Bigger fields ran into it as well once they were down to 12.

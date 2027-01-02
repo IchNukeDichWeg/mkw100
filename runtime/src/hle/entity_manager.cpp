@@ -640,10 +640,11 @@ void EntityManager_OwnResults(int thread, bool on) {
 // At any other item a kart that hits it waits for all before (KartGate_ItemHit_807a14d4). Only whom it belongs to waits for the karts at
 // it that come before: these pairs are in `owners`, for the loop with the hits.
 // A pair (a, b) means b waits for a, a < b.
+// reach: the radius of each kart's sphere for hits by items.
 void KartGates_BeginItems();
 bool KartGates_ItemInOrder(uint32_t item, float radius, bool crowded);
 void KartGates_ItemLeaves(uint32_t item);
-void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std::pair<uint32_t, uint32_t>>& pairs,
+void EntityManager_KartPairs(const std::vector<uint32_t>& units, const std::vector<float>& reach, std::vector<std::pair<uint32_t, uint32_t>>& pairs,
                              std::vector<std::pair<uint32_t, uint32_t>>& owners) {
     struct Box { float x0, x1, z0, z1, radius; int32_t kart; bool through; uint32_t item; };  // kart: -1 for anything else; item: Item::Obj
     static std::vector<Box> boxes;
@@ -712,6 +713,9 @@ void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std
     constexpr uint32_t kCrowd = 240;
     static std::vector<uint32_t> results;
     results.assign(units.size(), 0);
+    static std::vector<float> beyond;  // by how much a kart is hit beyond its own box
+    beyond.assign(units.size(), 0.0f);
+    for (const Box& b : boxes) if (b.kart >= 0) beyond[size_t(b.kart)] = std::max(0.0f, reach[size_t(b.kart)] - b.radius);
     for (const auto& [a, b] : pairs) ++results[a], ++results[b];
     for (const auto& [box, kart] : touch) ++results[kart];
     bool inOrder = true;
@@ -720,8 +724,12 @@ void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std
         const uint32_t item = boxes[box].item;
         if (i == 0 || touch[i - 1].first != box) {
             bool crowded = false;
-            for (size_t k = i; k < touch.size() && touch[k].first == box; ++k) crowded |= results[touch[k].second] >= kCrowd;
-            inOrder = item == 0 || KartGates_ItemInOrder(item, boxes[box].radius, crowded);
+            float most = 0.0f;
+            for (size_t k = i; k < touch.size() && touch[k].first == box; ++k) {
+                crowded |= results[touch[k].second] >= kCrowd;
+                most = std::max(most, beyond[touch[k].second]);
+            }
+            inOrder = item == 0 || KartGates_ItemInOrder(item, boxes[box].radius - most, crowded);
         }
         else if (inOrder && touch[i - 1].second != kart) pairs.emplace_back(touch[i - 1].second, kart);
         if (item == 0) continue;

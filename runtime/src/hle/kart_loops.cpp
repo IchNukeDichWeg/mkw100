@@ -69,7 +69,7 @@ void KartOrdered();
 }  // namespace AccessTrace
 // entity_manager.cpp
 void EntityManager_OwnResults(int thread, bool on);
-void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std::pair<uint32_t, uint32_t>>& pairs,
+void EntityManager_KartPairs(const std::vector<uint32_t>& units, const std::vector<float>& reach, std::vector<std::pair<uint32_t, uint32_t>>& pairs,
                              std::vector<std::pair<uint32_t, uint32_t>>& owners);
 // kart_gates.cpp
 void KartGates_BeginFloors(CpuContext* ctx, uint32_t karts);
@@ -503,6 +503,7 @@ void KartLoops_DriverPairs(const std::vector<uint32_t>& status, uint32_t count, 
 
 struct KartLoops_Inputs {
     std::vector<uint32_t> units, status, inked;
+    std::vector<float> reach;
 };
 
 // Karts that share a light change its darkness in turn while one of them has ink on it (Kart::Movement::UpdateCharacterInk).
@@ -564,7 +565,7 @@ struct KartLoops_Plans { KartWorkers::Plan drive, physics; };
 KartLoops_Plans& KartLoops_MakePlans(uint32_t players, uint32_t count, KartLoops_Inputs& inputs) {
     static KartLoops_Plans plans;
     static KartLoops_Pairs pairs, owners;
-    EntityManager_KartPairs(inputs.units, pairs, owners);
+    EntityManager_KartPairs(inputs.units, inputs.reach, pairs, owners);
     KartLoops_Neighbours(pairs, count);
     const size_t both = pairs.size();
     pairs.insert(pairs.end(), owners.begin(), owners.end());
@@ -805,6 +806,7 @@ bool KartLoops_Update(CpuContext* ctx) {
     if (parallel) {
         inputs.units.resize(count);
         inputs.status.resize(count);
+        inputs.reach.resize(count);
         inputs.inked.clear();
     }
     using MemoryInline::FlatRead32;
@@ -821,6 +823,7 @@ bool KartLoops_Update(CpuContext* ctx) {
             }
         }
         const uint32_t collision = FlatRead32(pointers + 0x30);
+        if (parallel) inputs.reach[i] = std::bit_cast<float>(FlatRead32(collision + 0x14));
         for (uint32_t o = 0x30; o <= 0x44; o += 4) MemoryInline::FlatWrite32(collision + o, 0);  // six floats, 0.0
     }
 

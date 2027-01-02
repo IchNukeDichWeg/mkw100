@@ -406,8 +406,9 @@ bool FarFromItem(uint32_t item, uint32_t kart) {
 }  // namespace
 
 // For the plan of a frame's loops (EntityManager_KartPairs), on the game's thread: a new frame begins; whether the karts at this item have
-// to keep their order. radius: of its box. crowded: one of them must not find it gone too early or too late; a bomb that went off does
-// not vanish by a hit. What sinks also moves sideways on a slope, and the search must find it before as after: a ticking Bob-omb's box of
+// to keep their order. radius: of its box, less what the karts at it are hit beyond their own boxes: Chaos makes karts up to ten times as
+// large, but not their boxes. crowded: one of them must not find it gone too early or too late; a bomb that went off does not vanish by
+// a hit. What sinks also moves sideways on a slope, and the search must find it before as after: a ticking Bob-omb's box of
 // 1044 leaves room for that, a fresh one's is as small as the bomb.
 void KartGates_BeginItems() { g_burstBombs.clear(); }
 bool KartGates_ItemInOrder(uint32_t item, float radius, bool crowded) {
@@ -419,6 +420,7 @@ bool KartGates_ItemInOrder(uint32_t item, float radius, bool crowded) {
         return false;
     }
     if (kind != kBomb && kind != kBlueShell) return crowded;
+    if (Chaos::Value(Chaos::kBulletSize) > 100) return true;  // a kart can grow in the loop then, after radius was worked out
     return crowded || !(radius >= Memory::ReadFloat32(item + kObjRadius) + Memory::ReadFloat32(item + kObjSink));
 }
 

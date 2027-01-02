@@ -4,6 +4,14 @@ What changed in each version, newest first. F10 and the first lines of the log s
 
 Numbers: the middle one goes up with new features, the last one with fixes and smaller additions.
 
+## 1.3.2 (2 January 2027)
+
+Two repairs. Races of more than 13 racers end differently than in 1.3.1, because of the first one. Races of 12 stay as in the original game.
+
+- **Fixed: computer racers were too fast in big races.** The original game lets a computer racer who fell far behind drive faster for a while, until it has caught up. In big races nearly all of them counted as far behind the whole time and never slowed down again, so they drove faster than you even when nothing helped them. Now they drive near their normal speed, for a while a little slower and then a little faster, and they pass each other. Only who falls very far behind still catches up. With more than 255 racers, what the original does against a human who is far in front works in every moment now, not in one of four.
+- **Still too fast, or too slow?** F10, Race, **CPU difficulty** goes from Easy to Impossible and counts from the next race. **Very Hard and Impossible** are a little easier now too, because those racers had the extra speed as well. If you want them as hard as before, give them more speed under Advanced there.
+- **Fixed: another program could close the game** just by reading what is in its window, as screen readers do ("A native Windows exception (0x8001010D)", Windows).
+
 ## 1.3.1 (2 January 2027)
 
 A repair for races of thousands of racers. Races end as they do in 1.3.0.

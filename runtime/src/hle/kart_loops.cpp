@@ -10,7 +10,8 @@
 //
 // How the loops run on several threads (kart_workers.h keeps every kart's view that of the game's order):
 //  - Which karts wait for which: EntityManager_KartPairs. A kart moves another one only after the search, or through a course
-//    object or a held item both are at; at any other item only a kart that hits it waits. In the first loop CPU drivers also look at karts elsewhere: KartLoops_DriverPairs.
+//    object or a held item both are at; at any other item only a kart that hits it waits. All that is the second loop's. In the
+//    first one CPU drivers look at some other karts, wherever those are: KartLoops_DriverPairs.
 //  - UpdateSlipStream (0x80586FA8) looks at every kart, but only for the kart that Raceinfo +0x38 names: that one runs alone.
 //  - A helper thread has its own CPU context, guest stack, search results and copy of the scratch memory (kart_scratch.h).
 //  - Sounds, effects, items and random numbers wait for the karts before; one kart at a time asks a moving floor (kart_gates.cpp).
@@ -76,6 +77,11 @@ void EntityManager_KartPairs(const std::vector<uint32_t>& units, const std::vect
 void KartGates_BeginFloors(CpuContext* ctx, uint32_t karts);
 void KartGates_NoteClouds(uint32_t karts);
 void KartGates_EndFloors();
+void KartGates_KeepLists(int thread, uint32_t kart);
+
+// balloon_battle.cpp: the racers each battle driver looks at while it drives; whether they are ours and so known here.
+void BattleAI_Opponents(std::vector<std::pair<uint32_t, uint32_t>>& out);
+bool BattleAI_OwnLists();
 void KartSums_Note(uint32_t phase, uint32_t players, uint32_t count);  // kart_sums.cpp, tests only
 void ScnGroups_Check();                                                 // scene_groups.cpp, tests only
 
@@ -432,6 +438,7 @@ void KartLoops_Kart(void*, int thread, uint32_t kart) {
     ctx->lr = g_kartLoop.returnAddress;
     if (g_kartRecord) AccessTrace::KartBegin(int(kart));
     g_kartLoop.call(ctx);
+    KartGates_KeepLists(thread, kart);
     if (g_kartRecord) AccessTrace::KartEnd();
     if (g_kartRoutes.holder != 0) g_kartRoutes.after[kart] = KartLoops_ReadRoute(g_kartRoutes.controllers[kart]);
 }
@@ -440,6 +447,9 @@ using KartLoops_Pairs = std::vector<std::pair<uint32_t, uint32_t>>;
 void KartLoops_AddPair(KartLoops_Pairs& pairs, uint32_t a, uint32_t b, uint32_t count) {
     if (a != b && a < count && b < count) pairs.emplace_back(std::min(a, b), std::max(a, b));
 }
+
+// The race's mode: 0 GP, 1 VS, 3 battle.
+uint32_t KartLoops_Mode() { return Memory::Read32(Memory::Read32(0x809BD728) + 0xB70); }
 
 // The karts CPU drivers look at wherever they are, in the first loop only. fences: human drivers, whom every CPU looks at.
 void KartLoops_DriverPairs(const std::vector<uint32_t>& status, uint32_t count, KartLoops_Pairs& pairs, std::vector<uint32_t>& fences) {
@@ -457,6 +467,10 @@ void KartLoops_DriverPairs(const std::vector<uint32_t>& status, uint32_t count, 
         routes.before.resize(count);
         routes.after.resize(count);
     }
+    static std::vector<std::pair<uint32_t, uint32_t>> opponents;
+    opponents.clear();
+    if (KartLoops_Mode() == 3) BattleAI_Opponents(opponents);
+    for (const auto& [own, other] : opponents) KartLoops_AddPair(pairs, own, other, count);
     const auto racer = [](uint32_t link) { return WideBytes::Read(FlatRead32(FlatRead32(link)) + 0x10); };
     const uint32_t humans = Memory::Read8(FlatRead32(0x809BD728) + 0x26);  // Racedata: local players
     for (uint32_t i = 0; i < humans; ++i) {
@@ -493,6 +507,11 @@ void KartLoops_DriverPairs(const std::vector<uint32_t>& status, uint32_t count, 
         if (of(character, 0x1F0)) {  // AI::Character: a rival to look at
             if (const uint32_t rival = FlatRead32(character + 0x1F8); rival != 0) KartLoops_AddPair(pairs, i, racer(rival), count);
             nextTwo(FlatRead32(character + 0x204));
+        }
+        // A kart to chase, picked at 0x80729944 and looked at for up to 300 frames (0x80729728).
+        const uint32_t chase = Memory::IsObjectRam(driving) ? FlatRead32(driving + 0x94) : 0;
+        if (of(chase, 0xC4)) {
+            if (const uint32_t chased = FlatRead32(chase + 0xC8); chased != 0) KartLoops_AddPair(pairs, i, racer(chased), count);
         }
         if ((status[i] & 0x20008000) != 0 && Memory::IsObjectRam(driving)) {  // with a star or as a mega: karts to run into (0x80726E78)
             const uint32_t aim = FlatRead32(driving + 0x48);
@@ -561,18 +580,23 @@ void KartLoops_FillPlan(KartWorkers::Plan& plan, const KartLoops_Pairs& pairs, u
     plan.fences.erase(std::unique(plan.fences.begin(), plan.fences.end()), plan.fences.end());
 }
 
-// Who waits for whom this frame, per loop. The boxes the search uses do not change in either.
+// Who waits for whom this frame, per loop. Karts search for what is near them and push each other in the second one only. So in the
+// first one karts that touch do not wait for each other. Until 02.01.2027 they did, and on Dry Dry Ruins with 1,000 racers about 300 of
+// them stood in one line.
 struct KartLoops_Plans { KartWorkers::Plan drive, physics; };
 KartLoops_Plans& KartLoops_MakePlans(uint32_t players, uint32_t count, KartLoops_Inputs& inputs) {
     static KartLoops_Plans plans;
     static KartLoops_Pairs pairs, owners;
     EntityManager_KartPairs(inputs.units, inputs.reach, pairs, owners);
     KartLoops_Neighbours(pairs, count);
-    const size_t both = pairs.size();
     pairs.insert(pairs.end(), owners.begin(), owners.end());
     plans.physics.fences.clear();
+    // Several people at one PC have the first places. One after another here too: with one player nobody else ran what only a player's
+    // kart does (pad, rumble, camera), and the recorder does not see the runtime's own memory. At the front it costs nothing.
+    const uint32_t humans = Memory::Read8(Memory::Read32(0x809BD728) + 0x26);  // Racedata: local players
+    for (uint32_t i = 0; humans > 1 && i < std::min(humans, count); ++i) plans.physics.fences.push_back(i);
     KartLoops_FillPlan(plans.physics, pairs, count);
-    pairs.resize(both);
+    pairs.clear();
     plans.drive.fences.clear();
     const uint32_t info = Memory::Read32(KartLoops_Raceinfo);
     if (Memory::IsObjectRam(info)) {
@@ -672,14 +696,14 @@ void KartLoops_Report(const KartLoops_Plans& plans, uint32_t count, double planS
     RT_LOGF("kart-loops", "waited for all karts before: %s\n", who.c_str());
 }
 
-// Which races may use several threads: offline GP and VS races of more than 12 in the base game. Not online (never tried there), not with
-// teams (teams.cpp sets a global flag round every hit), not with a mod's or Gecko codes' own kart code, which may share memory that
-// nobody has looked for, not in battles or with several people at one PC, which no test has covered.
+// Which races may use several threads: offline GP and VS races and balloon battles of more than 12 in the base game. Not online (never tried
+// there), not with a mod's or Gecko codes' own kart code, which may share memory that nobody has looked for, not with several people at
+// one PC, which no test has covered.
 bool KartLoops_MayShare(uint32_t count) {
     if (count <= 12 || (KartLoops_Threads() <= 1 && !KartLoops_CheckPlan())) return false;
-    if (Netplay::Active() || Teams::Active() || ModBuild::Current() != ModBuild::Kind::None) return false;
-    const uint32_t race = Memory::Read32(0x809BD728);  // Racedata: local players +0x26, the race's mode +0xB70 (0 GP, 1 VS)
-    return Memory::Read8(race + 0x26) <= 1 && Memory::Read32(race + 0xB70) <= 1;
+    if (Netplay::Active() || ModBuild::Current() != ModBuild::Kind::None) return false;
+    const uint32_t race = Memory::Read32(0x809BD728), mode = KartLoops_Mode();  // Racedata: local players +0x26, balloon or coin battle +0xB78
+    return (mode <= 1 || (mode == 3 && Memory::Read32(race + 0xB78) == 0 && BattleAI_OwnLists()));
 }
 
 }  // namespace
@@ -767,6 +791,19 @@ bool KartWorkers::ForEachObject(CpuContext* ctx, const uint32_t* objects, uint32
 }
 bool KartWorkers::ForEachIndex(CpuContext* ctx, uint32_t count, void (*function)(CpuContext*, uint32_t), uint32_t atOnce) {
     return KartLoops_FreeAll(ctx, nullptr, count, nullptr, function, atOnce);
+}
+// Through the karts' own loop: what calls WaitForEarlier waits for the ones before it.
+bool KartWorkers::ForEachInOrder(CpuContext* ctx, uint32_t count, void (*function)(CpuContext*, uint32_t), uint32_t atOnce) {
+    if (AccessTrace::kEnabled || !KartLoops_MayShare(count)) return false;
+    KartWorkers::SetThreads(KartLoops_Threads());
+    const uint32_t parts = (count + atOnce - 1) / atOnce;
+    static KartWorkers::Plan nobodyWaits;
+    nobodyWaits.first.assign(parts + 1, 0);
+    g_kartGameCtx = ctx;
+    g_kartFree = {*ctx, nullptr, count, MkwGetHostFpControl(), nullptr, function, atOnce};
+    KartWorkers::Run(nobodyWaits, parts, KartLoops_FreeSome, KartLoops_FreeAround, nullptr, true);
+    *ctx = g_kartFree.start;
+    return true;
 }
 bool KartWorkers::SharesWalks() {
     static const uint32_t from = [] {

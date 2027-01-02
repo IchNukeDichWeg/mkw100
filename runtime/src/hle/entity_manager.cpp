@@ -79,6 +79,7 @@ constexpr uint32_t kUPos = 0x0, kURadius = 0x4, kURange = 0x8, kUFlag = 0xC, kUD
 constexpr uint32_t kUHigh = 0x14, kULow = 0x16, kUXMax = 0x18, kUXMin = 0x1C;
 
 constexpr uint32_t kItemOwner = 0x6C;  // Item::Obj: u8 racer, kept wide past 255
+constexpr uint32_t kItemUnit = 0xB0;   // Item::Obj: its unit, 0 when it is gone
 
 constexpr uint32_t kFlagIntangible = 0x200, kFlagActive = 0x400;
 constexpr uint32_t kFlagRecalc = 0x100, kFlagRecalcOnce = 0x800;
@@ -641,6 +642,7 @@ void EntityManager_OwnResults(int thread, bool on) {
 // A pair (a, b) means b waits for a, a < b.
 void KartGates_BeginItems();
 bool KartGates_ItemInOrder(uint32_t item, float radius, bool crowded);
+void KartGates_ItemLeaves(uint32_t item);
 void EntityManager_KartPairs(const std::vector<uint32_t>& units, std::vector<std::pair<uint32_t, uint32_t>>& pairs,
                              std::vector<std::pair<uint32_t, uint32_t>>& owners) {
     struct Box { float x0, x1, z0, z1, radius; int32_t kart; bool through; uint32_t item; };  // kart: -1 for anything else; item: Item::Obj
@@ -770,6 +772,7 @@ extern "C" void EntityManager_RemoveEntity_80786578(CpuContext* ctx) {
     const uint32_t unit = R32(slot);
     if (unit == 0 || (R32(unit + kUFlag) & kFlagActive) == 0) return;
     KartWorkers::WaitForEarlier();
+    KartGates_ItemLeaves(slot - kItemUnit);
     const IndexUse use(true);
     Remove(unit);
     W32(slot, 0);

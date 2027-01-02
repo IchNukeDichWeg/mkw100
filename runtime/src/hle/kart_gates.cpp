@@ -354,7 +354,11 @@ REGISTER_NATIVE_WRAPPER_AS(0x80798848, KartGate_ItemSlotReset_80798848, "KartGat
 // the order stays. An item's owner waits for the karts at it that come before, as the owner of a hit is told (EntityManager_KartPairs).
 namespace {
 constexpr uint32_t kObjKind = 0x4, kObjPlace = 0x44, kObjState = 0x78, kObjMore = 0x7C, kObjSink = 0xB4, kObjRadius = 0xB8, kBombState = 0x1A8, kBomb = 9, kBlueShell = 5;
-std::unordered_map<uint32_t, uint32_t> g_burstBombs;  // went off before the loop: the last kart that hit it in this one; with g_burstTurn
+// Bombs that went off before the loop: the last kart that hit it in this one, written with g_burstTurn only. kBombGone: an earlier kart
+// took it out of the race since. That happens when a hit kart drops a Bob-omb and the race has no room for one more: the game ends the
+// oldest and hands the same object out again, as a fresh bomb (0x80795E04).
+constexpr uint32_t kBombGone = 0xFFFFFFFF;
+std::unordered_map<uint32_t, std::atomic<uint32_t>> g_burstBombs;
 KartWorkers::Turn g_burstTurn;
 
 // The running kart's look at all items (0x80799CAC). The game goes on with the first kListed of the items it hit.
@@ -411,32 +415,52 @@ bool KartGates_ItemInOrder(uint32_t item, float radius, bool crowded) {
     const uint32_t kind = Memory::Read32(item + kObjKind);
     if (kind >= kKindsSeen || (Memory::Read32(item + kObjState) & 1) != 0) return true;
     if (BombBurst(item)) {
-        g_burstBombs.emplace(item, 0);
+        g_burstBombs.try_emplace(item, 0);
         return false;
     }
     if (kind != kBomb && kind != kBlueShell) return crowded;
     return crowded || !(radius >= Memory::ReadFloat32(item + kObjRadius) + Memory::ReadFloat32(item + kObjSink));
 }
 
+// From the EntityManager, as an item's entry goes: the kart that does it has waited for all before. Karts after it may be at the old blast
+// still. What they noted there goes with it: a fresh bomb gets its place and speed anew, and a hit writes the rest before anything reads it.
+void KartGates_ItemLeaves(uint32_t item) {
+    if (KartWorkers::CurrentThread() < 0) return;
+    const auto burst = g_burstBombs.find(item);
+    if (burst == g_burstBombs.end()) return;
+    KartWorkers::TakeTurn(g_burstTurn);
+    burst->second = kBombGone;
+    KartWorkers::EndTurn();
+}
+
+namespace {
+// The running kart is in the blast of a bomb that went off before the loop. Runs Item::Obj::OnPlayerCollision if no later kart did yet.
+// False: the bomb is gone.
+bool NoteBlast(CpuContext* ctx, std::atomic<uint32_t>& lastKart, uint32_t item, uint32_t kart) {
+    KartWorkers::TakeTurn(g_burstTurn);
+    const uint32_t self = KartWorkers::CurrentKart(), before = lastKart;
+    if (before <= self) {
+        lastKart = self;
+        ctx->gpr[3] = item, ctx->gpr[4] = kart, ctx->gpr[5] = 0;
+        MKW_GUEST_NEXT(807A3790)(ctx);
+    }
+    KartWorkers::EndTurn();
+    if (before == kBombGone) return false;
+    if (before > self) {
+        ctx->gpr[3] = kart;
+        MKW_GUEST_FUNC(80590570)(ctx);  // the last thing in there: a star or a Bullet Bill sounds
+    }
+    return true;
+}
+}  // namespace
+
 // Item::Obj::OnPlayerCollision(this, kart, the kart is mega): what happens to the item.
 extern "C" void KartGate_ItemReacts_807a3790(CpuContext* ctx) {
     const uint32_t item = ctx->gpr[3], kart = ctx->gpr[4];
     const auto burst = KartWorkers::CurrentThread() >= 0 && ctx->gpr[5] == 0 ? g_burstBombs.find(item) : g_burstBombs.end();
-    if (burst == g_burstBombs.end()) {
-        MKW_GUEST_NEXT(807A3790)(ctx);
-        return;
-    }
-    KartWorkers::TakeTurn(g_burstTurn);
-    const uint32_t self = KartWorkers::CurrentKart();
-    const bool last = burst->second <= self;
-    if (last) {
-        burst->second = self;
-        MKW_GUEST_NEXT(807A3790)(ctx);
-    }
-    KartWorkers::EndTurn();
-    if (last) return;
-    ctx->gpr[3] = kart;
-    MKW_GUEST_FUNC(80590570)(ctx);  // the last thing in there: a star or a Bullet Bill sounds
+    if (burst != g_burstBombs.end() && NoteBlast(ctx, burst->second, item, kart)) return;
+    ctx->gpr[3] = item, ctx->gpr[4] = kart;
+    MKW_GUEST_NEXT(807A3790)(ctx);
 }
 REGISTER_NATIVE_WRAPPER_AS(0x807A3790, KartGate_ItemReacts_807a3790, "KartGate_ItemReacts_807a3790");
 
@@ -467,7 +491,8 @@ extern "C" void KartGate_ItemHit_807a14d4(CpuContext* ctx) {
         return ctx->gpr[3] != 0;
     };
     const uint32_t kind = Memory::Read32(item + kObjKind);
-    const bool burst = g_burstBombs.contains(item);
+    const auto noted = g_burstBombs.find(item);
+    const bool burst = noted != g_burstBombs.end() && noted->second != kBombGone;
     if ((kind == kBomb && !burst) || kind == kBlueShell) {
         if (FarFromItem(item, kart)) {
             ctx->gpr[3] = 0;
@@ -477,10 +502,8 @@ extern "C" void KartGate_ItemHit_807a14d4(CpuContext* ctx) {
     }
     if (!hits()) return;
     // A hit before this one may still change the kart, so what the blast does is known only without one.
-    if (burst && !t_look.hit && BlastDoesNothing(item, kart)) {
+    if (burst && !t_look.hit && BlastDoesNothing(item, kart) && NoteBlast(ctx, noted->second, item, kart)) {
         ++t_look.skipped;
-        ctx->gpr[3] = item, ctx->gpr[4] = kart, ctx->gpr[5] = 0;
-        KartGate_ItemReacts_807a3790(ctx);
         ctx->gpr[3] = 0;  // not into the game's list
         return;
     }

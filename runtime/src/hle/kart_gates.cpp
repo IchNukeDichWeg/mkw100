@@ -635,6 +635,7 @@ constexpr uint32_t kBlockSphere = 0xB0, kSphereSize = 0x58;  // pointer to the s
 // order, as before. Lightning still halves the size, and the smallest spheres are far bigger than 1 / kTiny.
 constexpr float kTiny = 0.4f;
 // BeltCurveA, BeltCrossing, BeltEasy, bridge, wave, and the quicksand of a battle arena (0x24), on which most karts stand.
+// The quicksand's questions write one shared number, 0x808D5E68: the old one held between two fixed bounds, so the same for every kart.
 constexpr uint32_t kFree[] = {0x808D43D8, 0x808D4508, 0x808D4638, 0x808D52D8, 0x808D42A8, 0x808D5E90};
 constexpr uint32_t kPlaceSize = 0x68;       // of a controller: its matrices and scale; its lists' KCLController* is at +0
 constexpr uint32_t kControllerSize = 0x74;  // with the way it moves in this frame

@@ -410,6 +410,9 @@ constexpr struct { uint32_t is, end, controllers[kMaxControllers]; } kFloorKinds
     {0x80802D98, 0x104, {0xAC}},
     {0x8086BB34, 0x104, {0xAC}},                       // the roulette wheel
 };
+// The star gate of missions, also on some custom tracks: a hit changes fields past the end that kFloorKinds has for it (0x8086DEF0), which
+// would be lost in a copy.
+constexpr uint32_t kStarGate = 0x808DC148;
 constexpr uint32_t kNoLists = 0x80682914;   // vtable +0xE0 of the classes that make none: a function that only returns
 // More of those classes, by vtable. Any other without lists is asked in the game's order.
 //  - Ghost Valley 2's blocks are one floor with a grid. A question looks at the blocks in the nine cells around the kart. It moves a shape
@@ -596,7 +599,7 @@ void TakeBack(Floor& f) {
     uint8_t before[kFloorMostEnd + kMaxControllers * kControllerSize];
     std::memcpy(before, Memory::GetPointer(f.address, f.end), f.end);
     for (int i = 0; i < f.count; ++i) std::memcpy(before + f.end + size_t(i) * kControllerSize, Memory::GetPointer(f.controllers[i], kControllerSize), kControllerSize);
-    for (int thread = 0; thread < KartWorkers::Threads(); ++thread) {
+    for (int thread = 0; thread < KartWorkers::kMaxThreads; ++thread) {  // the recorder runs on one thread and numbers two
         if (g_floorCopies[thread][f.index].loop != g_floorLoop) continue;
         const uint32_t copy = CopyOf(f, thread);
         const auto back = [&](uint32_t from, uint32_t to, const uint8_t* was, uint32_t size) {
@@ -692,7 +695,7 @@ uint32_t AskFloor(Floor& f) {
 uint32_t ListFloor(Floor& f) {
     if (f.count == 0) { KartWorkers::WaitForEarlier(); return f.address; }
     const uint32_t kart = KartWorkers::CurrentKart();
-    if (!f.Still()) KartWorkers::WaitForEarlier();
+    if (!f.placed || !f.scaled) KartWorkers::WaitForEarlier();  // one that stands still but gets no copies is asked in any order too
     if (f.Still()) {
         FloorCopy& c = g_floorCopies[KartWorkers::CurrentThread()][f.index];
         const uint32_t copy = UseCopy(f);
@@ -829,10 +832,12 @@ void KartGates_BeginFloors(CpuContext* ctx, uint32_t karts) {
         const uint32_t vtable = f.vtable = Memory::Read32(f.address), makes = Memory::Read32(vtable + 0xE0);
         for (const auto& kind : kFloorKinds) {
             if (kind.is != vtable && kind.is != makes) continue;
+            if (vtable == kStarGate) break;
             f.end = kind.end;
             for (const uint32_t field : kind.controllers) {
                 const uint32_t controller = field != 0 ? Memory::Read32(f.address + field) : 0;
-                if (controller == 0) continue;
+                // A piece that falls has one of them in two fields. Counted twice, its lists from before the loop would end up as the last kart's.
+                if (controller == 0 || std::count(f.controllers, f.controllers + f.count, controller) != 0) continue;
                 f.controllers[f.count] = controller;
                 f.lists[f.count++] = Memory::Read32(controller);
             }

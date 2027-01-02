@@ -694,12 +694,12 @@ void KartLoops_Report(const KartLoops_Plans& plans, uint32_t count, double planS
     RT_LOGF("kart-loops", "waited for all karts before: %s\n", who.c_str());
 }
 
-// Which races may use several threads: offline GP and VS races of more than 12 in the base game. Not online (never tried there), not with
-// teams (teams.cpp sets a global flag round every hit), not with a mod's or Gecko codes' own kart code, which may share memory that
+// Which races may use several threads: offline GP and VS races of more than 12 in the base game. Not online (never tried there),
+// not with a mod's or Gecko codes' own kart code, which may share memory that
 // nobody has looked for, not in battles or with several people at one PC, which no test has covered.
 bool KartLoops_MayShare(uint32_t count) {
     if (count <= 12 || (KartLoops_Threads() <= 1 && !KartLoops_CheckPlan())) return false;
-    if (Netplay::Active() || Teams::Active() || ModBuild::Current() != ModBuild::Kind::None) return false;
+    if (Netplay::Active() || ModBuild::Current() != ModBuild::Kind::None) return false;
     const uint32_t race = Memory::Read32(0x809BD728);  // Racedata: local players +0x26, the race's mode +0xB70 (0 GP, 1 VS)
     return Memory::Read8(race + 0x26) <= 1 && Memory::Read32(race + 0xB70) <= 1;
 }

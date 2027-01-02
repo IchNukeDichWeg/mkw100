@@ -16,7 +16,7 @@ races. Steps a second there, no window, road grid: 57.2 to 59.0 at 2,500 racers 
 than 60) and 27.7 to 28.9 at 5,000 (three pairs). Races with 100 and 255 racers end the same with 11 threads as with one, also with
 items, on Rainbow Road and on Koopa Cape. Other Macs were not measured.
 
-It stays off online, in team races, in battles, with several people at one PC, and in the packs (Retro Rewind, Item Fever and the others)
+It stays off online, in battles, with several people at one PC, and in the packs (Retro Rewind, Item Fever and the others)
 and the Gecko code game. Those run the game's own loop on one core, as before. What limits the frame rate otherwise: `fps-limits.md`.
 
 ## Why
@@ -71,6 +71,8 @@ on the number of cores, so a kart here waits for exactly the earlier karts that 
    runs, less than 1% apart). With 255 racers both ways reach 60, and one of the two loops takes 3.0 -> 1.3 ms and 2.1 -> 1.3 ms.
 8. **The item roulette** reads one state bit of every other kart. It gets the bits noted at the start of the loop, or the new ones for
    the karts before it, instead of waiting for everybody.
+9. **Team races.** With team hits off, the three hit checks need a global team flag for their length. The first check in sets it, the last
+   one out takes it away (`TeamsHitScope` in `teams.cpp`). The recorder saw nothing else in the two loops read it.
 
 Online the loops stay on one thread, whatever the setting says.
 

@@ -82,10 +82,11 @@ extern "C" void KartGate_EffectsHit_806a65ec(CpuContext* ctx) {
 }
 REGISTER_NATIVE_WRAPPER_AS(0x806A65EC, KartGate_EffectsHit_806a65ec, "KartGate_EffectsHit_806a65ec");
 
-// Each mega kart calls this in every step. In a race with many items a few hundred are mega at once, nearly all of them out of sight.
+// A kart that a POW Block hit calls this in every step until its timer is over (0x805810A8). In a race with many items a few hundred do at
+// once, nearly all of them out of sight.
 extern "C" void KartGate_EffectsMegaA_806aa1c8(CpuContext* ctx) {
     if (EffectsOrder_Hidden(ctx->gpr[3])) {
-        Memory::Write8(ctx->gpr[3] + 0x68, 1);  // the kart is mega: the first thing in there
+        Memory::Write8(ctx->gpr[3] + 0x68, 1);  // the first thing in there
         return;
     }
     KartWorkers::WaitForEarlier();
@@ -450,7 +451,7 @@ bool NoteBlast(CpuContext* ctx, std::atomic<uint32_t>& lastKart, uint32_t item, 
     if (before == kBombGone) return false;
     if (before > self) {
         ctx->gpr[3] = kart;
-        MKW_GUEST_FUNC(80590570)(ctx);  // the last thing in there: a star or a Bullet Bill sounds
+        MKW_GUEST_FUNC(80590570)(ctx);  // the last thing in there: the controller rumbles
     }
     return true;
 }
